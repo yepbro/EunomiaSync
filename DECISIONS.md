@@ -88244,3 +88244,120 @@ All round-1 fixes are record/comment/doc edits — no behavior — so
 no unit pin can redden; their falsifiability rides the grep
 oracles named above (P3-4's comment grep, P2-1's scoped limit
 grep) and this record (the D-537 docs-only precedent).
+
+### D-548 — CI 48872798520 (T-619): the FileLocked Display outgrew LOCK_RETRY_PAUSES_MS's cfg gate — E0425 on Unix production builds — and the sweep-line test pinned Unix os-facts — 2026-12-11
+
+Problem: CI run 48872798520 (push e9bbee0..6ea16be) failed on two
+independent causes, both introduced by 3f5bda5 (T-619, D-541).
+
+1. E0425 on the Unix production builds (build/package ubuntu-24.04 ×2
+   and macos-15-intel red; the windows build and the whole test
+   matrix green). `LOCK_RETRY_PAUSES_MS` carried
+   `#[cfg(any(windows, test, feature = "fault-injection"))]` —
+   correct while its only consumer was the gated retry loop — but
+   T-619's D-541 rewrite made `FileLockedFailure`'s `Display` spell
+   the retry count from the module's own constants, adding an UNGATED
+   reader `LOCK_RETRY_PAUSES_MS.len()` (atomic.rs:1902 in the pre-fix
+   tree — this commit's added doc lines shift the reader to 1908).
+   `AtomicWriteError::FileLocked` is a public enum variant compiled
+   on every platform, so its Display must compile everywhere; a Unix
+   production build (tauri build: no test cfg, no dev-dependencies,
+   fault-injection off) has no such const → "cannot find value". The
+   local chain never sees the class: `clippy --workspace
+--all-targets` and nextest unify features through the
+   dev-dependency on eunomia-fs with fault-injection AND compile with
+   the test cfg, so the gate's test/feature arm is always active
+   locally; only a compile without dev-dependencies — what the CI
+   build/package jobs do — reveals it.
+2. The windows test-matrix leg (1123 passed / 1 failed):
+   `logging::tests::the_stale_tmp_sweep_lines_carry_os_facts_and_counts`
+   — new in T-619 — drives the listing-refusal warn with
+   `io::Error::from_raw_os_error(13)` and asserts
+   `os_kind=PermissionDenied`. Raw 13 is EACCES on Unix but
+   ERROR_INVALID_DATA on Windows, and std's decode maps only the
+   former to PermissionDenied; the executor ran the chain on Linux
+   alone.
+
+Facts verified (rule 2): the installed toolchain's (rustc 1.99.1) std
+sources — `library/std/src/sys/io/error/unix.rs` (`libc::EACCES |
+libc::EPERM => PermissionDenied`) and
+`library/std/src/sys/io/error/windows.rs`
+(`c::ERROR_ACCESS_DENIED => return PermissionDenied`; no arm for
+ERROR_INVALID_DATA → Uncategorized); the CI log (`gh run view
+48872798520 --log-failed`: E0425 at atomic.rs:1902:21; the windows
+panic line carrying `os_code=Some(13) os_kind=Uncategorized`); both
+reproduced locally — `cargo check -p eunomia-fs` exit 101 before the
+fix.
+
+Solution (service commit, branch ci-fix-e425):
+
+- The cfg gate came OFF the const. Chosen reading: the const is plain
+  data whose only ungated reader is the Display of a public
+  everywhere-compiled variant; gates belong on behavior, not on data
+  the type needs wherever the type exists. The loop and everything
+  that sleeps or classifies stays gated exactly as before —
+  `replace_with_lock_retries`, `is_lock_refusal`,
+  `ERROR_SHARING_VIOLATION`, `ERROR_ACCESS_DENIED` — because §9.5
+  step 4's retry discipline still runs only on Windows production and
+  the test/fault-injection channel that drives the loop on Unix; Unix
+  production remains the single `renameat` with no retries (D-095's
+  zone and the Unix arm's doc stay true — rule 11). A side effect
+  recorded as a win: the intra-doc link `[LOCK_RETRY_PAUSES_MS]` from
+  the ungated `FileLockedFailure` doc resolves on Unix production
+  builds now (it was a latent broken link there).
+- The test drives its canonical permission refusal per platform:
+  `LISTING_REFUSAL_OS_CODE` — 13 (EACCES) on Unix, 5
+  (ERROR_ACCESS_DENIED) on Windows; both decode to PermissionDenied,
+  so the kind-class assertion stays one literal on both legs. No
+  cfg-gating of the test itself: it stays falsifiable everywhere it
+  is enabled (rule 4).
+
+Class sweep: all seven
+`#[cfg(any(windows, test, feature = "fault-injection"))]` sites in
+eunomia-fs checked (`ReplaceRefusal::Locked`, the const, both Win32
+literals, `is_lock_refusal`, `replace_with_lock_retries`, the
+`abort_replace` arm) — every other gated item's consumers sit inside
+matching gates; the const's Display reader was the only mismatch. The
+src-tauri sibling pattern (asserting an ErrorKind derived from a raw
+os code) exists nowhere else: the remaining `from_raw_os_error` sites
+(ipc_tests, sync_phase3) pin code numbers and §10 codes, which are
+construction-stable facts, not kind classes.
+
+Mutations (rule 4): (a) the gate restored → `cargo check -p
+eunomia-fs` exits 101 with the E0425 (the compiler is the oracle);
+(b) the expected kind literal mutated to the windows-blind
+"Uncategorized" → the test fails on Linux (the line truly reads
+`os_kind=PermissionDenied`). The windows leg of (b) is CI-only — this
+machine cannot run Windows; the red run itself is the standing proof
+that the old expectation was falsifiable there, and the next CI run
+falsifies-or-confirms the code-5 reading. Review round 1
+(deepseek-v4.1-flash, APPROVE with three P3s) found the os_code
+expectation self-referential (the same const drove the error and
+shaped the expectation); the accepted fix pins the expected code
+field as its own per-platform literal, and its mutation proves the
+gain: driving EPERM (1) instead of EACCES (13) — same
+PermissionDenied kind on Unix, invisible to the kind literal —
+reddens the test now and would have stayed green before. The two
+declined P3s: the unix-arm doc's "no retries" (pre-existing,
+production-true, the body's test-channel comment disambiguates —
+service-commit minimality) and the D-record pointer precision
+(accepted).
+
+Process conclusion (the incident's lesson): the local chain never
+compiled the workspace without dev-dependency feature unification.
+Plain `cargo check --workspace` (no --all-targets) reproduces the
+E0425 class — verified red before the fix, green after, ~25 s warm —
+and `cargo check -p eunomia-fs` is the minimal per-crate detector.
+Proposal (follow-up card for the orchestrator to file): add
+`CARGO_BUILD_JOBS=2 cargo check --workspace` to the merge chain and
+the executor check chains (after clippy, before the test suites);
+both were added to this fix's own chain.
+
+Check chain (exit-code gated, CARGO_BUILD_JOBS=2): `cargo fmt --all
+-- --check` 0; `cargo clippy --workspace --all-targets --
+-D warnings` 0; `cargo nextest run --no-fail-fast --test-threads=4`
+exit 0 — 2372 tests, 0 failed; `cargo test --doc --workspace` 0;
+`cargo deny check` 0; `pnpm format:check` 0; `cargo check
+--workspace` 0; `cargo check -p eunomia-fs` 0. The two check steps
+also ran BEFORE the fix (both exit 101, the E0425) and after each
+mutation (red as recorded above).

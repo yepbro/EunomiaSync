@@ -4730,6 +4730,31 @@ mod tests {
         // filesystem path only, never stored text) is structural —
         // the signatures take &str id and &Path, so user text has no
         // channel onto the line.
+        //
+        // The listing refusal's raw code is platform-shaped (D-548,
+        // CI 48872798520): 13 is EACCES on Unix but
+        // ERROR_INVALID_DATA on Windows, and std's decode maps only
+        // the former to PermissionDenied. Each leg therefore drives
+        // its canonical permission refusal — EACCES (13) on Unix,
+        // ERROR_ACCESS_DENIED (5) on Windows; both decode to
+        // PermissionDenied (the installed toolchain's std sources,
+        // sys/io/error/unix.rs and sys/io/error/windows.rs), so the
+        // kind-class assertion below is one literal on both legs and
+        // stays falsifiable on each.
+        #[cfg(windows)]
+        const LISTING_REFUSAL_OS_CODE: i32 = 5; // ERROR_ACCESS_DENIED
+        #[cfg(not(windows))]
+        const LISTING_REFUSAL_OS_CODE: i32 = 13; // EACCES
+        // The expected code field is pinned as its own per-platform
+        // literal (review round 1's P3), independent of the driving
+        // const: a change of the driven code that keeps its kind
+        // class (EACCES 13 → EPERM 1 on Unix, both PermissionDenied)
+        // must redden the leg, not silently re-pin the expectation
+        // after it.
+        #[cfg(windows)]
+        const EXPECTED_OS_CODE_FIELD: &str = "os_code=Some(5)";
+        #[cfg(not(windows))]
+        const EXPECTED_OS_CODE_FIELD: &str = "os_code=Some(13)";
         let (_temp, root) = logs_dir();
         let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Warn)
             .expect("building the subscriber must work");
@@ -4738,7 +4763,7 @@ mod tests {
             sync_tmp_sweep_listing_failed(
                 "0198a1b2-project",
                 Path::new("/repos/alpha"),
-                &std::io::Error::from_raw_os_error(13),
+                &std::io::Error::from_raw_os_error(LISTING_REFUSAL_OS_CODE),
             );
             sync_tmp_sweep_files_refused("0198a1b2-project", Path::new("/repos/alpha"), 2, 3);
         });
@@ -4756,7 +4781,7 @@ mod tests {
             "both lines must carry §10's project and path fields, got: {log}"
         );
         assert!(
-            log.contains("os_code=Some(13)")
+            log.contains(EXPECTED_OS_CODE_FIELD)
                 && log.contains("os_kind=PermissionDenied")
                 && log.contains("the stale-tmp sweep could not list the target folder"),
             "the listing refusal must carry the OS code and the kind class, got: {log}"

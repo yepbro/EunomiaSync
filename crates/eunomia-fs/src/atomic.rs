@@ -1257,8 +1257,14 @@ fn replace_target(staging_path: &Path, target: &Path) -> Result<(), ReplaceRefus
 }
 
 /// §9.5 step 4's retry schedule: the pause before each of the three
-/// retries of a locked Windows replace, in milliseconds.
-#[cfg(any(windows, test, feature = "fault-injection"))]
+/// retries of a locked Windows replace, in milliseconds. Compiled on
+/// every platform (D-548, CI 48872798520): the loop that walks it
+/// still runs only where §9.5 step 4 retries — Windows production,
+/// and the test/fault-injection channel that drives the loop on Unix
+/// — but [`FileLockedFailure`]'s `Display` reads the schedule's
+/// length, and that variant is public API compiled everywhere
+/// (D-541). The const is plain data with no behavior to gate; the
+/// cfg gates stay on the code that sleeps and classifies.
 const LOCK_RETRY_PAUSES_MS: [u64; 3] = [100, 300, 900];
 
 /// `ERROR_SHARING_VIOLATION` (32): another process holds the target
