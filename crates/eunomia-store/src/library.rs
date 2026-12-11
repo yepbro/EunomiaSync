@@ -1249,9 +1249,13 @@ fn update_by_id(
 /// built file, ALG-020), so it restamps like a rename. A new
 /// instruction title NOCASE-equal to another *visible* instruction's
 /// is [`LibraryError::DuplicateInstructionTitle`] (§6.9, D-076): a
-/// rename of a hidden instruction may legally twin it with a visible
-/// one — the conflict surfaces when the item is restored
-/// ([`restore_item`]).
+/// rename onto a hidden instruction's title may legally twin the two
+/// (the hidden twin is not visible) — the conflict surfaces when the
+/// hidden item is restored ([`restore_item`]). Heading titles are
+/// exempt (D-097): the row is read first and the probe runs for
+/// instructions only, so a heading renames onto any title —
+/// including a visible instruction's NOCASE-equal form, the create
+/// path's own exemption.
 ///
 /// # Errors
 ///
@@ -1266,7 +1270,13 @@ pub fn update_item(
     id: &str,
     update: &ItemUpdate<'_>,
 ) -> Result<LibraryItem, LibraryError> {
-    if let Some(title) = update.title
+    // The row is read first (the `update_variant` shape): §6.9's
+    // title probe is the main-instruction-name clause, so the row's
+    // KIND decides whether it runs — a heading rename never probes
+    // (D-097; the create path's kind-gated probe).
+    let current = existing_item(conn, id)?;
+    if current.kind == ItemKind::Instruction
+        && let Some(title) = update.title
         && active_title_taken(conn, title, Some(id))?
     {
         return Err(LibraryError::DuplicateInstructionTitle {
@@ -1294,8 +1304,10 @@ pub fn update_item(
     }
 
     if assignments.is_empty() {
-        // Nothing to write: a no-op must not churn `updated_at`.
-        return existing_item(conn, id);
+        // Nothing to write: a no-op must not churn `updated_at`. The
+        // early read is the answer: the function wrote nothing since
+        // (the `update_variant` precedent).
+        return Ok(current);
     }
     push_field(
         &mut assignments,

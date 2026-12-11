@@ -86678,3 +86678,170 @@ Follow-ups for the board (the orchestrator cards them):
   `resolve_target_path`'s plain-probe/parent refusal arms through the
   loop classifier too, or state the single-component restriction in the
   contract — its own task.
+
+### D-539 — T-590: `update_item` reads the row first and scopes the §6.9 title probe to instructions — heading renames never probe (the `update_variant` shape), the `E_DB_LOCKED` catch-all path dies at its source — 2026-12-11
+
+Problem: the 2026-12-10 backend audit, part-3
+P1-heading-rename-hit-by-instruction-title-probe. `update_item`
+(`library.rs:1264`) ran `active_title_taken` — §6.9's
+main-instruction-name clause, `kind = 'instruction' AND state =
+'active' AND title = ?1 COLLATE NOCASE` (`library.rs:1658`) — for
+EVERY row kind, while `create_item` probes only under
+`NewLibraryItem::Instruction` (`library.rs:1059`). A heading rename
+(`heading_update`'s rename arm, `src-tauri/src/headings.rs:627`, the
+production caller) was therefore refused whenever a visible
+instruction carried the NOCASE-equal title — against D-097 ("heading
+titles are exempt", this file's :7793), spec §6.9 (the unique-name
+row is the main instruction name's; the heading-name row has no
+uniqueness rule) and the frontend mock (`headingUpdate`'s rename arm
+applies only the field rule, `src/ipc/mock/commands.ts:1727-1733` —
+a real/mock parity break, D-108's mock-as-truth). The refusal is
+also mis-wired: `headings.rs`'s `library_error` mapper has no
+`DuplicateInstructionTitle` arm, so the catch-all `_` arm
+(`headings.rs:362-365`) answers `d037_fallback` → `E_DB_LOCKED`
+(`errors.rs:407-415`, verified this session) — the user retries an
+operation the store itself refuses, on a "database is locked"
+message that names nothing.
+
+Readings, fixed before any code (rule 1):
+
+1. **The row is read through the existing `existing_item` helper**
+   (`get_item` + `NotFound`), not a new internal getter: it is the
+   exact shape `update_variant` already opens with
+   (`get_variant(conn, id)?.ok_or_else(NotFound)`,
+   `library.rs:1899-1900`) and what the audit's fix sketch named;
+   `existing_item` exists for precisely this read-first role.
+2. **Heading renames are wholly exempt from the §6.9 probe** — the
+   kind gate `current.kind == ItemKind::Instruction` wraps the whole
+   probe, so no NOCASE comparison runs at all for a heading rename
+   (D-097's exemption, the mock's field-rule-only rename arm, and
+   `create_item`'s kind-gated probe all agree). The probe itself is
+   untouched: instruction renames keep the visible-twin NOCASE
+   refusal and the `Some(id)` self-exclusion exactly as before.
+3. **`NotFound` now precedes any probe outcome.** Reading the row
+   first means a missing id is typed before the title is probed;
+   previously a taken title could shadow the `NotFound` (probe →
+   `DuplicateInstructionTitle`, the row's non-existence never
+   discovered). The read-first ordering is the established one
+   (`update_variant`, `restore_item`), and no test pins the old
+   ordering (the unknown-id test sends a fieldless update).
+4. **The no-op update returns the early read** (`Ok(current)`) — the
+   `update_variant` precedent (`library.rs:1932-1934`); between the
+   read and the return the function writes nothing (single
+   connection, D-037 — no interleaving exists), so the early read IS
+   the row's current state. The redundant second `existing_item`
+   read of the old no-op path is deleted.
+5. **Corrupt-cell ordering, not type.** The early read decodes the
+   row, so an out-of-vocabulary `kind`/`state`/`heading_level` cell
+   now fails `update_item` with `Member` BEFORE the write (the old
+   path wrote, then failed the read-back `Member` — the same typed
+   error from D-039, later). Every corrupt-cell suite pins the read
+   paths (`get_item`/`list_items`/`count_items`), none pins the
+   writer's ordering; refusing before the write is the §6.9 "never
+   saved partly" reading, adopted.
+6. **The wire shape is T-591's, not this task's.** The mapper arm for
+   `DuplicateInstructionTitle` in `headings.rs` (and the catch-all's
+   `E_DB_LOCKED`) belongs to the follow-up mapper task; this fix
+   removes the error's only heading-path producer, so the catch-all
+   arm stays correct (it still guards the store's other outcomes)
+   and `headings.rs` is untouched (frozen zone, rule 10).
+
+Falsifiability (rule 4): the regression test
+`a_heading_renames_onto_any_title_a_visible_instruction_carries`
+(`tests/library.rs`, beside the create-path exemption test) seeds a
+visible instruction, creates a heading with the instruction's title
+(the create-path exemption D-097 pins), and renames the heading twice
+— onto another NOCASE form of the shared title, then onto a second
+visible instruction's exact title. Red on the pre-fix code (the
+unconditional probe refuses both with `DuplicateInstructionTitle`),
+green after, and red again under the brief's mutation (the
+unconditional probe restored). The instruction-side probe keeps its
+own pin (the existing rename-arm refusal in
+`instruction_titles_are_unique_among_visible_instructions_nocase`).
+
+Mutation record: red-first run on the pre-fix code (exit 100,
+`DuplicateInstructionTitle { title: "INSTRUCTION 1" }` at the first
+rename); green after the fix (exit 0); the brief's mutation — the kind
+gate replaced with an unconditional probe — re-run after the fix
+(exit 100, the same refusal), then the fix restored (green again).
+Every run is exit-code gated.
+
+Review round 1 (deepseek-v4.1-flash; report
+`/tmp/opencode/review-t-590-r1.md`): APPROVE, 0×P0/P1/P2, 4×P3 —
+all four accepted, none rejected.
+
+- **P3-1, accepted — the corrupt-cell write ordering (reading 5) had
+  no pin.** New test
+  `update_item_refuses_before_writing_when_a_vocabulary_cell_is_corrupt`
+  beside the corrupt-cell suite: a bogus `state` cell refuses a title
+  rename with `Member` AND leaves `title`/`updated_at` unwritten
+  (asserted by a raw SELECT — `get_item` fails `Member` either way
+  and would mask the delta). Mutation A (the pre-fix update shape
+  restored: probe first, no early read) reddens it — exit 100,
+  `left == right` failed at the title assertion, which also confirms
+  the reviewer's measured premise that SQLite does not re-evaluate
+  the `state` CHECK for a title-only UPDATE.
+- **P3-2, accepted — the `NotFound`-before-probe ordering (reading 3)
+  had no pin.** The general rename test's unknown-id case gains the
+  taken-title variant: `update_item("no-such-id", title: Some(<a
+visible instruction's title>))` must answer `NotFound`, not
+  `DuplicateInstructionTitle`. Mutation A reddens it (exit 100, the
+  probe's refusal came out instead).
+- **P3-3, accepted — two Cyrillic abbreviations for "technical
+  specification" in this entry.** Both replaced with "the brief" (the
+  project language is English for committed artifacts; byte-level
+  grep over the commit's diff is the pin — the same grep is red
+  before the fix). The three occurrences of the same abbreviation the
+  reviewer found in D-538 (landed with e48abfd, a parallel task's
+  record) are left untouched — out of this commit's scope; follow-up
+  card below.
+- **P3-4, accepted — update_item's doc named the impossible
+  direction.** "A rename of a hidden instruction may legally twin it
+  with a visible one" was backwards: `active_title_taken` matches
+  visible rows, so renaming a hidden instruction onto a visible
+  one's title is REFUSED; the legal case is a rename ONTO a hidden
+  twin's title, surfacing at restore. The sentence is reworded to
+  the true direction, and the §6.9 test gains the matching pin (a
+  visible instruction renames onto a hidden twin's NOCASE title —
+  succeeds; restoring the hidden twin — refused). Mutation B (the
+  probe's `state = 'active'` filter dropped) and the surgical B2
+  (the filter dropped in update_item's path only) each redden the
+  §6.9 suite (exit 100) through the same probe call the new block
+  sits behind — the suite's earlier assertions abort first, so the
+  new block's own line is the same refusal by construction (the
+  probe precedes the block's `expect` in the same call).
+
+Post-fix chain re-run after the round-1 fixes (all exit-code gated):
+`cargo fmt --all -- --check` 0; `cargo clippy --workspace
+--all-targets -- -D warnings` 0; `cargo nextest run --no-fail-fast
+--test-threads=4` exit 0; `cargo test --doc --workspace` 0;
+`cargo deny check` 0; `pnpm run format:check` 0.
+
+Follow-ups for the board (the orchestrator cards them):
+
+- D-538 (landed in e48abfd) carries three Cyrillic abbreviations of
+  the same kind (DECISIONS.md:86500, :86536, :86572 area) — the same
+  project-language violation P3-3 fixed here; outside this task's
+  diff, a one-line md sweep for its own task.
+
+Review round 2 (hy4-flash, a different model; report
+`/tmp/opencode/review-t-590-r2.md`): APPROVE, 0×P0/P1/P2, 1×P3 —
+accepted.
+
+- **P3-1 (round 2), accepted — the round-1 P3-3 disposition quoted
+  the Cyrillic token it was reporting.** The three meta-references
+  this entry added while recording the fix ("two Cyrillic '…'
+  spellings") reproduced the token, so the entry's own stated grep
+  pin was red again (the reviewer verified the diff grep returns
+  three lines). Reworded to describe the token ("Cyrillic
+  abbreviations for 'technical specification'") without reproducing
+  it; the D-539 region of the diff now greps clean (0 Cyrillic
+  lines — the pin is green; it was red before the fix, which is the
+  mutation record for a language-rule fix). The D-538 occurrences
+  stay out of scope, as the round-1 disposition recorded.
+
+Post-round-2 chain re-run, all exit-code gated: `cargo fmt --all
+-- --check` 0; `cargo clippy --workspace --all-targets -- -D
+warnings` 0; `cargo nextest run --no-fail-fast --test-threads=4`
+exit 0; `cargo test --doc --workspace` 0; `cargo deny check` 0;
+`pnpm run format:check` 0.

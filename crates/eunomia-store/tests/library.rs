@@ -377,7 +377,98 @@ fn instruction_titles_are_unique_among_visible_instructions_nocase() {
         },
     )
     .expect("keeping the own title NOCASE-equal is legal");
-    let _ = third;
+
+    // The hidden-twin direction the update_item doc names: a VISIBLE
+    // instruction renames onto a title only a hidden instruction
+    // holds (the hidden twin is not visible), and the conflict
+    // surfaces when the hidden one is restored.
+    let (fourth, _) = seed_instruction(&conn, 4);
+    hide_item(&conn, &fourth.id).expect("hide should succeed");
+    let renamed = update_item(
+        &conn,
+        &third.id,
+        &ItemUpdate {
+            title: Some("instruction 4"),
+            ..ItemUpdate::default()
+        },
+    )
+    .expect("a visible instruction renames onto a hidden twin's title");
+    assert_eq!(renamed.title, "instruction 4");
+    let err = restore_item(&conn, &fourth.id)
+        .map(|_| ())
+        .expect_err("restoring into the taken title must conflict");
+    assert!(
+        matches!(err, LibraryError::DuplicateInstructionTitle { .. }),
+        "expected DuplicateInstructionTitle, got {err:?}"
+    );
+    let _ = fourth;
+}
+
+#[test]
+fn a_heading_renames_onto_any_title_a_visible_instruction_carries() {
+    // D-097/§6.9: the unique-name row is the main instruction name's;
+    // heading titles are exempt. The create path pins the exemption
+    // above; this pins the rename path (the 2026-12-10 backend
+    // audit's P1: update_item probed every row kind, so a heading
+    // sharing a title with a visible instruction could never be
+    // renamed — not even to another NOCASE form of the shared title).
+    let (conn, _dir) = library_db("heading-rename-exempt");
+    let (first, _) = seed_instruction(&conn, 1); // "Instruction 1"
+    let (second, _) = seed_instruction(&conn, 2); // "Instruction 2"
+    let heading = create_item(
+        &conn,
+        &NewLibraryItem::Heading {
+            title: "Instruction 1",
+            level: 2,
+        },
+    )
+    .expect("the create path allows the shared title");
+
+    // Another NOCASE form of the title the heading already carries…
+    let renamed = update_item(
+        &conn,
+        &heading.id,
+        &ItemUpdate {
+            title: Some("INSTRUCTION 1"),
+            ..ItemUpdate::default()
+        },
+    )
+    .expect("a heading renames onto the NOCASE form of the shared title");
+    assert_eq!(renamed.title, "INSTRUCTION 1");
+    // …and the exact title of a second visible instruction.
+    let renamed = update_item(
+        &conn,
+        &heading.id,
+        &ItemUpdate {
+            title: Some("Instruction 2"),
+            ..ItemUpdate::default()
+        },
+    )
+    .expect("a heading renames onto another instruction's exact title");
+    assert_eq!(renamed.kind, ItemKind::Heading);
+    assert_eq!(renamed.title, "Instruction 2");
+
+    // The served row is what a fresh read returns, and both
+    // instructions keep their own titles: the exemption is the
+    // heading's alone, not a probe removal.
+    assert_eq!(
+        get_item(&conn, &heading.id).expect("get_item should succeed"),
+        Some(renamed)
+    );
+    assert_eq!(
+        get_item(&conn, &first.id)
+            .expect("get_item should succeed")
+            .expect("the instruction should exist")
+            .title,
+        "Instruction 1"
+    );
+    assert_eq!(
+        get_item(&conn, &second.id)
+            .expect("get_item should succeed")
+            .expect("the instruction should exist")
+            .title,
+        "Instruction 2"
+    );
 }
 
 #[test]
@@ -1665,6 +1756,24 @@ fn renaming_and_level_changes_restamp_and_a_no_op_changes_nothing() {
         .map(|_| ())
         .expect_err("an unknown id must be rejected");
     assert!(matches!(err, LibraryError::NotFound { .. }));
+
+    // The read-first ordering (D-539): a missing id is typed
+    // `NotFound` even when the sent title is taken by a visible
+    // instruction — the row's non-existence outranks the §6.9 probe.
+    let err = update_item(
+        &conn,
+        "no-such-id",
+        &ItemUpdate {
+            title: Some(instruction.title.as_str()),
+            ..ItemUpdate::default()
+        },
+    )
+    .map(|_| ())
+    .expect_err("an unknown id must be rejected before the title probe");
+    assert!(
+        matches!(err, LibraryError::NotFound { .. }),
+        "expected NotFound, got {err:?}"
+    );
 }
 
 // ---- Items: positions under move and delete (DB-005/DB-011) ----------------------
@@ -2415,6 +2524,61 @@ fn a_corrupt_vocabulary_cell_fails_the_reads_as_typed_member() {
                     ..
                 }
             ))
+    );
+}
+
+#[test]
+fn update_item_refuses_before_writing_when_a_vocabulary_cell_is_corrupt() {
+    // D-539's corrupt-cell reading: update_item reads the row FIRST,
+    // so the decode's `Member` refusal lands BEFORE the write — the
+    // corrupt row is left exactly as it was (§6.9: never saved
+    // partly). The pre-fix shape wrote the title, then failed the
+    // read-back: the same typed error, after a partial write.
+    let (conn, _dir) = library_db("update-corrupt-state");
+    let (item, _) = seed_instruction(&conn, 1);
+    corrupt_cell(
+        &conn,
+        &format!(
+            "UPDATE library_items SET state = 'bogus' WHERE id = '{}'",
+            sql_literal(&item.id)
+        ),
+    );
+
+    let err = update_item(
+        &conn,
+        &item.id,
+        &ItemUpdate {
+            title: Some("Renamed"),
+            ..ItemUpdate::default()
+        },
+    )
+    .map(|_| ())
+    .expect_err("a corrupt state cell must fail the update");
+    assert!(
+        matches!(
+            err,
+            LibraryError::Member {
+                column: "state",
+                ..
+            }
+        ),
+        "expected Member(state), got {err:?}"
+    );
+
+    // A raw read (get_item would fail Member on the same cell): the
+    // title and updated_at are the seeded values — nothing was
+    // written before the refusal.
+    let (title, updated_at): (String, String) = conn
+        .query_row(
+            "SELECT title, updated_at FROM library_items WHERE id = ?1",
+            [&item.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("the raw read should succeed");
+    assert_eq!(title, "Instruction 1", "no title write before the refusal");
+    assert_eq!(
+        updated_at, item.created_at,
+        "no updated_at restamp before the refusal"
     );
 }
 
