@@ -42,14 +42,19 @@
 //! # The mapping layer
 //!
 //! The repositories stay TEXT in/out with store-local vocabularies
-//! (D-017/D-093/D-097); this module is the crate's single place that
-//! speaks `eunomia-core`. It wires the dependency edge D-017 reserved
-//! for the first store consumer of core types. The row→domain
-//! mappings are total on the closed vocabularies (each store member
-//! has exactly one core member; a unit test pins the literals in both
-//! directions), and [`BuildSnapshot::new`] re-validates the assembled
-//! graph at the boundary — an active instruction without active
-//! variants (DB-010), an assignment that does not resolve, a
+//! (D-017/D-093/D-097), and this module wires the dependency edge
+//! D-017 reserved for the first store consumer of core types. Since
+//! D-543 the write-settings vocabulary needs no mapping at all — the
+//! rows carry `eunomia_core::project`'s own enums (the `settings`
+//! module re-exports them), so `snapshot_project` passes the fields
+//! through; the item rows map through the ONE store-side conversion,
+//! [`crate::library::core_items`] (kind, state, level, title, id —
+//! the literal oracle for the vocabularies lives in core's
+//! `TryFrom` tests and the settings/projects integration suites),
+//! with this module attaching the active variants — the only
+//! variant-holding consumer. [`BuildSnapshot::new`] re-validates the
+//! assembled graph at the boundary — an active instruction without
+//! active variants (DB-010), an assignment that does not resolve, a
 //! duplicate id — so the build downstream is a total function over
 //! the value.
 //!
@@ -89,26 +94,17 @@ use std::path::PathBuf;
 use rusqlite::Connection;
 
 use eunomia_core::assignment::{Assignment as CoreAssignment, AssignmentTarget as CoreTarget};
-use eunomia_core::library::Heading as CoreHeading;
-use eunomia_core::library::HeadingLevel;
-use eunomia_core::library::Instruction as CoreInstruction;
-use eunomia_core::library::InstructionState as CoreInstructionState;
 use eunomia_core::library::InvalidHeadingLevel;
 use eunomia_core::library::ItemId;
 use eunomia_core::library::LibraryItem as CoreLibraryItem;
 use eunomia_core::library::Variant as CoreVariant;
 use eunomia_core::library::VariantId;
-use eunomia_core::project::BaseName as CoreBaseName;
-use eunomia_core::project::ExtraFile as CoreExtraFile;
-use eunomia_core::project::ExtraFilePosition;
 use eunomia_core::project::ProjectId;
 use eunomia_core::project::ProjectWriteSettings;
-use eunomia_core::project::Scheme as CoreScheme;
 use eunomia_core::snapshot::{BuildSnapshot, SnapshotError, SnapshotProject};
 
-use crate::library::{self, ItemKind, ItemState, LibraryError};
+use crate::library::{self, LibraryError};
 use crate::projects::{self, ListScope, ProjectsError};
-use crate::settings::{BaseName, ExtraFile, Position, Scheme};
 use crate::storage::assert_joins_caller_transaction;
 
 /// Why a snapshot read failed.
@@ -203,8 +199,7 @@ pub fn read(conn: &Connection) -> Result<BuildSnapshot, BuildSnapshotError> {
 
     // Variants arrive grouped per instruction (list_active_variants
     // orders by instruction_id first); regrouping into the map keeps
-    // the per-instruction creation order and lets the item walk below
-    // take each instruction's vector by value.
+    // the per-instruction creation order for the attach step below.
     let mut variants_by_instruction: HashMap<String, Vec<CoreVariant>> =
         HashMap::with_capacity(items.len());
     for variant in variants {
@@ -222,10 +217,19 @@ pub fn read(conn: &Connection) -> Result<BuildSnapshot, BuildSnapshotError> {
         .into_iter()
         .map(|project| snapshot_project(&project))
         .collect::<Vec<_>>();
-    let snapshot_items = items
-        .into_iter()
-        .map(|item| snapshot_item(item, &mut variants_by_instruction))
-        .collect::<Result<Vec<_>, BuildSnapshotError>>()?;
+    // The ONE row-to-item mapping (D-543): the store's
+    // `library::core_items` maps kind, state, level, title and id;
+    // the real variants are attached right after, here — the only
+    // variant-holding consumer of the conversion.
+    let mut snapshot_items =
+        library::core_items(&items).map_err(BuildSnapshotError::HeadingLevel)?;
+    for item in &mut snapshot_items {
+        if let CoreLibraryItem::Instruction(instruction) = item {
+            instruction.variants = variants_by_instruction
+                .remove(instruction.id.as_str())
+                .unwrap_or_default();
+        }
+    }
     let snapshot_assignments = assignments
         .into_iter()
         .map(|assignment| CoreAssignment {
@@ -250,7 +254,9 @@ pub fn read(conn: &Connection) -> Result<BuildSnapshot, BuildSnapshotError> {
 
 /// Maps one stored project row into the snapshot's project view: the
 /// build-relevant fields only (identity, name, repository root, write
-/// settings), with the vocabulary translated member-by-member.
+/// settings). The write settings ARE core's own types since D-543
+/// (the store re-exports them), so the fields pass through with no
+/// member-by-member translation.
 fn snapshot_project(project: &projects::Project) -> SnapshotProject {
     SnapshotProject {
         id: ProjectId::new(project.id.clone()),
@@ -260,95 +266,11 @@ fn snapshot_project(project: &projects::Project) -> SnapshotProject {
         // core never opens it).
         root: PathBuf::from(&project.path),
         settings: ProjectWriteSettings {
-            scheme: snapshot_scheme(project.scheme),
-            base_name: snapshot_base_name(project.base_name),
-            extra_local: snapshot_extra_file(project.extra_local),
-            extra_project: snapshot_extra_file(project.extra_project),
+            scheme: project.scheme,
+            base_name: project.base_name,
+            extra_local: project.extra_local,
+            extra_project: project.extra_project,
         },
-    }
-}
-
-/// Maps one stored library item into the snapshot's item view,
-/// attaching the instruction's active variants (taken from the map —
-/// the item walk is the only consumer).
-fn snapshot_item(
-    item: library::LibraryItem,
-    variants_by_instruction: &mut HashMap<String, Vec<CoreVariant>>,
-) -> Result<CoreLibraryItem, BuildSnapshotError> {
-    match item.kind {
-        ItemKind::Heading => {
-            // Unreachable through the library decoder: a heading row
-            // always decodes with its level (the §6.2 CHECK matrix is
-            // mirrored on the read). A panic here names a decoder/map
-            // drift, not a data state; the range half stays a typed
-            // error because `HeadingLevel::try_from` is fallible.
-            let level = item.heading_level.expect("a heading carries its level");
-            Ok(CoreLibraryItem::Heading(CoreHeading {
-                id: ItemId::new(item.id),
-                level: HeadingLevel::try_from(level).map_err(BuildSnapshotError::HeadingLevel)?,
-                title: item.title,
-            }))
-        }
-        ItemKind::Instruction => {
-            // Take the instruction's variants before its id moves into
-            // the core value.
-            let variants = variants_by_instruction.remove(&item.id).unwrap_or_default();
-            Ok(CoreLibraryItem::Instruction(CoreInstruction {
-                id: ItemId::new(item.id),
-                title: item.title,
-                state: snapshot_state(item.state),
-                variants,
-            }))
-        }
-    }
-}
-
-/// The store's scheme vocabulary → core's (the same three §6.2
-/// `projects.scheme` CHECK literals). `pub`: the path-only read
-/// `project_target_path` (T-407) maps the row it looked up with
-/// the same mapping instead of a second copy of it.
-pub fn snapshot_scheme(scheme: Scheme) -> CoreScheme {
-    match scheme {
-        Scheme::A => CoreScheme::A,
-        Scheme::B => CoreScheme::B,
-        Scheme::C => CoreScheme::C,
-    }
-}
-
-/// The store's base-name vocabulary → core's (`AGENTS.md` /
-/// `CLAUDE.md`). `pub`: the path-only read `project_target_path`
-/// (T-407) maps the row it looked up with the same mapping instead
-/// of a second copy of it.
-pub fn snapshot_base_name(base_name: BaseName) -> CoreBaseName {
-    match base_name {
-        BaseName::AgentsMd => CoreBaseName::AgentsMd,
-        BaseName::ClaudeMd => CoreBaseName::ClaudeMd,
-    }
-}
-
-/// The store's position vocabulary → core's (`start` / `end`).
-fn snapshot_position(position: Position) -> ExtraFilePosition {
-    match position {
-        Position::Start => ExtraFilePosition::Start,
-        Position::End => ExtraFilePosition::End,
-    }
-}
-
-/// One extra-file option: the enabled flag passes through, the
-/// position vocabulary translates.
-fn snapshot_extra_file(extra: ExtraFile) -> CoreExtraFile {
-    CoreExtraFile {
-        enabled: extra.enabled,
-        position: snapshot_position(extra.position),
-    }
-}
-
-/// The store's item-state vocabulary → core's (`active` / `hidden`;
-/// headings never carry a state on either side).
-fn snapshot_state(state: ItemState) -> CoreInstructionState {
-    match state {
-        ItemState::Active => CoreInstructionState::Active,
-        ItemState::Hidden => CoreInstructionState::Hidden,
     }
 }
 
@@ -356,40 +278,13 @@ fn snapshot_state(state: ItemState) -> CoreInstructionState {
 mod tests {
     use super::*;
 
-    /// The vocabulary mappings are total and literal-preserving: each
-    /// store member maps onto the core member carrying the same
-    /// schema/settings literal. A swapped mapping (say `A` → `C`)
-    /// fails this test even though both sides compile — the literals
-    /// are the oracle, not the variant names.
-    #[test]
-    fn vocabulary_mappings_preserve_the_schema_literals() {
-        for store in [Scheme::A, Scheme::B, Scheme::C] {
-            assert_eq!(snapshot_scheme(store).as_str(), store.as_str());
-        }
-        for store in [BaseName::AgentsMd, BaseName::ClaudeMd] {
-            assert_eq!(snapshot_base_name(store).as_str(), store.as_str());
-        }
-        for store in [Position::Start, Position::End] {
-            assert_eq!(snapshot_position(store).as_str(), store.as_str());
-        }
-        for store in [ItemState::Active, ItemState::Hidden] {
-            assert_eq!(snapshot_state(store).as_str(), store.as_str());
-        }
-        for extra in [
-            ExtraFile {
-                enabled: true,
-                position: Position::Start,
-            },
-            ExtraFile {
-                enabled: false,
-                position: Position::End,
-            },
-        ] {
-            let mapped = snapshot_extra_file(extra);
-            assert_eq!(mapped.enabled, extra.enabled);
-            assert_eq!(mapped.position.as_str(), extra.position.as_str());
-        }
-    }
+    // The vocabulary-mapping pin (store twin → core member,
+    // literal-preserving) is deleted with the mappings themselves
+    // (D-543): the store's rows now carry core's own types, so the
+    // conversion is type identity — there is no mapping left to
+    // drift. The literal oracle lives where the literals live: core's
+    // TryFrom round-trip tests and the unchanged settings/projects
+    // integration suites.
 
     /// The error Display shapes callers log at sync start.
     #[test]

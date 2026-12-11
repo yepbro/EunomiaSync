@@ -221,7 +221,12 @@ both a red pin:
 - **`eunomia-fs` → `eunomia-core`** — the file-system vocabulary of the
   project-target side.
 - **`eunomia-store` → `eunomia-core`**, plus its own SQLite stack
-  (`rusqlite`, `rusqlite_migration`) — the schema and the repositories.
+  (`rusqlite`, `rusqlite_migration`) — the schema and the
+  repositories. The project write-settings vocabulary is
+  re-exported from core under the store's historical names (D-543) —
+  `Scheme`, `BaseName`, `ExtraFile` verbatim, core's
+  `ExtraFilePosition` as the store's `Position` — so the store holds
+  no twin enums and every vocabulary literal has one owner.
 - **`eunomia-sync` (`src-tauri`) → core + fs + store**, plus `tauri`
   and the **direct `rusqlite` edge** of the `Db` executor (D-037: the
   shell owns the one connection and the transaction it hands to every

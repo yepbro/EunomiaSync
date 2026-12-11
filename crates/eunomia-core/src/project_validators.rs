@@ -161,10 +161,24 @@
 //!
 //! The palette is the fixed 12 colors of DB-040, and the §6.2 column
 //! carries NO CHECK on them — [`validate_color`] is the only gate a
-//! stored color ever passes. The file name is the §2 base-name list
+//! stored color ever passes. The base name is the §2 base-name list
 //! (`AGENTS.md` or `CLAUDE.md`; the §6.9 note "path and extension
 //! are not typed in" describes the picker — validation is plain list
 //! membership, case-sensitive like the schema literals).
+//!
+//! # The write-settings vocabularies: one parse (D-543)
+//!
+//! The scheme, the base name and the extra-file position are closed
+//! vocabularies whose canonical literals the schema CHECKs pin. One
+//! `TryFrom<&str>` per vocabulary (below) is the single parse in the
+//! workspace: the settings repository's §6.5 read path, the projects
+//! repository's row decode and the `project_update` command's wire
+//! parse all call it, so a member added to an enum is added in
+//! exactly three places — the SQL CHECK, the enum (with its
+//! `as_str`), and the matching `TryFrom` arm here. The error is the
+//! class-only [`UnknownMember`]: the rejected text never travels
+//! (rule 8); each caller wraps it into its own typed refusal with
+//! its own field name and bounded echo.
 //!
 //! # Errors
 //!
@@ -179,11 +193,12 @@
 //! legal value:
 //!
 //! ```
-//! use eunomia_core::project::{BaseName, Color};
+//! use eunomia_core::project::{BaseName, Color, Scheme};
 //! use eunomia_core::project_validators::{
-//!     default_label, validate_color, validate_description, validate_file_name, validate_label,
-//!     validate_name,
+//!     default_label, validate_color, validate_description, validate_label, validate_name,
 //! };
+//! use std::convert::TryFrom;
+//!
 //!
 //! let name = validate_name("  EunomiaSync  ").unwrap(); // trimmed…
 //! assert_eq!(name, "EunomiaSync");
@@ -191,7 +206,8 @@
 //! assert_eq!(validate_label("MY PRO").unwrap(), "MY PRO"); // …case kept
 //! assert_eq!(validate_description("").unwrap(), ""); // empty is legal
 //! assert_eq!(validate_color("teal").unwrap(), Color::Teal);
-//! assert_eq!(validate_file_name("CLAUDE.md").unwrap(), BaseName::ClaudeMd);
+//! assert_eq!(BaseName::try_from("CLAUDE.md").unwrap(), BaseName::ClaudeMd);
+//! assert_eq!(Scheme::try_from("A").unwrap(), Scheme::A);
 //!
 //! // And the failures are typed, field by field:
 //! use eunomia_core::project_validators::ProjectFieldError;
@@ -203,9 +219,11 @@
 //! );
 //! ```
 
+use std::convert::TryFrom;
+
 use thiserror::Error;
 
-use crate::project::{BaseName, Color};
+use crate::project::{BaseName, Color, ExtraFilePosition, Scheme};
 
 /// A project field that failed its §6.9 rule: which field, and what
 /// is wrong with it.
@@ -215,9 +233,9 @@ use crate::project::{BaseName, Color};
 /// variants are CLASS-ONLY (D-358, rule 8): the measured length or
 /// the offending character rides where a rule measures them, and no
 /// rejected value is stored or interpolated — a closed-list miss
-/// (`UnknownColor`, `UnknownFileName`) states the class, and the
-/// caller that wants the offending input echoes it bounded at its
-/// own boundary (D-115's device, the command layer's).
+/// (`UnknownColor`) states the class, and the caller that wants the
+/// offending input echoes it bounded at its own boundary (D-115's
+/// device, the command layer's).
 ///
 /// # Examples
 ///
@@ -295,11 +313,6 @@ pub enum ProjectFieldError {
     /// the closed-list class names the whole failure).
     #[error("the color is not one of the 12 palette colors (DB-040)")]
     UnknownColor,
-    /// The file name is not `AGENTS.md` or `CLAUDE.md` (§2 base-name
-    /// list; §6.9 "a value from the list"). Class-only: the rejected
-    /// value never travels (D-358, rule 8).
-    #[error("the file name is not one of AGENTS.md, CLAUDE.md")]
-    UnknownFileName,
 }
 
 /// Whether a character counts as VISIBLE in a label: neither Unicode
@@ -516,32 +529,101 @@ pub fn validate_color(color: &str) -> Result<Color, ProjectFieldError> {
         .ok_or(ProjectFieldError::UnknownColor)
 }
 
-/// Validate a project's target file name (§6.9: "a value from the
-/// list" — the §2 base-name list `AGENTS.md` / `CLAUDE.md`, D-03;
-/// PRJ-012's per-project copy of the write settings).
+/// A string that is not the canonical literal of one of the closed
+/// write-settings vocabularies — the scheme, the base name or the
+/// extra-file position (D-543).
 ///
-/// Exact, case-sensitive list membership, like the schema CHECK. The
-/// §6.9 note "path and extension are not typed in" describes the
-/// picker the UI offers; validation itself is plain membership, so a
-/// typed path (`docs/AGENTS.md`) or a case variant (`agents.md`)
-/// simply matches no literal. Returns the parsed [`BaseName`].
+/// Class-only (rule 8, D-358): the rejected text never travels in
+/// the error. The three former parse sites (`eunomia_store`'s
+/// settings and projects repositories, the shell's `project_update`
+/// command) each wrap it into their own typed refusal — their own
+/// field name, their own bounded echo of the input — so the core
+/// error needs no payload, and the value it rejected is arbitrary
+/// stored text on two of the three paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("the value is not a member of the closed vocabulary")]
+pub struct UnknownMember;
+
+/// Parses the canonical scheme literal (§7.5's closed `A`/`B`/`C`,
+/// case-sensitive like the `projects.scheme` CHECK) — the one parse
+/// of the scheme vocabulary (D-543): every reader of a scheme cell
+/// or wire field goes through it, so the literal list lives in this
+/// match alone.
 ///
 /// # Examples
 ///
 /// ```
-/// use eunomia_core::project::{BaseName};
-/// use eunomia_core::project_validators::validate_file_name;
+/// use eunomia_core::project::Scheme;
+/// use std::convert::TryFrom;
 ///
-/// assert_eq!(validate_file_name("AGENTS.md").unwrap(), BaseName::AgentsMd);
-/// assert_eq!(validate_file_name("CLAUDE.md").unwrap(), BaseName::ClaudeMd);
-/// assert!(validate_file_name("GEMINI.md").is_err());
-/// assert!(validate_file_name("agents.md").is_err());
+/// assert_eq!(Scheme::try_from("A").unwrap(), Scheme::A);
+/// assert!(Scheme::try_from("a").is_err()); // case-sensitive
 /// ```
-pub fn validate_file_name(file_name: &str) -> Result<BaseName, ProjectFieldError> {
-    [BaseName::AgentsMd, BaseName::ClaudeMd]
-        .into_iter()
-        .find(|candidate| candidate.as_str() == file_name)
-        .ok_or(ProjectFieldError::UnknownFileName)
+impl TryFrom<&str> for Scheme {
+    type Error = UnknownMember;
+
+    fn try_from(literal: &str) -> Result<Self, Self::Error> {
+        match literal {
+            "A" => Ok(Self::A),
+            "B" => Ok(Self::B),
+            "C" => Ok(Self::C),
+            _ => Err(UnknownMember),
+        }
+    }
+}
+
+/// Parses the canonical base-name literal (D-03's two members,
+/// case-sensitive like the `projects.base_name` CHECK) — the one
+/// parse of the base-name vocabulary (D-543). §6.9's "path and
+/// extension are not typed in" describes the picker the UI offers;
+/// parsing is plain list membership, so a typed path or a case
+/// variant simply matches no literal.
+///
+/// # Examples
+///
+/// ```
+/// use eunomia_core::project::BaseName;
+/// use std::convert::TryFrom;
+///
+/// assert_eq!(BaseName::try_from("AGENTS.md").unwrap(), BaseName::AgentsMd);
+/// assert!(BaseName::try_from("GEMINI.md").is_err());
+/// assert!(BaseName::try_from("agents.md").is_err()); // case-sensitive
+/// ```
+impl TryFrom<&str> for BaseName {
+    type Error = UnknownMember;
+
+    fn try_from(literal: &str) -> Result<Self, Self::Error> {
+        match literal {
+            "AGENTS.md" => Ok(Self::AgentsMd),
+            "CLAUDE.md" => Ok(Self::ClaudeMd),
+            _ => Err(UnknownMember),
+        }
+    }
+}
+
+/// Parses the canonical extra-file position literal (§6.5's
+/// `"start"`/`"end"`, case-sensitive like the `extra_*_position`
+/// CHECKs) — the one parse of the position vocabulary (D-543).
+///
+/// # Examples
+///
+/// ```
+/// use eunomia_core::project::ExtraFilePosition;
+/// use std::convert::TryFrom;
+///
+/// assert_eq!(ExtraFilePosition::try_from("start").unwrap(), ExtraFilePosition::Start);
+/// assert!(ExtraFilePosition::try_from("middle").is_err());
+/// ```
+impl TryFrom<&str> for ExtraFilePosition {
+    type Error = UnknownMember;
+
+    fn try_from(literal: &str) -> Result<Self, Self::Error> {
+        match literal {
+            "start" => Ok(Self::Start),
+            "end" => Ok(Self::End),
+            _ => Err(UnknownMember),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1257,21 +1339,64 @@ mod tests {
         );
     }
 
-    // ---- file name: the two list literals -----------------------------------
+    // ---- the closed vocabularies: the one TryFrom parse (D-543) -------------
 
     #[test]
-    fn file_name_accepts_the_two_list_literals() {
-        assert_eq!(validate_file_name("AGENTS.md").unwrap(), BaseName::AgentsMd);
-        assert_eq!(validate_file_name("CLAUDE.md").unwrap(), BaseName::ClaudeMd);
+    fn closed_vocabularies_round_trip_through_try_from() {
+        // The oracle is the schema literal itself: every member of
+        // the three project vocabularies parses back from the exact
+        // literal `as_str` emits. A member added to an enum without
+        // its TryFrom arm reddens here (the string match compiles
+        // fine — this test is the parse half of the guarantee; the
+        // compiler half is as_str's own wildcard-free match).
+        for (scheme, literal) in [(Scheme::A, "A"), (Scheme::B, "B"), (Scheme::C, "C")] {
+            assert_eq!(
+                Scheme::try_from(literal).unwrap(),
+                scheme,
+                "the scheme literal {literal:?}"
+            );
+            assert_eq!(scheme.as_str(), literal);
+        }
+        for (name, literal) in [
+            (BaseName::AgentsMd, "AGENTS.md"),
+            (BaseName::ClaudeMd, "CLAUDE.md"),
+        ] {
+            assert_eq!(
+                BaseName::try_from(literal).unwrap(),
+                name,
+                "the base-name literal {literal:?}"
+            );
+            assert_eq!(name.as_str(), literal);
+        }
+        for (position, literal) in [
+            (ExtraFilePosition::Start, "start"),
+            (ExtraFilePosition::End, "end"),
+        ] {
+            assert_eq!(
+                ExtraFilePosition::try_from(literal).unwrap(),
+                position,
+                "the position literal {literal:?}"
+            );
+            assert_eq!(position.as_str(), literal);
+        }
     }
 
     #[test]
-    fn file_name_rejects_paths_case_variants_and_other_names() {
-        // §6.9: "path and extension are not typed in" — the picker's
-        // job; validation is plain membership, so all of these match
-        // no literal. The refusal is the class (D-358): the rejected
-        // value never rides the error.
-        for unknown in [
+    fn closed_vocabularies_reject_case_variants_paths_and_outsiders() {
+        // Case-sensitive like the schema CHECKs, and exact like list
+        // membership: a case variant, whitespace padding, a path
+        // ("path and extension are not typed in") and an unknown
+        // name all match no literal. "D" is in the scheme set on
+        // purpose: a future fourth member forces this line (and the
+        // round-trip test above) to be reconsidered together with
+        // the TryFrom arm — the designed friction of the seam.
+        for rejected in ["a", "b", " D", "D", "", "AB"] {
+            assert!(
+                Scheme::try_from(rejected).is_err(),
+                "the scheme vocabulary has no {rejected:?}"
+            );
+        }
+        for rejected in [
             "agents.md",
             "AGENTS.MD",
             "GEMINI.md",
@@ -1281,21 +1406,21 @@ mod tests {
             "docs/AGENTS.md",
             "",
         ] {
-            assert_eq!(
-                validate_file_name(unknown).unwrap_err(),
-                ProjectFieldError::UnknownFileName,
-                "the list has no {unknown:?}"
+            assert!(
+                BaseName::try_from(rejected).is_err(),
+                "the base-name list has no {rejected:?}"
             );
         }
-        assert_eq!(
-            validate_file_name("GEMINI.md").unwrap_err().to_string(),
-            "the file name is not one of AGENTS.md, CLAUDE.md"
-        );
-        // A hostile marker input cannot surface anywhere in the
-        // rendered line: the Display has no slot for it (the color
-        // twin's symmetric drive).
-        let marker = "LEAK-MARKER-\u{1F525}.md";
-        let rendered = validate_file_name(marker).unwrap_err().to_string();
+        for rejected in ["Start", "END", "middle", "", " "] {
+            assert!(
+                ExtraFilePosition::try_from(rejected).is_err(),
+                "the position vocabulary has no {rejected:?}"
+            );
+        }
+        // The refusal is the class (D-358, rule 8): the rejected
+        // value never rides the error.
+        let marker = "LEAK-MARKER-\u{1F525}";
+        let rendered = Scheme::try_from(marker).unwrap_err().to_string();
         assert!(
             !rendered.contains(marker) && !rendered.contains("LEAK"),
             "the class-only line carried input: {rendered:?}"
@@ -1312,7 +1437,7 @@ mod tests {
         let label = validate_label("MY PRO").unwrap();
         let description = validate_description("").unwrap();
         let color = validate_color("teal").unwrap();
-        let file_name = validate_file_name("AGENTS.md").unwrap();
+        let file_name = BaseName::try_from("AGENTS.md").unwrap();
         assert_eq!(name, "EunomiaSync");
         assert_eq!(label, "MY PRO");
         assert_eq!(description, "");
@@ -1327,7 +1452,7 @@ mod tests {
         // field's own variant, so a cross-field mix-up fails here,
         // not only in the per-field tests.
         type Failure = (fn() -> Result<(), ProjectFieldError>, ProjectFieldError);
-        let failures: [Failure; 9] = [
+        let failures: [Failure; 8] = [
             (
                 || validate_name("").map(|_| ()),
                 ProjectFieldError::NameEmpty,
@@ -1362,10 +1487,6 @@ mod tests {
             (
                 || validate_color("purple").map(|_| ()),
                 ProjectFieldError::UnknownColor,
-            ),
-            (
-                || validate_file_name("GEMINI.md").map(|_| ()),
-                ProjectFieldError::UnknownFileName,
             ),
         ];
         for (produce, expected) in failures {
@@ -1420,10 +1541,6 @@ mod tests {
             (
                 ProjectFieldError::UnknownColor,
                 "the color is not one of the 12 palette colors (DB-040)",
-            ),
-            (
-                ProjectFieldError::UnknownFileName,
-                "the file name is not one of AGENTS.md, CLAUDE.md",
             ),
         ];
         for (error, expected) in lines {

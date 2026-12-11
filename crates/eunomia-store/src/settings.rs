@@ -44,6 +44,12 @@
 //! project-creation task; nothing in this module reads `default.*`
 //! into any project row.
 //!
+//! The write-settings vocabulary itself (the `Scheme`, `BaseName`,
+//! `Position` and `ExtraFile` this module has always served) is
+//! re-exported from `eunomia_core::project` under those names
+//! (D-543): the words, their literals and their single parse live in
+//! core, and this repository neither twins nor re-parses them.
+//!
 //! The free-text shapes carry stated size bounds (D-531): a `Str`
 //! value is at most 64 characters, a `StrList` at most 1,000 items of
 //! at most 256 characters each, and `ui.language` must be one of the
@@ -317,116 +323,18 @@ impl SettingKey {
     }
 }
 
-/// The managed-block scheme of a project (§6.5 `default.scheme`; the
-/// members are the `projects.scheme` CHECK values of schema §6.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Scheme {
-    /// Managed block around the whole file content.
-    A,
-    /// Managed block between HTML comment markers (spec D-19).
-    B,
-    /// No file edits; a snippet is shown instead (spec D-20).
-    C,
-}
-
-impl Scheme {
-    /// The stored member string.
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Scheme::A => "A",
-            Scheme::B => "B",
-            Scheme::C => "C",
-        }
-    }
-
-    /// Parses a member string, rejecting anything outside `A`/`B`/`C`
-    /// (case-sensitive, like the schema CHECK).
-    fn from_member(member: &str) -> Result<Self, SettingsError> {
-        match member {
-            "A" => Ok(Scheme::A),
-            "B" => Ok(Scheme::B),
-            "C" => Ok(Scheme::C),
-            _ => Err(SettingsError::Member {
-                found: member.to_owned(),
-            }),
-        }
-    }
-}
-
-/// The target file base name (§6.5 `default.base_name`; the two values
-/// of spec D-03 and the `projects.base_name` CHECK of schema §6.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum BaseName {
-    /// `AGENTS.md`.
-    AgentsMd,
-    /// `CLAUDE.md`.
-    ClaudeMd,
-}
-
-impl BaseName {
-    /// The stored member string.
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            BaseName::AgentsMd => "AGENTS.md",
-            BaseName::ClaudeMd => "CLAUDE.md",
-        }
-    }
-
-    /// Parses a member string, rejecting anything outside the two
-    /// allowed names (case-sensitive, like the schema CHECK).
-    fn from_member(member: &str) -> Result<Self, SettingsError> {
-        match member {
-            "AGENTS.md" => Ok(BaseName::AgentsMd),
-            "CLAUDE.md" => Ok(BaseName::ClaudeMd),
-            _ => Err(SettingsError::Member {
-                found: member.to_owned(),
-            }),
-        }
-    }
-}
-
-/// Where an extra file's "read this file" line goes (§6.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Position {
-    /// Before the managed content.
-    Start,
-    /// After the managed content.
-    End,
-}
-
-impl Position {
-    /// The stored member string.
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Position::Start => "start",
-            Position::End => "end",
-        }
-    }
-
-    /// Parses a member string, rejecting anything outside
-    /// `start`/`end` (case-sensitive, like the schema CHECKs).
-    fn from_member(member: &str) -> Result<Self, SettingsError> {
-        match member {
-            "start" => Ok(Position::Start),
-            "end" => Ok(Position::End),
-            _ => Err(SettingsError::Member {
-                found: member.to_owned(),
-            }),
-        }
-    }
-}
-
-/// An extra-file default for new projects (§6.5 `default.extra_local`
-/// and `default.extra_project`): whether the "read this file" line is
-/// added at all, and where. Stored as one JSON object
-/// `{"enabled": <bool>, "position": "start"|"end"}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ExtraFile {
-    /// Whether the line is added.
-    pub enabled: bool,
-    /// Where the line is added.
-    pub position: Position,
-}
+// The project write-settings vocabulary is core's own (D-042),
+// re-exported here under the names this module and its consumers
+// have always used (D-543): the §6.5 `default.*` keys and the
+// §6.2 `projects` columns speak `eunomia_core::project`'s types,
+// and the store keeps no twin enums — the members, their canonical
+// literals and their single parse (project_validators'
+// `TryFrom<&str>`) live in core. `Position` is the store-side name
+// of core's `ExtraFilePosition`.
+pub use eunomia_core::project::BaseName;
+pub use eunomia_core::project::ExtraFile;
+pub use eunomia_core::project::ExtraFilePosition as Position;
+pub use eunomia_core::project::Scheme;
 
 /// The value of one setting, typed per the §6.5 "Type" column.
 ///
@@ -494,12 +402,25 @@ impl SettingValue {
     /// required fields.
     pub fn from_json(key: SettingKey, json: &serde_json::Value) -> Result<Self, SettingsError> {
         match key {
-            SettingKey::DefaultScheme => Ok(SettingValue::Scheme(Scheme::from_member(
-                expect_string(json)?,
-            )?)),
-            SettingKey::DefaultBaseName => Ok(SettingValue::BaseName(BaseName::from_member(
-                expect_string(json)?,
-            )?)),
+            SettingKey::DefaultScheme => {
+                let member = expect_string(json)?;
+                Ok(SettingValue::Scheme(
+                    // The single core parse (D-543); the store's
+                    // Member refusal keeps its own shape — the
+                    // rejected text, exactly as before.
+                    Scheme::try_from(member).map_err(|_| SettingsError::Member {
+                        found: member.to_owned(),
+                    })?,
+                ))
+            }
+            SettingKey::DefaultBaseName => {
+                let member = expect_string(json)?;
+                Ok(SettingValue::BaseName(BaseName::try_from(member).map_err(
+                    |_| SettingsError::Member {
+                        found: member.to_owned(),
+                    },
+                )?))
+            }
             SettingKey::DefaultExtraLocal | SettingKey::DefaultExtraProject => {
                 Ok(SettingValue::ExtraFile(extra_file_from_json(json)?))
             }
@@ -757,7 +678,13 @@ fn extra_file_from_json(json: &serde_json::Value) -> Result<ExtraFile, SettingsE
         }
     };
     let position = match fields.get("position") {
-        Some(serde_json::Value::String(member)) => Position::from_member(member)?,
+        Some(serde_json::Value::String(member)) => {
+            // The single core parse (D-543), wrapped into this
+            // module's Member refusal as before.
+            Position::try_from(member.as_str()).map_err(|_| SettingsError::Member {
+                found: member.clone(),
+            })?
+        }
         Some(other) => return Err(type_error("string (\"start\" or \"end\")", other)),
         None => {
             return Err(SettingsError::Shape {

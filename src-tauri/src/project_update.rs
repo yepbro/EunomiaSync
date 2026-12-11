@@ -407,53 +407,47 @@ async fn project_update_impl<R: Runtime>(
 /// Parses the scheme literal (§7.5's closed `A`/`B`/`C`,
 /// case-sensitive like the `projects.scheme` CHECK) into the store
 /// member, refusing any other literal with the typed envelope
-/// (D-204 point 2).
+/// (D-204 point 2). The literal match is core's single parse
+/// (D-543); this wrapper only shapes the refusal for the wire.
 fn parse_scheme(literal: &str) -> Result<Scheme, AppError> {
-    match literal {
-        "A" => Ok(Scheme::A),
-        "B" => Ok(Scheme::B),
-        "C" => Ok(Scheme::C),
-        _ => Err(rejected_field(
+    Scheme::try_from(literal).map_err(|_| {
+        rejected_field(
             "scheme",
             &bounded_echo(literal),
             "the scheme must be one of A, B, C (spec 7.5)",
-        )),
-    }
+        )
+    })
 }
 
 /// Parses the file-name literal (§6.9's "a value from the list" over
 /// D-03's two members, case-sensitive like the `projects.base_name`
 /// CHECK) into the store member, refusing any other literal the same
 /// way — "path and extension are not typed in" is why the vocabulary
-/// is closed at all.
+/// is closed at all. The literal match is core's single parse
+/// (D-543); this wrapper only shapes the refusal for the wire.
 fn parse_base_name(literal: &str) -> Result<BaseName, AppError> {
-    match literal {
-        "AGENTS.md" => Ok(BaseName::AgentsMd),
-        "CLAUDE.md" => Ok(BaseName::ClaudeMd),
-        _ => Err(rejected_field(
+    BaseName::try_from(literal).map_err(|_| {
+        rejected_field(
             "base_name",
             &bounded_echo(literal),
             "the file name must be AGENTS.md or CLAUDE.md (spec D-03)",
-        )),
-    }
+        )
+    })
 }
 
 /// Parses one extra-file patch into the store's §6.5 option, refusing
 /// an off-vocabulary position with the envelope naming the WIRE field
 /// (`extra_local`/`extra_project` — the object the modal's control
-/// tree names), the offending position echoed bounded.
+/// tree names), the offending position echoed bounded. The position
+/// literal match is core's single parse (D-543).
 fn parse_extra_file(field: &str, patch: &ExtraFilePatch) -> Result<ExtraFile, AppError> {
-    let position = match patch.position.as_str() {
-        "start" => Position::Start,
-        "end" => Position::End,
-        _ => {
-            return Err(rejected_field(
-                field,
-                &bounded_echo(&patch.position),
-                "the position must be start or end (spec 6.5)",
-            ));
-        }
-    };
+    let position = Position::try_from(patch.position.as_str()).map_err(|_| {
+        rejected_field(
+            field,
+            &bounded_echo(&patch.position),
+            "the position must be start or end (spec 6.5)",
+        )
+    })?;
     Ok(ExtraFile {
         enabled: patch.enabled,
         position,

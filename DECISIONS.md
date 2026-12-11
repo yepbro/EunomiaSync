@@ -87690,3 +87690,334 @@ needing nothing). All eight accepted:
   inventoried above.
 - P3-8: the frozen-zone sentence now names what it means (the t-594
   window owns these files; the diff keeps to the one oracle).
+
+### D-543 — T-594: the project write-settings vocabulary consolidates onto core — the store re-exports `eunomia_core::project`'s enums under today's names, one `TryFrom<&str>` in `project_validators` parses the three literal vocabularies, the row-to-core item conversion lives once in `library::core_items`, and the `snapshot_*` converters and `probe_target_name` are deleted — 2026-12-11
+
+Problem: the 2026-12-10 backend audit, part-1 P2-3/P2-4 and part-3 P3
+(REPORT.md 3.1/4 proposal 3). The project/library vocabulary is
+declared in core (`project.rs`, D-042), but the store kept four twin
+enums (`settings.rs:323-429`: `Scheme`, `BaseName`, `Position`,
+`ExtraFile`) plus `ItemState`, mapped member-by-member; the schema
+literals were parsed by hand in three places with three different
+error types (`settings.rs` `from_member`, `projects.rs`
+`parse_scheme`/`parse_base_name`/`parse_position`, `project_update.rs`
+`parse_scheme`/`parse_base_name`/`parse_extra_file`); the row-to-core
+conversion was spelled three times (`build_snapshot.rs`
+`snapshot_item`, `headings.rs` `core_items`, `commands.rs` inline —
+two of the three fabricating `variants: Vec::new()`), and a new
+vocabulary member cost six edits plus three adapters. The twins had
+already drifted in meaning: the store `Scheme::C` doc still said "No
+file edits; a snippet is shown instead" while core (and the code)
+write `<STEM>.project.md`.
+
+Readings, fixed before any code (rule 1):
+
+1. **Re-export, not a rename and not new types.** The store's
+   `settings` module re-exports `eunomia_core::project::{BaseName,
+ExtraFile, Scheme}` verbatim and `ExtraFilePosition as Position`
+   (the store-side name), so every one of the 300+
+   `eunomia_store::settings::Scheme`-style call sites — including the
+   frozen `sync_phase1.rs`/`sync_phase2.rs` zones and their fan-out
+   tests — compiles unchanged, and the frozen-zone files need no
+   edit. A type alias would have worked too; `pub use` is chosen
+   because it is the one-spelling mechanism for names (D-149's law)
+   and keeps the re-exported items' own docs.
+2. **One `TryFrom<&str>` per vocabulary, in `project_validators`.**
+   `Scheme`, `BaseName` and `ExtraFilePosition` each get one
+   `TryFrom<&str>` impl in `project_validators.rs` — the crate's
+   validator home (the `validate_color`/`validate_file_name`
+   precedent, D-075), not `project.rs` (the words) — so the
+   acceptance's three edit sites for a new member are three distinct
+   places: the SQL CHECK (migrations), the core enum
+   (`project.rs`), the validator (`project_validators.rs`). The
+   error is ONE class-only type, `UnknownMember`, shared by all three
+   impls: the three former parsers built three different typed
+   refusals (`SettingsError::Member`, `ProjectsError::Member`,
+   `rejected_field`), each carrying its own column/field context and
+   its own bounded echo — all of that is caller context, so the core
+   error carries no payload (rule 8, D-358) and each caller maps
+   `Err(_)` into exactly its previous error, byte for byte.
+3. **The string arms are test-pinned, not compiler-pinned.** A
+   `match` on the literal cannot be exhaustiveness-checked against
+   the enum; the compile-time half of the guarantee is `as_str`'s
+   wildcard-free match in `project.rs` (a member without its literal
+   fails the build there). The parse half is pinned by the new
+   round-trip test (every member's `as_str` parses back through
+   `TryFrom`) and the near-miss test (case variants, whitespace,
+   outsiders rejected — case-sensitive like the schema CHECKs). This
+   residual is stated here rather than papered over: no
+   derive-based variant enumeration exists in the allow-list
+   (a `strum`-style crate would be a dependency decision, D-017).
+4. **`validate_file_name` and `ProjectFieldError::UnknownFileName`
+   are deleted** (audit part-1 P3-1: zero production callers — the
+   command layer re-spelled the check, D-457's recorded posture).
+   Keeping a dead second parser while consolidating parsers would
+   contradict the task's own acceptance ("an unwired parser is caught
+   by the compiler" — after this change it is: there is no other
+   parser to leave unwired, and any code still calling the deleted
+   one fails to compile). The doctest/unit-test oracle (the two
+   literals accepted; paths, case variants and other names rejected)
+   migrates to the `BaseName` `TryFrom` tests. D-457's file-name pin
+   (the frontend mock reads the command literal from
+   `project_update.rs`, which stays verbatim) is unaffected; the
+   stale cross-reference comments in `src/ipc/mock/commands.spec.ts`
+   are left for the mock-parity owner (follow-up below).
+5. **`library::core_items(rows)` is the one row-to-item mapping.**
+   `eunomia_store::library::core_items(rows: &[LibraryItem]) ->
+Result<Vec<CoreLibraryItem>, InvalidHeadingLevel>` maps
+   id/kind/title/level/state once; instructions come back with EMPTY
+   variants (the two dummy-filling sites call it directly), and
+   `build_snapshot` — the only variant-holding site — attaches the
+   real variants in its own follow-up loop. The result shape keeps
+   `build_snapshot`'s typed `HeadingLevel` refusal; the two former
+   panic sites (`headings.rs`, `commands.rs`) keep their reasoned
+   panic through `.expect`/`unwrap_or_else(panic!)`. `ItemState`,
+   `ItemKind` and `AssignmentTarget` stay store row types (rows are
+   store models; the re-export covers the project vocabulary the
+   task names). Their row-to-item member mappings now live once in
+   the consolidated seams (`core_items`, `build_snapshot`'s
+   assignment arm); one narrower twin remains by design —
+   `commands.rs`'s `record_instruction_version` maps a bare
+   `ItemState` for the version snapshot, a single-enum conversion
+   that is not the row-to-item spelling this task consolidates (the
+   audit's P2-4 names the three row-to-item sites; this is not one
+   of them, and reaching it through `core_items` would fabricate a
+   whole item to read one field).
+6. **The `snapshot_*` converters and `probe_target_name` are
+   deleted** (audit P2-3): `snapshot_scheme`/`snapshot_base_name`/
+   `snapshot_position`/`snapshot_extra_file`/`snapshot_state` (the
+   first four become type identity — the row fields ARE core's —
+   the fifth moves into `core_items`), and `commands.rs`'s
+   `probe_target_name` (its two callers, `commands.rs` and
+   `scan.rs`, call `eunomia_core::backup_name::target_file_name`
+   directly; the `scan.rs` import swap is mechanical, outside the
+   primary file list by necessity — the deleted `pub(crate)` item is
+   imported there). The vocabulary mapping in frozen
+   `sync_phase2.rs` (`core_scheme`/`core_base_name`) compiles
+   unchanged as an identity match; deleting it belongs to the zone
+   owner (follow-up below).
+7. **Error behavior is preserved byte for byte at every former
+   parser site.** `SettingsError::Member { found }`,
+   `ProjectsError::Member { column, found }` and the three
+   `project_update.rs` refusal literals ("the scheme must be one of
+   A, B, C (spec 7.5)" and siblings — pinned by
+   `project_update_tests.rs` and the frontend mock's fs-oracle)
+   keep their exact shapes and texts; only the literal match inside
+   each becomes a `TryFrom` call.
+8. **The palette strings in `data_sets.rs` stay untouched** — the
+   owner's ruling, recorded separately as D-544.
+
+Falsifiability (rule 4), exit-code gated; the records are appended
+below as the runs complete (the entry is written before the code,
+rule 1, and completed with the actual outcomes):
+
+- Red-first for the new seams: the `TryFrom` tests and the
+  `core_items` tests are staged before their implementations — the
+  unit-test builds fail to compile (the impls do not exist); green
+  after.
+- Mutation A (a `Scheme::D` member added to the core enum alone):
+  the build must fail in `project.rs`'s `as_str` (non-exhaustive
+  match) — the compiler half of the guarantee.
+- Mutation B (`Scheme::D` + `as_str` arm + the round-trip test list,
+  but no `TryFrom` arm): the round-trip test reddens — the test
+  half. Both mutations reverted after the record.
+- Mutation C (the state mapping inside `core_items` swapped,
+  Active<->Hidden): the `core_items` unit test reddens.
+- Grep pins: the deleted literal-matching parsers — `settings.rs`'
+  `from_member` set for the three vocabularies and `projects.rs`'
+  `parse_scheme`/`parse_base_name`/`parse_position` — plus the
+  `snapshot_*` converter names, `probe_target_name` and
+  `validate_file_name` return no production hits after the change.
+  The `project_update.rs` wrappers named `parse_scheme`/
+  `parse_base_name`/`parse_extra_file` REMAIN by design (reading 7:
+  they shape the wire refusal and contain no literal matching), so
+  the oracle is "no literal-matching parser left in production",
+  not "no function named `parse_*`".
+
+Verification record (all exit-code gated, run in the worktree):
+
+- Red-first, the TryFrom seam: the round-trip and near-miss tests
+  staged before the impls — `cargo test -p eunomia-core --lib`
+  exit 101 ("the trait `From<&str>` is not implemented... required
+  for `Scheme` to implement `TryFrom<&str>`", 14 errors); green
+  after (474 passed; 90 doctests).
+- Red-first, the core_items seam: the mapping tests staged before
+  the fn — `cargo test -p eunomia-store --lib` exit 101
+  (`cannot find function core_items`, E0425/E0433); green after
+  The suite count over the whole change is 96 → 98 passed (three
+  `core_items` tests added, the deleted
+  `vocabulary_mappings_preserve_the_schema_literals` removed).
+- Mutation A — a `Scheme::D` variant added to the enum alone:
+  `cargo check -p eunomia-core` exit 101, E0004 "non-exhaustive
+  patterns: `Scheme::D` not covered" at `project.rs`'s `as_str`
+  AND `backup_name.rs`'s `target_file_name` — the compiler half
+  holds. Reverted.
+- Mutation B — `Scheme::D` with its `as_str` arm, the two other
+  exhaustive matches (backup_name, target_file) and the
+  round-trip test list extended, but NO `TryFrom` arm:
+  `cargo nextest run -p eunomia-core closed_vocabularies_round_trip`
+  exit 100, `closed_vocabularies_round_trip_through_try_from`
+  FAILED — the test half holds. Reverted.
+- Mutation C — the `core_items` state mapping swapped
+  (Active<->Hidden): exit 100,
+  `core_items_maps_rows_in_order_with_empty_variant_vectors`
+  FAILED; restored, green again (3/3).
+- Grep pins: `probe_target_name`, `snapshot_scheme`,
+  `snapshot_base_name`, `snapshot_position`, `snapshot_extra_file`,
+  `snapshot_state`, `validate_file_name` and `UnknownFileName`
+  return no production hits workspace-wide (one scan.rs comment
+  names `probe_target_name` as "the former" converter); the three
+  vocabulary parsers (`settings.rs`' `from_member` set,
+  `projects.rs`' `parse_*`) are gone — the remaining `from_member`
+  families are other store-owned vocabularies (state, added_via,
+  reason, kind, variant state, revision ops, journal, runs).
+- Check chain (after the final state):
+  `cargo fmt --all -- --check` 0; `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings` 0; `CARGO_BUILD_JOBS=2
+cargo nextest run --no-fail-fast --test-threads=4` exit 0 — 2359
+  tests, 0 failed; `CARGO_BUILD_JOBS=2 cargo test --doc
+--workspace` 0; `cargo deny check` 0 (no new ignores);
+  `pnpm run format:check` 0. The frontend mock spec — the
+  fs-oracle that reads `project_update.rs`'s refusal literals with
+  strict source anchors, the very bodies this commit rewrites — ran
+  too: `npx vitest run src/ipc/mock/commands.spec.ts` exit 0 (241
+  passed); the pre-commit hook additionally ran eslint, prettier
+  and both vue-tsc passes.
+
+Test disposition (the no-check-evasion audit): the store
+`projects.rs` adapter round-trip block and `build_snapshot`'s
+`vocabulary_mappings_preserve_the_schema_literals` test code that
+this task deletes (the adapters and the converters); their oracle —
+every member's literal survives the store round-trip — becomes
+type-identity (the store writes and reads core's own `as_str`), and
+the literal oracle itself stays pinned where the literals now live:
+core's `TryFrom` tests and the unchanged settings/projects
+integration suites. The `project_validators` file-name tests move
+to the `BaseName` `TryFrom` tests with the same inputs. Nothing
+else is deleted or loosened; every refusal text that was pinned
+before is pinned after.
+
+Follow-ups for the board (the orchestrator cards them; the readings
+above defer exactly these two):
+
+- The stale explanatory comments in
+  `src/ipc/mock/commands.spec.ts` (lines ~87 and ~1987) still name
+  `ProjectFieldError::UnknownFileName` and `parse_base_name` as the
+  file-name class's core Display and its unwired posture — both
+  deleted by this task. The pins themselves are unaffected (the
+  oracle is the command literal, preserved verbatim; the spec ran
+  green after the change), so this is a comment-only sweep for the
+  mock-parity owner.
+- `sync_phase2.rs`'s `core_scheme`/`core_base_name` (the frozen
+  T-613 zone) became identity shims the moment the re-export landed:
+  they compile and behave unchanged, but their member-by-member
+  matches are now `Scheme::A => Scheme::A`. Deleting them belongs
+  to the zone owner.
+
+Review round 1 (deepseek-v4.1-flash; report
+`/tmp/opencode/review-t-594-r1.md`): REQUEST CHANGES on
+documentation/record drift only — "no functional defect found; the
+code half is approved"; the acceptance checks (three spelling sites
+for `Scheme`, no literal parser left in the shell, byte-preserved
+error shapes, one row→item mapping, oracles provably migrated,
+frozen zones and `data_sets.rs` untouched) verified independently by
+the reviewer, including a self-run of the frontend mock spec. 1×P2,
+6×P3 — all seven accepted:
+
+- **P2-1, accepted — `build_snapshot.rs`'s "The mapping layer" doc
+  paragraph still advertised the row→domain mappings and the unit
+  test this commit deleted** (rule 11; the "single place that speaks
+  `eunomia-core`" clause was imprecise even before). Rewritten to
+  D-543's actual state (fields pass through; `library::core_items`
+  is the one item mapping; the literal oracle lives in core's
+  tests). Grep oracle: "a unit test pins the literals in both"
+  1 hit before, 0 after.
+- **P3-2, accepted — the surviving `projects.rs` unit-test doc named
+  the deleted adapters** ("`parse_scheme` and friends"). Rewritten to
+  what the test now covers (state, added_via, reason; the
+  write-settings literals are core's). Grep oracle: "parse_scheme
+  and friends" 1 → 0.
+- **P3-3, accepted — `headings.rs` kept an orphaned doc line** ("Converts
+  the store's ordered rows…") heading `apply_core_items`, a
+  copy-paste leftover from the deleted local `core_items`. Deleted.
+  Grep oracle: the sentence 1 → 0.
+- **P3-4, accepted — the verification record miscounted the store
+  lib suite** ("96 → 99"): the honest whole-change number is 96 → 98
+  (three `core_items` tests added, one deleted
+  `vocabulary_mappings` test). Corrected.
+- **P3-5, accepted — both "follow-up below" pointers in the readings
+  dangled** (the follow-up list had been removed from the entry when
+  the review-fabrication was cleaned out). The list is restored with
+  exactly the two deferred items (the mock-spec comments, the
+  `sync_phase2` identity shims).
+- **P3-6, accepted — `ARCHITECTURE.md` named `ExtraFilePosition` as
+  one of "the store's historical names"** — the store's historical
+  name is `Position`; `eunomia_store::settings::ExtraFilePosition`
+  does not resolve. Respelled ("core's `ExtraFilePosition` as the
+  store's `Position`").
+- **P3-7, accepted — the check chain omitted the frontend suite**
+  although the commit rewrites the `parse_*` bodies the mock spec's
+  fs-oracle reads with strict source anchors. The spec ran green
+  (241 passed, exit 0) and the run is now recorded in the chain.
+
+Review round 2 (hy4-flash, a different model; report
+`/tmp/opencode/review-t-594-r2.md`): REQUEST CHANGES on one
+record-only P3 — "approve the code half; no functional defect
+found". The round-1 fixes were re-verified to hold (all seven grep
+oracles re-checked, the mock spec's three fs-oracles confirmed to
+still match the rewritten wrappers, the corrupt-`D` cell still
+answering `Member` through the integration suite). The one finding,
+accepted:
+
+- **P3 (round 2), accepted — the pre-code grep-pin bullet in the
+  falsifiability plan said "the three vocabulary parser names"
+  return no production hits, which reads falsely**: the
+  `project_update.rs` wrappers remain by design (reading 7). The
+  bullet now names the deleted settings/projects parsers explicitly
+  and states the oracle is "no literal-matching parser left in
+  production", not "no function named `parse_*`". (The verification
+  record already scoped the claim correctly; only the plan bullet
+  was loose.)
+
+Post-round-1-fix chain re-run (the `.rs` doc fixes recompile; all
+exit-code gated): `cargo fmt --all -- --check` 0; `CARGO_BUILD_JOBS=2
+cargo clippy --workspace --all-targets -- -D warnings` 0;
+`CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` exit 0 — 2359 tests, 0 failed;
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0; `cargo deny
+check` 0; `npx vitest run src/ipc/mock/commands.spec.ts` 0 (241
+passed); `pnpm run format:check` 0.
+
+Post-round-2-fix chain re-run (md-only record fix; the full chain
+re-run anyway): `cargo fmt --all -- --check` 0;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --
+-D warnings` 0; `CARGO_BUILD_JOBS=2 cargo nextest run
+--no-fail-fast --test-threads=4` exit 0 — 2359 tests, 0 failed;
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0; `cargo deny
+check` 0; `npx vitest run src/ipc/mock/commands.spec.ts` 0;
+`pnpm run format:check` 0. The commit stands amended once per
+review round; the review phase ends here (two rounds, no third).
+
+### D-544 — T-594: the `data_sets.rs` palette strings stay a local fixture copy — the owner's ruling — 2026-12-11
+
+Problem: the audit (part-3 P3) noted `data_sets.rs`'s `PALETTE`
+const (twelve bare strings) is a third copy of DB-040 beside core's
+`project::Color` and the frontend palette, and the store has no
+`Color` type at all.
+
+Ruling (the task brief, verbatim): the palette strings are "for the
+owner" — D-042/D-093/D-097/D-105 record the provenance of such
+copies, not a prohibition. `data_sets.rs` is benchmark/fixture
+tooling whose rows are generated as raw SQL literals by design
+(D-109's placement); consolidating its palette onto
+`eunomia_core::project::Color` (or introducing a store-side `Color`
+type) would couple fixture tooling to the domain vocabulary and
+change nothing observable. This task therefore touches
+`data_sets.rs` not at all (its `crate::settings` imports keep
+resolving through the D-543 re-export), and the option of
+consolidating the palette copy is left as an owner decision —
+follow-up card below, not action.
+
+Follow-up for the board: "palette copies (data_sets.rs PALETTE,
+frontend palette) — consolidate or bless" — an owner ruling, low
+value, fixture-only surface.

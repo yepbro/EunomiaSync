@@ -121,10 +121,7 @@ use crate::sync_phase4;
 use crate::sync_running;
 
 use eunomia_core::gaps::heading_level_gaps;
-use eunomia_core::library::{
-    Heading as CoreHeading, HeadingLevel, Instruction as CoreInstruction, InstructionState, ItemId,
-    LibraryItem as CoreLibraryItem,
-};
+use eunomia_core::library::{InstructionState, LibraryItem as CoreLibraryItem};
 use eunomia_core::library_validators::{
     LibraryFieldError, validate_instruction_title, validate_variant_text,
 };
@@ -3970,8 +3967,13 @@ pub(crate) async fn project_add_manual_impl<R: Runtime>(
             // (D-20), so the probe asks about the file the app will
             // actually write (the round-1 review finding: probing
             // `base_name` mis-targets every scheme-C project). The
-            // project stays registered whatever the verdict.
-            let target = probe_root.join(probe_target_name(project.scheme, project.base_name));
+            // project stays registered whatever the verdict. The row's
+            // write settings are core's own types (D-543), so
+            // `target_file_name` takes them directly.
+            let target = probe_root.join(eunomia_core::backup_name::target_file_name(
+                project.scheme,
+                project.base_name,
+            ));
             let warning = tauri::async_runtime::spawn_blocking(move || {
                 eunomia_fs::write_access::check_write_access(&target)
                     .err()
@@ -4465,33 +4467,6 @@ fn occupied_colors(transaction: &rusqlite::Transaction<'_>) -> Result<Vec<Color>
             })
         })
         .collect()
-}
-
-/// The §9 target-file name the write-access probe checks: scheme C
-/// writes `<STEM>.project.md` and never edits the main file (D-20), so
-/// the probe must ask about the file the app will actually write —
-/// [`eunomia_core::backup_name::target_file_name`] is the single owner
-/// of that mapping (the round-1 review finding: probing the row's
-/// `base_name` mis-targets every scheme-C project). The store's
-/// vocabulary twins are converted member-by-member — both enums carry
-/// the same schema literals, and the match is compile-checked on both
-/// sides, so a new member of either cannot drift silently.
-/// `pub(crate)` for the scan commit's per-row probe (T-077).
-pub(crate) fn probe_target_name(
-    scheme: eunomia_store::settings::Scheme,
-    base_name: eunomia_store::settings::BaseName,
-) -> &'static str {
-    use eunomia_core::project::{BaseName, Scheme};
-    let core_scheme = match scheme {
-        eunomia_store::settings::Scheme::A => Scheme::A,
-        eunomia_store::settings::Scheme::B => Scheme::B,
-        eunomia_store::settings::Scheme::C => Scheme::C,
-    };
-    let core_base_name = match base_name {
-        eunomia_store::settings::BaseName::AgentsMd => BaseName::AgentsMd,
-        eunomia_store::settings::BaseName::ClaudeMd => BaseName::ClaudeMd,
-    };
-    eunomia_core::backup_name::target_file_name(core_scheme, core_base_name)
 }
 
 /// Shapes the §6.9 warning from the probe's verdict: the two rights
@@ -5423,46 +5398,23 @@ fn assemble_library_tree(read: LibraryRead) -> Vec<LibraryTreeItem> {
                 }
             });
     }
-    // The LIB-032 skip walk over the SERVED items: the store rows
-    // become the core domain values the gaps module reads
-    // (instructions with an empty variant vector — the walk reads
-    // headings only), and the reports' `to_index` addresses this very
-    // collection. Levels arrive decoded (`2..=6`, the §6.2 CHECK
-    // matrix mirrored on the read), so the try_from cannot refuse a
-    // real row — a reasoned panic instead of a lie (the house
-    // precedent for broken invariants; round-1 P3-3's deeper
-    // suggestion — returning `Result` from this pure assembly — is
-    // declined: the branch is unreachable by construction, and an
-    // untestable error arm is exactly the dead defense the project
-    // does not add. The one decode this pass performs is reused by
-    // the tree pass below through the zip).
-    let core_items = read
-        .items
-        .iter()
-        .map(|item| match item.kind {
-            eunomia_store::library::ItemKind::Instruction => {
-                CoreLibraryItem::Instruction(CoreInstruction {
-                    id: ItemId::new(item.id.clone()),
-                    title: item.title.clone(),
-                    state: match item.state {
-                        eunomia_store::library::ItemState::Active => InstructionState::Active,
-                        eunomia_store::library::ItemState::Hidden => InstructionState::Hidden,
-                    },
-                    variants: Vec::new(),
-                })
-            }
-            eunomia_store::library::ItemKind::Heading => CoreLibraryItem::Heading(CoreHeading {
-                id: ItemId::new(item.id.clone()),
-                level: HeadingLevel::try_from(item.heading_level.unwrap_or_else(|| {
-                    panic!("a heading row carries its level (the §6.2 CHECK matrix, decoded on the read)")
-                }))
-                .unwrap_or_else(|error| {
-                    panic!("a decoded heading level must be a core level: {error}")
-                }),
-                title: item.title.clone(),
-            }),
-        })
-        .collect::<Vec<_>>();
+    // The LIB-032 skip walk over the SERVED items: the store's ONE
+    // row→core mapping (D-543) turns the rows into the domain values
+    // the gaps module reads (instructions with an empty variant
+    // vector — the walk reads headings only), and the reports'
+    // `to_index` addresses this very collection. The mapping's two
+    // refusals (a heading row without its level, a level outside the
+    // core range) are both unreachable through the store's decoder —
+    // it mirrors the §6.2 CHECK matrix on the read — so a reasoned
+    // panic instead of a lie (the house precedent for broken
+    // invariants; round-1 P3-3's deeper suggestion — returning
+    // `Result` from this pure assembly — is declined: the branch is
+    // unreachable by construction, and an untestable error arm is
+    // exactly the dead defense the project does not add. The one
+    // decode this pass performs is reused by the tree pass below
+    // through the zip).
+    let core_items = eunomia_store::library::core_items(&read.items)
+        .unwrap_or_else(|error| panic!("a decoded heading level must be a core level: {error}"));
     // One gaps pass, one fact container (D-199): the map is keyed by
     // the gap's `to_index`, so its key set IS the skip set —
     // `level_skipped` and `from_level` cannot disagree, because they

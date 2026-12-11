@@ -24,14 +24,14 @@ use eunomia_core::heading_range::{HeadingBranchError, heading_branch};
 use eunomia_core::levels::{
     LevelError, change_heading_level, shift_branch_level, shift_branch_to_level,
 };
-use eunomia_core::library::{HeadingLevel, InstructionState, LibraryItem as CoreLibraryItem};
+use eunomia_core::library::{HeadingLevel, LibraryItem as CoreLibraryItem};
 use eunomia_core::library_validators::{LibraryFieldError, validate_heading_title};
 use eunomia_core::reorder::{ReorderError, move_branch, move_range};
 use eunomia_store::action_log::{
     Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
 };
 use eunomia_store::library::{
-    ItemKind, ItemScope, ItemState, ItemUpdate, LibraryError, LibraryItem, NewLibraryItem,
+    ItemKind, ItemScope, ItemUpdate, LibraryError, LibraryItem, NewLibraryItem, core_items,
     create_item, delete_heading, get_item, list_items, move_item, set_item_order, update_item,
 };
 use serde::{Deserialize, Serialize};
@@ -391,37 +391,6 @@ fn index_of(rows: &[LibraryItem], id: &str, field: &str) -> Result<usize, AppErr
         .ok_or_else(|| field_refusal(field, "no library row has this id"))
 }
 
-/// Converts the store's ordered rows into core's pure hierarchy model.
-/// Variants are deliberately empty: ALG-060/061/062 read only kind,
-/// heading level, id, title and instruction state. The store decoder
-/// has already enforced the heading-level matrix.
-fn core_items(rows: &[LibraryItem]) -> Vec<CoreLibraryItem> {
-    rows.iter()
-        .map(|row| match row.kind {
-            ItemKind::Heading => CoreLibraryItem::Heading(eunomia_core::library::Heading {
-                id: eunomia_core::library::ItemId::new(row.id.clone()),
-                level: HeadingLevel::try_from(
-                    row.heading_level
-                        .expect("a store heading row always carries its decoded level"),
-                )
-                .expect("the store decoder guarantees a heading level in 2 to 6"),
-                title: row.title.clone(),
-            }),
-            ItemKind::Instruction => {
-                CoreLibraryItem::Instruction(eunomia_core::library::Instruction {
-                    id: eunomia_core::library::ItemId::new(row.id.clone()),
-                    title: row.title.clone(),
-                    state: match row.state {
-                        ItemState::Active => InstructionState::Active,
-                        ItemState::Hidden => InstructionState::Hidden,
-                    },
-                    variants: Vec::new(),
-                })
-            }
-        })
-        .collect()
-}
-
 /// Persists a core permutation and any heading-level changes in the
 /// caller's transaction. Order writes are O(N); level updates touch
 /// only headings whose value actually changed.
@@ -548,7 +517,9 @@ async fn heading_create_impl<R: Runtime>(
                     if rows[index].kind != ItemKind::Heading {
                         return Err(field_refusal("parent", "a parent must be a heading row"));
                     }
-                    let core = core_items(&rows);
+                    let core = core_items(&rows).expect(
+                        "the store decoder mirrors the §6.2 heading-level matrix on the read",
+                    );
                     let branch = heading_branch(&core, index).map_err(branch_error)?;
                     branch.range.end as i64 + 1
                 }
@@ -663,7 +634,9 @@ async fn heading_update_impl<R: Runtime>(
                             level,
                         )
                     })?;
-                    let core = core_items(&rows);
+                    let core = core_items(&rows).expect(
+                        "the store decoder mirrors the §6.2 heading-level matrix on the read",
+                    );
                     let changed = change_heading_level(&core, index, level)
                         .map_err(|error| level_error(error, "level", LEVEL_BOUNDS_KEY))?;
                     let new_level = match &changed[index] {
@@ -707,7 +680,9 @@ async fn heading_update_impl<R: Runtime>(
                     })?;
                     let rows = list_items(transaction, ItemScope::All).map_err(library_error)?;
                     let index = index_of(&rows, &id, "id")?;
-                    let core = core_items(&rows);
+                    let core = core_items(&rows).expect(
+                        "the store decoder mirrors the §6.2 heading-level matrix on the read",
+                    );
                     let shifted = shift_branch_level(&core, index, delta).map_err(|error| {
                         level_error(error, "branch_shift", BRANCH_SHIFT_BOUNDS_KEY)
                     })?;
@@ -777,7 +752,9 @@ async fn heading_delete_impl<R: Runtime>(app: AppHandle<R>, id: String) -> Resul
             if heading.heading_level == Some(2) {
                 let rows = list_items(transaction, ItemScope::All).map_err(library_error)?;
                 let index = index_of(&rows, &id, "id")?;
-                let section = heading_branch(&core_items(&rows), index)
+                let core = core_items(&rows)
+                    .expect("the store decoder mirrors the §6.2 heading-level matrix on the read");
+                let section = heading_branch(&core, index)
                     .map_err(branch_error)?
                     .section();
                 if !section.is_empty() {
@@ -844,7 +821,8 @@ async fn items_move_impl<R: Runtime>(
             let rows = list_items(transaction, ItemScope::All).map_err(library_error)?;
             let source_index = index_of(&rows, &id, "id")?;
             let source_is_heading = rows[source_index].kind == ItemKind::Heading;
-            let core = core_items(&rows);
+            let core = core_items(&rows)
+                .expect("the store decoder mirrors the §6.2 heading-level matrix on the read");
             // ALG-060 resolves the dragged range ONCE, before any level
             // alignment or insertion can change the surrounding geometry.
             let source_range = if source_is_heading {

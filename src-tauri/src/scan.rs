@@ -201,9 +201,9 @@ use eunomia_store::action_log::{
 
 use crate::commands::{
     AddedProject, ColorOccupancy, ExistingProject, ProjectFields, Registered, WriteDefaults,
-    activity_log_to_app_error, journal_and_record, managed_db, probe_target_name,
-    projects_store_to_app_error, register_project, reject_during_sync, rejected_field,
-    repo_lookup_failed, settings_cell_to_app_error, sync_running_refusal, write_access_warning,
+    activity_log_to_app_error, journal_and_record, managed_db, projects_store_to_app_error,
+    register_project, reject_during_sync, rejected_field, repo_lookup_failed,
+    settings_cell_to_app_error, sync_running_refusal, write_access_warning,
 };
 use crate::db;
 use crate::errors::{AppError, d037_fallback};
@@ -1262,7 +1262,14 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
         let targets: Vec<PathBuf> = created
             .iter()
             .map(|project| {
-                Path::new(&project.path).join(probe_target_name(project.scheme, project.base_name))
+                // The row's write settings are core's own types
+                // (D-543), so the naming function takes them
+                // directly — the former `probe_target_name`
+                // converter is gone.
+                Path::new(&project.path).join(eunomia_core::backup_name::target_file_name(
+                    project.scheme,
+                    project.base_name,
+                ))
             })
             .collect();
         let joined = tauri::async_runtime::spawn_blocking(move || {

@@ -51,7 +51,6 @@ use specta::Type;
 use tauri::{AppHandle, Runtime};
 
 use eunomia_core::backup_name::target_file_name;
-use eunomia_store::build_snapshot::{snapshot_base_name, snapshot_scheme};
 use eunomia_store::projects::ProjectState;
 
 use crate::commands::{bounded_echo, managed_db, projects_store_to_app_error, rejected_field};
@@ -135,14 +134,13 @@ async fn project_target_path_impl<R: Runtime>(
             // The ONE join spelling (D-149): root joined with the
             // scheme's file name — the same two seams
             // `project_build_preview` spells its answer's field with —
-            // as TEXT through phase 0's single spelling. The
-            // store→core vocabulary mapping is `build_snapshot`'s own
-            // (widened, not duplicated); building no text here is the
-            // card's whole point.
-            let target = Path::new(&project.path).join(target_file_name(
-                snapshot_scheme(project.scheme),
-                snapshot_base_name(project.base_name),
-            ));
+            // as TEXT through phase 0's single spelling. The row's
+            // write settings ARE core's own types (D-543's
+            // re-export), so they feed the naming directly — no
+            // store→core conversion step; building no text here is
+            // the card's whole point.
+            let target =
+                Path::new(&project.path).join(target_file_name(project.scheme, project.base_name));
             Ok(TargetPath {
                 target_path: target_path_text(&target)?,
             })

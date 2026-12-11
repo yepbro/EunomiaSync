@@ -345,15 +345,36 @@ impl ProjectRow {
     fn into_project(self) -> Result<Project, ProjectsError> {
         let state = ProjectState::from_member(&self.state)?;
         let added_via = AddedVia::from_member(&self.added_via)?;
-        let scheme = parse_scheme(&self.scheme)?;
-        let base_name = parse_base_name(&self.base_name)?;
+        // The write-settings columns decode through core's single
+        // parse (D-543); each refusal is this module's own Member
+        // error naming its column, exactly as the deleted adapters
+        // produced.
+        let scheme = Scheme::try_from(self.scheme.as_str()).map_err(|_| ProjectsError::Member {
+            column: "scheme",
+            found: self.scheme,
+        })?;
+        let base_name =
+            BaseName::try_from(self.base_name.as_str()).map_err(|_| ProjectsError::Member {
+                column: "base_name",
+                found: self.base_name,
+            })?;
         let extra_local = ExtraFile {
             enabled: self.extra_local_enabled,
-            position: parse_position("extra_local_position", &self.extra_local_position)?,
+            position: Position::try_from(self.extra_local_position.as_str()).map_err(|_| {
+                ProjectsError::Member {
+                    column: "extra_local_position",
+                    found: self.extra_local_position,
+                }
+            })?,
         };
         let extra_project = ExtraFile {
             enabled: self.extra_project_enabled,
-            position: parse_position("extra_project_position", &self.extra_project_position)?,
+            position: Position::try_from(self.extra_project_position.as_str()).map_err(|_| {
+                ProjectsError::Member {
+                    column: "extra_project_position",
+                    found: self.extra_project_position,
+                }
+            })?,
         };
         Ok(Project {
             id: self.id,
@@ -376,45 +397,6 @@ impl ProjectRow {
             updated_at: self.updated_at,
             archived_at: self.archived_at,
         })
-    }
-}
-
-/// The `settings` module keeps its member parsers private, so this
-/// module carries three thin adapters over the same closed
-/// vocabularies; every writer feeds them through the same `as_str`
-/// the `settings` enums serialize with, and a drifted member fails
-/// the read path loudly (pinned by a unit test below).
-fn parse_scheme(member: &str) -> Result<Scheme, ProjectsError> {
-    match member {
-        "A" => Ok(Scheme::A),
-        "B" => Ok(Scheme::B),
-        "C" => Ok(Scheme::C),
-        _ => Err(ProjectsError::Member {
-            column: "scheme",
-            found: member.to_owned(),
-        }),
-    }
-}
-
-fn parse_base_name(member: &str) -> Result<BaseName, ProjectsError> {
-    match member {
-        "AGENTS.md" => Ok(BaseName::AgentsMd),
-        "CLAUDE.md" => Ok(BaseName::ClaudeMd),
-        _ => Err(ProjectsError::Member {
-            column: "base_name",
-            found: member.to_owned(),
-        }),
-    }
-}
-
-fn parse_position(column: &'static str, member: &str) -> Result<Position, ProjectsError> {
-    match member {
-        "start" => Ok(Position::Start),
-        "end" => Ok(Position::End),
-        _ => Err(ProjectsError::Member {
-            column,
-            found: member.to_owned(),
-        }),
     }
 }
 
@@ -1345,11 +1327,12 @@ pub fn delete_exclusion(conn: &Connection, id: &str) -> Result<(), ProjectsError
 mod tests {
     use super::*;
 
-    /// The re-serialization of every enum this module stores must
-    /// produce exactly the member the schema CHECK accepts — the
-    /// adapters above (`parse_scheme` and friends) and the writers
-    /// share the vocabularies through `as_str`/`from_member`; a drifted
-    /// member would make a written row unreadable, so the round trip is
+    /// The re-serialization of every enum this module owns must
+    /// produce exactly the member the schema CHECK accepts — state,
+    /// added_via and reason (the write-settings columns decode
+    /// through core's single parse since D-543, and their literal
+    /// round-trip is pinned by core's own tests); a drifted member
+    /// would make a written row unreadable, so the round trip is
     /// pinned here.
     #[test]
     fn vocabulary_members_round_trip_through_the_schema_literals() {
@@ -1392,20 +1375,13 @@ mod tests {
                 })
             ));
         }
-        // The shared §6.5 vocabularies, through this module's adapters:
-        // every member `settings` produces must be decodable here.
-        for scheme in [Scheme::A, Scheme::B, Scheme::C] {
-            assert_eq!(parse_scheme(scheme.as_str()).unwrap(), scheme);
-        }
-        for base_name in [BaseName::AgentsMd, BaseName::ClaudeMd] {
-            assert_eq!(parse_base_name(base_name.as_str()).unwrap(), base_name);
-        }
-        for position in [Position::Start, Position::End] {
-            assert_eq!(
-                parse_position("extra_local_position", position.as_str()).unwrap(),
-                position
-            );
-        }
+        // The §6.5 write-settings vocabularies (scheme, base name,
+        // position) no longer have store-side adapters to pin: the
+        // columns decode through core's single `TryFrom` (D-543),
+        // and the literal round-trip is pinned by core's own tests
+        // — a copy here would test `core::try_from` twice. The
+        // store's write⇄read round-trip over real rows keeps its
+        // pin in `tests/projects.rs`.
     }
 
     /// `Display` stays lowercase and sentence-shaped without trailing

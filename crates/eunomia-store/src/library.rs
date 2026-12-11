@@ -169,6 +169,10 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use eunomia_core::library::{
+    Heading as CoreHeading, HeadingLevel, Instruction as CoreInstruction, InstructionState,
+    InvalidHeadingLevel, ItemId, LibraryItem as CoreLibraryItem,
+};
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 
@@ -420,6 +424,57 @@ fn decode_heading_level(kind: ItemKind, cell: Option<i64>) -> Result<Option<u8>,
             found: cell.map_or_else(|| String::from("NULL"), |level| level.to_string()),
         }),
     }
+}
+
+// ---- The core view of the rows ----------------------------------------------
+
+/// Maps stored library rows to core's domain items — the ONE
+/// row-to-item conversion (D-543): `build_snapshot`, the heading
+/// operations and the library tree walk all read core's
+/// [`CoreLibraryItem`] through this function instead of re-spelling
+/// the kind/state/level mapping.
+///
+/// Instructions come back with an EMPTY variant vector: the
+/// structure operations (ALG-060/061/062, the level-gap walk) read
+/// only id, kind, level, title and state, and the one variant-holding
+/// consumer (`build_snapshot::read`) attaches its real variants to
+/// the returned items itself — the dummy `Vec::new()` the tree walk
+/// used to fabricate is now stated once, here.
+///
+/// A heading row without its decoded level panics — unreachable
+/// through this module's decoder (a heading always decodes with a
+/// level in `2..=6`, the §6.2 CHECK matrix mirrored on the read), so
+/// the panic names a decoder/map drift, not a data state. A level
+/// outside core's `2..=6` is the typed
+/// [`InvalidHeadingLevel`] refusal for the same reason: the caller
+/// that can surface it (`build_snapshot`) propagates, the callers
+/// that cannot (the heading operations, the tree walk) expect it
+/// away with the same reasoning.
+///
+/// One pass over `rows`, linear (rule 6); the only allocation is the
+/// output vector (ids and titles are cloned into it).
+pub fn core_items(rows: &[LibraryItem]) -> Result<Vec<CoreLibraryItem>, InvalidHeadingLevel> {
+    rows.iter()
+        .map(|row| match row.kind {
+            ItemKind::Heading => Ok(CoreLibraryItem::Heading(CoreHeading {
+                id: ItemId::new(row.id.clone()),
+                level: HeadingLevel::try_from(
+                    row.heading_level
+                        .expect("a store heading row always carries its decoded level"),
+                )?,
+                title: row.title.clone(),
+            })),
+            ItemKind::Instruction => Ok(CoreLibraryItem::Instruction(CoreInstruction {
+                id: ItemId::new(row.id.clone()),
+                title: row.title.clone(),
+                state: match row.state {
+                    ItemState::Active => InstructionState::Active,
+                    ItemState::Hidden => InstructionState::Hidden,
+                },
+                variants: Vec::new(),
+            })),
+        })
+        .collect()
 }
 
 /// The input of [`create_item`], as a kind-carrying enum: the
@@ -2592,6 +2647,121 @@ pub fn unassign(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- core_items: the one row-to-item mapping (D-543) ---------------------
+
+    /// One stored library item row, with the columns the mapping
+    /// reads; the rest (timestamps, hidden_at) are irrelevant to it.
+    fn row(
+        id: &str,
+        kind: ItemKind,
+        level: Option<u8>,
+        title: &str,
+        state: ItemState,
+    ) -> LibraryItem {
+        LibraryItem {
+            id: id.to_owned(),
+            kind,
+            position: 1,
+            heading_level: level,
+            title: title.to_owned(),
+            state,
+            created_at: "2026-12-11T00:00:00.000Z".to_owned(),
+            updated_at: "2026-12-11T00:00:00.000Z".to_owned(),
+            hidden_at: None,
+        }
+    }
+
+    #[test]
+    fn core_items_maps_rows_in_order_with_empty_variant_vectors() {
+        let rows = vec![
+            row(
+                "i-1",
+                ItemKind::Heading,
+                Some(2),
+                "Section",
+                ItemState::Active,
+            ),
+            row(
+                "i-2",
+                ItemKind::Instruction,
+                None,
+                "Instruction",
+                ItemState::Active,
+            ),
+            row(
+                "i-3",
+                ItemKind::Instruction,
+                None,
+                "Hidden one",
+                ItemState::Hidden,
+            ),
+            row("i-4", ItemKind::Heading, Some(6), "Deep", ItemState::Active),
+        ];
+        let items = core_items(&rows).unwrap();
+        // Order is the input order (the structure walks depend on it).
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[0].item_id().as_str(), "i-1");
+        assert_eq!(items[3].item_id().as_str(), "i-4");
+        let CoreLibraryItem::Heading(first) = &items[0] else {
+            panic!("the first row is a heading");
+        };
+        assert_eq!(first.level.as_u8(), 2);
+        assert_eq!(first.title, "Section");
+        let CoreLibraryItem::Heading(last) = &items[3] else {
+            panic!("the last row is a heading");
+        };
+        assert_eq!(last.level.as_u8(), 6);
+        // The instruction half: kind, title and state mapped once;
+        // the variant vector is EMPTY (the variant-holding consumer
+        // attaches its own — D-543's reading).
+        for (at, expected_state) in [(1, InstructionState::Active), (2, InstructionState::Hidden)] {
+            let CoreLibraryItem::Instruction(instruction) = &items[at] else {
+                panic!("row {at} is an instruction");
+            };
+            assert!(
+                instruction.variants.is_empty(),
+                "row {at} carries no variants"
+            );
+            assert_eq!(instruction.title, rows[at].title);
+            assert_eq!(instruction.state, expected_state);
+        }
+        assert_eq!(items[2].item_id().as_str(), "i-3");
+    }
+
+    #[test]
+    fn core_items_refuses_a_heading_level_outside_the_core_range() {
+        // The store decoder mirrors the §6.2 matrix on the read, so
+        // this arm is a decoder/map drift, not a data state — it
+        // stays the typed refusal build_snapshot surfaces.
+        let rows = vec![row(
+            "i-1",
+            ItemKind::Heading,
+            Some(7),
+            "Broken",
+            ItemState::Active,
+        )];
+        assert_eq!(
+            core_items(&rows).unwrap_err(),
+            InvalidHeadingLevel { value: 7 }
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a store heading row always carries its decoded level")]
+    fn core_items_refuses_a_heading_row_without_its_level() {
+        // Unreachable through this module's decoder (a heading row
+        // always decodes with its level); the refusal is loud rather
+        // than a fabricated level.
+        let rows = vec![row(
+            "i-1",
+            ItemKind::Heading,
+            None,
+            "Broken",
+            ItemState::Active,
+        )];
+        let _ = core_items(&rows);
+    }
 
     /// The re-serialization of every enum this module stores must
     /// produce exactly the member the schema CHECK accepts — a
