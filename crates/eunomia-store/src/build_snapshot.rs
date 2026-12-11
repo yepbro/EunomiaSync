@@ -30,13 +30,14 @@
 //! full snapshot reads inside one still-open transaction; the second
 //! read returns the first read's value verbatim).
 //!
-//! The corollary is a calling contract, documented here because the
-//! type system cannot carry it: called **outside** a transaction,
-//! each SELECT would run in its own implicit read transaction and the
-//! four reads could disagree — a torn snapshot. The store's
-//! integration suite calls [`read`] bare only where no write can
-//! interleave (a single-connection test database); the sync command
-//! composes it inside `Db::run`.
+//! The corollary is a calling contract — documented here because the
+//! type system cannot carry it, and a debug build enforces it at the
+//! entry (`storage::assert_joins_caller_transaction`): called
+//! **outside** a transaction, each SELECT would run in its own
+//! implicit read transaction and the four reads could disagree — a
+//! torn snapshot. Every caller composes it inside one transaction
+//! (`Db::run` in the app layer; the integration suite's fixture
+//! transaction).
 //!
 //! # The mapping layer
 //!
@@ -108,6 +109,7 @@ use eunomia_core::snapshot::{BuildSnapshot, SnapshotError, SnapshotProject};
 use crate::library::{self, ItemKind, ItemState, LibraryError};
 use crate::projects::{self, ListScope, ProjectsError};
 use crate::settings::{BaseName, ExtraFile, Position, Scheme};
+use crate::storage::assert_joins_caller_transaction;
 
 /// Why a snapshot read failed.
 ///
@@ -187,7 +189,11 @@ impl std::error::Error for BuildSnapshotError {
 /// variants are missing (DB-010): a bare `create_item` committed
 /// without its main variant is exactly that state, so it is surfaced
 /// here rather than guessed around.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn read(conn: &Connection) -> Result<BuildSnapshot, BuildSnapshotError> {
+    assert_joins_caller_transaction(conn);
     let projects = projects::list(conn, ListScope::Active).map_err(BuildSnapshotError::Projects)?;
     let items =
         library::list_items(conn, library::ItemScope::All).map_err(BuildSnapshotError::Library)?;

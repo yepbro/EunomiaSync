@@ -36,7 +36,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 use eunomia_store::build_snapshot;
 use eunomia_store::data_sets::{self, DataSetError, DataSetSpec, M, ProjectRoot, StabilizeError};
@@ -78,6 +78,16 @@ fn data_set_db(label: &str) -> (Connection, TempDir) {
     run_migrations(&mut conn, Path::new("unused-backup-dir"))
         .expect("migrations should apply to a fresh database");
     (conn, TempDir(dir))
+}
+
+/// Opens the caller's transaction this test's repository calls join:
+/// the multi-statement writers and multi-read snapshots refuse an
+/// autocommit connection in debug builds (D-037/D-051, T-623), so a
+/// bare harness connection would panic. Held for the rest of the
+/// test's scope; the drop sends the ROLLBACK, which the discarded
+/// temporary database makes unobservable.
+fn joined_transaction(conn: &Connection) -> Transaction<'_> {
+    conn.unchecked_transaction().expect("BEGIN should succeed")
 }
 
 /// Synthetic roots named `repo-0000…` under `base` — the strings the
@@ -434,8 +444,14 @@ fn l_profile_sizes_distribution_and_snapshot_are_pinned() {
     );
 
     // The whole set is a valid ALG-001 build snapshot: the read the
-    // sync pipeline performs succeeds and sees every assignment.
-    let snapshot = build_snapshot::read(&conn).expect("set L must read as a build snapshot");
+    // sync pipeline performs succeeds and sees every assignment. The
+    // read joins its own caller transaction (D-037/D-051, T-623);
+    // `generate` owns this test's only other transaction and must not
+    // nest inside one, so the tx is scoped to the read alone.
+    let snapshot = {
+        let tx = joined_transaction(&conn);
+        build_snapshot::read(&tx).expect("set L must read as a build snapshot")
+    };
     assert_eq!(snapshot.assignments().len(), 100_000);
 }
 
@@ -693,7 +709,10 @@ fn heading_layout_edges_and_variant_names_beyond_three() {
             ("Alternative 04".to_owned(), false),
         ]
     );
-    build_snapshot::read(&conn).expect("the near-equal shape must read as a snapshot");
+    let _near_equal = {
+        let tx = joined_transaction(&conn);
+        build_snapshot::read(&tx).expect("the near-equal shape must read as a snapshot")
+    };
 
     // Headings outnumbering the instructions: 1/1/1/0/0 — the last
     // two headings are empty and the snapshot still accepts them.
@@ -731,7 +750,10 @@ fn heading_layout_edges_and_variant_names_beyond_three() {
     .map(|(kind, title)| (kind.to_owned(), title.to_owned()))
     .collect();
     assert_eq!(layout, expected);
-    build_snapshot::read(&conn).expect("empty headings are legal in a snapshot");
+    let _empty_headings = {
+        let tx = joined_transaction(&conn);
+        build_snapshot::read(&tx).expect("empty headings are legal in a snapshot")
+    };
 }
 
 /// A repository failure **inside** the fill rolls the whole run back:

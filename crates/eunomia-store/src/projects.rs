@@ -86,6 +86,7 @@ use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 
 use crate::settings::{BaseName, ExtraFile, Position, Scheme};
+use crate::storage::assert_joins_caller_transaction;
 use crate::values::{new_id, now_utc};
 
 // ---- Vocabularies -------------------------------------------------------------
@@ -1112,8 +1113,10 @@ fn existing_row(conn: &Connection, id: &str) -> Result<Project, ProjectsError> {
 /// single-statement writers it is **only** atomic inside one. The
 /// app-layer executor (D-037) supplies the transaction; a bare call on
 /// a connection without an open transaction would renumber
-/// statement-by-statement. The integration suite pins the rollback
-/// behavior through an explicit transaction.
+/// statement-by-statement — a debug build refuses it at the entry
+/// instead (release builds keep the bare-call behavior). The
+/// integration suite pins the rollback behavior through an explicit
+/// transaction.
 ///
 /// Composing the order (for the PRJ-019/020 surfaces): positions are
 /// table-wide, so after any archive the *active* rows' positions are
@@ -1128,7 +1131,11 @@ fn existing_row(conn: &Connection, id: &str) -> Result<Project, ProjectsError> {
 /// Returns [`ProjectsError::ReorderMismatch`] when the id set does not
 /// describe the whole table, and [`ProjectsError::Sql`] when a
 /// statement fails.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn reorder(conn: &Connection, ordered_ids: &[&str]) -> Result<(), ProjectsError> {
+    assert_joins_caller_transaction(conn);
     let stored: Vec<String> = {
         let mut statement = conn.prepare("SELECT id FROM projects")?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;

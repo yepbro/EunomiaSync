@@ -85786,3 +85786,181 @@ flags`); mutation M9 (the check removed) → that pin red, reverted
 The full check chain re-run green after these fixes (the amended
 commit); the review phase is complete after this round (no third
 round).
+
+### D-535 — T-623: the D-037/D-051 caller-transaction contract is enforced in debug — `storage::assert_joins_caller_transaction` at fifteen covered operations' entries, the store suites drive transactions, the bare-call oracle is red-green proven — 2026-12-11
+
+Problem: the 2026-12-10 backend audit (part-3,
+P3-one-transaction-contract-is-documentation-only) leaves the store's
+twelve multi-statement writers and three multi-read snapshots
+unprotected: every signature takes `&Connection`, `&Transaction`
+derefs to the same argument, and `is_autocommit` is checked nowhere —
+a bare caller commits each writer statement by statement. The brief's
+fix (a crate-private `debug_assert!` helper on the fifteen functions;
+"wrap the suites' deliberately bare calls, two named sites") rested on
+two line references that are stale and a suite-shape claim that is
+false — rule 1 readings were needed before any code.
+
+Readings:
+
+1. **The two named bare calls do not exist; the bare calls number
+   134 tests.** `tests/build_snapshot.rs:550` is a comment naming
+   `update_variant` — a single-statement writer outside the covered
+   twelve, nothing to wrap; `tests/sync_runs.rs:1312` is a comment
+   line ("this harness drives the store function bare"). The truth,
+   measured by running the store suites under the new assertions and
+   counting the red run's failure list (135 failures: the new oracle
+   plus **134 of the suites' tests**): the harness style is a bare
+   connection,
+   and the explicit `unchecked_transaction` wraps are the exception
+   (the rollback pins). Chosen reading: enforce everywhere and bring
+   the suites INTO the contract; no legitimate autocommit use of the
+   covered set exists to preserve (the isolation test's second
+   connection drives `update_variant` only — deliberately bare and
+   out of scope, which is what the audit's line was pointing at).
+
+2. **The helper is a function, not a macro.** `storage::
+assert_joins_caller_transaction(&Connection)` containing the
+   brief's `debug_assert!(!conn.is_autocommit(), "… joins the
+caller's transaction …")`, placed beside the other crate-private
+   helper (`retry_transient_hold`). Greppable call sites, no
+   `macro_rules!` import plumbing; the release story is identical
+   (the `debug_assert!` compiles out and the empty call optimizes
+   away — pinned by the release oracle below).
+
+3. **library_versions asserts at the two public wrapper entries, not
+   the private `record`.** The wrappers' own probes
+   (`ensure_instruction`/`ensure_variant`) run first, so a check
+   inside `record` misses every bare caller whose probe refuses
+   first — measured: with the check inside `record`, the oracle's two
+   recording probes stayed quiet (the probe's missing-table `Sql`
+   error returned before the check ran). Fifteen covered operations,
+   sixteen asserted entry points.
+
+4. **The three multi-read snapshots keep the check.** A bare read is
+   not torn in SQLite, but the contract these three carry is the
+   multi-read set describing ONE state (their docs promise "both
+   queries run in the caller's transaction") — the build_snapshot
+   isolation test's own scenario is a newer commit sliding into a
+   half-read set. One contract sentence for all fifteen beats three
+   carve-outs.
+
+5. **Suite conformance: one transaction fixture per test, not per
+   call.** `is_autocommit()` reads the connection's state, so the
+   tests' existing `&conn` arguments join the fixture's transaction
+   unchanged — zero call-site churn (`joined_transaction(&conn)`
+   after the harness binding, held for the test's scope; the drop
+   rolls back into the discarded temp database). A future test
+   written bare fails loudly instead of silently conforming — that is
+   the point of the task. Exceptions, each read and handled
+   individually: the two pre-existing transaction pins keep their own
+   shape (build_snapshot's isolation test got a fresh-read
+   transaction after its rollback — deferred BEGIN snapshots at the
+   first read, so the writer's committed edit stays visible;
+   library_versions' rollback pin seeds through one committed
+   transaction before its pin opens); backup_retention's hand-rolled
+   `BEGIN`/`ROLLBACK` pin keeps its `execute_batch` shape and its
+   convergence run got one committed transaction; data_sets'
+   `generate` owns the test's only other transaction (nesting `BEGIN`
+   is an error), so its three snapshot reads got read-scoped
+   transactions instead of a test-long fixture; action_log_cleanup's
+   and action_log_query's `teardown(conn, dir)` moved the connection,
+   so those fixtures end with `drop(_tx)` before the move. The final
+   shape, grepped: **138 fixture sites across 137 tests** — 132
+   standard `let _tx = joined_transaction(&conn);` fixtures plus the
+   named exceptions' targeted transactions.
+
+6. **The oracle is `tests/transaction_contract.rs`.** Debug pin: all
+   sixteen entry points swept on an in-memory autocommit connection —
+   each must refuse, and each refusal must carry the contract's
+   wording (removing any one entry's assertion leaves that probe
+   quiet and fails the pin). Positive control: the same sweep through
+   an open transaction must produce typed outcomes (the missing-table
+   `Sql` arm), never panics — an assertion that fired inside
+   transactions too would fail here. Release pin
+   (`cfg(not(debug_assertions))`): the bare calls compile out — an
+   unconditional `assert!` would fail it. Red-first measured: the
+   debug pin ran before any assertion existed and failed with all
+   sixteen quiet. Mutations measured after the fact: removing one
+   entry's assertion (`set_item_order`) left exactly that probe quiet
+   and failed the debug pin on its named list, the positive control
+   staying green; hardening one entry's `debug_assert!` into an
+   unconditional `assert!` left both debug pins green (inside the
+   control's transaction the condition is still true — the debug run
+   cannot see the mutation) and failed the release pin naming exactly
+   that entry — so the release half is not decoration, it is the only
+   pin that catches the hardening.
+
+**Enforcement on the production side, measured.** The full workspace
+run (2,333 tests, debug — every `Db::run` path included) is green
+under the assertions. One exposure surfaced, exactly the audit's
+scenario: `src-tauri/src/backup_orphans.rs`'s test fixture
+`seeded_data_root` drives `sync_runs::create_running` on a bare
+connection. That file is outside this task's grant and outside the
+parallel tasks' frozen zones (t-589 owns file_watch/commands/logging/
+sync_phase1/sync_phase2, t-617 owns sync_phase3 + eunomia-fs/atomic);
+the minimal test-only fix (seed through one committed transaction) is
+taken into this commit and reported here for the owner's review.
+Owner ruling, 2026-12-11: **variant (a) accepted — the test-only
+backup_orphans fix stays in the T-623 commit.**
+
+Checks (all exit 0, real exit codes): fmt --check, clippy --workspace
+--all-targets -D warnings, nextest workspace (2,333 tests),
+`cargo test --doc --workspace`, cargo-deny (no new ignores);
+prettier format:check after this edit. Post-review chain restart
+adds the release pin's own executor, measured green:
+`cargo nextest run --release -p eunomia-store --test
+transaction_contract` — the single run a `--release` gate needs;
+CI carries no release-mode test step (follow-up card reported to the
+orchestrator).
+
+**Review round 1 (report `/tmp/opencode/review-t-623-r1.md`,
+opencode-go/deepseek-v4.1-flash — VERDICT: APPROVE WITH FIXES,
+0×P0, 3×P1, 3×P2, 5×P3).** Taken into the amended commit:
+
+- **P1-1 + P1-2 (taken, one root cause)** — the doc-sentence batch
+  edit had misplaced three enforcement paragraphs to doc-block tops
+  (`delete_heading`, `delete_variant`, `record_variant` — leading
+  `///` paragraph before the summary line) and left three operations
+  without the sentence (`move_item`, `set_main_variant`,
+  `record_instruction`). The stray paragraphs were deleted and the
+  three missing sentences added at doc end: sixteen entries, one
+  sentence each, all after the `# Errors` section.
+- **P1-3 (taken)** — `cleanup`'s `# Panics` section claimed "panics
+  only when the cutoff arithmetic overflows"; the entry check added a
+  second debug panic. The section now names both.
+- **P2-4 (taken)** — the `sync_runs` journal-half comment still said
+  "this harness drives the store function bare (autocommit)" (the
+  audit's own stale line); rewritten to the fixture's commit path.
+- **P2-5 (taken)** — `build_snapshot`'s module doc claimed the
+  integration suite "calls `read` bare only where no write can
+  interleave" (now the opposite of the code); rewritten to the
+  post-change truth with the enforcement named. `projects::reorder`'s
+  "a bare call … would renumber statement-by-statement" gained the
+  debug-refusal clause.
+- **P2-6 (taken, D-535 route)** — the release pin had no executor in
+  any project gate. Measured green (above) and recorded as the
+  check-chain line; the CI step itself is a follow-up card (the
+  workflow file is outside this task's grant).
+- **P3-7 (taken)** — `action_log::list`'s doc carried the enforcement
+  sentence without stating the contract it enforces; the one-sentence
+  contract claim added.
+- **P3-8 (taken)** — the positive control's comment said "fifteen
+  calls"; the sweep is sixteen. Aligned.
+- **P3-9 (taken as annotation)** — the `swept.len() == COVERED_OPERATIONS`
+  assertions keep their place (they pin the sweep list against the
+  const — an incomplete list edit fails there); the overselling
+  message replaced with the precise scope.
+- **P3-10 (taken)** — D-535's bare-call figure now carries its
+  measurement method (the red run's failure list) and the final
+  fixture shape is stated grepped (138 sites / 137 tests).
+- **P3-11 (taken)** — the oracle's process-global panic-hook swap is
+  now serialized by a `Mutex` (plain `cargo test` runs the file's
+  three pins on parallel threads of one process).
+
+Mutation note for the round: the production assertions, the oracle's
+pins and the suite fixtures are unchanged by this round except the
+hook serialization (its falsifiability is unchanged — the debug and
+release pins still redden under the D-535 mutations, re-verified by
+the post-restore scoped runs); the doc/comment fixes are
+documentation-only — the pins they could affect are the docs
+themselves, verified by the chain and this record.

@@ -47,7 +47,7 @@ use eunomia_store::projects::{AddedVia, NewProject, Project};
 use eunomia_store::projects::{ListScope, ProjectsError};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::storage::{open_db, run_migrations};
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 /// A temporary database directory removed when the guard is dropped —
 /// the same teardown every sibling suite does explicitly, made
@@ -89,6 +89,16 @@ fn snapshot_db(label: &str) -> (Connection, TempDir) {
     run_migrations(&mut conn, Path::new("unused-backup-dir"))
         .expect("migrations should apply to a fresh database");
     (conn, TempDir(dir))
+}
+
+/// Opens the caller's transaction this test's repository calls join:
+/// the multi-statement writers and multi-read snapshots refuse an
+/// autocommit connection in debug builds (D-037/D-051, T-623), so a
+/// bare harness connection would panic. Held for the rest of the
+/// test's scope; the drop sends the ROLLBACK, which the discarded
+/// temporary database makes unobservable.
+fn joined_transaction(conn: &Connection) -> Transaction<'_> {
+    conn.unchecked_transaction().expect("BEGIN should succeed")
 }
 
 /// The database file path of a `snapshot_db` fixture (the second
@@ -192,6 +202,7 @@ fn instruction_of<'a>(snapshot: &'a BuildSnapshot, id: &str) -> &'a CoreInstruct
 #[test]
 fn empty_database_yields_an_empty_snapshot() {
     let (conn, _dir) = snapshot_db("empty");
+    let _tx = joined_transaction(&conn);
     let snapshot = read_snapshot(&conn);
     assert!(snapshot.projects().is_empty());
     assert!(snapshot.items().is_empty());
@@ -201,6 +212,7 @@ fn empty_database_yields_an_empty_snapshot() {
 #[test]
 fn snapshot_holds_active_projects_in_sort_order_with_the_write_settings() {
     let (conn, _dir) = snapshot_db("projects");
+    let _tx = joined_transaction(&conn);
     // A non-default write-settings carrier: scheme B, CLAUDE.md, both
     // extra files on, one at each position — every vocabulary member
     // the mapping translates.
@@ -289,6 +301,7 @@ fn snapshot_holds_active_projects_in_sort_order_with_the_write_settings() {
 #[test]
 fn snapshot_holds_all_items_in_position_order_headings_and_hidden() {
     let (conn, _dir) = snapshot_db("items");
+    let _tx = joined_transaction(&conn);
     let style = seed_heading(&conn, 1, 2);
     let (first, _) = seed_instruction(&conn, 1);
     let tests = seed_heading(&conn, 2, 3);
@@ -341,6 +354,7 @@ fn snapshot_holds_all_items_in_position_order_headings_and_hidden() {
 #[test]
 fn only_active_variants_reach_the_snapshot_in_creation_order() {
     let (conn, _dir) = snapshot_db("variants");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -389,6 +403,7 @@ fn only_active_variants_reach_the_snapshot_in_creation_order() {
 #[test]
 fn variant_text_rides_the_snapshot_exactly_as_stored() {
     let (conn, _dir) = snapshot_db("text");
+    let _tx = joined_transaction(&conn);
     // The save-time fold (D-076/D-097) turns CRLF into LF at the write
     // boundary; everything else — trailing spaces, blank edge lines —
     // is stored verbatim, and ALG-002 normalization happens downstream
@@ -424,6 +439,7 @@ fn variant_text_rides_the_snapshot_exactly_as_stored() {
 #[test]
 fn assignments_are_scoped_to_active_projects() {
     let (conn, _dir) = snapshot_db("assignments");
+    let _tx = joined_transaction(&conn);
     let first = seed_project(&conn, 1);
     let doomed = seed_project(&conn, 2);
     let third = seed_project(&conn, 3);
@@ -581,9 +597,13 @@ fn library_edit_committed_mid_read_stays_out_of_the_snapshot() {
 
     // Ending the read transaction releases the snapshot: a fresh read
     // sees the edit — the proof the edit was really committed and the
-    // assertions above were not vacuous.
+    // assertions above were not vacuous. The fresh read joins its own
+    // caller transaction (the same contract the first read does);
+    // what the committed edit is visible through is the new
+    // transaction's first read statement.
     tx.rollback().expect("ROLLBACK should succeed");
-    let after = read_snapshot(&conn);
+    let fresh = joined_transaction(&conn);
+    let after = read_snapshot(&fresh);
     assert_eq!(
         instruction_of(&after, &item.id).variants[0].content,
         "edited mid-read",
@@ -598,6 +618,7 @@ fn a_bare_active_instruction_fails_the_read_as_no_active_variants() {
     // producer bug or out-of-band data) as core's named cause at sync
     // start, not to hand the build a torn value.
     let (conn, _dir) = snapshot_db("bare-instruction");
+    let _tx = joined_transaction(&conn);
     let item = create_item(
         &conn,
         &NewLibraryItem::Instruction {
@@ -629,6 +650,7 @@ fn a_corrupt_vocabulary_cell_surfaces_through_the_projects_error() {
     // row before any decode, so the project silently leaves the
     // snapshot — the D-093 scope semantics, recorded with this task.)
     let (conn, _dir) = snapshot_db("corrupt-cell");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     conn.pragma_update(None, "ignore_check_constraints", true)
         .expect("the corruption seam should enable");
@@ -664,6 +686,7 @@ fn read_runs_against_the_repositories_it_composes() {
     // heading, a visible instruction and a hidden one — or the item
     // comparison would be `[] == []`.
     let (conn, _dir) = snapshot_db("cross-check");
+    let _tx = joined_transaction(&conn);
     seed_project(&conn, 1);
     let archived = seed_project(&conn, 2);
     seed_project(&conn, 3);

@@ -60,7 +60,7 @@ use eunomia_store::sync_runs::{
     mark_interrupted_runs, mark_project_failed, mark_project_skipped, mark_project_unchanged,
     mark_project_written, reset_projects_not_started,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 /// A temporary database directory removed when the guard is dropped —
 /// the same teardown every sibling suite does explicitly, made
@@ -102,6 +102,16 @@ fn runs_db(label: &str) -> (Connection, TempDir) {
     run_migrations(&mut conn, Path::new("unused-backup-dir"))
         .expect("migrations should apply to a fresh database");
     (conn, TempDir(dir))
+}
+
+/// Opens the caller's transaction this test's repository calls join:
+/// the multi-statement writers and multi-read snapshots refuse an
+/// autocommit connection in debug builds (D-037/D-051, T-623), so a
+/// bare harness connection would panic. Held for the rest of the
+/// test's scope; the drop sends the ROLLBACK, which the discarded
+/// temporary database makes unobservable.
+fn joined_transaction(conn: &Connection) -> Transaction<'_> {
+    conn.unchecked_transaction().expect("BEGIN should succeed")
 }
 
 /// A default-shape project input; every call gets a distinct
@@ -188,6 +198,7 @@ fn assert_uuidv7_text(id: &str) {
 #[test]
 fn create_running_writes_the_running_run_and_its_not_started_rows() {
     let (conn, _guard) = runs_db("shape");
+    let _tx = joined_transaction(&conn);
     let first = seed_project(&conn, 1);
     let second = seed_project(&conn, 2);
 
@@ -241,6 +252,7 @@ fn create_running_with_no_projects_records_the_empty_run() {
     // active projects is still a run — phase 0 records it, and the
     // "success with a message" verdict is phase 4's to write.
     let (conn, _guard) = runs_db("empty");
+    let _tx = joined_transaction(&conn);
     let run = create_running(&conn, STARTED_AT, &[]).expect("an empty run should create");
     assert_eq!(run.status, SyncRunStatus::Running);
     assert_eq!(run.projects_total, 0);
@@ -254,6 +266,7 @@ fn a_new_run_does_not_touch_the_previous_one() {
     // row set — the id is fresh, the rows belong to their own run,
     // and retention's newest-500 window (T-029) keeps both here.
     let (conn, _guard) = runs_db("two-runs");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let first = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("the first run should create");
@@ -343,6 +356,7 @@ fn a_duplicate_project_in_one_input_is_the_schema_s_refusal() {
 #[test]
 fn get_round_trips_the_created_row_and_answers_none_for_unknown() {
     let (conn, _guard) = runs_db("get");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let created = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("creating the run should work");
@@ -365,6 +379,7 @@ fn list_projects_follows_the_sort_order_not_the_insert_order() {
     // when the rows were inserted in the reverse one, so no consumer
     // re-derives it.
     let (conn, _guard) = runs_db("order");
+    let _tx = joined_transaction(&conn);
     let first = seed_project(&conn, 1);
     let second = seed_project(&conn, 2);
 
@@ -396,6 +411,7 @@ fn mark_project_skipped_writes_the_code_and_keeps_the_fingerprint() {
     // `build_hash` phase 0 froze stay verbatim (the skip explains a
     // build that already happened, it does not erase it).
     let (conn, _guard) = runs_db("skip");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("creating the run should work");
@@ -430,6 +446,7 @@ fn mark_project_unchanged_clears_the_error_columns_with_the_status() {
     // scoping makes the old skip-then-unchanged sequence unreachable
     // — exactly the reordering the scoping exists to refuse.
     let (conn, _guard) = runs_db("unchanged");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("creating the run should work");
@@ -457,6 +474,7 @@ fn mark_project_written_clears_the_error_columns_with_the_status() {
     // SQL for the same reason — the state scoping makes the natural
     // sequence unreachable). The fingerprint stays verbatim.
     let (conn, _guard) = runs_db("written");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("creating the run should work");
@@ -486,6 +504,7 @@ fn mark_project_failed_writes_the_code_and_message() {
     // and the class-only message — with the fingerprint intact, the
     // failure explains a build that happened, it does not erase it.
     let (conn, _guard) = runs_db("failed");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("creating the run should work");
@@ -518,6 +537,7 @@ fn abort_run_finishes_the_run_without_touching_counters_or_rows() {
     // verdicts each phase wrote are exactly what the aborted run
     // keeps.
     let (conn, _guard) = runs_db("abort");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("creating the run should work");
@@ -571,6 +591,7 @@ fn updates_addressing_no_row_or_a_settled_row_are_the_typed_refusal() {
     // transition twice, or against a finished run, must never rewrite
     // the run's audit record.
     let (conn, _guard) = runs_db("miss");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("creating the run should work");
@@ -678,6 +699,7 @@ fn a_tampered_status_cell_is_the_typed_member_refusal() {
     // corrupt-cell pattern) — the read under test never bypasses
     // anything.
     let (conn, _guard) = runs_db("corrupt");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("creating the run should work");
@@ -732,6 +754,7 @@ fn reset_projects_not_started_returns_every_verdict_except_skipped() {
     // constraint is bypassed, and the reset's sweep must cover the
     // whole vocabulary, not just the states today's writers produce.
     let (conn, _guard) = runs_db("reset");
+    let _tx = joined_transaction(&conn);
     let skipped = seed_project(&conn, 1);
     let unchanged = seed_project(&conn, 2);
     let failed = seed_project(&conn, 3);
@@ -799,6 +822,7 @@ fn reset_projects_not_started_answers_zero_where_nothing_matches() {
     // zero-row refusal, because the abort fires whatever the run's
     // verdict mix is. An unknown run id is the same honest zero.
     let (conn, _guard) = runs_db("reset-zero");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("creating the run should work");
@@ -836,6 +860,7 @@ fn finish_run_counts_success_and_moves_the_last_success_time() {
     // run's `finished_at`, because the verdict and the stamp are one
     // UPDATE.
     let (conn, _guard) = runs_db("finish-success");
+    let _tx = joined_transaction(&conn);
     let written = seed_project(&conn, 1);
     let unchanged = seed_project(&conn, 2);
     let run = create_running(
@@ -886,6 +911,7 @@ fn finish_run_counts_partial_and_failed_by_the_spec_rule() {
     // not updated" — the failed arm is the same sentence read over no
     // success at all).
     let (conn, _guard) = runs_db("finish-partial-failed");
+    let _tx = joined_transaction(&conn);
     let skipped = seed_project(&conn, 1);
     let written = seed_project(&conn, 2);
     let failed = seed_project(&conn, 3);
@@ -1010,6 +1036,7 @@ fn finish_run_succeeds_the_empty_run_with_the_message() {
     // `unchanged` — with the message in `details`, and MAIN-027 takes
     // its `finished_at` like any success.
     let (conn, _guard) = runs_db("finish-empty");
+    let _tx = joined_transaction(&conn);
     let run = create_running(&conn, STARTED_AT, &[]).expect("the empty run should create");
 
     let finished =
@@ -1046,6 +1073,7 @@ fn finish_run_refuses_an_unsettled_row_and_a_finished_run() {
     // the abort already settled is the module's typed zero-row
     // refusal, never a history rewrite.
     let (conn, _guard) = runs_db("finish-refusals");
+    let _tx = joined_transaction(&conn);
     let settled = seed_project(&conn, 1);
     let unsettled = seed_project(&conn, 2);
     let run = create_running(
@@ -1111,6 +1139,7 @@ fn last_success_finished_at_answers_the_newest_success_by_the_run_order() {
     // finish stamp is the earlier string. A fresh database answers
     // `None` (the pre-first-sync state).
     let (conn, _guard) = runs_db("last-success");
+    let _tx = joined_transaction(&conn);
     assert_eq!(
         last_success_finished_at(&conn).expect("the read should work"),
         None,
@@ -1160,6 +1189,7 @@ fn last_attempt_answers_the_newest_terminal_row_not_a_live_one() {
     // `finished_at` D-147 stamped included); and a fresh database
     // answers `None`.
     let (conn, _guard) = runs_db("last-attempt");
+    let _tx = joined_transaction(&conn);
     assert_eq!(
         last_attempt(&conn).expect("the read should work"),
         None,
@@ -1260,6 +1290,7 @@ fn mark_interrupted_runs_sweeps_every_running_row_and_no_terminal_one() {
     // own writers wrote: the sweep is scoped to the `running` source
     // state, so it can never rewrite history.
     let (conn, _guard) = runs_db("interrupted");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let first = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("the first corpse should create");
@@ -1308,9 +1339,10 @@ fn mark_interrupted_runs_sweeps_every_running_row_and_no_terminal_one() {
     // ran in — the entries join the caller's transaction like every
     // writer here (D-037/D-051), so in production (the app layer's
     // one transaction per sweep) a rolled-back sweep leaves neither
-    // the marking nor the entries; this harness drives the store
-    // function bare (autocommit), and the rollback half is pinned by
-    // the db_tests seam test with the refusing trigger. The shape is
+    // the marking nor the entries; this harness joins one caller
+    // transaction for the whole body (the commit path), and the
+    // rollback half is pinned by the db_tests seam test with the
+    // refusing trigger. The shape is
     // the D-234 cancel precedent's: info/user/skipped, the `sync_run`
     // entity and id column, no project, no details (§10 names no code
     // for a process death); the ts is the recovery pass's own stamp
@@ -1390,6 +1422,7 @@ fn mark_interrupted_runs_is_idempotent_and_touches_no_project_row() {
     // no row (`Ok(0)`): the next restart over an already-recovered
     // database is the honest no-op.
     let (conn, _guard) = runs_db("interrupted-idempotent");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let corpse = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("the corpse should create");

@@ -147,6 +147,7 @@ use std::fmt;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 
+use crate::storage::assert_joins_caller_transaction;
 use crate::values::{new_id, now_utc};
 
 // ---- Vocabularies -----------------------------------------------------------------
@@ -520,6 +521,9 @@ fn prune(
 /// (headings have no versions), [`RevisionError::Member`] when the
 /// stored `kind` cell is outside its closed vocabulary (D-039), and
 /// [`RevisionError::Sql`] when a statement fails.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn record_instruction(
     conn: &Connection,
     id: &str,
@@ -528,6 +532,7 @@ pub fn record_instruction(
     snapshot_hash: &str,
     max_revisions: i64,
 ) -> Result<Recorded, RevisionError> {
+    assert_joins_caller_transaction(conn);
     ensure_instruction(conn, id)?;
     // Instruction hide/restore are snapshot-visible (§7.3's state
     // field), so every op here goes through the ALG-070 hash gate.
@@ -565,6 +570,9 @@ pub fn record_instruction(
 /// `instruction_variants` row has this id (a soft-deleted variant
 /// still has one — the "Restore variant" surface), and
 /// [`RevisionError::Sql`] when a statement fails.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn record_variant(
     conn: &Connection,
     id: &str,
@@ -573,6 +581,7 @@ pub fn record_variant(
     snapshot_hash: &str,
     max_revisions: i64,
 ) -> Result<Recorded, RevisionError> {
+    assert_joins_caller_transaction(conn);
     ensure_variant(conn, id)?;
     let snapshot_blind = matches!(op, VariantOp::Delete | VariantOp::Restore);
     record(

@@ -48,7 +48,7 @@ use eunomia_store::library_versions::{
     record_instruction, record_variant,
 };
 use eunomia_store::storage::{open_db, run_migrations};
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 /// A temporary database directory removed when the guard is dropped
 /// (the `tests/library.rs` pattern).
@@ -86,6 +86,16 @@ fn versions_db(label: &str) -> (Connection, TempDir) {
     run_migrations(&mut conn, Path::new("unused-backup-dir"))
         .expect("migrations should apply to a fresh database");
     (conn, TempDir(dir))
+}
+
+/// Opens the caller's transaction this test's repository calls join:
+/// the multi-statement writers and multi-read snapshots refuse an
+/// autocommit connection in debug builds (D-037/D-051, T-623), so a
+/// bare harness connection would panic. Held for the rest of the
+/// test's scope; the drop sends the ROLLBACK, which the discarded
+/// temporary database makes unobservable.
+fn joined_transaction(conn: &Connection) -> Transaction<'_> {
+    conn.unchecked_transaction().expect("BEGIN should succeed")
 }
 
 /// Asserts the canonical UUIDv7 TEXT shape of a row id (DB-002/D-031).
@@ -236,6 +246,7 @@ fn variant_pair(n: usize) -> (String, String) {
 #[test]
 fn creation_records_the_first_version_with_every_column() {
     let (conn, _dir) = versions_db("create");
+    let _tx = joined_transaction(&conn);
     let (item, _) = seed_instruction(&conn, 1);
 
     assert_inserted(
@@ -272,6 +283,7 @@ fn creation_records_the_first_version_with_every_column() {
 #[test]
 fn the_t055_snapshot_pair_is_stored_verbatim() {
     let (conn, _dir) = versions_db("verbatim");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
 
     record_instruction(
@@ -315,6 +327,7 @@ fn the_t055_snapshot_pair_is_stored_verbatim() {
 #[test]
 fn an_unchanged_save_records_no_version_and_consumes_no_rev_no() {
     let (conn, _dir) = versions_db("unchanged");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
 
     let (snap, hash) = variant_pair(1);
@@ -379,6 +392,7 @@ fn an_unchanged_save_records_no_version_and_consumes_no_rev_no() {
 #[test]
 fn changes_outside_the_snapshot_record_no_version() {
     let (conn, _dir) = versions_db("non-snapshot");
+    let _tx = joined_transaction(&conn);
     let (_, main) = seed_instruction(&conn, 1);
     // A second item, so the position move below is a real move:
     seed_instruction(&conn, 2);
@@ -448,6 +462,7 @@ fn changes_outside_the_snapshot_record_no_version() {
 #[test]
 fn a_repeated_hide_records_no_version() {
     let (conn, _dir) = versions_db("repeated-hide");
+    let _tx = joined_transaction(&conn);
     let (item, _) = seed_instruction(&conn, 1);
 
     record_instruction(
@@ -504,6 +519,7 @@ fn a_repeated_hide_records_no_version() {
 #[test]
 fn repeated_blind_operations_record_no_version() {
     let (conn, _dir) = versions_db("repeated-blind");
+    let _tx = joined_transaction(&conn);
     let (_, main) = seed_instruction(&conn, 1);
     let second = create_variant(
         &conn,
@@ -599,6 +615,7 @@ fn repeated_blind_operations_record_no_version() {
 #[test]
 fn saving_back_to_an_older_snapshot_still_records_a_version() {
     let (conn, _dir) = versions_db("older-hash");
+    let _tx = joined_transaction(&conn);
     let (_, main) = seed_instruction(&conn, 1);
 
     let (first_snap, first_hash) = variant_pair(1);
@@ -660,6 +677,7 @@ fn saving_back_to_an_older_snapshot_still_records_a_version() {
 #[test]
 fn every_instruction_operation_writes_its_op_and_rev_no_plus_one() {
     let (conn, _dir) = versions_db("instruction-ops");
+    let _tx = joined_transaction(&conn);
     let (item, _) = seed_instruction(&conn, 1);
 
     let renamed = (
@@ -744,6 +762,7 @@ fn every_instruction_operation_writes_its_op_and_rev_no_plus_one() {
 #[test]
 fn every_variant_operation_writes_its_op_including_the_blind_ones() {
     let (conn, _dir) = versions_db("variant-ops");
+    let _tx = joined_transaction(&conn);
     let (_, main) = seed_instruction(&conn, 1);
     let second = create_variant(
         &conn,
@@ -803,6 +822,7 @@ fn every_variant_operation_writes_its_op_including_the_blind_ones() {
 #[test]
 fn a_limit_of_ten_keeps_exactly_the_ten_newest_versions() {
     let (conn, _dir) = versions_db("limit-ten");
+    let _tx = joined_transaction(&conn);
     let (_, main) = seed_instruction(&conn, 1);
 
     for n in 1..=15 {
@@ -828,6 +848,7 @@ fn a_limit_of_ten_keeps_exactly_the_ten_newest_versions() {
 #[test]
 fn under_the_limit_nothing_is_deleted() {
     let (conn, _dir) = versions_db("under-limit");
+    let _tx = joined_transaction(&conn);
     let (_, main) = seed_instruction(&conn, 1);
 
     for n in 1..=3 {
@@ -851,6 +872,7 @@ fn under_the_limit_nothing_is_deleted() {
 #[test]
 fn the_latest_version_survives_every_small_limit() {
     let (conn, _dir) = versions_db("small-limits");
+    let _tx = joined_transaction(&conn);
     let (_, main) = seed_instruction(&conn, 1);
 
     for n in 1..=4 {
@@ -894,6 +916,7 @@ fn the_latest_version_survives_every_small_limit() {
 #[test]
 fn the_prune_is_a_rolling_window_and_rev_no_keeps_growing() {
     let (conn, _dir) = versions_db("rolling");
+    let _tx = joined_transaction(&conn);
     let (_, main) = seed_instruction(&conn, 1);
 
     for n in 1..=12 {
@@ -936,6 +959,7 @@ fn the_prune_is_a_rolling_window_and_rev_no_keeps_growing() {
 #[test]
 fn an_unchanged_record_runs_no_cleanup() {
     let (conn, _dir) = versions_db("no-cleanup-unchanged");
+    let _tx = joined_transaction(&conn);
     let (_, main) = seed_instruction(&conn, 1);
 
     // Twelve versions under a wide limit — over the limit of ten
@@ -973,6 +997,7 @@ fn an_unchanged_record_runs_no_cleanup() {
 #[test]
 fn the_limit_is_per_entity() {
     let (conn, _dir) = versions_db("per-entity");
+    let _tx = joined_transaction(&conn);
     let (item_a, main_a) = seed_instruction(&conn, 1);
     let (item_b, _) = seed_instruction(&conn, 2);
 
@@ -1034,12 +1059,19 @@ fn a_rolled_back_recording_leaves_neither_version_nor_prune() {
     let (conn, _dir) = versions_db("rollback");
     let (_, main) = seed_instruction(&conn, 1);
 
-    // Twelve committed versions under a wide limit.
+    // Twelve committed versions under a wide limit. The seed loop
+    // runs in its own committed caller transaction — the recording
+    // pair refuses an autocommit connection (D-037/D-051, T-623) —
+    // and commits before the rollback pin below opens its own.
+    let seeding = joined_transaction(&conn);
     for n in 1..=12 {
         let (snap, hash) = variant_pair(n);
         record_variant(&conn, &main.id, VariantOp::Update, &snap, &hash, 200)
             .unwrap_or_else(|err| panic!("record {n} should succeed, got {err}"));
     }
+    seeding
+        .commit()
+        .expect("the seeded versions should stay committed");
 
     {
         let tx = conn.unchecked_transaction().expect("BEGIN should succeed");
@@ -1076,6 +1108,7 @@ fn a_rolled_back_recording_leaves_neither_version_nor_prune() {
 #[test]
 fn unknown_entity_ids_are_not_found() {
     let (conn, _dir) = versions_db("unknown-ids");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
 
     match record_instruction(
@@ -1135,6 +1168,7 @@ fn unknown_entity_ids_are_not_found() {
 #[test]
 fn headings_have_no_versions() {
     let (conn, _dir) = versions_db("headings");
+    let _tx = joined_transaction(&conn);
     let heading = seed_heading(&conn, 1);
 
     match record_instruction(
@@ -1161,6 +1195,7 @@ fn headings_have_no_versions() {
 #[test]
 fn a_corrupt_kind_cell_surfaces_as_member() {
     let (conn, _dir) = versions_db("corrupt-kind");
+    let _tx = joined_transaction(&conn);
     let heading = seed_heading(&conn, 1);
     conn.execute_batch(&format!(
         "PRAGMA ignore_check_constraints = 1;\n\
@@ -1191,6 +1226,7 @@ fn a_corrupt_kind_cell_surfaces_as_member() {
 #[test]
 fn history_lists_the_instruction_and_every_variant_newest_first_and_gets_one_row() {
     let (conn, _dir) = versions_db("history-read");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -1339,6 +1375,7 @@ fn history_lists_the_instruction_and_every_variant_newest_first_and_gets_one_row
 #[test]
 fn history_reads_refuse_unknown_or_heading_instructions_and_surface_corrupt_rows() {
     let (conn, _dir) = versions_db("history-read-errors");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let heading = seed_heading(&conn, 1);
     record_variant(

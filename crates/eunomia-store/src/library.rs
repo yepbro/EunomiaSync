@@ -172,6 +172,7 @@ use std::fmt;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 
+use crate::storage::assert_joins_caller_transaction;
 use crate::values::{new_id, now_utc};
 
 // ---- Vocabularies -------------------------------------------------------------
@@ -1419,11 +1420,15 @@ pub fn restore_item(conn: &Connection, id: &str) -> Result<LibraryItem, LibraryE
 /// Returns [`LibraryError::NotFound`] when no row has this id,
 /// [`LibraryError::PositionOutOfRange`] for a target outside
 /// `1..=N`, and [`LibraryError::Sql`] when a statement fails.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn move_item(
     conn: &Connection,
     id: &str,
     to_position: i64,
 ) -> Result<LibraryItem, LibraryError> {
+    assert_joins_caller_transaction(conn);
     let item = existing_item(conn, id)?;
     // The row count is the highest legal position under the gapless
     // invariant (DB-011) — and the safer bound if a corrupt gap ever
@@ -1489,7 +1494,11 @@ pub fn move_item(
 /// [`LibraryError::DuplicateOrderId`] for a repeated id,
 /// [`LibraryError::UnknownOrderId`] for an id outside the table, and
 /// [`LibraryError::Sql`] when a read or update fails.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn set_item_order(conn: &Connection, ordered_ids: &[&str]) -> Result<(), LibraryError> {
+    assert_joins_caller_transaction(conn);
     let existing = list_items(conn, ItemScope::All)?;
     if ordered_ids.len() != existing.len() {
         return Err(LibraryError::InvalidItemOrder {
@@ -1545,7 +1554,11 @@ pub fn set_item_order(conn: &Connection, ordered_ids: &[&str]) -> Result<(), Lib
 /// Returns [`LibraryError::NotFound`] when no row has this id,
 /// [`LibraryError::NotAHeading`] for an instruction, and
 /// [`LibraryError::Sql`] when a statement fails.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn delete_heading(conn: &Connection, id: &str) -> Result<(), LibraryError> {
+    assert_joins_caller_transaction(conn);
     let item = existing_item(conn, id)?;
     if item.kind != ItemKind::Heading {
         return Err(LibraryError::NotAHeading { id: id.to_owned() });
@@ -1956,7 +1969,11 @@ pub fn update_variant(
 /// Returns [`LibraryError::NotFound`] when no row has this id,
 /// [`LibraryError::VariantNotActive`] for a soft-deleted variant, and
 /// [`LibraryError::Sql`] when a statement fails.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn set_main_variant(conn: &Connection, id: &str) -> Result<Variant, LibraryError> {
+    assert_joins_caller_transaction(conn);
     let variant =
         get_variant(conn, id)?.ok_or_else(|| LibraryError::NotFound { id: id.to_owned() })?;
     if variant.state != VariantState::Active {
@@ -2025,11 +2042,15 @@ pub fn set_main_variant(conn: &Connection, id: &str) -> Result<Variant, LibraryE
 /// Returns [`LibraryError::NotFound`] when no row has this id, and
 /// the typed LIB-023/025 outcomes above, and
 /// [`LibraryError::Sql`] when a statement fails.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn delete_variant(
     conn: &Connection,
     id: &str,
     replacement: Option<&str>,
 ) -> Result<Variant, LibraryError> {
+    assert_joins_caller_transaction(conn);
     let variant =
         get_variant(conn, id)?.ok_or_else(|| LibraryError::NotFound { id: id.to_owned() })?;
     if variant.state == VariantState::Deleted {

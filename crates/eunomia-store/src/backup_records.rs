@@ -101,6 +101,7 @@ use std::fmt;
 
 use rusqlite::Connection;
 
+use crate::storage::assert_joins_caller_transaction;
 use crate::values::new_id;
 
 /// The closed `backup_records.status` vocabulary (the §6.2 CHECK):
@@ -512,12 +513,16 @@ pub struct BackupRecordPage {
 /// [`BackupRecordsError::Sql`] when either statement fails. A project
 /// with no rows is the honest empty page (`records` empty, `total` 0),
 /// not an error.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn list_for_project(
     conn: &Connection,
     project_id: &str,
     limit: u32,
     offset: u32,
 ) -> Result<BackupRecordPage, BackupRecordsError> {
+    assert_joins_caller_transaction(conn);
     // The count first, the page second — both bound to the project's
     // id alone, both inside the caller's transaction, so the pair
     // describes one snapshot (rows written between the statements

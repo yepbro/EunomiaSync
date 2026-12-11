@@ -55,7 +55,7 @@ use eunomia_store::projects as project_repo;
 use eunomia_store::projects::{AddedVia, NewProject, Project};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::storage::{open_db, run_migrations};
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 /// A temporary database directory removed when the guard is dropped —
 /// the same teardown every sibling suite does explicitly, made
@@ -97,6 +97,16 @@ fn library_db(label: &str) -> (Connection, TempDir) {
     run_migrations(&mut conn, Path::new("unused-backup-dir"))
         .expect("migrations should apply to a fresh database");
     (conn, TempDir(dir))
+}
+
+/// Opens the caller's transaction this test's repository calls join:
+/// the multi-statement writers and multi-read snapshots refuse an
+/// autocommit connection in debug builds (D-037/D-051, T-623), so a
+/// bare harness connection would panic. Held for the rest of the
+/// test's scope; the drop sends the ROLLBACK, which the discarded
+/// temporary database makes unobservable.
+fn joined_transaction(conn: &Connection) -> Transaction<'_> {
+    conn.unchecked_transaction().expect("BEGIN should succeed")
 }
 
 /// Asserts the canonical UUIDv7 TEXT shape of a row id (DB-002/D-031):
@@ -571,6 +581,7 @@ fn a_variant_name_freed_by_a_soft_delete_becomes_reusable() {
     // The NOCASE index covers active rows only (§6.2): soft-deleting
     // the holder frees the name.
     let (conn, _dir) = library_db("name-reuse");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -873,6 +884,7 @@ fn a_no_op_variant_update_changes_nothing_including_the_stamp() {
 #[test]
 fn updating_a_deleted_variant_is_a_typed_error() {
     let (conn, _dir) = library_db("update-deleted");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -906,6 +918,7 @@ fn updating_a_deleted_variant_is_a_typed_error() {
 #[test]
 fn set_main_switches_the_flag_without_restamping_and_leaves_other_instructions_alone() {
     let (conn, _dir) = library_db("set-main");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -952,6 +965,7 @@ fn set_main_switches_the_flag_without_restamping_and_leaves_other_instructions_a
 #[test]
 fn making_a_deleted_variant_main_is_a_typed_error() {
     let (conn, _dir) = library_db("set-main-deleted");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -980,6 +994,7 @@ fn making_a_deleted_variant_main_is_a_typed_error() {
 #[test]
 fn deleting_an_unassigned_non_main_variant_soft_deletes_it() {
     let (conn, _dir) = library_db("delete-soft");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -1025,6 +1040,7 @@ fn the_last_active_variant_cannot_be_deleted_whatever_the_replacement() {
     // LIB-025 is the absolute refusal; it fires even when the caller
     // names a replacement (which could only be a non-sibling here).
     let (conn, _dir) = library_db("delete-last");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let (other, other_main) = seed_instruction(&conn, 2);
 
@@ -1050,6 +1066,7 @@ fn the_last_active_variant_cannot_be_deleted_whatever_the_replacement() {
 #[test]
 fn deleting_the_main_variant_requires_a_named_replacement() {
     let (conn, _dir) = library_db("delete-main-required");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     create_variant(
         &conn,
@@ -1085,6 +1102,7 @@ fn a_missing_main_surfaces_as_a_typed_error_not_a_guess() {
     // any cell. The default replacement then refuses to guess
     // (DB-017: surfaced, not repaired) instead of panicking.
     let (conn, _dir) = library_db("no-active-main");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -1123,6 +1141,7 @@ fn a_missing_main_surfaces_as_a_typed_error_not_a_guess() {
 #[test]
 fn deleting_the_main_variant_promotes_the_replacement_and_moves_assignments() {
     let (conn, _dir) = library_db("delete-main-promotes");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -1186,6 +1205,7 @@ fn deleting_an_assigned_variant_defaults_the_replacement_to_the_main() {
     // LIB-023: the dialog's default is "the main one" — so is the
     // repository's.
     let (conn, _dir) = library_db("delete-default-main");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -1226,6 +1246,7 @@ fn deleting_an_assigned_variant_defaults_the_replacement_to_the_main() {
 #[test]
 fn a_replacement_that_is_not_an_active_sibling_is_a_typed_error() {
     let (conn, _dir) = library_db("delete-bad-replacement");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -1286,6 +1307,7 @@ fn a_replacement_that_is_not_an_active_sibling_is_a_typed_error() {
 #[test]
 fn restore_variant_reactivates_and_a_reused_name_is_a_typed_conflict() {
     let (conn, _dir) = library_db("restore-variant");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -1425,6 +1447,7 @@ fn per_project_replacements_compose_reassign_after_the_delete() {
 #[test]
 fn hiding_keeps_variants_assignments_and_position_and_is_idempotent() {
     let (conn, _dir) = library_db("hide");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let heading = seed_heading(&conn, 1, 2);
     let (after, _) = seed_instruction(&conn, 2);
@@ -1649,6 +1672,7 @@ fn renaming_and_level_changes_restamp_and_a_no_op_changes_nothing() {
 #[test]
 fn moving_an_item_renumbers_the_range_and_keeps_the_sequence_dense() {
     let (conn, _dir) = library_db("move");
+    let _tx = joined_transaction(&conn);
     let a = seed_heading(&conn, 1, 2);
     let (b, _) = seed_instruction(&conn, 1);
     let (c, _) = seed_instruction(&conn, 2);
@@ -1687,6 +1711,7 @@ fn moving_an_item_renumbers_the_range_and_keeps_the_sequence_dense() {
 #[test]
 fn moving_out_of_the_table_range_is_a_typed_error_and_touches_nothing() {
     let (conn, _dir) = library_db("move-range");
+    let _tx = joined_transaction(&conn);
     let a = seed_heading(&conn, 1, 2);
     let (b, _) = seed_instruction(&conn, 1);
 
@@ -1742,6 +1767,7 @@ fn a_move_inside_a_transaction_rolls_back_as_a_set() {
 #[test]
 fn replacing_the_whole_order_writes_a_dense_permutation_without_restamping() {
     let (conn, _dir) = library_db("set-order");
+    let _tx = joined_transaction(&conn);
     let a = seed_heading(&conn, 1, 2);
     let (b, _) = seed_instruction(&conn, 1);
     let (c, _) = seed_instruction(&conn, 2);
@@ -1774,6 +1800,7 @@ fn replacing_the_whole_order_writes_a_dense_permutation_without_restamping() {
 #[test]
 fn replacing_the_whole_order_refuses_a_non_permutation_before_writing() {
     let (conn, _dir) = library_db("set-order-invalid");
+    let _tx = joined_transaction(&conn);
     let a = seed_heading(&conn, 1, 2);
     let (b, _) = seed_instruction(&conn, 1);
     let c = seed_heading(&conn, 2, 3);
@@ -1832,6 +1859,7 @@ fn replacing_the_whole_order_joins_the_callers_transaction() {
 #[test]
 fn deleting_a_heading_closes_the_gap_and_an_instruction_is_not_a_heading() {
     let (conn, _dir) = library_db("delete-heading");
+    let _tx = joined_transaction(&conn);
     let a = seed_heading(&conn, 1, 2);
     let (b, _) = seed_instruction(&conn, 1);
     let h = seed_heading(&conn, 2, 3);
@@ -1870,6 +1898,7 @@ fn deleting_the_last_item_empties_the_table_and_a_blank_title_hits_the_check_flo
     // the §6.2 trim CHECK floor at creation time (the update path is
     // pinned elsewhere).
     let (conn, _dir) = library_db("delete-last-item");
+    let _tx = joined_transaction(&conn);
     let heading = seed_heading(&conn, 1, 2);
 
     delete_heading(&conn, &heading.id).expect("the last row deletes");
@@ -1984,6 +2013,7 @@ fn an_assignment_requires_an_active_variant_of_the_same_instruction() {
     // DB-012's three failure causes: an unknown variant, another
     // instruction's variant, and a soft-deleted variant.
     let (conn, _dir) = library_db("assign-variant-rules");
+    let _tx = joined_transaction(&conn);
     let (item, _) = seed_instruction(&conn, 1);
     let (other, _) = seed_instruction(&conn, 2);
     let other_alt = create_variant(
@@ -2810,6 +2840,7 @@ fn custom_text_allows_empty_and_refuses_unknown_or_heading_targets() {
 #[test]
 fn deleting_or_reassigning_a_variant_never_rewrites_custom_cells() {
     let (conn, _dir) = library_db("custom-target-isolation");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,
@@ -3158,6 +3189,7 @@ fn extend_custom_text_without_an_active_main_refuses_instead_of_guessing() {
 #[test]
 fn deleting_a_variant_moves_the_extend_base_and_keeps_the_supplement() {
     let (conn, _dir) = library_db("extend-delete-move");
+    let _tx = joined_transaction(&conn);
     let (item, main) = seed_instruction(&conn, 1);
     let alt = create_variant(
         &conn,

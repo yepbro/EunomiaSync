@@ -33,7 +33,7 @@ use eunomia_store::action_log::{
     Level, LogEntry, LogRecord, Outcome, Visibility, insert, list,
 };
 use eunomia_store::storage::{StorageError, open_db, run_migrations};
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 /// A fixed mid-day DB-002 timestamp the date fixtures build around.
 const BASE_TS: &str = "2026-11-10T12:00:00.000Z";
@@ -66,6 +66,16 @@ fn journal_db(label: &str) -> (Connection, PathBuf) {
     run_migrations(&mut conn, Path::new("unused-backup-dir"))
         .expect("migrations should apply to a fresh database");
     (conn, dir)
+}
+
+/// Opens the caller's transaction this test's repository calls join:
+/// the multi-statement writers and multi-read snapshots refuse an
+/// autocommit connection in debug builds (D-037/D-051, T-623), so a
+/// bare harness connection would panic. Held for the rest of the
+/// test's scope; the drop sends the ROLLBACK, which the discarded
+/// temporary database makes unobservable.
+fn joined_transaction(conn: &Connection) -> Transaction<'_> {
+    conn.unchecked_transaction().expect("BEGIN should succeed")
 }
 
 /// Closes the connection before removing the temporary directory —
@@ -131,6 +141,7 @@ fn query(conn: &Connection, query: &ActivityQuery) -> ActivityPage {
 #[test]
 fn the_date_bounds_are_inclusive() {
     let (conn, dir) = journal_db("date-bounds");
+    let _tx = joined_transaction(&conn);
     let before = seed(
         &conn,
         "2026-11-09T23:59:59.999Z",
@@ -205,12 +216,14 @@ fn the_date_bounds_are_inclusive() {
     let page = query(&conn, &instant);
     assert_eq!(ids(&page), vec![mid]);
     assert_eq!(page.total, 1);
+    drop(_tx);
     teardown(conn, dir);
 }
 
 #[test]
 fn timestamps_outside_the_db002_shape_are_rejected_not_guessed() {
     let (conn, dir) = journal_db("ts-shape");
+    let _tx = joined_transaction(&conn);
     seed(
         &conn,
         BASE_TS,
@@ -251,12 +264,14 @@ fn timestamps_outside_the_db002_shape_are_rejected_not_guessed() {
             other => panic!("a {bad:?} {field} must be rejected, got {other:?}"),
         }
     }
+    drop(_tx);
     teardown(conn, dir);
 }
 
 #[test]
 fn an_inverted_date_range_is_rejected() {
     let (conn, dir) = journal_db("inverted");
+    let _tx = joined_transaction(&conn);
     let mut bounds = page_query(10);
     bounds.from_ts = Some("2026-11-11T00:00:00.000Z".to_owned());
     bounds.to_ts = Some("2026-11-10T00:00:00.000Z".to_owned());
@@ -269,12 +284,14 @@ fn an_inverted_date_range_is_rejected() {
         }
         other => panic!("an inverted range must be rejected, got {other:?}"),
     }
+    drop(_tx);
     teardown(conn, dir);
 }
 
 #[test]
 fn the_project_filter_matches_exactly_one_id() {
     let (conn, dir) = journal_db("project");
+    let _tx = joined_transaction(&conn);
     let alpha = "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f";
     let beta = "0193a2bb-2222-7333-9c6d-1a2b3c4d5e6f";
     let a1 = seed(
@@ -314,12 +331,14 @@ fn the_project_filter_matches_exactly_one_id() {
     let page = query(&conn, &by_project);
     assert_eq!(page.records.len(), 0);
     assert_eq!(page.total, 0);
+    drop(_tx);
     teardown(conn, dir);
 }
 
 #[test]
 fn filter_values_never_change_the_querys_shape() {
     let (conn, dir) = journal_db("injection");
+    let _tx = joined_transaction(&conn);
     let hostile = "x' OR '1'='1"; // classic SQL-injection payload as a project id
     let innocent = seed(
         &conn,
@@ -356,12 +375,14 @@ fn filter_values_never_change_the_querys_shape() {
     let page = query(&conn, &by_hostile_action);
     assert_eq!(page.total, 0, "a bound parameter cannot widen the filter");
     let _ = innocent;
+    drop(_tx);
     teardown(conn, dir);
 }
 
 #[test]
 fn the_action_filter_matches_any_of_the_selected_actions() {
     let (conn, dir) = journal_db("actions");
+    let _tx = joined_transaction(&conn);
     let added = seed(
         &conn,
         BASE_TS,
@@ -396,12 +417,14 @@ fn the_action_filter_matches_any_of_the_selected_actions() {
     let all = query(&conn, &page_query(10));
     assert_eq!(ids(&all), vec![archived, changed, added]);
     assert_eq!(all.total, 3);
+    drop(_tx);
     teardown(conn, dir);
 }
 
 #[test]
 fn the_result_filter_matches_each_outcome() {
     let (conn, dir) = journal_db("result");
+    let _tx = joined_transaction(&conn);
     let ok_row = seed(
         &conn,
         BASE_TS,
@@ -438,6 +461,7 @@ fn the_result_filter_matches_each_outcome() {
         assert_eq!(ids(&page), expected, "the {result:?} filter");
         assert_eq!(page.total, 1);
     }
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -448,6 +472,7 @@ fn the_result_filter_matches_each_outcome() {
 #[test]
 fn a_user_visibility_filter_never_returns_diagnostic_entries() {
     let (conn, dir) = journal_db("visibility-invariant");
+    let _tx = joined_transaction(&conn);
     // Pairs of user/diagnostic entries stamped identically apart from
     // visibility, across several actions, projects and results — a
     // diagnostic twin exists for every filter combination below.
@@ -521,6 +546,7 @@ fn a_user_visibility_filter_never_returns_diagnostic_entries() {
     let mut both = page_query(10);
     both.visibility = None;
     assert_eq!(query(&conn, &both).total, 6);
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -531,6 +557,7 @@ fn a_user_visibility_filter_never_returns_diagnostic_entries() {
 #[test]
 fn the_filters_combine_with_and() {
     let (conn, dir) = journal_db("combined");
+    let _tx = joined_transaction(&conn);
     let alpha = "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f";
     let beta = "0193a2bb-2222-7333-9c6d-1a2b3c4d5e6f";
     // Four entries walking one field each away from the first.
@@ -619,6 +646,7 @@ fn the_filters_combine_with_and() {
         5,
         "without the upper date bound"
     );
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -629,6 +657,7 @@ fn the_filters_combine_with_and() {
 #[test]
 fn pages_do_not_overlap_and_cover_the_whole_filtered_set() {
     let (conn, dir) = journal_db("pagination");
+    let _tx = joined_transaction(&conn);
     let mut expected = Vec::new();
     for index in 0..7 {
         expected.push(seed(
@@ -663,12 +692,14 @@ fn pages_do_not_overlap_and_cover_the_whole_filtered_set() {
 
     // A limit larger than the set returns everything in one page.
     assert_eq!(ids(&query(&conn, &page_query(100))), expected);
+    drop(_tx);
     teardown(conn, dir);
 }
 
 #[test]
 fn equal_ts_entries_page_stably_by_the_id_tiebreaker() {
     let (conn, dir) = journal_db("equal-ts");
+    let _tx = joined_transaction(&conn);
     // Six entries sharing one timestamp: only the id tiebreaker can
     // order them, and it must order them the same way on every page.
     let mut expected = Vec::new();
@@ -691,12 +722,14 @@ fn equal_ts_entries_page_stably_by_the_id_tiebreaker() {
         seen.extend(ids(&query(&conn, &page)));
     }
     assert_eq!(seen, expected, "the tiebreaker is stable across pages");
+    drop(_tx);
     teardown(conn, dir);
 }
 
 #[test]
 fn ts_is_the_primary_order_key_the_id_only_breaks_ties() {
     let (conn, dir) = journal_db("ts-primary");
+    let _tx = joined_transaction(&conn);
     // Insert order deliberately contradicts ts order: the third insert
     // carries the newest timestamp. The window sorts by time, so it
     // leads; `recent` (insert order) would put it last — the two seams
@@ -741,6 +774,7 @@ fn ts_is_the_primary_order_key_the_id_only_breaks_ties() {
         "time is the primary order key"
     );
     assert_eq!(page.records[0].id, newest);
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -751,6 +785,7 @@ fn ts_is_the_primary_order_key_the_id_only_breaks_ties() {
 #[test]
 fn corrupt_cells_fail_the_list_read_explicitly() {
     let (conn, dir) = journal_db("corrupt-cells");
+    let _tx = joined_transaction(&conn);
     seed(
         &conn,
         BASE_TS,
@@ -809,12 +844,14 @@ fn corrupt_cells_fail_the_list_read_explicitly() {
         }
         other => panic!("a shapeless ts cell must fail the read, got {other:?}"),
     }
+    drop(_tx);
     teardown(conn, dir);
 }
 
 #[test]
 fn the_page_round_trips_every_column_of_a_full_entry() {
     let (conn, dir) = journal_db("roundtrip");
+    let _tx = joined_transaction(&conn);
     let mut entry = LogEntry::new(
         Action::SyncProjectResult,
         Level::Warn,
@@ -862,6 +899,7 @@ fn the_page_round_trips_every_column_of_a_full_entry() {
         record.details,
         Some(serde_json::json!({ "code": "E_SYNC_RUNNING" }))
     );
+    drop(_tx);
     teardown(conn, dir);
 }
 

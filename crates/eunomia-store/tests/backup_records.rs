@@ -66,7 +66,7 @@ use eunomia_store::projects::{AddedVia, NewProject};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::storage::{open_db, run_migrations};
 use eunomia_store::sync_runs::{NewSyncRunProject, create_running};
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 /// A temporary directory removed when the guard is dropped (the
 /// `tests/sync_runs.rs` pattern).
@@ -109,6 +109,16 @@ fn records_db(label: &str) -> (Connection, TempDir, PathBuf) {
         .expect("migrations should apply to a fresh database");
     let data_dir = dir.join("data");
     (conn, TempDir(dir), data_dir)
+}
+
+/// Opens the caller's transaction this test's repository calls join:
+/// the multi-statement writers and multi-read snapshots refuse an
+/// autocommit connection in debug builds (D-037/D-051, T-623), so a
+/// bare harness connection would panic. Held for the rest of the
+/// test's scope; the drop sends the ROLLBACK, which the discarded
+/// temporary database makes unobservable.
+fn joined_transaction(conn: &Connection) -> Transaction<'_> {
+    conn.unchecked_transaction().expect("BEGIN should succeed")
 }
 
 /// Registers project `n` and returns its id (the link table's FK
@@ -301,6 +311,7 @@ fn stamp_time(n: usize) -> BackupTime {
 #[test]
 fn insert_writes_the_checked_copy_row_verbatim() {
     let (conn, _guard, _data) = records_db("ok-shape");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let backup_path = agents_path(&project, "Project 1", 1, stamp_time(1));
@@ -344,6 +355,7 @@ fn insert_writes_the_discarded_history_row_verbatim() {
     // born terminal — the §6.2 CHECK member is the only difference
     // from the checked-copy shape.
     let (conn, _guard, _data) = records_db("discarded-shape");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let backup_path = agents_path(&project, "Project 1", 1, stamp_time(1));
@@ -388,6 +400,7 @@ fn a_claimed_backup_path_is_the_typed_refusal() {
     // database half of the file side's `create_new` never-overwrite
     // rule (D-091).
     let (conn, _guard, _data) = records_db("unique-path");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let backup_path = agents_path(&project, "Project 1", 1, stamp_time(1));
@@ -438,6 +451,7 @@ fn a_claimed_backup_path_is_the_typed_refusal() {
 #[test]
 fn an_unbacked_project_or_run_is_the_typed_refusal() {
     let (conn, _guard, _data) = records_db("fk-floor");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
 
@@ -503,6 +517,7 @@ fn an_unbacked_project_or_run_is_the_typed_refusal() {
 #[test]
 fn last_checked_answers_the_newest_ok_copy_of_the_pair() {
     let (conn, _guard, _data) = records_db("newest");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let source = "/repos/repo-1/AGENTS.md";
@@ -537,6 +552,7 @@ fn a_same_stamp_pair_resolves_newest_by_the_id() {
     // `created_at`, and the LATER insert (a greater UUIDv7, D-031's
     // creation order) is the newest copy.
     let (conn, _guard, _data) = records_db("tiebreak");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let source = "/repos/repo-1/AGENTS.md";
@@ -583,6 +599,7 @@ fn last_checked_is_invisible_to_terminal_statuses() {
     // record at one — with only terminal rows, the pair has no
     // checked copy.
     let (conn, _guard, _data) = records_db("terminal");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let source = "/repos/repo-1/AGENTS.md";
@@ -637,6 +654,7 @@ fn last_checked_is_invisible_to_terminal_statuses() {
 #[test]
 fn last_checked_scopes_by_the_project_and_file_pair() {
     let (conn, _guard, _data) = records_db("pairs");
+    let _tx = joined_transaction(&conn);
     let first = seed_project(&conn, 1);
     let second = seed_project(&conn, 2);
     let run = seed_run(&conn, &first);
@@ -709,6 +727,7 @@ fn last_checked_answers_none_where_no_checked_copy_exists() {
 #[test]
 fn all_paths_returns_every_claimed_path_across_statuses() {
     let (conn, _guard, _data) = records_db("all-paths");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let source = "/repos/repo-1/AGENTS.md";
@@ -754,6 +773,7 @@ fn the_retention_service_prunes_rows_written_by_this_repository() {
     // deleted with their records `pruned`, the newest file alive and
     // its record still `ok`.
     let (conn, _guard, data_dir) = records_db("handshake");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let source = "/repos/repo-1/AGENTS.md";
@@ -857,6 +877,7 @@ fn list_for_project_returns_every_status_newest_first_and_scoped() {
     // never deleted (§6.4) — newest first by the D-122 ordering, and
     // strictly scoped to the caller's project.
     let (conn, _guard, _data) = records_db("list");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let other = seed_project(&conn, 2);
     let run = seed_run(&conn, &project);
@@ -941,6 +962,7 @@ fn list_for_project_breaks_the_same_stamp_tie_by_id_desc() {
     // the LATER insert (a greater UUIDv7, D-031's creation order)
     // is the newer row.
     let (conn, _guard, _data) = records_db("list-tie");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let source = "/repos/repo-1/AGENTS.md";
@@ -985,6 +1007,7 @@ fn list_for_project_breaks_the_same_stamp_tie_by_id_desc() {
 #[test]
 fn list_for_project_answers_empty_for_a_project_without_records() {
     let (conn, _guard, _data) = records_db("list-empty");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
 
     let page = list_for_project(&conn, &project, u32::MAX, 0).expect("the listing should work");
@@ -1002,6 +1025,7 @@ fn list_for_project_refuses_a_corrupt_status_cell() {
     // statement (the `sync_runs` suite's corrupt-cell pattern) — the
     // read under test never bypasses anything.
     let (conn, _guard, _data) = records_db("list-corrupt");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let id = insert(
@@ -1043,6 +1067,7 @@ fn list_for_project_slices_the_page_and_counts_outside_it() {
     // keeps counting the whole scoped history, independent of the
     // window (the count a paginating UI needs for "page N of M").
     let (conn, _guard, _data) = records_db("list-page");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let source = "/repos/repo-1/AGENTS.md";
@@ -1136,6 +1161,7 @@ fn get_answers_the_id_addressed_row_verbatim() {
     // discipline as the insert-shape oracle, so a swapped column
     // binding fails here too.
     let (conn, _guard, _data) = records_db("get-row");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let backup_path = agents_path(&project, "Project 1", 1, stamp_time(1));
@@ -1172,6 +1198,7 @@ fn get_answers_none_for_an_unknown_id() {
     // `None` is the honest absence (the command layer's typed
     // E_VALIDATION refusal) — never a guessed or nearest row.
     let (conn, _guard, _data) = records_db("get-unknown");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     insert(
@@ -1196,6 +1223,7 @@ fn get_refuses_a_corrupt_status_cell() {
     // The same D-039 posture as the listing: a status cell outside the
     // CHECK is the typed `Member` refusal, planted the same way.
     let (conn, _guard, _data) = records_db("get-corrupt");
+    let _tx = joined_transaction(&conn);
     let project = seed_project(&conn, 1);
     let run = seed_run(&conn, &project);
     let id = insert(

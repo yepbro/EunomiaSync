@@ -74,7 +74,7 @@ use std::path::PathBuf;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::Connection;
 
-use crate::storage::StorageError;
+use crate::storage::{StorageError, assert_joins_caller_transaction};
 use crate::values::now_utc;
 
 /// The severity of an entry (the `action_log.level` CHECK of §6.2).
@@ -1069,7 +1069,14 @@ pub struct ActivityPage {
 /// inverted ([`ActionLogError::Range`]), when a returned row fails
 /// vocabulary, `ts`-shape ([`ActionLogError::TsCell`]) or JSON
 /// validation, and [`StorageError::Sql`] when either statement fails.
+///
+/// Both queries (the page and its total) run in the caller's
+/// transaction, so the pair describes one consistent state.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn list(conn: &Connection, query: &ActivityQuery) -> Result<ActivityPage, StorageError> {
+    assert_joins_caller_transaction(conn);
     validate_query_bounds(query)?;
     // Filter clauses: fixed SQL fragments joined with AND, with every
     // value bound as a parameter. `conditions` and `params` grow in
@@ -1297,14 +1304,20 @@ pub struct CleanupCounts {
 ///
 /// # Panics
 ///
-/// Panics only when the cutoff arithmetic overflows a `jiff`
-/// `Timestamp` — impossible for §6.5-validated `max_days` values
-/// (7–3650; see [`LogLimits`]).
+/// Panics when the cutoff arithmetic overflows a `jiff` `Timestamp`
+/// — impossible for §6.5-validated `max_days` values (7–3650; see
+/// [`LogLimits`]) — and, in debug builds, at the entry when the
+/// connection is not inside a caller transaction (release builds
+/// compile that check out).
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn cleanup(
     conn: &Connection,
     limits: &LogLimits,
     now: Timestamp,
 ) -> Result<CleanupCounts, StorageError> {
+    assert_joins_caller_transaction(conn);
     let cutoff = age_cutoff(now, limits.max_days);
     let log_entries = conn.execute(
         "DELETE FROM action_log

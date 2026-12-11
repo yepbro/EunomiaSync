@@ -68,7 +68,7 @@ use eunomia_store::projects::{AddedVia, NewProject, create as create_project};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::storage::{StorageError, open_db, run_migrations};
 use eunomia_store::values::new_id;
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 /// A temporary directory removed when the guard is dropped (the
 /// `tests/library_versions.rs` pattern).
@@ -112,6 +112,16 @@ fn retention_db(label: &str) -> (Connection, TempDir, PathBuf) {
         .expect("migrations should apply to a fresh database");
     let data_dir = dir.join("data");
     (conn, TempDir(dir), data_dir)
+}
+
+/// Opens the caller's transaction this test's repository calls join:
+/// the multi-statement writers and multi-read snapshots refuse an
+/// autocommit connection in debug builds (D-037/D-051, T-623), so a
+/// bare harness connection would panic. Held for the rest of the
+/// test's scope; the drop sends the ROLLBACK, which the discarded
+/// temporary database makes unobservable.
+fn joined_transaction(conn: &Connection) -> Transaction<'_> {
+    conn.unchecked_transaction().expect("BEGIN should succeed")
 }
 
 /// Registers project `n` and returns its id.
@@ -365,6 +375,7 @@ fn five_seeded(
 #[test]
 fn keep_3_after_five_syncs_leaves_exactly_the_three_newest() {
     let (conn, _guard, data_dir) = retention_db("n3-five-syncs");
+    let _tx = joined_transaction(&conn);
     let project_id = seed_project(&conn, 1);
 
     let mut paths = Vec::new();
@@ -407,6 +418,7 @@ fn keep_3_after_five_syncs_leaves_exactly_the_three_newest() {
 #[test]
 fn keep_1_leaves_only_the_newest_copy() {
     let (conn, _guard, data_dir) = retention_db("n1");
+    let _tx = joined_transaction(&conn);
     let project_id = seed_project(&conn, 1);
     let paths = five_seeded(&conn, &data_dir, &project_id, "Project 1");
 
@@ -432,6 +444,7 @@ fn keep_1_leaves_only_the_newest_copy() {
 #[test]
 fn zero_and_negative_keep_still_keep_the_newest_copy() {
     let (conn, _guard, data_dir) = retention_db("clamp");
+    let _tx = joined_transaction(&conn);
     let project_id = seed_project(&conn, 1);
     let paths = five_seeded(&conn, &data_dir, &project_id, "Project 1");
 
@@ -464,6 +477,7 @@ fn zero_and_negative_keep_still_keep_the_newest_copy() {
 #[test]
 fn a_same_millisecond_pair_resolves_by_the_newest_id() {
     let (conn, _guard, data_dir) = retention_db("tie-break");
+    let _tx = joined_transaction(&conn);
     let project_id = seed_project(&conn, 1);
     let source = "/repos/repo-1/AGENTS.md";
     // Two real UUIDv7 ids from the store's own generator: strictly
@@ -545,6 +559,7 @@ fn a_same_millisecond_pair_resolves_by_the_newest_id() {
 #[test]
 fn the_limit_is_per_project_and_file_pair() {
     let (conn, _guard, data_dir) = retention_db("pairs");
+    let _tx = joined_transaction(&conn);
     let project_a = seed_project(&conn, 1);
     let project_b = seed_project(&conn, 2);
     // Pair 1: project A, AGENTS.md — five copies, the only pair over
@@ -627,6 +642,7 @@ fn the_limit_is_per_project_and_file_pair() {
 #[test]
 fn terminal_status_records_are_invisible_to_the_limit() {
     let (conn, _guard, data_dir) = retention_db("terminal");
+    let _tx = joined_transaction(&conn);
     let project_id = seed_project(&conn, 1);
     let source = "/repos/repo-1/AGENTS.md";
     // Timeline: t1 ok, t2 pruned, t3 ok, t4 missing, t5 ok, t6
@@ -740,6 +756,7 @@ fn terminal_status_records_are_invisible_to_the_limit() {
 #[test]
 fn a_vanished_copy_converges_and_a_second_run_changes_nothing() {
     let (conn, _guard, data_dir) = retention_db("vanished");
+    let _tx = joined_transaction(&conn);
     let project_id = seed_project(&conn, 1);
     let source = "/repos/repo-1/AGENTS.md";
     for n in 1..=4 {
@@ -818,6 +835,7 @@ fn a_vanished_copy_converges_and_a_second_run_changes_nothing() {
 #[test]
 fn a_refused_removal_skips_the_record_reports_it_and_continues() {
     let (conn, _guard, data_dir) = retention_db("refused");
+    let _tx = joined_transaction(&conn);
     let project_id = seed_project(&conn, 1);
     let source = "/repos/repo-1/AGENTS.md";
     for n in 1..=3 {
@@ -910,6 +928,7 @@ fn a_refused_removal_skips_the_record_reports_it_and_continues() {
 #[test]
 fn hostile_backup_paths_are_reported_and_never_deleted() {
     let (conn, _guard, data_dir) = retention_db("hostile");
+    let _tx = joined_transaction(&conn);
     let project_id = seed_project(&conn, 1);
     let source = "/repos/repo-1/AGENTS.md";
     // The escape's target, outside the data directory: it must be
@@ -1044,8 +1063,15 @@ fn a_failed_mark_rolls_back_and_the_next_run_converges() {
         "the files removed before the failure stay removed (fs has no rollback)"
     );
 
-    let outcome =
-        backup_retention::apply(&conn, &data_dir, 1).expect("the convergence run should succeed");
+    // The convergence run joins its own caller transaction (the same
+    // contract the failing run did); the commit is the "next run
+    // finished" fact the final assertions read back.
+    let convergence = joined_transaction(&conn);
+    let outcome = backup_retention::apply(&convergence, &data_dir, 1)
+        .expect("the convergence run should succeed");
+    convergence
+        .commit()
+        .expect("the convergence marks should stay committed");
     assert_eq!(
         outcome.pruned, 3,
         "the vanished files' records converge on NotFound, the live one prunes"
@@ -1072,6 +1098,7 @@ fn a_failed_mark_rolls_back_and_the_next_run_converges() {
 #[test]
 fn an_empty_table_and_pairs_within_the_limit_change_nothing() {
     let (conn, _guard, data_dir) = retention_db("noops");
+    let _tx = joined_transaction(&conn);
     let outcome = backup_retention::apply(&conn, &data_dir, 3)
         .expect("retention over an empty table should succeed");
     assert_eq!(outcome.pruned, 0, "an empty table prunes nothing");
@@ -1185,6 +1212,7 @@ const PRUNABLE_ROWS_SQL: &str = "WITH ranked AS (
 #[test]
 fn the_retention_window_plan_walks_the_pair_index() {
     let (conn, _guard, data_dir) = retention_db("plan-pin");
+    let _tx = joined_transaction(&conn);
     let project_one = seed_project(&conn, 1);
     let project_two = seed_project(&conn, 2);
     let agents_source = "/repos/repo-1/AGENTS.md";

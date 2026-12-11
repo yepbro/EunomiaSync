@@ -82,7 +82,7 @@ use std::fmt;
 use rusqlite::Connection;
 
 use crate::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility, insert};
-use crate::storage::StorageError;
+use crate::storage::{StorageError, assert_joins_caller_transaction};
 use crate::values::new_id;
 
 // ---- Vocabularies -------------------------------------------------------------
@@ -555,11 +555,15 @@ impl SyncRunProjectRow {
 /// input; the caller's transaction rollback then removes the run row
 /// this function already inserted, which is the atomicity the
 /// integration suite pins.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn create_running(
     conn: &Connection,
     started_at: &str,
     projects: &[NewSyncRunProject<'_>],
 ) -> Result<SyncRun, SyncRunsError> {
+    assert_joins_caller_transaction(conn);
     let id = new_id();
     conn.execute(
         "INSERT INTO sync_runs (
@@ -898,11 +902,15 @@ const EMPTY_RUN_DETAILS: &str = "no active projects to synchronize";
 /// family, the miss named in its `Display`), or when no `running` row
 /// matches — an unknown id or an already-finished run (the
 /// [`mark_project_skipped`] ruling).
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn finish_run(
     conn: &Connection,
     run_id: &str,
     finished_at: &str,
 ) -> Result<SyncRun, SyncRunsError> {
+    assert_joins_caller_transaction(conn);
     // The counted truth: §9.4's verdict reads the per-project rows,
     // not the caller's memory of them — one GROUP BY is the whole
     // counting rule, and the same counts become the row's counters.
@@ -1066,7 +1074,11 @@ pub fn finish_run(
 /// [`StorageError`] kept whole; in practice the `Sql` member — see
 /// the variant). Zero matched rows is `Ok(0)`, not an error (see
 /// above) — and writes no entry, the healthy-startup silence.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn mark_interrupted_runs(conn: &Connection, finished_at: &str) -> Result<usize, SyncRunsError> {
+    assert_joins_caller_transaction(conn);
     // The corpse ids, before the bulk UPDATE (D-244): the entries
     // name the runs the sweep is about to take, and the UPDATE's own
     // WHERE clause re-derives the same set inside this transaction.

@@ -47,7 +47,7 @@ use eunomia_store::projects::{
 };
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::storage::{open_db, run_migrations};
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 /// A temporary database directory removed when the guard is dropped —
 /// the same teardown every sibling suite does explicitly, made
@@ -90,6 +90,16 @@ fn projects_db(label: &str) -> (Connection, TempDir) {
     run_migrations(&mut conn, Path::new("unused-backup-dir"))
         .expect("migrations should apply to a fresh database");
     (conn, TempDir(dir))
+}
+
+/// Opens the caller's transaction this test's repository calls join:
+/// the multi-statement writers and multi-read snapshots refuse an
+/// autocommit connection in debug builds (D-037/D-051, T-623), so a
+/// bare harness connection would panic. Held for the rest of the
+/// test's scope; the drop sends the ROLLBACK, which the discarded
+/// temporary database makes unobservable.
+fn joined_transaction(conn: &Connection) -> Transaction<'_> {
+    conn.unchecked_transaction().expect("BEGIN should succeed")
 }
 
 /// Asserts the canonical UUIDv7 TEXT shape of a row id (DB-002/D-031):
@@ -542,6 +552,7 @@ fn archive_and_restore_keep_the_rows_position() {
 #[test]
 fn reorder_renumbers_the_whole_table_to_one_through_n() {
     let (conn, _dir) = projects_db("reorder");
+    let _tx = joined_transaction(&conn);
     let a = seed(&conn, 1);
     let b = seed(&conn, 2);
     let c = seed(&conn, 3);
@@ -558,6 +569,7 @@ fn reorder_renumbers_the_whole_table_to_one_through_n() {
 #[test]
 fn reorder_rejects_a_set_that_is_not_a_permutation_and_touches_nothing() {
     let (conn, _dir) = projects_db("reorder-mismatch");
+    let _tx = joined_transaction(&conn);
     let a = seed(&conn, 1);
     let b = seed(&conn, 2);
     let c = seed(&conn, 3);
@@ -1160,6 +1172,7 @@ fn creation_appends_after_a_reorder() {
     // sequence the renumbering produced, not restart from the row
     // count or anything positional.
     let (conn, _dir) = projects_db("append-after-reorder");
+    let _tx = joined_transaction(&conn);
     let a = seed(&conn, 1);
     let b = seed(&conn, 2);
     let c = seed(&conn, 3);

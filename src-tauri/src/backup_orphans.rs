@@ -374,8 +374,11 @@ mod tests {
         )
         .expect("the fixture project")
         .id;
+        let seeding = conn
+            .unchecked_transaction()
+            .expect("the fixture's caller transaction");
         let run = sync_runs::create_running(
-            &conn,
+            &seeding,
             "2026-11-21T12:00:00.000Z",
             &[NewSyncRunProject {
                 project_id: &project,
@@ -385,6 +388,9 @@ mod tests {
         )
         .expect("the fixture run")
         .id;
+        seeding
+            .commit()
+            .expect("the fixture seed should stay committed");
         backup_records::insert(
             &conn,
             &backup_records::NewBackupRecord {

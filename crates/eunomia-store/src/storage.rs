@@ -721,6 +721,24 @@ fn sweep_stale_temporaries(
     Ok(())
 }
 
+/// The D-037/D-051 caller-transaction contract, enforced. The
+/// multi-statement writers and the multi-read snapshots are atomic or
+/// consistent only inside the transaction their caller holds (`Db::run`
+/// opens one per operation); driven on an autocommit connection they
+/// run statement by statement and leave the half-done state the docs
+/// warn about. A debug build panics at the operation's entry; a release
+/// build compiles the check out (the `debug_assert!` form — release
+/// behavior is unchanged). The covered set and the pins live in
+/// `tests/transaction_contract.rs`.
+pub(crate) fn assert_joins_caller_transaction(conn: &Connection) {
+    debug_assert!(
+        !conn.is_autocommit(),
+        "this operation joins the caller's transaction: wrap the call \
+         in one (UncheckedTransaction / Db::run) instead of driving it \
+         on an autocommit connection",
+    );
+}
+
 /// Runs `op`, retrying the transient Windows holds spec §9.5 prescribes
 /// for file writes (an antivirus scanner briefly holding a freshly
 /// created file): a sharing violation or access denied is retried up to

@@ -168,7 +168,7 @@ use rusqlite::Connection;
 
 use eunomia_core::backup_name::backup_os_path;
 
-use crate::storage::{StorageError, retry_transient_hold};
+use crate::storage::{StorageError, assert_joins_caller_transaction, retry_transient_hold};
 
 /// The `backups` root of the §5.5 layout — the one component a
 /// prune target's path must start with (the deletion guard; see the
@@ -210,11 +210,15 @@ const BACKUP_SUFFIX: &str = ".bak";
 /// Filesystem failures are NOT errors: they are reported in
 /// [`RetentionOutcome::failures`] and the affected records keep
 /// their `ok` status for the next run to retry.
+///
+/// Debug builds enforce this contract (the entry panics on an
+/// autocommit connection); release builds compile the check out.
 pub fn apply(
     conn: &Connection,
     data_dir: &Path,
     keep: i64,
 ) -> Result<RetentionOutcome, StorageError> {
+    assert_joins_caller_transaction(conn);
     // The prunable rows: per pair, the `ok` records past the newest
     // `keep` ones. `keep` is clamped before the query (a zero or
     // negative value must not wipe a pair's whole history), and the

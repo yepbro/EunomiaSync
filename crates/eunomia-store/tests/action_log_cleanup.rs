@@ -34,7 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use eunomia_store::action_log::{LogLimits, cleanup};
 use eunomia_store::storage::{StorageError, open_db, run_migrations};
 use jiff::Timestamp;
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 /// A fixed "now" for the age tests: 2026-11-19T00:00:00Z, chosen so
 /// the cutoffs land on clean whole-day boundaries.
@@ -69,6 +69,16 @@ fn retention_db(label: &str) -> (Connection, PathBuf) {
     run_migrations(&mut conn, Path::new("unused-backup-dir"))
         .expect("migrations should apply to a fresh database");
     (conn, dir)
+}
+
+/// Opens the caller's transaction this test's repository calls join:
+/// the multi-statement writers and multi-read snapshots refuse an
+/// autocommit connection in debug builds (D-037/D-051, T-623), so a
+/// bare harness connection would panic. Held for the rest of the
+/// test's scope; the drop sends the ROLLBACK, which the discarded
+/// temporary database makes unobservable.
+fn joined_transaction(conn: &Connection) -> Transaction<'_> {
+    conn.unchecked_transaction().expect("BEGIN should succeed")
 }
 
 /// Closes the connection before removing the temporary directory —
@@ -233,6 +243,7 @@ fn count_limit_keeps_exactly_the_newest_entries() {
     // accumulated entries, limit 1000 — exactly 1000 remain, and they
     // are the newest 1000 by `ts DESC, id DESC`.
     let (conn, dir) = retention_db("count");
+    let _tx = joined_transaction(&conn);
     for hour in 0..1200 {
         // One entry per hour back from the fixed now: ts decreases as
         // the loop runs, ids increase — the two orders agree, so the
@@ -251,6 +262,7 @@ fn count_limit_keeps_exactly_the_newest_entries() {
         (1..=1000).collect::<Vec<_>>(),
         "the newest 1000 by ts DESC, id DESC must survive"
     );
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -262,6 +274,7 @@ fn newest_means_ts_first_not_insert_order() {
     // `ts DESC, id DESC` — the late-inserted old entry is deleted
     // even though its id is the newest.
     let (conn, dir) = retention_db("ts-first");
+    let _tx = joined_transaction(&conn);
     seed_log(&conn, &ts(3, 0)); // id 1, ts oldest
     let second_newest = seed_log(&conn, &ts(1, 0)); // id 2
     let newest = seed_log(&conn, &ts(0, 0)); // id 3
@@ -275,6 +288,7 @@ fn newest_means_ts_first_not_insert_order() {
         vec![second_newest, newest],
         "the survivors are the newest by ts, not by insert id"
     );
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -285,6 +299,7 @@ fn age_limit_is_strict_and_the_boundary_entry_survives() {
     // cutoff is at the limit, not past it, and survives; one
     // millisecond older goes; a newer one stays untouched.
     let (conn, dir) = retention_db("age");
+    let _tx = joined_transaction(&conn);
     seed_log(&conn, &ts(7, -1)); // 1 ms past the cutoff — deleted
     let boundary = seed_log(&conn, &ts(7, 0)); // exactly max_days old
     let recent = seed_log(&conn, &ts(1, 0));
@@ -297,6 +312,7 @@ fn age_limit_is_strict_and_the_boundary_entry_survives() {
         vec![boundary, recent],
         "the exact-boundary entry survives (strictly-older semantics)"
     );
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -310,6 +326,7 @@ fn the_age_limit_alone_removes_an_entry_inside_the_count_limit() {
     // cutoff, and goes on the age limit alone; the 400-day entry
     // fails both limits.
     let (conn, dir) = retention_db("age-alone");
+    let _tx = joined_transaction(&conn);
     let fresh_a = seed_log(&conn, &ts(0, -1));
     let fresh_b = seed_log(&conn, &ts(0, -2));
     seed_log(&conn, &ts(390, 0)); // inside the newest-3 window, past the cutoff
@@ -330,6 +347,7 @@ fn the_age_limit_alone_removes_an_entry_inside_the_count_limit() {
         vec![fresh_a, fresh_b],
         "the 390-day entry was inside the count window and still went (age alone)"
     );
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -341,6 +359,7 @@ fn the_count_limit_alone_removes_a_fresh_entry_outside_the_window() {
     // fresh entry and the old one) are count-alone: the age limit of
     // 3650 days (the §6.5 ceiling) rejects nothing in this journal.
     let (conn, dir) = retention_db("count-alone");
+    let _tx = joined_transaction(&conn);
     let fresh_a = seed_log(&conn, &ts(0, -1));
     let fresh_b = seed_log(&conn, &ts(0, -2));
     let fresh_c = seed_log(&conn, &ts(0, -3));
@@ -362,6 +381,7 @@ fn the_count_limit_alone_removes_a_fresh_entry_outside_the_window() {
         vec![fresh_a, fresh_b, fresh_c],
         "the fourth fresh entry went on the count limit alone (the age limit rejected nothing)"
     );
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -371,6 +391,7 @@ fn combined_limits_prune_a_realistic_mix() {
     // tail, an ancient tail — against the §6.5 defaults as a strict
     // but combined pair (small enough to prune every group).
     let (conn, dir) = retention_db("combined");
+    let _tx = joined_transaction(&conn);
     // Five recent entries (today).
     for i in 0..5 {
         seed_log(&conn, &ts(0, -(i + 1) * 60_000));
@@ -400,12 +421,14 @@ fn combined_limits_prune_a_realistic_mix() {
     assert_eq!(log_count(&conn), 6);
     // The survivors: all 5 recent plus the newest middle entry (id 6).
     assert_eq!(log_ids(&conn), (1..=6).collect::<Vec<_>>());
+    drop(_tx);
     teardown(conn, dir);
 }
 
 #[test]
 fn empty_journal_and_no_runs_is_a_clean_noop() {
     let (conn, dir) = retention_db("empty");
+    let _tx = joined_transaction(&conn);
 
     let counts = cleanup_at(
         &conn,
@@ -420,6 +443,7 @@ fn empty_journal_and_no_runs_is_a_clean_noop() {
     assert_eq!(counts.sync_runs, 0);
     assert_eq!(log_count(&conn), 0);
     assert_eq!(run_count(&conn), 0);
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -430,6 +454,7 @@ fn runs_beyond_five_hundred_go_and_take_their_project_rows() {
     // with its `sync_run_projects` row, leaving 500 runs and no
     // orphaned outcome rows.
     let (conn, dir) = retention_db("runs");
+    let _tx = joined_transaction(&conn);
     seed_project(&conn, "proj-1");
     for day in 0..501 {
         // Started one day apart, ids ascending with time: id order
@@ -476,6 +501,7 @@ fn runs_beyond_five_hundred_go_and_take_their_project_rows() {
         })
         .expect("counting sync_run_projects should work");
     assert_eq!(outcomes, 500, "exactly the surviving runs' rows remain");
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -487,6 +513,7 @@ fn run_ties_on_started_at_break_on_id_desc() {
     // *higher-id* twin of the pair (the `id DESC` tiebreaker —
     // deterministic "last 500" even when the clock stalls).
     let (conn, dir) = retention_db("run-tie");
+    let _tx = joined_transaction(&conn);
     seed_project(&conn, "proj-1");
     for day in 0..499 {
         seed_run(&conn, &format!("run-old-{day:03}"), &ts(day, 0));
@@ -514,6 +541,7 @@ fn run_ties_on_started_at_break_on_id_desc() {
         "the lower-id twin of the tied pair must be the one deleted"
     );
     assert!(survivors.contains(&"run-tie-z".to_owned()));
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -523,6 +551,7 @@ fn backup_records_survive_run_deletion_with_a_null_run_id() {
     // file backup outlives its run, its row kept with the reference
     // nulled — cleanup must not lose BKP history.
     let (conn, dir) = retention_db("backup-null");
+    let _tx = joined_transaction(&conn);
     seed_project(&conn, "proj-1");
     for day in 0..500 {
         seed_run(&conn, &format!("run-keep-{day:03}"), &ts(day, 0));
@@ -550,6 +579,7 @@ fn backup_records_survive_run_deletion_with_a_null_run_id() {
         .expect("reading the backup record should work");
     assert_eq!(count, 1, "the backup record survives the run's deletion");
     assert_eq!(run_ref, None, "its sync_run_id is NULL now (SET NULL)");
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -560,6 +590,7 @@ fn journal_entries_naming_a_pruned_run_keep_their_string() {
     // the id string — what happened still names the run it happened
     // in, even though the run's own row is gone.
     let (conn, dir) = retention_db("journal-run-ref");
+    let _tx = joined_transaction(&conn);
     seed_project(&conn, "proj-1");
     for day in 0..500 {
         seed_run(&conn, &format!("run-keep-{day:03}"), &ts(day, 0));
@@ -588,6 +619,7 @@ fn journal_entries_naming_a_pruned_run_keep_their_string() {
         Some("run-z-oldest"),
         "the journal entry keeps its sync_run_id string after the run's deletion"
     );
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -596,6 +628,7 @@ fn a_second_run_removes_nothing() {
     // Idempotency: the pruned state already satisfies both limits, so
     // a replay (the next startup, the next daily tick) is a no-op.
     let (conn, dir) = retention_db("idempotent");
+    let _tx = joined_transaction(&conn);
     seed_project(&conn, "proj-1");
     for hour in 0..30 {
         seed_log(&conn, &ts(0, -hour * 3_600_000));
@@ -622,6 +655,7 @@ fn a_second_run_removes_nothing() {
     assert_eq!(second.sync_runs, 0, "a replay must not delete more runs");
     assert_eq!(log_count(&conn), 10);
     assert_eq!(run_count(&conn), 500);
+    drop(_tx);
     teardown(conn, dir);
 }
 
@@ -672,6 +706,7 @@ fn cleanup_failure_maps_to_a_storage_sql_error() {
     // as `StorageError::Sql`, not a new variant (a dropped table is
     // the cheapest deterministic failure to stage).
     let (conn, dir) = retention_db("failure");
+    let _tx = joined_transaction(&conn);
     conn.execute("DROP TABLE sync_runs", [])
         .expect("dropping sync_runs for the failure staging should work");
 
@@ -690,6 +725,7 @@ fn cleanup_failure_maps_to_a_storage_sql_error() {
         matches!(error, StorageError::Sql(_)),
         "the failure must surface as StorageError::Sql, got {error:?}"
     );
+    drop(_tx);
     teardown(conn, dir);
 }
 
