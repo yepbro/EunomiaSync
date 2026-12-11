@@ -86223,3 +86223,261 @@ loudly on a refused read instead of silently seeding 200. Docs-only
 edits (this entry, the Type docs) cannot redden a pin — their
 falsifiability rides the chain and this record (the D-535 round
 precedent); the scan pins were mutation-verified below.
+
+### D-536 — T-592: the crate layering contract gets its single statement and its pin — ARCHITECTURE.md's Layering contract section becomes the one place the five edge sets, the store↔fs split, the SQL rule and the shell's direct rusqlite edge live, `crate_layer_boundaries_hold` machine-checks manifests and sources, and the three false crate-root comments are rewritten true — 2026-12-11
+
+Sources: the 2026-12-10 backend audit, part 6 finding P2-1 (`.opencode/
+review/2026-12-10-backend/part-6-cross-cutting.md`): the layering
+contract was stated four ways that disagree. `crates/eunomia-fs/src/
+lib.rs:2-8` claimed the fs crate "owns every file-system interaction
+outside the database" and keeps file side effects "out of
+`eunomia-store`" — false by 49 `std::fs`/`File` call sites outside the
+crate at the audited commit `ddec770` (store 13, shell 36);
+`ARCHITECTURE.md` stated neither the store↔fs rule nor where SQL may
+live (while `db_verify.rs` already spells seven raw `SELECT` sweeps and
+`db.rs` three `PRAGMA` reads); `temp_repos.rs:38-40` and the bench
+crate's `lib.rs:30-32` claimed "the store stays file-system-free"; and
+nothing machine-checked any of it — far weaker contracts (the plugin
+list, the lint inheritance) already had text pins in `config_tests.rs`.
+
+Readings chosen before implementation (rule 1):
+
+1. **Where the pin lives.** A new sibling test module,
+   `src-tauri/src/layering_tests.rs`, registered `#[cfg(test)] mod
+layering_tests;` in `src-tauri/src/lib.rs` — the card's "next to
+   `config_tests.rs`" (translated from the Russian card text) read as
+   the sibling position: the pin shares that
+   module's `strip_comments` and `workspace_rust_sources` helpers the
+   same way `errors_tests.rs` already does, without widening
+   `config_tests.rs` (2 300+ lines) further. One test function,
+   `crate_layer_boundaries_hold`, covering both halves the card names
+   (manifests + source scan) — the card names one pin.
+2. **"Production halves" = every `.rs` file under
+   `crates/<member>/src/`.** The compiled library sources, including
+   cfg-gated modules (`fault_injection`) and inline `#[cfg(test)]`
+   modules — over-detection by design, the `strip_comments` posture:
+   integration tests under `tests/` are outside (fixture code, not
+   production), and a test-only import would still need a
+   dev-dependency edge, which the manifest half pins in the same test.
+3. **"Outside comments" = the `config_tests.rs` comment stripper's
+   output.** Comments dropped, string/char literal contents kept
+   verbatim (a needle inside a literal is a red pin and a conscious
+   edit — the documented over-detection direction), CRLF folded first.
+4. **Needles per scanned member, not the flat four.** The card's needle
+   list `eunomia_store`/`eunomia_fs`/`rusqlite`/`tauri` is applied per
+   member to the needles that would violate that member's edge set:
+   core forbids all four; fs forbids `eunomia_store`/`rusqlite`/
+   `tauri`; store forbids `eunomia_fs`/`tauri` (`rusqlite` is the
+   store's own stack). Upward imports need no source needle: a library
+   crate importing the shell is a Cargo cycle (the shell depends on
+   all three) and cannot resolve; the bench importing the shell is not
+   a cycle but is forbidden by the manifest half's expected set.
+5. **The manifest half parses, it does not text-scan.** The five
+   member manifests (core, fs, store, `eunomia-sync`, `eunomia-load`)
+   are parsed as TOML; dependency names are collected from every
+   table whose key ends with `dependencies` — `[dependencies]`,
+   `[dev-dependencies]`, `[build-dependencies]` and every
+   `[target.*]` nesting of them, wherever a name can hide (the
+   `crate_manifest` docs' own lesson). The tracked vocabulary is seven
+   exact keys: the five member names plus `rusqlite` and `tauri` (eight
+   after round 1's P2-3 added `rusqlite_migration`) — exact
+   match, so `tauri-build` and the `tauri-plugin-*` family are not the
+   `tauri` edge (the plugin set has its own pin); each member's found
+   tracked set must EQUAL the contract's expected set (missing edges
+   red too — an accidentally dropped `eunomia-core` edge is a
+   layering change). A member's own name as a dev-dependency key is
+   skipped: the fs crate's D-101 self dev-dependency (fault-injection
+   for test builds) is legitimate and is not a layering edge. The
+   workspace-root manifest is deliberately not parsed — a sixth member
+   is a conscious edit here (residual gap, the
+   `workspace_rust_sources` walker's own class); nothing outside the
+   five members can hold a tracked edge today.
+6. **The fate of the other near-false module docs.** The audit named
+   exactly three false sites — all three rewritten by this task. The
+   same sweep found two borderline sites NOT named by the audit, both
+   outside this task's granted file set and left unchanged:
+   `crates/eunomia-core/src/lib.rs:8-9` ("file-system access lives in
+   `eunomia-fs`" — a placement gloss whose operative claim, core knows
+   neither SQLite nor the file system nor Tauri, is true) and
+   `crates/eunomia-store/src/lib.rs:4` ("owns everything SQLite" —
+   false under the shell's sanctioned `db_verify.rs`/`db.rs` SQL
+   exceptions). Both are reported as follow-up cards for the owner.
+7. **Counts stay out of ARCHITECTURE.md.** The contract section states
+   structure (which layer owns which file families, which modules hold
+   the store's I/O), not counts — call-site numbers rot between
+   reviews. The counts, re-measured for the round-1 fixes with the
+   method stated here (comment-stripped sources, `#[cfg(test)]`-gated
+   items excluded by brace matching, invocation sites of `fs::…(`,
+   `File::…(`, `OpenOptions::new(`): store 13 sites in exactly two
+   modules (`storage.rs` ×12 — the SEC-007 mode re-assertion
+   included — and `backup_retention.rs` ×1, unchanged from the
+   audit); shell 33 sites across the same 11 modules at both
+   `ddec770` and this task's HEAD (`recovery.rs` 10, `config.rs` 5,
+   `logging.rs` 4, `retention.rs` 3, `file_watch.rs` 2, `db.rs` 2,
+   `backup_orphans.rs` 2, `data_dirs.rs` 2, `backups.rs`,
+   `sync_phase1.rs`, `sync_phase2.rs` ×1 each; T-589 moved one site
+   from `sync_phase1.rs` to `file_watch.rs` between the revisions —
+   the total did not move). The audit's 36 differs by counting unit,
+   not churn: its `logging.rs` count includes the file's first
+   `#[cfg(test)]` module (`test_support`, 3 sites). The first version
+   of this entry said 29 with a fabricated "minus the T-589/T-617
+   churn" story — a broken regex (missing `File::`/`OpenOptions`
+   spellings) plus a cut at the first top-level `#[cfg(test)]` line
+   that dropped `db.rs`'s post-impl-block production code; the
+   round-1 review's re-derivation caught it. The store↔fs split
+   itself is manifest-level and needs no counts.
+
+Implementation (one commit with this entry):
+
+- **`ARCHITECTURE.md`** gains the "Layering contract" section between
+  Workspace layout and IPC contract — the five edge sets, the store↔fs
+  exclusion with its three D-records, the SQL rule with the
+  `db_verify.rs`/`db.rs` exceptions, the shell's direct `rusqlite`
+  edge, and a pointer from the Workspace-layout prose (the "file-system
+  work" sentence now says "on the project-target side" and points at
+  the split). Deliberately no call-site counts in the doc (reading 7);
+  the store's I/O is pinned to its two module names, the stable shape.
+- **`src-tauri/src/layering_tests.rs`** (new, registered
+  `#[cfg(test)] mod layering_tests;` in `src-tauri/src/lib.rs`):
+  `crate_layer_boundaries_hold` with the two halves of readings 2–5.
+  The manifests are `include_str!`-embedded (compile-time freshness —
+  a moved manifest fails the build); the source half reuses
+  `config_tests::workspace_rust_sources` filtered component-wise to
+  `crates/<member>/src/` and `config_tests::strip_comments` for the
+  needle scan, with a per-member floor check (an empty file set is a
+  red pin, never a vacuous pass).
+- **The three false comments rewritten** (the audit's exact sites):
+  `crates/eunomia-fs/src/lib.rs:1-9` now claims the project-target
+  vocabulary, names the store's own-artifact I/O and the shell's own
+  files, states the never-import-each-other rule and points at the
+  contract; `temp_repos.rs`'s composition parenthetical and the bench
+  crate's "Why a crate of its own" paragraph replace "the store stays
+  file-system-free" with the true split (the store never imports the
+  fs crate; it does its own artifact I/O, D-048/D-122/D-129).
+
+Mutations (rule 4; each red, each reverted, `git status` clean
+afterwards):
+
+- **M1 (the card's own):** `rusqlite = "0.41"` appended to
+  `crates/eunomia-fs/Cargo.toml` `[dependencies]` → the manifest half
+  red with `left: {"eunomia-core", "rusqlite"} right:
+{"eunomia-core"}` — the exact card criterion, translated from
+  the Russian card text: adding rusqlite to the fs Cargo.toml must
+  turn the pin red.
+- **M2:** a planted `const _MUTATION_M2: &str = "eunomia_store";` in
+  `crates/eunomia-fs/src/lib.rs` (compiles; a string literal, so the
+  run isolates the scanner, not the compiler) → the source half red
+  naming the file and needle.
+- **M3:** the same shape with `"tauri"` in
+  `crates/eunomia-store/src/lib.rs` (a store file no parallel task
+  owns) → red, proving the store's needle set.
+
+Round-1 review addendum (report
+`/tmp/opencode/review-t-592-r1.md`, deepseek-v4.1-flash — verdict
+APPROVE-WITH-FIXES: 1×P1, 2×P2, 7×P3; the test audit PASSed and
+the docs-vs-facts table confirmed every contract claim true except
+the two below), findings processed here —
+
+- P1-1 (taken): the section's opening claimed "the crate-root docs
+  of the members point at this section" — true for the fs crate and
+  the bench only; core's, the store's and the shell's roots never
+  mention it, and the store's root still carries the false "owns
+  everything SQLite" gloss this entry's reading 6 defers. Reworded to
+  the true statement (which roots point here, which glosses are the
+  recorded follow-ups, and that the section — not they — is the
+  contract). The reviewer's other fix shape (adding pointers to the
+  three roots) was rejected as out of this task's granted file set —
+  reading 6 already routes the store/core roots through follow-up
+  cards.
+- P2-2 (taken, with a correction of the reviewer's numbers): the
+  entry's shell count (29) was wrong and its "T-589/T-617 churn"
+  explanation fabricated. The reviewer re-derived 36 in 11 modules at
+  all three revisions; re-checked with a `#[cfg(test)]`-aware method,
+  the production-half count is **33** in the same 11 modules (the
+  reviewer's and the audit's 36 count `logging.rs`'s first cfg(test)
+  module — `test_support`, 3 sites — as production; their `db.rs` 2
+  is confirmed, their `logging.rs` 7 is not). Reading 7 now carries
+  the re-derived numbers, the method, and this correction.
+- P2-3 (taken): `rusqlite_migration` — named in the section as the
+  store's SQLite stack — was outside the pin's tracked vocabulary,
+  so a shell (or library) edge on it would pass both halves; the SQL
+  rule's migrations half was unenforced. Added to `TRACKED_NAMES`, to
+  the store's expected set alone, and to the core/fs source needles.
+- Test-audit bypass finding (taken): a dependency renamed by key
+  (`sq = { package = "rusqlite" }`) kept the key untracked and the
+  source needle-free — a complete manifest-half bypass. The
+  collector now resolves `package = "…"` to the real crate name.
+- P3-4 (taken): `eunomi-sync` typo in the pin's contract doc —
+  fixed (and the whole diff swept for the same slip: the commit body
+  carried one too, fixed by the amend).
+- P3-5 (taken): the commit body's `benches/eunomiA-load/` capital-A
+  path — fixed by amending the commit message.
+- P3-6 (taken): the two Russian card fragments quoted into this entry
+  — translated (the entry now says "translated from the Russian card
+  text" where a quote was).
+- P3-7 (taken): "a sixth member joins the contract by a conscious
+  edit there" — "there" read as the root manifest; the edit belongs
+  in the pin. Reworded to "only by a conscious edit to the pin
+  itself".
+- P3-8 (taken): "five allowed edge sets" understated the exact-set
+  equality (a legal subset reddens) — now "each asserted exactly —
+  an extra tracked edge and a dropped one are both a red pin".
+- P3-9 (taken): the section's "seven §6.3 invariant sweeps" count
+  dropped (reading 7's own rule: counts rot; the dated count stays
+  in this entry's Sources paragraph); this entry's "1 100+ lines"
+  for `config_tests.rs` corrected to 2 300+ (it is 2 335).
+- P3-10 (taken): the three parallel tables (`member_manifests`,
+  `EXPECTED_EDGES`, `SOURCE_NEEDLES`) could drift — a member added
+  to two but not the third would silently skip its source scan. The
+  test now asserts `SOURCE_NEEDLES` scans exactly the library
+  members (everyone but the shell and the bench).
+
+Mutations M4 and M5, added with the two new mechanisms: `rusqlite_migration = "2.7"` in the shell's manifest → red (the SQL
+rule's migrations edge, M4); `sq = { package = "rusqlite", version =
+"0.41" }` in the fs manifest → red (the rename resolution, M5 —
+the first attempt, `{ package = "rusqlite" }` alone, is an invalid
+manifest and failed at cargo metadata, not at the pin; the version
+key makes it a legal alias and isolates the scanner). Both reverted;
+`Cargo.lock`, dirtied by the mutation runs, restored from the index.
+
+Checks: `cargo fmt --all -- --check`,
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --
+-D warnings`, `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4`, `CARGO_BUILD_JOBS=2 cargo test --doc --workspace`
+(D-195), `cargo-deny check`, `pnpm run format:check` — the full chain
+re-run green after the fixes (the amended commit).
+
+Round-2 review addendum (report
+`/tmp/opencode/review-t-592-r2.md`, hy4-flash — verdict
+APPROVE-WITH-FIXES: 0×P0, 0×P1, 1×P2, 2×P3; the round re-verified
+every round-1 fix as landed, reproduced the 33/13 counts with the
+stated method, confirmed all five manifest edge sets, the store's
+13-site two-module I/O, the SQL site inventory (db.rs's three
+PRAGMAs, db_verify.rs's seven sweeps, no other production raw SQL)
+and the D-references, and PASSed the four-check test audit),
+findings processed here —
+
+- P2-1 (taken): M1's line still quoted the Russian card fragment
+  (adding rusqlite, in Russian) after round 1's P3-6 had only
+  annotated it as translated — the quote is now a full English
+  paraphrase; the entry carries zero Cyrillic (the language rule's
+  doc half).
+- P3-1 (taken): a second `eunomi-fs` typo (missing "a") in the
+  pin's module docs, missed by round 1's sweep of the same slip
+  class — fixed; `eunomiA-fs` is the spelling everywhere now.
+- P3-2 (taken): reading 5's "seven exact keys" was stale against
+  the eight-entry `TRACKED_NAMES` after round 1's P2-3 — superseded
+  in place ("eight after round 1's P2-3 added `rusqlite_migration`").
+- The round's two non-count Questions stand as reported, not fixed:
+  the follow-up CARDS for the two near-miss crate roots are the
+  orchestrator's to create (the board is out of this executor's
+  reach), and the SQL rule's process half (a third raw-SQL shell
+  module) is deliberately not machine-checked — the card's pin spec
+  asks for manifests and library sources, and the round accepted
+  that boundary.
+
+All three fixes are doc/comment-only; their verifiable statements:
+zero Cyrillic inside this entry (grep), zero `eunomi-fs` spellings in
+the pin (grep), and the eight-entry count now stated. The full check
+chain re-run green after them (the amended commit); the review phase
+is complete after this round (no third round).

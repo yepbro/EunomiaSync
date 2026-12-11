@@ -27,12 +27,16 @@
 //!
 //! # Why a crate of its own
 //!
-//! The two library halves of a fixture refuse to know each other: the
-//! store stays file-system-free and the fs layer stays database-free
-//! (D-109's two-crate split), so the composition the benchmarks need —
-//! temporary Git roots from `eunomia_fs::temp_repos` feeding
-//! `eunomia_store::data_sets::generate` — cannot live in either. That
-//! entry already named this place: "composed in the benchmark crate".
+//! The two library halves of a fixture refuse to know each other — the
+//! store and the fs crate never import each other (the layering
+//! contract, ARCHITECTURE.md; D-109's two-crate split): the fs layer
+//! stays database-free, and the store never imports it (it does its
+//! own I/O over its own database artifacts — D-048/D-122/D-129 —
+//! rather than calling the fs crate). The composition the benchmarks
+//! need — temporary Git roots from `eunomia_fs::temp_repos` feeding
+//! `eunomia_store::data_sets::generate` — therefore cannot live in
+//! either. That entry already named this place: "composed in the
+//! benchmark crate".
 //! A workspace member (not benches inside an existing crate) also
 //! keeps the harness out of every production build graph while `cargo
 //! clippy --workspace --all-targets` still lints it.

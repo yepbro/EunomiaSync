@@ -36,8 +36,10 @@
 //! ```
 //!
 //! (Composed in the benchmark crate — the two library crates share no
-//! dependency edge, by design: the store stays file-system-free, the
-//! fs layer stays database-free.)
+//! dependency edge, by design: the layering contract keeps them apart
+//! (ARCHITECTURE.md; D-109's two-crate split) — the fs layer stays
+//! database-free, and the store never imports it, doing its own I/O
+//! over its own database artifacts instead — D-048/D-122/D-129.)
 //!
 //! This module is fixture tooling, not product flow: nothing in the
 //! app registers these repositories, and nothing here writes target

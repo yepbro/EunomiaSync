@@ -186,14 +186,88 @@ blocks with exactly one empty
 line — the same body for schemes A, B and C, with no trailing line
 break. SQLite storage lives in `eunomia-store` (see
 DECISIONS.md D-010), which is free of Tauri dependencies for the same
-reason. File-system work — repository scan, path normalization and
-validation, backup copies, atomic writes — lives in `eunomia-fs` (see
-DECISIONS.md D-019): the D-019 module plan is implemented today, from
+reason. File-system work on the project-target side — repository
+scan, path normalization and validation, backup copies, atomic
+writes — lives in `eunomia-fs` (see DECISIONS.md D-019, and the
+Layering contract section below for the full split of whose files
+each layer may touch): the D-019 module plan is implemented today, from
 scan and the §9.4 preflight seams to backup, atomic write and watcher,
 with the spec-15.1 fault-injection seams feature-gated for tests.
 `src-tauri` is the app shell: commands, managed state, specta wiring,
 and the services that drive them (sync pipeline, watch, availability,
 dirty recalc, retention).
+
+## Layering contract
+
+The crate graph has one contract, stated in this section. Of the
+member roots, the fs crate's and the bench's docs point here; the
+store's "owns everything SQLite" and the core's "file-system access
+lives in `eunomia-fs`" are known near-miss glosses recorded as
+follow-ups in DECISIONS.md D-536 — this section, not they, is the
+contract. `crate_layer_boundaries_hold`
+(`src-tauri/src/layering_tests.rs`, the `config_tests.rs` pin family)
+machine-checks both halves — the member manifests' tracked dependency
+sets (parsed as TOML, every `dependencies`-keyed table included, a
+`package = "…"` rename resolved to the real crate name) and the
+library sources (comments stripped) for references no manifest edge
+sanctions. Five members, five edge sets over the tracked vocabulary
+(the five member names, `rusqlite`, `rusqlite_migration`, `tauri`),
+each asserted exactly — an extra tracked edge and a dropped one are
+both a red pin:
+
+- **`eunomia-core` → ∅** — no workspace sibling, no Tauri, no SQLite:
+  pure logic, the dependency allow-list of D-017.
+- **`eunomia-fs` → `eunomia-core`** — the file-system vocabulary of the
+  project-target side.
+- **`eunomia-store` → `eunomia-core`**, plus its own SQLite stack
+  (`rusqlite`, `rusqlite_migration`) — the schema and the repositories.
+- **`eunomia-sync` (`src-tauri`) → core + fs + store**, plus `tauri`
+  and the **direct `rusqlite` edge** of the `Db` executor (D-037: the
+  shell owns the one connection and the transaction it hands to every
+  operation; the store stays the single declaration point for the
+  SQLite build shape).
+- **`eunomia-load` (bench) → core + fs + store**, plus `rusqlite` for
+  the fixture's standalone connection (D-109) — a local tool that no
+  production crate depends on.
+
+Two finer rules complete the graph:
+
+- **Store and fs never import each other.** File-system work splits by
+  _whose files they are_: `eunomia-fs` owns the project-target side —
+  repository scanning, path normalization and validation, target-file
+  backup copies, atomic writes, watching. The store does its own I/O
+  over its own artifacts instead of calling the fs crate — the
+  database file and its `db-backups/` copies through `storage.rs`, the
+  retention deletes under `backups/` through `backup_retention.rs` —
+  a recorded exception, not an oversight: D-048 (the layer that
+  creates the artifact enforces its mode), D-122 (retention as a store
+  service: delete-first marking, best-effort deletes reported, not
+  raised) and D-129 (the protective-copy age rule) all place that I/O
+  in the store on purpose. The shell likewise touches the file system
+  directly for its own files — `config.toml`, the log tree, the
+  data-directory layout, the recovery copies — and for the target
+  reads its services own (the watch pass, phase 1's existing-file
+  read, the backups export); it does not route those through
+  `eunomia-fs`.
+- **SQL lives in the store.** All schema and statement text — the
+  embedded migrations and every repository — is `eunomia-store`'s; the
+  only other `rusqlite` edges are the shell's executor and the bench's
+  fixture connection (the edge list above), and the shell's two
+  sanctioned SQL exceptions are the `PRAGMA` reads of the startup
+  gates and the executor (`db.rs` — `user_version`, `quick_check`)
+  and `db_verify.rs`'s §6.3 invariant sweeps — a task-window
+  placement that stayed (its own docs record the D-017/D-051 scope
+  line). A third raw-SQL module in the shell, or a first SQL statement
+  in a library crate, is a DECISIONS.md decision before it is code.
+
+The pin's honest boundaries are its own module docs' (the
+workspace-root manifest is not parsed — a sixth member joins the
+contract only by a conscious edit to the pin itself; the `tauri`
+needle matches exact manifest keys, so the `tauri-plugin-*` family
+stays with the plugin pin). What the pin does not and cannot hold: the store's file I/O and
+the shell's are rules of _which files_, not of call counts — the
+counts move with every task; the modules named above are the stable
+shape.
 
 ## IPC contract
 

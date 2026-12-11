@@ -1549,6 +1549,9 @@ mod db_tests;
 mod errors_tests;
 
 #[cfg(test)]
+mod layering_tests;
+
+#[cfg(test)]
 mod recovery_tests;
 
 #[cfg(test)]

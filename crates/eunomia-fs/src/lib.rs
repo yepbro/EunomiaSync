@@ -1,12 +1,21 @@
 //! File-system layer for EunomiaSync.
 //!
-//! This crate owns every file-system interaction outside the database:
-//! repository scanning, path normalization and validation, backup copies
-//! before writes, and atomic (write-then-rename) file updates. It has no
-//! dependency on Tauri so that file-system logic can be developed and
-//! tested independently of the UI layer, and it keeps the "touch real
-//! files" side effects out of the pure-logic `eunomia-core` and the
-//! database-focused `eunomia-store` crates (see DECISIONS.md D-010).
+//! This crate owns the file-system vocabulary of the project-target
+//! side: repository scanning, path normalization and validation,
+//! target-file backup copies before writes, atomic (write-then-rename)
+//! file updates, and watching. It does NOT own every file-system
+//! interaction in the app: the store does its own I/O over its own
+//! artifacts (the database file and its `db-backups/` copies through
+//! `storage.rs`, the retention deletes under `backups/` through
+//! `backup_retention.rs` — D-048/D-122/D-129), and the shell owns its
+//! own config/log/data-directory files and its services' target reads
+//! — neither routes them through this crate, and the store and this
+//! crate never import each other (the Layering contract,
+//! ARCHITECTURE.md, pinned by `crate_layer_boundaries_hold` in
+//! `src-tauri/src/layering_tests.rs`). It has no dependency on Tauri
+//! so that file-system logic can be developed and tested independently
+//! of the UI layer, and it keeps the "touch real files" side effects
+//! out of the pure-logic `eunomia-core` (see DECISIONS.md D-010).
 //!
 //! ## Modules (docs/spec.md 5.1, 5.2)
 //!
