@@ -169,7 +169,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use eunomia_core::backup_name::{
-    BackupNameError, BackupTime, backup_os_path, backup_relative_path,
+    BACKUPS_LAYOUT_ROOT, BackupNameError, BackupTime, backup_os_path, backup_relative_path,
 };
 use eunomia_core::hash::Sha256Hex;
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
@@ -178,12 +178,6 @@ use eunomia_core::project::{BaseName, ProjectId, Scheme};
 use crate::fault_injection;
 #[cfg(unix)]
 use crate::perms::OwnerOnlyMode;
-
-/// The `backups` folder of the §5.5 layout, relative to the data
-/// directory — the first component of every path the core builders
-/// return. Kept here as the one spelling the folder creation uses; a
-/// test pins it against the builders' output so the two cannot drift.
-const BACKUPS_DIR: &str = "backups";
 
 /// The read/write chunk of the streaming loops: 64 KiB, large enough
 /// to keep syscall counts low for library-sized files, small enough
@@ -614,7 +608,7 @@ fn ensure_backup_folders(data_dir: &Path, copy_path: &Path) -> Result<(), Backup
             ),
         });
     };
-    create_backups_root(&data_dir.join(BACKUPS_DIR))?;
+    create_backups_root(&data_dir.join(BACKUPS_LAYOUT_ROOT))?;
     fs::create_dir_all(project_folder).map_err(|source| BackupError::FolderCreateFailed {
         path: project_folder.to_owned(),
         source,
@@ -979,7 +973,7 @@ mod tests {
     /// The project's backup folder for the fixture id and name.
     fn fixture_backup_folder(data_dir: &Path) -> PathBuf {
         data_dir
-            .join(BACKUPS_DIR)
+            .join(BACKUPS_LAYOUT_ROOT)
             .join("0193f1a0-6d6d-7cce-a3c0-3d1f2a4b5c6d__my-project")
     }
 
@@ -1311,7 +1305,7 @@ mod tests {
             }
         );
         assert!(
-            !data_dir.join(BACKUPS_DIR).exists(),
+            !data_dir.join(BACKUPS_LAYOUT_ROOT).exists(),
             "the backups tree must not be created for a dedup decision"
         );
     }
@@ -1588,7 +1582,7 @@ mod tests {
         assert_eq!(error.os_code(), Some(2));
         assert!(source.raw_os_error().is_some());
         assert!(
-            !data_dir.join(BACKUPS_DIR).exists(),
+            !data_dir.join(BACKUPS_LAYOUT_ROOT).exists(),
             "a failed snapshot must leave the backups tree uncreated"
         );
     }
@@ -1642,7 +1636,7 @@ mod tests {
         );
         assert!(error.source().is_none());
         assert!(
-            !data_dir.join(BACKUPS_DIR).exists(),
+            !data_dir.join(BACKUPS_LAYOUT_ROOT).exists(),
             "a refused source leaves the backups tree uncreated"
         );
         assert!(
@@ -1705,7 +1699,7 @@ mod tests {
         let data_dir = dir.path().join("data");
         fs::create_dir(&data_dir).expect("creating the fixture data dir must work");
         assert!(
-            !data_dir.join(BACKUPS_DIR).exists(),
+            !data_dir.join(BACKUPS_LAYOUT_ROOT).exists(),
             "the fixture starts without the backups tree"
         );
         let source = write_source(&data_dir, b"abc");
@@ -1721,7 +1715,7 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(data_dir.join(BACKUPS_DIR))
+            let mode = fs::metadata(data_dir.join(BACKUPS_LAYOUT_ROOT))
                 .expect("the backups root must exist")
                 .permissions()
                 .mode();
@@ -1809,7 +1803,7 @@ mod tests {
             "the builders' typed refusal must surface: {source:?}"
         );
         assert!(
-            !data_dir.join(BACKUPS_DIR).exists(),
+            !data_dir.join(BACKUPS_LAYOUT_ROOT).exists(),
             "a refused name must not create the backups tree"
         );
     }
@@ -1842,7 +1836,7 @@ mod tests {
         assert_eq!(
             copy.path,
             data_dir
-                .join(BACKUPS_DIR)
+                .join(BACKUPS_LAYOUT_ROOT)
                 .join("0193f1a0-6d6d-7cce-a3c0-3d1f2a4b5c6d__etc-passwd")
                 .join(expected_file_name(&ABC_DIGEST[..8])),
             "the copy lands in the slug folder the builders cleaned"

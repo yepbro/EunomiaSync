@@ -131,7 +131,12 @@ use crate::snapshot::BuildSnapshot;
 
 /// The separator between two blocks (spec §9.2: `BLANK_LINE` = two
 /// line breaks = exactly one empty line, ALG-022).
-const BLANK_LINE: &str = "\n\n";
+///
+/// The crate's one spelling of §9.2's separator (D-547): this module
+/// joins the blocks with it, and
+/// [`target_file`](crate::target_file)'s ALG-030 join separates the
+/// managed parts with the same constant.
+pub(crate) const BLANK_LINE: &str = "\n\n";
 
 /// The extend cell's effective text (ALG-023, MAIN-034): the NON-EMPTY
 /// halves of the already-normalized base and supplement, joined by

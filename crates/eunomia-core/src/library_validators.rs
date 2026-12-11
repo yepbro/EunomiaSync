@@ -278,8 +278,13 @@ pub enum LibraryFieldError {
     #[error("instruction name is empty after trimming")]
     InstructionTitleEmpty,
     /// The instruction name is longer than 200 characters after
-    /// trimming; the length is the trimmed, code-point count.
-    #[error("instruction name is {length} characters after trimming; the limit is 200")]
+    /// trimming; the length is the trimmed, code-point count. The
+    /// limit in the message is the `TITLE_LIMIT` constant, not a
+    /// second spelling (D-547).
+    #[error(
+        "instruction name is {length} characters after trimming; the limit is {}",
+        TITLE_LIMIT
+    )]
     InstructionTitleTooLong {
         /// The trimmed length that exceeded the limit.
         length: usize,
@@ -308,8 +313,13 @@ pub enum LibraryFieldError {
     #[error("variant name is empty after trimming")]
     VariantNameEmpty,
     /// The variant name is longer than 100 characters after
-    /// trimming; the length is the trimmed, code-point count.
-    #[error("variant name is {length} characters after trimming; the limit is 100")]
+    /// trimming; the length is the trimmed, code-point count. The
+    /// limit in the message is the `VARIANT_NAME_LIMIT` constant,
+    /// not a second spelling (D-547).
+    #[error(
+        "variant name is {length} characters after trimming; the limit is {}",
+        VARIANT_NAME_LIMIT
+    )]
     VariantNameTooLong {
         /// The trimmed length that exceeded the limit.
         length: usize,
@@ -341,8 +351,13 @@ pub enum LibraryFieldError {
     #[error("heading name is empty after trimming")]
     HeadingTitleEmpty,
     /// The heading name is longer than 200 characters after
-    /// trimming; the length is the trimmed, code-point count.
-    #[error("heading name is {length} characters after trimming; the limit is 200")]
+    /// trimming; the length is the trimmed, code-point count. The
+    /// limit in the message is the `TITLE_LIMIT` constant, not a
+    /// second spelling (D-547).
+    #[error(
+        "heading name is {length} characters after trimming; the limit is {}",
+        TITLE_LIMIT
+    )]
     HeadingTitleTooLong {
         /// The trimmed length that exceeded the limit.
         length: usize,
@@ -369,7 +384,12 @@ pub enum LibraryFieldError {
         index: usize,
     },
     /// The variant text is longer than 262,144 characters (DB-006).
-    #[error("variant text is {length} characters; the limit is 262144")]
+    /// The limit in the message is the `VARIANT_TEXT_LIMIT`
+    /// constant, not a second spelling (D-547).
+    #[error(
+        "variant text is {length} characters; the limit is {}",
+        VARIANT_TEXT_LIMIT
+    )]
     VariantTextTooLong {
         /// The code-point length that exceeded the limit.
         length: usize,
@@ -451,6 +471,90 @@ fn name_problem(trimmed: &str, limit: usize) -> Option<NameProblem> {
     }
 }
 
+/// Which §6.9 name field a problem belongs to — the field half of
+/// the `{field, problem}` pair (D-547, the audit's P3-9): the three
+/// validators hand their field and the shared scan's
+/// [`NameProblem`] to ONE mapping
+/// ([`name_field_error`]) instead of each spelling the same
+/// ten-line match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NameField {
+    /// The instruction's main name (`library_items.title`).
+    InstructionTitle,
+    /// The variant's list label (`instruction_variants.name`).
+    VariantName,
+    /// The heading's name (the same `library_items.title` column).
+    HeadingTitle,
+}
+
+impl NameField {
+    /// The field's §6.9 length limit — the constants above, so every
+    /// bound lives once and the error messages interpolate it
+    /// (D-547).
+    const fn limit(self) -> usize {
+        match self {
+            Self::InstructionTitle | Self::HeadingTitle => TITLE_LIMIT,
+            Self::VariantName => VARIANT_NAME_LIMIT,
+        }
+    }
+}
+
+/// The `{field, problem}` → variant mapping — the ONE spelling of
+/// what the three validators each spelled (D-547): [`NameProblem`]
+/// says what is wrong, [`NameField`] says which §6.9 name row it
+/// belongs to, and this function builds the field-scoped
+/// [`LibraryFieldError`] variant. Exhaustive over both halves: a new
+/// field or problem is a compile error until the pair is decided
+/// here.
+fn name_field_error(field: NameField, problem: NameProblem) -> LibraryFieldError {
+    match (field, problem) {
+        (NameField::InstructionTitle, NameProblem::Empty) => {
+            LibraryFieldError::InstructionTitleEmpty
+        }
+        (NameField::InstructionTitle, NameProblem::TooLong(length)) => {
+            LibraryFieldError::InstructionTitleTooLong { length }
+        }
+        (NameField::InstructionTitle, NameProblem::LineBreak { index, character }) => {
+            LibraryFieldError::InstructionTitleLineBreak { index, character }
+        }
+        (NameField::InstructionTitle, NameProblem::Nul { index }) => {
+            LibraryFieldError::InstructionTitleNul { index }
+        }
+        (NameField::VariantName, NameProblem::Empty) => LibraryFieldError::VariantNameEmpty,
+        (NameField::VariantName, NameProblem::TooLong(length)) => {
+            LibraryFieldError::VariantNameTooLong { length }
+        }
+        (NameField::VariantName, NameProblem::LineBreak { index, character }) => {
+            LibraryFieldError::VariantNameLineBreak { index, character }
+        }
+        (NameField::VariantName, NameProblem::Nul { index }) => {
+            LibraryFieldError::VariantNameNul { index }
+        }
+        (NameField::HeadingTitle, NameProblem::Empty) => LibraryFieldError::HeadingTitleEmpty,
+        (NameField::HeadingTitle, NameProblem::TooLong(length)) => {
+            LibraryFieldError::HeadingTitleTooLong { length }
+        }
+        (NameField::HeadingTitle, NameProblem::LineBreak { index, character }) => {
+            LibraryFieldError::HeadingTitleLineBreak { index, character }
+        }
+        (NameField::HeadingTitle, NameProblem::Nul { index }) => {
+            LibraryFieldError::HeadingTitleNul { index }
+        }
+    }
+}
+
+/// The three validators' shared body (D-547): the caller has already
+/// trimmed (`title.trim()`); the shared scan ([`name_problem`]) runs
+/// against the field's limit, `None` returns the trimmed value for
+/// the caller to persist (the D-075 contract) and `Some` maps
+/// through the one [`name_field_error`] pair.
+fn name_field_verdict(field: NameField, trimmed: &str) -> Result<String, LibraryFieldError> {
+    match name_problem(trimmed, field.limit()) {
+        None => Ok(trimmed.to_owned()),
+        Some(problem) => Err(name_field_error(field, problem)),
+    }
+}
+
 /// Validate an instruction's main name (§6.9: "1–200 characters, one
 /// line"; the LIB-002 create dialog's main name field).
 ///
@@ -485,18 +589,7 @@ fn name_problem(trimmed: &str, limit: usize) -> Option<NameProblem> {
 /// assert!(validate_instruction_title("a\0b").is_err()); // NUL (D-126)
 /// ```
 pub fn validate_instruction_title(title: &str) -> Result<String, LibraryFieldError> {
-    let trimmed = title.trim();
-    match name_problem(trimmed, TITLE_LIMIT) {
-        None => Ok(trimmed.to_owned()),
-        Some(NameProblem::Empty) => Err(LibraryFieldError::InstructionTitleEmpty),
-        Some(NameProblem::TooLong(length)) => {
-            Err(LibraryFieldError::InstructionTitleTooLong { length })
-        }
-        Some(NameProblem::LineBreak { index, character }) => {
-            Err(LibraryFieldError::InstructionTitleLineBreak { index, character })
-        }
-        Some(NameProblem::Nul { index }) => Err(LibraryFieldError::InstructionTitleNul { index }),
-    }
+    name_field_verdict(NameField::InstructionTitle, title.trim())
 }
 
 /// Validate a variant's name (§6.9: "1–100 characters"; the LIB-002
@@ -527,16 +620,7 @@ pub fn validate_instruction_title(title: &str) -> Result<String, LibraryFieldErr
 /// assert!(validate_variant_name("a\0b").is_err()); // NUL (D-126)
 /// ```
 pub fn validate_variant_name(name: &str) -> Result<String, LibraryFieldError> {
-    let trimmed = name.trim();
-    match name_problem(trimmed, VARIANT_NAME_LIMIT) {
-        None => Ok(trimmed.to_owned()),
-        Some(NameProblem::Empty) => Err(LibraryFieldError::VariantNameEmpty),
-        Some(NameProblem::TooLong(length)) => Err(LibraryFieldError::VariantNameTooLong { length }),
-        Some(NameProblem::LineBreak { index, character }) => {
-            Err(LibraryFieldError::VariantNameLineBreak { index, character })
-        }
-        Some(NameProblem::Nul { index }) => Err(LibraryFieldError::VariantNameNul { index }),
-    }
+    name_field_verdict(NameField::VariantName, name.trim())
 }
 
 /// Validate a heading's name (§6.9: "1–200 characters, one line";
@@ -567,18 +651,7 @@ pub fn validate_variant_name(name: &str) -> Result<String, LibraryFieldError> {
 /// assert!(validate_heading_title("a\0b").is_err()); // NUL (D-126)
 /// ```
 pub fn validate_heading_title(title: &str) -> Result<String, LibraryFieldError> {
-    let trimmed = title.trim();
-    match name_problem(trimmed, TITLE_LIMIT) {
-        None => Ok(trimmed.to_owned()),
-        Some(NameProblem::Empty) => Err(LibraryFieldError::HeadingTitleEmpty),
-        Some(NameProblem::TooLong(length)) => {
-            Err(LibraryFieldError::HeadingTitleTooLong { length })
-        }
-        Some(NameProblem::LineBreak { index, character }) => {
-            Err(LibraryFieldError::HeadingTitleLineBreak { index, character })
-        }
-        Some(NameProblem::Nul { index }) => Err(LibraryFieldError::HeadingTitleNul { index }),
-    }
+    name_field_verdict(NameField::HeadingTitle, title.trim())
 }
 
 /// Validate a variant's text (§6.9: "up to 262,144 characters, empty

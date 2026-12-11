@@ -159,7 +159,7 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use tauri::{AppHandle, Runtime};
 
-use eunomia_core::backup_name::{BackupTime, backup_dir_name, backup_os_path};
+use eunomia_core::backup_name::{BACKUPS_LAYOUT_ROOT, BackupTime, backup_dir_name, backup_os_path};
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
 use eunomia_fs::backup::{BackupCopy, BackupError, BackupOutcome, BackupTarget};
 use eunomia_store::action_log::{
@@ -174,11 +174,6 @@ use crate::commands::{activity_log_to_app_error, managed_db, projects_store_to_a
 use crate::db::{backup_records_to_app_error, join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::sync_phase1::{Phase1Outcome, PreflightVerdict};
-
-/// The §5.5 `backups` root — the folder half of BKP-005's message
-/// when the project folder's own name cannot be spelled (an
-/// unreachable shape for DB ids, kept for totality).
-const BACKUPS_DIR: &str = "backups";
 
 /// The phase's product for one backed-up project.
 #[derive(Debug, Clone, PartialEq)]
@@ -978,8 +973,8 @@ fn backup_failed_envelope(
     // created it); the root is the total-function fallback for the
     // unreachable name refusal.
     let folder = backup_dir_name(&failed.project_id, &failed.project_name)
-        .map(|dir| data_dir.join(BACKUPS_DIR).join(dir))
-        .unwrap_or_else(|_| data_dir.join(BACKUPS_DIR));
+        .map(|dir| data_dir.join(BACKUPS_LAYOUT_ROOT).join(dir))
+        .unwrap_or_else(|_| data_dir.join(BACKUPS_LAYOUT_ROOT));
     let message = format!(
         "project {}: backing up {} into {} failed: {error}. \
          Fix the cause from the error text and run the sync again.",

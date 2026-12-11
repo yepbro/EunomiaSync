@@ -166,18 +166,9 @@ use std::path::{Component, Path, PathBuf};
 
 use rusqlite::Connection;
 
-use eunomia_core::backup_name::backup_os_path;
+use eunomia_core::backup_name::{BACKUPS_LAYOUT_ROOT, backup_os_path};
 
 use crate::storage::{StorageError, assert_joins_caller_transaction, retry_transient_hold};
-
-/// The `backups` root of the §5.5 layout — the one component a
-/// prune target's path must start with (the deletion guard; see the
-/// module docs). Kept here as the guard's own spelling, one module
-/// away from `eunomia-fs`'s folder-creation constant on purpose:
-/// the two crates do not depend on each other, and the integration
-/// tests pin the accepted shape against the real builder output so
-/// the spellings cannot drift silently.
-const BACKUPS_ROOT: &str = "backups";
 
 /// The backup file suffix of the §5.5 layout (`<file>.<UTC>.<hash8>
 /// .bak`) — the deletion guard's name half.
@@ -345,7 +336,7 @@ fn resolve_prune_target(data_dir: &Path, backup_path: &str) -> Result<PathBuf, P
     let relative = Path::new(backup_path);
     let mut components = relative.components();
     match components.next() {
-        Some(Component::Normal(first)) if first == std::ffi::OsStr::new(BACKUPS_ROOT) => {}
+        Some(Component::Normal(first)) if first == std::ffi::OsStr::new(BACKUPS_LAYOUT_ROOT) => {}
         // A leading `/` (or a Windows prefix) makes the cell an
         // absolute path: joining would not even happen — `Path::join`
         // replaces the base — so the guard reports it before that.

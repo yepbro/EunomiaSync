@@ -353,6 +353,42 @@ pub fn project_slug(name: &str) -> String {
     }
 }
 
+// The scheme-C file-name spelling lives on `BaseName` here rather
+// than in the vocabulary's home module (`project.rs`): D-542's
+// placement precedent — the inherent impl block sits with the
+// concern it serves, this module's target-file grammar.
+impl BaseName {
+    /// The scheme-C project file name (spec D-20):
+    /// `<STEM>.project.md` — the file a scheme-C sync fills with the
+    /// managed snippet instead of editing the main file, and the
+    /// `.project.md` extra file the
+    /// [`extra_files`](crate::extra_files) reading line names.
+    ///
+    /// The one spelling of the two scheme-C literals (D-547, the
+    /// audit's P3-9): [`target_file_name`]'s scheme-C arm and
+    /// [`extra_files::extra_file_lines`](crate::extra_files::extra_file_lines)
+    /// both read this method, so the name a sync writes and the name
+    /// a reading line points at cannot drift apart.
+    ///
+    /// Schemes A and B write the main file — [`BaseName::as_str`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use eunomia_core::project::BaseName;
+    ///
+    /// assert_eq!(BaseName::AgentsMd.project_file_name(), "AGENTS.project.md");
+    /// assert_eq!(BaseName::ClaudeMd.project_file_name(), "CLAUDE.project.md");
+    /// ```
+    #[must_use]
+    pub const fn project_file_name(self) -> &'static str {
+        match self {
+            Self::AgentsMd => "AGENTS.project.md",
+            Self::ClaudeMd => "CLAUDE.project.md",
+        }
+    }
+}
+
 /// The target file name a project's backup carries (spec §5.5's
 /// `<file>`; SEC-006: "The target file name is only a value from
 /// the enum").
@@ -360,7 +396,9 @@ pub fn project_slug(name: &str) -> String {
 /// The closed list of §5.7's watched target files: schemes A and B
 /// write the main file (`AGENTS.md` / `CLAUDE.md`, the [`BaseName`]
 /// literal), scheme C writes `<STEM>.project.md` (D-20: the main
-/// file is not edited). There is no free-form spelling — the name
+/// file is not edited) — the scheme-C arm reads
+/// [`BaseName::project_file_name`], the one spelling of those two
+/// literals (D-547). There is no free-form spelling — the name
 /// arrives as two enum values and leaves as one of four literals,
 /// which is what SEC-006's "only a value from the enum" asks the
 /// backup path to contain.
@@ -380,10 +418,7 @@ pub fn project_slug(name: &str) -> String {
 pub fn target_file_name(scheme: Scheme, base_name: BaseName) -> &'static str {
     match scheme {
         Scheme::A | Scheme::B => base_name.as_str(),
-        Scheme::C => match base_name {
-            BaseName::AgentsMd => "AGENTS.project.md",
-            BaseName::ClaudeMd => "CLAUDE.project.md",
-        },
+        Scheme::C => base_name.project_file_name(),
     }
 }
 
@@ -853,11 +888,14 @@ pub fn backup_os_path(data_dir: &Path, backup_path: &str) -> Result<PathBuf, Bac
 }
 
 /// The §5.5 layout's root component — the first piece of every path
-/// the builders return, and the one spelling both [`backup_relative_
-/// path`]'s composition and the decomposition ([`export_suggested_
-/// name`]'s layout gate, BKP-012) read (the D-149 one-spelling law,
-/// the round-1 P3-3 fix).
-const BACKUPS_LAYOUT_ROOT: &str = "backups";
+/// the builders return, and the workspace's one spelling of it (the
+/// D-149 one-spelling law extended across the crates, D-547: the
+/// audit's P3-8): this module's composition and decomposition
+/// ([`export_suggested_name`]'s layout gate, BKP-012),
+/// `eunomia-fs`'s folder creation, the store's deletion guard, the
+/// shell's BKP-005 envelope fallback and the shell's data-dir layout
+/// all read this constant.
+pub const BACKUPS_LAYOUT_ROOT: &str = "backups";
 
 /// The `hash8` segment of a copy's file name: exactly 8 ASCII
 /// lowercase hexadecimal characters — the truncation shape

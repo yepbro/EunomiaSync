@@ -148,12 +148,18 @@ pub fn extra_file_lines(
 
     // §7.5: in a shared position `.project.md` goes before
     // `.local.md`, so the project pair is visited first and each list
-    // fills in that order.
-    for (extra, suffix) in [(extra_project, ".project.md"), (extra_local, ".local.md")] {
+    // fills in that order. The project file's name is
+    // BaseName::project_file_name — the one spelling of the
+    // scheme-C literals (D-547), the same name scheme C's target
+    // file carries; the local file's name is the stem plus the
+    // `.local.md` suffix.
+    for (extra, file_name) in [
+        (extra_project, base_name.project_file_name().to_owned()),
+        (extra_local, format!("{}.local.md", base_name.stem())),
+    ] {
         if !extra.enabled {
             continue;
         }
-        let file_name = format!("{}{suffix}", base_name.stem());
         match extra.position {
             ExtraFilePosition::Start => lines.start.push(reading_line(&file_name)),
             ExtraFilePosition::End => lines.end.push(reading_line(&file_name)),

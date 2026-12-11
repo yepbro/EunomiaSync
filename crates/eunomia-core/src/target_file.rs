@@ -103,14 +103,9 @@
 //! assert_eq!(empty, "<!-- Created by EunomiaSync 2026-11-17 14:03:22 Europe/Prague +01:00 -->\n");
 //! ```
 
+use crate::body::BLANK_LINE;
 use crate::extra_files::ExtraFileLines;
 use crate::project::Scheme;
-
-/// The separator between two neighbouring parts of the managed block
-/// (spec §9.2: `BLANK_LINE` = two line breaks = exactly one empty
-/// line — the same separator [`body`](crate::body) joins its blocks
-/// with; ALG-030 joins the parts with it verbatim).
-const BLANK_LINE: &str = "\n\n";
 
 /// Builds the whole target-file content of a scheme-A or scheme-C
 /// project (spec §9.3, ALG-030).

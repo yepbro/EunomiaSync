@@ -88021,3 +88021,226 @@ follow-up card below, not action.
 Follow-up for the board: "palette copies (data_sets.rs PALETTE,
 frontend palette) — consolidate or bless" — an owner ruling, low
 value, fixture-only surface.
+
+### D-547 — T-614: the audit's P3-9/P3-8 small clusters consolidated — one BLANK_LINE, one scheme-C project-file spelling, one `{field, problem}` validator mapping, interpolated limits, and the §5.5 `backups` root published to all four crates — 2026-12-11
+
+Problem: the 2026-12-10 backend audit, part-1 P3-9 + P3-8.
+`BLANK_LINE` is spelled twice (`body.rs`, `target_file.rs`); the
+scheme-C file literals `AGENTS.project.md` / `CLAUDE.project.md`
+live in both `target_file_name` and the reading-line builder; the
+three §6.9 name validators repeat the same ten-line match over the
+12-variant `field × problem` enum; the length limits are duplicated
+between the constants and the error-message texts; and the §5.5
+`backups` root literal is declared as five private constants across
+four crates while the one-spelling law (D-149) holds inside core
+only. `backup_name.rs`'s line numbers drifted since the audit
+(T-613's BackupTime rework): the sites below are located by sense.
+
+Readings, fixed before any code (rule 1):
+
+1. **`BLANK_LINE` lives in `body.rs`, `pub(crate)`.** `body` is the
+   §9.2 module and ALG-022's separator owner — the constant IS that
+   rule; `target_file`'s own docs already describe ALG-030's join as
+   using "the same separator [`body`] joins its blocks with", so the
+   import states an existing relationship rather than inventing one.
+   No third site exists (grep-verified: the only other `"\n\n"` in
+   the crate is `compose_extend`'s ALG-023 half-join, a different
+   rule the audit did not flag). Not `pub`: no consumer outside the
+   crate needs it — a caller-less public item is the audit's P3-1
+   smell.
+2. **`BaseName::project_file_name()` per the brief, but the inherent
+   `impl` block lives in `backup_name.rs`, not `project.rs`.**
+   The brief's frozen-zone list names the core project vocabulary as
+   the parallel T-594's zone, and round-1 review's P3-1 verified the
+   factual shape of that premise: T-594's merged commit (`3717667`)
+   does not touch `project.rs` (it rewrote `project_validators.rs`
+   and the store/shell vocabulary files), so the cautious reading
+   stands on the brief's zone list rather than on a live-edit
+   overlap — and the placement is defensible on its own ground
+   regardless. An inherent impl may sit in any module of the
+   defining crate, and the project has a placement precedent —
+   D-542 put `BackupTime::from_timestamp` in `marker_clock.rs`, the
+   module owning the concern, not the type's home module. Here the
+   concern is the scheme-C/D-20 target-file name: `backup_name.rs`
+   owns `target_file_name` (the literal's primary consumer and the
+   §5.5/SEC-006 grammar documentation) and hosts the impl next to
+   it. `extra_files.rs` (the second consumer) calls the method
+   without any import — inherent methods follow the type. The
+   method is `pub`, matching its `as_str`/`stem` siblings (the
+   vocabulary is the crate's declared product); its two production
+   callers are in-crate today, recorded as the P3-1 watch.
+3. **The public `LibraryFieldError` stays 12-variant.** `src-tauri`'s
+   `commands.rs`, `headings.rs` and `assignments.rs` match it
+   exhaustively (T-594's frozen files among them) — restructuring
+   the enum into a `{field, problem}` struct would force edits
+   outside this task's zone. The consolidation is therefore the
+   internal shape the brief names as the alternative: a `NameField`
+   enum (the field half — the label and the limit) plus ONE
+   exhaustive `(field, problem) → variant` mapping function; the
+   three validators shrink to one call each and the existing
+   `name_problem`/`NameProblem` scan stays. A new field or problem
+   is a compile error until the mapping says so — the same force
+   the 12-variant enum already exerted, now exerted once instead of
+   three times.
+4. **Limits are interpolated into the messages via thiserror's
+   extra format arguments** (`#[error("… the limit is {}",
+TITLE_LIMIT)]` — the pattern `ReservedContent` already uses).
+   The rendered texts stay byte-identical, pinned by the validators'
+   `…_errors_say_what_is_wrong` Display oracles and the
+   `VariantTextTooLong` doc example: a wrong constant in any
+   message reddens them (the mutation teeth — the tests never name
+   the constants, rule 4). The audit's fourth bullet also named
+   `project_validators.rs`'s limit literals (`100`/`6`/`1000`
+   spelled in the `#[error]` texts); that file is outside this
+   task's zone list, carries no limit constants at all (the
+   duplication there is message-versus-doc prose, not
+   message-versus-constant — grep-verified), so interpolating would
+   first be a new-constants decision outside the brief — deferred
+   with a follow-up card (round-1 review's P2-1).
+5. **`BACKUPS_LAYOUT_ROOT` becomes `pub` and the four consumers
+   import it** (`eunomia-fs`'s folder creation, the store's
+   deletion guard, `sync_phase2`'s BKP-005 envelope fallback,
+   `data_dirs`' layout). All four crates already depend on core
+   (ARCHITECTURE.md's layering contract: fs → core, store → core,
+   shell → core + fs + store) — no new edge, no manifest change,
+   `crate_layer_boundaries_hold` stays green. The consumers' local
+   constants are deleted, not aliased: the law is one spelling,
+   one name. The store's guard reference (`resolve_prune_target`'s
+   first-component match — `backup_retention.rs:348` before this
+   change, `:339` after the constant block's deletion) is inside
+   the range the brief froze
+   ("D-349 belt, do not touch"): the freeze protects the belt's
+   LOGIC (the deliberate duplicate piece gate, whose consolidation
+   the brief forbids) — the identifier rename changes no branch, no
+   order and no classification, is the mechanical consequence of
+   the brief's own consolidation list (backup_retention.rs:180 is
+   in the ТЗ), and is verified by the retention suite — the D-349
+   belt tests included — staying green.
+6. **The hex/charset predicate pairs are NOT consolidated.** The
+   brief's action list omits them; the acceptance grep is
+   constants-only; and the D-349 freeze shows the task deliberately
+   narrows predicate work. The pairs also guard different
+   contracts: the two lowercase-hex predicates check different
+   shapes (the 8-char `hash8` segment vs the 64-char canonical
+   digest) with different error variants, and the two
+   `[0-9A-Za-z_-]` spellings sit on different surfaces (a stored
+   cell's directory vs an id) inside one file. Recorded here as
+   intentionally left; a follow-up card is reported to the
+   orchestrator.
+
+Acceptance method (the brief's grep oracle, documented per the
+honest-oracle note — a duplicated `pub(crate)` constant compiles,
+so the compiler cannot pin these): after the change, over
+production code (test modules excluded), grep finds (a) `const
+BLANK_LINE` exactly once, (b) the `.project.md` literals exactly
+once (the method), (c) `the limit is` in the four library
+validators' messages only via the constants — the shell's
+`project_validators` messages still spell their limits, the
+deferral recorded under reading 4, (d) the `"backups"`
+root literal exactly once (the
+published constant), (e) `BACKUPS_LAYOUT_ROOT` defined once and
+named by all five readers. The behavioral teeth are the existing
+suites: the validators' exact-string Display oracles, the fs/store/
+phase-2/data-dirs layout pins, the `target_file_name` and
+`extra_file_lines` doc examples.
+
+Verification (all exit-code gated): `cargo fmt --all -- --check` 0
+(after one rustfmt pass on the long `VariantTextTooLong` attribute);
+`cargo clippy --workspace --all-targets -- -D warnings` 0;
+`cargo nextest run --no-fail-fast --test-threads=4` exit 0 (2369
+passed — the validators' exact-string Display oracles, the
+fs/store/phase-2/data-dirs layout pins and the layering manifest pin
+among them); `cargo test --doc --workspace` exit 0 (89 core doc-tests
+— the new `project_file_name` example makes 89, up from D-542's 88 —
+plus 12 fs); `cargo deny check` 0 (no new ignores, no manifest
+change — the four consumers already had the core edge, so
+`crate_layer_boundaries_hold` stays green); `pnpm run format:check` 0
+(prettier on DECISIONS.md).
+
+The acceptance grep, actually run (production code, test modules and
+doc examples excluded where noted): (a) `const BLANK_LINE` finds one
+definition (`body.rs`, `pub(crate)`); (b) the `.project.md` literals
+in production find one site — the method's match; every other hit is
+a test oracle (hash, content_build, backup_name's own suites); (c)
+the four `#[error]` messages carry `the limit is {}` with the
+constant as the argument — the rendered literals (200/100/262144)
+survive only in test oracles and doc examples, which deliberately
+never name the constants (the D-542 posture); (d) the `"backups"`
+root literal has one production definition; `commands.rs`'s
+`SyncPhaseWire` serde label and every other hit are a different
+concern (the phase's wire name) or a test fixture; (e)
+`BACKUPS_LAYOUT_ROOT` is defined once and named by five production
+readers: core's composition and decomposition gate, fs's folder
+creation, the store's deletion guard, the shell's phase-2 envelope
+fallback and its data-dir layout — the retention guard reference sits
+inside the D-349 range and is an identifier-only rename (reading 5).
+
+Mutation record (each run: apply, scoped run red, revert
+byte-identical):
+
+- **M1 — re-split `BLANK_LINE`** (a local `const BLANK_LINE`
+  re-added to `target_file.rs` beside the standing import): the
+  compiler refuses it — E0255, the name is defined multiple times;
+  exit 101. The import pins the single spelling for the realistic
+  drift shape. The full re-split (import deleted, local const
+  restored) compiles — observed when the revert accidentally
+  restored the whole file — and is caught by the acceptance grep,
+  the honest oracle this record documents (reading list, item 1's
+  no-third-site note included).
+- **M2 — wrong constant interpolated** (`VARIANT_NAME_LIMIT` in the
+  instruction-name message): `instruction_name_errors_say_what_is_wrong`
+  failed on the exact-string assert, exit 100; green after the
+  revert.
+- **M3 — the scheme-C literal mutated** (`AGENTS.project.md` →
+  `AGENTS-project.md` in the method):
+  `target_file_name_maps_every_scheme_and_base_pair` failed (exit 100) and BOTH doc examples failed (`BaseName::project_file_name`
+  and `target_file_name`, exit 101) — the one spelling's drift is
+  caught at every reader; green after the revert.
+- **M4 — the §5.5 root mutated** (`"backups"` → `"backupsx"`):
+  exit 100 across the three consumers — the fs copy-name pins, the
+  store's deletion-guard suites (the D-349 belt tests
+  `the_piece_gate_refuses_reparseable_pieces_and_keeps_the_working_
+shapes` among them — confirming the belt exercises the renamed
+  constant and its logic is unchanged) and the shell's data-dir
+  layout pins; green after the revert.
+
+Round-1 review addendum (deepseek-v4.1-flash, approve, 0×P0/P1,
+1×P2, 6×P3; report `/tmp/opencode/review-t-614-r1.md`, archived by
+the session): the reviewer independently re-ran the acceptance
+grep (all five items confirmed), verified thiserror 2.0.21's
+format-args expansion keeps the rendered strings unchanged, and
+judged the D-349 belt diff acceptable ("the freeze protects the
+belt's logic; the diff proves the semantics-neutral rename"). The
+mandatory four-check test audit passed (no test added, deleted or
+loosened; the consolidation's reliance on the existing exact-string
+oracles judged sound). Taken — P2-1: the acceptance item (c) now
+scopes to the four library messages and reading 4 records the
+`project_validators.rs` limit-literal deferral (that file is
+outside the task's zone, carries no limit constants — the
+duplication there is message-versus-doc — and interpolating would
+be a new-constants decision outside the brief; a follow-up card is
+reported). Taken — P3-1: reading 2's frozen-zone premise restated
+on the brief's zone list with the verified fact that T-594's
+merged commit does not touch `project.rs` (it rewrote
+`project_validators.rs`). Taken — P3-2: reading 5 now cites the
+guard line as `:348` before the change and `:339` after. Taken —
+P3-3: `BACKUPS_LAYOUT_ROOT`'s doc names the shell's data-dir
+layout (the fifth reader). Taken — P3-4: the inert
+`[``BaseName::project_file_name``]` rustdoc syntax dropped from
+`extra_files.rs`'s plain comment (grep oracle: the bracket form no
+longer appears in a `//` comment). Declined — P3-5 (the
+`extra_files` loop builds both names before the `enabled` check):
+the reviewer traced all four enabled/position combinations as
+output-identical; the cost is two short `String`s per call on a
+path where ALG-002's normalization dominates, no falsifiable pin
+can redden on allocation timing (rule 4), and the lazy variants
+all trade the uniform tuple loop for a mixed-type two-branch
+shape — recorded here as the deliberate posture. Declined — P3-6
+(`project.rs`'s `stem` doc still says scheme C "derives"
+`<STEM>.project.md` from the stem): the file is outside the task's
+zone and the sentence remains true as a statement of the naming
+scheme; folded into the same follow-up report as P2-1's card.
+All round-1 fixes are record/comment/doc edits — no behavior — so
+no unit pin can redden; their falsifiability rides the grep
+oracles named above (P3-4's comment grep, P2-1's scoped limit
+grep) and this record (the D-537 docs-only precedent).

@@ -78,17 +78,22 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use eunomia_core::backup_name::BACKUPS_LAYOUT_ROOT;
+
 /// The layout subdirectories, exactly the structure block of spec §5.5
 /// (`config.toml` completes the block as a *file* and lands with the
 /// config task — creating it here would be both a directory/file
-/// confusion and a SYS-011 ordering violation).
+/// confusion and a SYS-011 ordering violation). The `backups` member
+/// is core's [`BACKUPS_LAYOUT_ROOT`] — the workspace's one spelling
+/// of the §5.5 root (D-547), the same constant the sync pipeline's
+/// builders and the store's deletion guard read.
 ///
 /// Tests must not derive their expectations from this constant: they pin
 /// the literal four names, so a mutated layout fails its own test.
 const SUBDIRECTORIES: &[&str] = &[
     DB_SUBDIRECTORY,
     DB_BACKUPS_SUBDIRECTORY,
-    BACKUPS_SUBDIRECTORY,
+    BACKUPS_LAYOUT_ROOT,
     LOGS_SUBDIRECTORY,
 ];
 
@@ -97,8 +102,6 @@ const DB_SUBDIRECTORY: &str = "db";
 /// `db-backups/` — pre-migration copies (DB-004) and the ERR-001
 /// daily startup copies (spec §10).
 const DB_BACKUPS_SUBDIRECTORY: &str = "db-backups";
-/// `backups/` — project file backups.
-const BACKUPS_SUBDIRECTORY: &str = "backups";
 /// `logs/` — the rotated trace logs (spec §5.5). Exposed for the
 /// logging module, which points its appender at
 /// `<data dir>/<LOGS_SUBDIRECTORY>/eunomiasync.<date>.log` explicitly
@@ -145,7 +148,7 @@ pub(crate) fn db_backups_dir(root: &Path) -> PathBuf {
 /// [`db_backups_dir`] it only derives the path; the layout step
 /// creates the folder.
 pub(crate) fn backups_dir(root: &Path) -> PathBuf {
-    root.join(BACKUPS_SUBDIRECTORY)
+    root.join(BACKUPS_LAYOUT_ROOT)
 }
 
 /// The resolved data-directory root, published as managed state by the
@@ -228,7 +231,7 @@ pub(crate) fn ensure_data_layout(root: &Path) -> Result<(), DataLayoutError> {
     // directories as well — creation alone would leave a
     // umask-filtered mode in place for anything this run did not
     // create.
-    secure_backups_dir(&root.join(BACKUPS_SUBDIRECTORY))?;
+    secure_backups_dir(&root.join(BACKUPS_LAYOUT_ROOT))?;
     secure_backups_dir(&root.join(DB_BACKUPS_SUBDIRECTORY))?;
     Ok(())
 }
@@ -456,7 +459,7 @@ mod tests {
         // Assert: both backups directories are exactly `0700` — the
         // exact mode, so a umask-filtered `0755` default fails as
         // loudly as a dropped enforcement. The literal names, like the
-        // layout pins above (never `super::BACKUPS_SUBDIRECTORY`).
+        // layout pins above (never `super::BACKUPS_LAYOUT_ROOT`).
         assert_eq!(
             dir_mode(&root.join("backups")),
             0o700,
