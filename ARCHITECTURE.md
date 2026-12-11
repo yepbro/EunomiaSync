@@ -820,8 +820,13 @@ file to owner-only `0600` (spec §13 SEC-007) — immediately after
 creation and again on every open, so both a fresh file and a drifted
 one (restored with wider bits) converge, and the WAL/-shm siblings
 SQLite creates on the WAL switch inherit the mode; every backup copy
-is `0600` from the staged temporary onward (one enforcement point both
-copy schemes share). On Windows the profile's inherited rights stand.
+is `0600` from the moment its staged temporary exists — the `.tmp` is
+pre-created empty at owner-only mode before `VACUUM INTO` writes into
+it (D-545; SQLite accepts an existing zero-length target and never
+changes an existing file's mode) and the mode is re-asserted before
+publication, one shared staging step for both copy schemes — so a
+crash mid-copy leaves an owner-only leftover, never a umask-mode one.
+On Windows the profile's inherited rights stand.
 A mode that cannot be set fails the open (the copy path reports it as
 a backup-write failure). Migration files live in
 `crates/eunomia-store/migrations/*.sql`, are embedded with

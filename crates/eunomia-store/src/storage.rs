@@ -377,6 +377,50 @@ fn set_owner_only_mode(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Pre-creates the staged backup temporary as an empty, owner-only
+/// (`0600`) file at `path` (D-545). This is what makes the copy
+/// owner-only *from the moment it exists*: SQLite's own creation of the
+/// `VACUUM INTO` target would take its 0644 default masked by the
+/// umask, and the whole dump is written before any later chmod could
+/// run — a window the staged copy (SEC-007's second layer) must not
+/// have. With the file created here, SQLite accepts an existing
+/// zero-length target (bundled 3.54.1: only a non-empty one is
+/// refused, `sqlite3.c:162410-162414`) and never changes an existing
+/// file's mode, so the mode set below holds through the whole write —
+/// a crash mid-copy included, which is exactly what the sweep finds on
+/// the next run. The `create_new` mode argument cannot be widened by
+/// the umask, only narrowed; the follow-up [`set_owner_only_mode`]
+/// converges the owner bits a restrictive umask could have stripped
+/// before SQLite opens the file. The caller removes a stale
+/// `.tmp` before calling this, so `create_new`'s `AlreadyExists` would
+/// mean the name was taken in that window — unreachable under the
+/// serialized-runs assumption, and reported like any other
+/// backup-write failure.
+///
+/// # Errors
+///
+/// Returns the raw [`io::Error`] of the create or the chmod; the call
+/// site maps it into [`BackupError::Io`].
+#[cfg(unix)]
+fn create_owner_only_temporary(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    set_owner_only_mode(path)
+}
+
+/// The non-Unix half of [`create_owner_only_temporary`]: SEC-007
+/// inherits the user profile's rights on Windows, so there is no mode
+/// to enforce and nothing is pre-created — SQLite creates the staged
+/// temporary itself, exactly as before (D-545, reading 3).
+#[cfg(not(unix))]
+fn create_owner_only_temporary(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Whether `path` addresses a database SQLite keeps in a real file —
 /// the SEC-007 mode step applies to those only. The two non-file
 /// spellings of [`open_db`]'s path: `":memory:"` (an in-memory
@@ -776,8 +820,10 @@ fn is_transient_hold(err: &std::io::Error) -> bool {
 /// every supported platform, a hard link fails if the final name exists
 /// — so an existing copy is never overwritten even in the window between
 /// the name search and the link. A crash mid-copy leaves the `.tmp`
-/// file, which the next run removes (see [`sweep_stale_temporaries`]);
-/// the final name only ever appears complete.
+/// file for the sweep (owner-only on Unix, where it was pre-created
+/// that way — see [`stage_and_link_copy`]; the profile's inherited
+/// rights on Windows), and the next run removes it; the final name only
+/// ever appears complete.
 fn vacuum_into_backup(
     conn: &Connection,
     backup_dir: &Path,
@@ -822,6 +868,7 @@ fn vacuum_into_backup(
 /// what an occupied name means for its scheme (the pre-migration
 /// copies take the next name; the daily copies take it as their
 /// same-day answer).
+#[derive(Debug)]
 enum CopyPublication {
     /// The copy is linked under the final name, complete.
     Linked,
@@ -835,19 +882,23 @@ enum CopyPublication {
 /// DB-004, and the daily copies, ERR-001; DECISIONS.md D-038).
 ///
 /// The staging and link discipline: the copy is written to the `.tmp`
-/// sibling (a leftover `.tmp` at that exact name can only be stale
-/// debris of a crashed earlier run — the callers serialize their runs
-/// — and is removed first, `VACUUM INTO` refusing an existing file);
-/// the finished temporary is set to owner-only permissions (`0600`,
-/// SEC-007, Unix) *before* the link, so the published copy — and even
-/// a crash-left `.tmp` — never carries wider bits; the link under the
-/// final name then fails rather than replaces an occupied destination,
-/// so the final name only ever appears complete and an existing copy
-/// is never overwritten. Filesystem mutations retry the spec §9.5
-/// backoff (see [`retry_transient_hold`]); once the link is in place
-/// the temporary's removal is best-effort — the copy is complete, a
-/// file some scanner keeps holding must not fail it, and the sweep
-/// collects the leftover.
+/// sibling, which is pre-created empty at owner-only mode (`0600`,
+/// SEC-007, Unix — see [`create_owner_only_temporary`]) *before*
+/// `VACUUM INTO` runs: a leftover `.tmp` at that exact name can only be
+/// stale debris of a crashed earlier run — the callers serialize their
+/// runs — and is removed first, SQLite accepts an existing zero-length
+/// target while refusing a non-empty one, and nothing in the copy
+/// changes the mode — so the temporary is owner-only from the moment it
+/// exists, a crash mid-copy included, and the published copy never
+/// carries wider bits. The mode is re-asserted before the link (the
+/// link shares the inode, so the published copy carries it). The link
+/// under the final name then fails rather than replaces an occupied
+/// destination, so the final name only ever appears complete and an
+/// existing copy is never overwritten. Filesystem mutations retry the
+/// spec §9.5 backoff (see [`retry_transient_hold`]); once the link is
+/// in place the temporary's removal is best-effort — the copy is
+/// complete, a file some scanner keeps holding must not fail it, and
+/// the sweep collects the leftover.
 fn stage_and_link_copy(
     conn: &Connection,
     final_path: &Path,
@@ -872,6 +923,21 @@ fn stage_and_link_copy(
             "the backup path is not valid UTF-8",
         )),
     })?;
+
+    // SEC-007, first half (D-545): the temporary is owner-only from the
+    // moment it exists — pre-created empty at `0600` before `VACUUM
+    // INTO` writes the database into it. On non-Unix platforms nothing
+    // is pre-created and SQLite creates the file itself (the profile's
+    // inherited rights are the SEC-007 answer there).
+    if let Err(err) = create_owner_only_temporary(&tmp_path) {
+        // Best-effort cleanup; a surviving `.tmp` stays recognizable.
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(StorageError::Backup {
+            path: final_path.to_owned(),
+            source: BackupError::Io(err),
+        });
+    }
+
     if let Err(err) = conn.execute("VACUUM INTO ?1", [tmp_str]) {
         // Best-effort cleanup; a surviving `.tmp` stays recognizable.
         let _ = std::fs::remove_file(&tmp_path);
@@ -880,16 +946,18 @@ fn stage_and_link_copy(
             source: BackupError::Sqlite(err),
         });
     }
-    // SEC-007: the copy holds the database's data, so it is owner-only
-    // (`0600`) from the moment it exists — set on the staged temporary
-    // *before* the link publishes it (the link shares the inode, so the
-    // published copy carries this mode), so even a crash-left `.tmp`
-    // never exposes wider bits. Failure is a backup-write failure, not
-    // an open failure, hence `BackupError::Io` rather than
+    // SEC-007, second half: the mode re-asserted before publication.
+    // The temporary was created owner-only above (see
+    // [`create_owner_only_temporary`]) and nothing in the copy changed
+    // it, so this chmod is the belt, not the moment the file becomes
+    // owner-only — the link shares the inode, so the published copy
+    // carries this mode, and anything that drifted between creation
+    // and here converges anyway. Failure is a backup-write failure,
+    // not an open failure, hence `BackupError::Io` rather than
     // `StorageError::Permissions`; the staged temporary is removed
     // best-effort like every other failure path of this function, so
-    // a chmod-rejecting filesystem does not leave a umask-mode copy of
-    // the database behind.
+    // a chmod-rejecting filesystem does not leave a copy of the
+    // database behind.
     set_owner_only_mode(&tmp_path).map_err(|source| {
         let _ = std::fs::remove_file(&tmp_path);
         StorageError::Backup {
@@ -2857,6 +2925,137 @@ mod tests {
             file_mode(&backup),
             0o600,
             "the daily copy must be owner-only (SEC-007)"
+        );
+
+        // Windows: close the handle before removing the directory.
+        drop(writer);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_staged_copy_is_owner_only_while_vacuum_into_writes_it() {
+        // The staged `.tmp` holds the database's full content *while*
+        // `VACUUM INTO` writes it, so its mode must be `0600` from the
+        // moment it exists — not only after the copy (D-545; the
+        // audit's P3: SQLite created the file itself at its
+        // `0644`-and-umask default and the copy sat wide for the whole
+        // write). The window is observed with a watcher thread: while
+        // the staging step runs on the main thread, the watcher stats
+        // the temporary in a poll loop. SQLite accepts an existing
+        // zero-length target and never changes an existing file's
+        // mode, so unchanged `0600` observations bracket the window.
+        // The payload below makes the copy last tens of milliseconds,
+        // so the observations cover it many times over instead of
+        // depending on a lucky poll. The dropped-pre-create mutant
+        // (SQLite creates the file itself) is visible whenever the
+        // umask leaves a group or other bit — the exact-`0600`
+        // assertion fails on the mutant's `0644` observation under the
+        // usual `0022`; a maximally restrictive umask would
+        // coincidentally mask it.
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+        use std::time::Duration;
+
+        let dir = temp_dir("mode-throughout");
+        let backup_dir = dir.join("db-backups");
+        fs::create_dir(&backup_dir).unwrap();
+        let final_path = backup_dir.join("copy-under-write.sqlite3");
+        let tmp_path = backup_dir.join("copy-under-write.sqlite3.tmp");
+
+        let (_db_path, mut writer) = database_with_marker(&dir);
+        // A payload big enough that the copy outlasts the watcher's
+        // poll interval many times over: the window must be reliably
+        // observable, not lucky. One transaction keeps the write off
+        // the per-statement fsync path, and it is committed — a
+        // `Transaction` dropped without `commit` rolls back (rusqlite's
+        // default `DropBehavior`), which would leave an empty payload
+        // and collapse the window to fsync size.
+        writer
+            .execute(
+                "CREATE TABLE payload (id INTEGER PRIMARY KEY, text TEXT)",
+                [],
+            )
+            .unwrap();
+        let tx = writer.transaction().unwrap();
+        {
+            let mut insert = tx
+                .prepare("INSERT INTO payload (text) VALUES (?1)")
+                .unwrap();
+            for index in 0..60_000u32 {
+                insert
+                    .execute([format!("row {index} {}", "x".repeat(180))])
+                    .unwrap();
+            }
+        }
+        tx.commit().expect("the payload must be committed");
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let observations = Arc::new(Mutex::new(Vec::<(u64, u32)>::new()));
+        let watcher = {
+            let stop = Arc::clone(&stop);
+            let observations = Arc::clone(&observations);
+            thread::spawn(move || {
+                loop {
+                    if let Ok(meta) = fs::metadata(&tmp_path) {
+                        let mode = meta.permissions().mode() & 0o777;
+                        observations.lock().unwrap().push((meta.len(), mode));
+                    }
+                    if stop.load(Ordering::Acquire) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_micros(50));
+                }
+            })
+        };
+
+        // The watcher must stop on every path: a panic in the staging
+        // call (the case a developer is debugging) would otherwise
+        // leave it spinning at the poll interval for the rest of the
+        // test process, so the guard's `Drop` sets the flag too.
+        struct StopOnDrop<'a>(&'a AtomicBool);
+        impl Drop for StopOnDrop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let publication = {
+            // The underscore prefix keeps the unused-variable lint
+            // quiet; the binding is read by its `Drop` alone.
+            let _stop_on_drop = StopOnDrop(&stop);
+            stage_and_link_copy(&writer, &final_path).expect("the copy must be written")
+        };
+        assert!(
+            matches!(publication, CopyPublication::Linked),
+            "the copy must be published under its final name, got \
+             {publication:?}"
+        );
+        stop.store(true, Ordering::Release);
+        watcher.join().expect("the watcher must join cleanly");
+
+        let observations = observations.lock().unwrap();
+        assert!(
+            !observations.is_empty(),
+            "the watcher must have observed the copy — the window was \
+             not seen"
+        );
+        assert!(
+            observations.iter().any(|(len, _)| *len > 0),
+            "the watcher must have observed the copy after real content \
+             was written"
+        );
+        assert!(
+            observations.iter().all(|(_, mode)| *mode == 0o600),
+            "the staged temporary must be owner-only at every observed \
+             point of the copy, got: {:?}",
+            *observations
+        );
+        assert_eq!(
+            file_mode(&final_path),
+            0o600,
+            "the published copy must be owner-only (SEC-007)"
         );
 
         // Windows: close the handle before removing the directory.

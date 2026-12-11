@@ -87430,3 +87430,149 @@ its message's `±24:00` text to the constant. All round-1 fixes are
 docs/comment/record edits — no behavior — so no unit pin can redden;
 their falsifiability rides the doc-warning gate (P2-1's before/after)
 and this record (the D-537 docs-only precedent).
+
+### D-545 — T-624: the backup copy's `.tmp` is pre-created empty at owner-only mode before `VACUUM INTO` — the readings taken before the code — 2026-12-11
+
+Problem: the 2026-12-10 audit, part-3 P3 (`backup-copy-is-umask-mode-
+for-the-whole-vacuum-into`). `stage_and_link_copy` let SQLite create
+the staged `.tmp` itself: a main database file is created at
+`SQLITE_DEFAULT_FILE_PERMISSIONS` (0644, bundled 3.54.1
+`sqlite3.c:40821`) masked by the umask (`robust_open`,
+`sqlite3.c:41486-41490` — a zero creation mode falls back to the
+default), and the whole dump is written before the post-copy chmod
+runs. The copy therefore sat at umask mode for the entire duration of
+`VACUUM INTO`, a crash mid-copy left a wide `.tmp` for the sweep to
+find on the next run, and the code comment (`storage.rs`, the staging
+discipline and the SEC-007 block) plus ARCHITECTURE.md's "every backup
+copy is `0600` from the staged temporary onward" overclaimed — both
+texts said "from the moment it exists" of a file that existed wide.
+
+Verified facts (rule 2, vendored bundled SQLite 3.54.1,
+`libsqlite3-sys-0.39.1/sqlite3/sqlite3.c`):
+
+- `VACUUM INTO` accepts an existing **zero-length** target and refuses
+  only a non-empty one: the check is
+  `sqlite3OsFileSize(id, &sz) != SQLITE_OK || sz > 0` →
+  `SQLITE_ERROR "output file already exists"` (`sqlite3.c:162410-162414`).
+- Opening an **existing** main database file never changes its mode.
+  `robust_open` does carry one `fchmod` (`sqlite3.c:41512-41519`), but
+  it fires only when an exact creation mode `m` was requested — the
+  journal/WAL/`-shm` opens, where `findCreateFileMode` returns the
+  database's exact mode — and then only re-modes an existing
+  **zero-length** file to that mode; the main database is opened with
+  `m == 0` (`findCreateFileMode` returns 0 for a plain main db), so
+  the pre-created `.tmp` keeps the mode the helper set. (The review's
+  round 1 corrected an earlier version of this bullet, which claimed
+  the proxy-conch call was the only `osFchmod` in the file; the
+  conclusion was and is unchanged.) The other `osFchmod` call site is
+  the macOS proxy-conch path (`sqlite3.c:48590`). The same
+  `robust_open` fchmod strengthens the `-journal` half of the
+  argument: a crash-left zero-length journal of the copy is re-moded
+  to the `.tmp`'s mode on the next open.
+- A journal/WAL sibling of a database **inherits the database file's
+  exact mode, umask ignored** (`findCreateFileMode` stats the
+  associated db and passes the non-zero mode,
+  `sqlite3.c:47108-47134`; `robust_open`'s "m is not 0 … exactly m
+  ignoring the umask", `:41479-41484`) — so the pre-created `0600`
+  `.tmp` also gives its transient `-journal` `0600` during the copy.
+
+Readings fixed before code (rule 1):
+
+1. **Mechanism: std primitives, no `eunomia-fs` edge.** The card's
+   fix spells `create_new` + `set_permissions` in std
+   (`OpenOptions::write(true).create_new(true).mode(0o600)` — a
+   creation mode the umask cannot widen, only narrow — followed by the
+   store's own cfg-gated `set_owner_only_mode`, which converges the
+   owner bits a restrictive umask could strip before SQLite opens the
+   file). Importing `eunomia_fs::perms::set_owner_only` stays
+   machine-forbidden: the owner ruling (2026-12-11, T-610) permitted
+   the store→fs edge, but the `crate_layer_boundaries_hold` pin update
+   is not landed yet (T-610 queued), and the pin's manifest/tracked-
+   source needles would turn the next contract run red. The store
+   keeps its own helper exactly as D-540 ruled for the same reason.
+2. **Existing `.tmp` from a crashed past run:** the remove-first step
+   is unchanged and authoritative — the stale file is removed, then
+   the empty target is pre-created, then `VACUUM INTO` runs. A
+   `create_new` `AlreadyExists` after that removal is treated as any
+   other backup-write failure (defensive; unreachable under the
+   serialized-runs assumption, the same one the link's
+   `NameTaken` branch documents). The stale-debris behavior is already
+   pinned by `a_stale_temp_file_is_removed_before_the_copy_is_written`
+   and needs no second test.
+3. **Non-Unix arm:** no pre-creation at all — SEC-007 inherits the
+   user profile's rights on Windows, there is no mode to enforce, and
+   SQLite creates the `.tmp` itself exactly as before. The helper is a
+   cfg-gated pair like the neighboring `set_owner_only_mode` /
+   `repair_sidecar_mode` (rule 3).
+4. **The post-copy chmod stays.** With the pre-create it is a belt,
+   not the moment the file becomes owner-only: it re-asserts the mode
+   before the link publishes the inode and keeps the convergence
+   discipline if anything between creation and publication drifted it.
+   Removing it would trade one enforcement point for one mechanism;
+   the audit's fix adds the pre-create, it does not remove the
+   re-assertion.
+5. **How "0600 throughout the copy" is pinned:** a watcher thread
+   stats the `.tmp` in a poll loop (50 µs) while the staging step
+   writes the copy on the main thread. The first choice was a
+   progress handler on the writing connection — it would observe from
+   inside the statement's VDBE loop (`sqlite3.c:97433`) — but
+   `rusqlite::Connection::progress_handler` is feature-gated behind
+   the `hooks` feature (rusqlite 0.41.1 `Cargo.toml:115`), which the
+   store does not enable, and adding a cargo feature is an owner
+   decision (project rule 9), so the std-only watcher it is. The
+   payload is sized (60 000 rows, ~12 MB as measured by the mutant's
+   trace) so the copy lasts tens of milliseconds and the poll loop
+   covers it many times over instead of depending on a lucky tick;
+   the payload transaction is **committed** — a rusqlite `Transaction`
+   dropped without `commit()` rolls back (its default `DropBehavior`),
+   which round 1 of the review caught (P2-1): the rolled-back payload
+   collapsed the window to fsync size and made the mutation check
+   timing-luck. Since the file is pre-created at `0600` before the
+   statement and SQLite never changes an existing main db file's mode,
+   unchanged `0600` observations bracket the window. Known limits,
+   recorded: (a) the dropped-pre-create mutant is visible only when
+   the umask leaves a group/other bit — the exact-`0600` assertion
+   fails on the mutant's `0644` observation under the usual `0022`; a
+   maximally restrictive umask would coincidentally mask the mutant;
+   (b) the non-empty and length->0 observations do not by themselves
+   prove the _write_ window was seen (post-copy moments meet them
+   too) — it is the payload-driven window length that carries the
+   mutant check; the post-copy chmod before the link re-tightens the
+   file, so a watcher that missed the write entirely would pass on
+   the mutant, which is why the window must not be small. The test
+   drives the shared staging seam (`stage_and_link_copy`) directly —
+   the step both copy schemes go through.
+
+Review round 1 (2026-12-11, `opencode-go/deepseek-v4.1-flash`,
+`/tmp/opencode/review-t-624-r1.md`), verdict fix-then-approve:
+
+- **P2-1, accepted.** The payload transaction was rolled back — the
+  test's `drop(tx)` hit rusqlite's default `DropBehavior::Rollback`
+  (verified: `rusqlite-0.41.1/src/transaction.rs:128`, `:226`) — so
+  `VACUUM INTO` copied an empty `payload` table and the watch window
+  was fsync-small. Fixed with `tx.commit()`; the mutation was re-run
+  against the fixed test: ~340 observations of `0644` across a
+  12 476 416-byte copy (tens of milliseconds), then one `0600`
+  observation at the belt chmod — the mutant is caught with margin.
+- **P2-2, accepted.** D-545's verified-fact bullet claimed the macOS
+  proxy-conch call was the only `osFchmod` in `os_unix.c`; the
+  reviewer's `robust_open` fchmod (`sqlite3.c:41512-41519`) is real
+  and was verified against the vendored source. The conclusion (an
+  existing main db file is never re-moded) survives — the fchmod is
+  conditioned on an exact requested mode (`m != 0`, journals/WAL/`-shm`
+  only) and the main db is opened with `m == 0` — and it strengthens
+  the `-journal` half of the argument; the bullet is rewritten.
+- **P3-1, accepted.** The pre-created `.tmp` survived the non-UTF-8
+  failure path, making the "removed best-effort like every other
+  failure path" claim false. Fixed by moving the `tmp_str` conversion
+  above the pre-create: the file now exists only once every fallible
+  pre-step has passed, and every path that creates a `.tmp` removes it
+  best-effort.
+- **P3-2, accepted.** The watcher spun at its 50 µs poll if the
+  staging call panicked (the flag was set only after the `expect`).
+  Fixed with a `Drop` guard that sets the flag on every path.
+- **P3-3, accepted.** `vacuum_into_backup`'s crash sentence claimed an
+  unqualified "owner-only `.tmp`" — a Unix-only fact. Reworded with
+  the platform qualifier (pre-created owner-only on Unix; the
+  profile's inherited rights on Windows).
+- **Rejected: none.**
