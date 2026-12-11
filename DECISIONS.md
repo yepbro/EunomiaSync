@@ -85287,3 +85287,135 @@ Checks after the fixes (all exit 0, real exit codes): fmt --check,
 clippy --workspace --all-targets -D warnings, nextest
 (2,329 tests), `cargo test --doc --workspace`, cargo-deny (no new
 ignores), prettier format:check (DECISIONS.md touched).
+
+### D-533 — T-617: the write pipeline probes free space itself — the D-089 closure parameter leaves the public write entries, the sync_phase3 wrappers become path aliases (frozen-zone coordination), and the failing-probe pins ride a private probe parameter — 2026-12-11
+
+Problem: the 2026-12-10 backend audit's P3-2 (part-2-fs.md): both public
+write entries (`write_target_file`, `write_target_file_anchored`) take
+`free_space: S` "so tests substitute a plain number", yet every
+production caller derives the identical closure over the target's parent
+— `sync_phase3.rs`'s two wrappers (`production_write`,
+`production_write_anchored`) exist only to feed the parameter, the bench
+copies the closure a third time, and the callee derives the folder again
+for staging. The crate already owns a second substitution seam,
+`fault_injection::arm_free_space_override` (D-101), built for tests that
+cannot reach the closure. Removing the parameter is a design judgement
+that reverses part of D-089's seam ruling; two forks needed readings
+before code (rule 1).
+
+Solution: the parameter leaves the PUBLIC API. `write_target_file(&Path,
+&[u8])` and `write_target_file_anchored(&Path, &[u8])` are plain; the
+pipeline derives `folder = target.parent()` once (it already needed it
+for staging — the audit's "the callee derives it again") and probes
+`free_space::free_bytes(folder)` itself at the same pipeline point
+(after the anchor, before staging; the fault-injection override wrapping
+is unchanged). `check_space`'s strict-less-than decision, the
+probe-failure fall-through (ERR-003) and the `DiskFull` fields are
+untouched — the audit's confidence was "medium" precisely because the
+behavior does not move, only the parameter does.
+
+- FORK A — THE WRAPPERS VS THE FROZEN COMMANDS.RS: deleting the wrappers
+  forces edits at the only non-test production references —
+  `commands.rs:1394/1441` (`SyncRunSeams::production()` wires
+  `Arc::new(sync_phase3::production_write_anchored)`) — and T-589's
+  in-flight worktree owns `commands.rs` (rule 10; the brief forbids
+  touching it). READING TAKEN: the wrapper FUNCTIONS are deleted; two
+  `pub(crate) use` path aliases keep the names
+  (`sync_phase3::production_write` = `write_target_file`,
+  `..._anchored` = `write_target_file_anchored`, signatures identical),
+  so `commands.rs`, `backups.rs` and six src-tauri test files keep
+  compiling untouched — no frozen-zone edit, no cross-branch merge
+  conflict. The closure-derivation duplication the audit targeted is
+  gone; what stays is a name, not a wrapper. FOLLOW-UP CARD (for the
+  board, the main session's to create): after T-589 merges, rewrite the
+  references (`commands.rs`, `backups.rs`,
+  `sync_phase3_tests.rs`, `sync_kill_tests.rs`, `ipc_tests.rs`,
+  `sync_phase4_tests.rs`, `sync_pipeline_tests.rs`,
+  `project_build_preview_tests.rs`) to the `eunomia_fs::atomic` paths
+  and drop the aliases.
+- FORK B — PRIVATE INNER VS FULL OVERRIDE (the brief's named fork): the
+  override masks SUCCESSFUL probes only (`override_free_space` passes a
+  failed probe through untouched), so the ERR-003 posture — "a failing
+  probe must not block a write that would succeed" — and the
+  override×failed-probe interplay are INEXPRESSIBLE through it, and the
+  real probe cannot be made to fail while the staging folder exists.
+  READING TAKEN: the audit's own fallback — `write_with_anchor` keeps
+  the probe as a PRIVATE last parameter (`FnOnce(&Path) -> Result<u64,
+FreeSpaceError>`; it RECEIVES the pipeline-derived folder, so no
+  caller-side derivation returns anywhere). Both public entries pass
+  `free_space::free_bytes`; unit tests pass fakes. No new
+  fault-injection API: an `arm_probe_failure` arm would grow the test
+  tooling surface without a task ruling.
+- TEST MAP (rule 4: every pin keeps a falsifiable home):
+  - Value pins — one-byte-short shortage (`free`/`required` fields,
+    nothing-touched oracle) and the exact-boundary pass — move to the
+    override (`arm_free_space_override`), the same posture the
+    integration suite already pins.
+  - ~50 incidental `plenty_free()` sites (unit `atomic.rs`, integration
+    `tests/fault_injection.rs`, `tests/atomic_platform.rs`) call the API
+    bare: the REAL `free_bytes` probe now runs in every test that does
+    not arm the override — the probe-on-a-healthy-volume fact the old
+    helper faked is production's own behavior since this change. The
+    bench's third copy was an inlined `|| free_bytes(&folder)` closure
+    (never a `plenty_free` helper); it is deleted the same way — a bare
+    call.
+  - `a_failing_space_probe_does_not_block_the_write` (unit) keeps its
+    failing closure through the private inner.
+  - `the_override_never_fabricates_a_shortage_from_a_failed_probe`
+    (integration) MOVES to the unit suite: its failing closure no longer
+    exists at the public boundary, and the pin — the override never
+    fabricates a shortage from a failed probe — is asserted through the
+    inner with the override armed. Same code path (`override_free_space`'s
+    Err arm), same cfg(`any(test, feature = "fault-injection")`)
+    compilation; the feature-enabled build stays exercised by the
+    remaining integration battery.
+  - `the_real_free_space_probe_drives_a_successful_write` (unit) is
+    DELETED: its pin ("the real probe, not only substitutes, drives a
+    write") became universal — every bare public call runs the real
+    probe over the real fixture folder; as a named test it would pin
+    nothing the incidental sites do not (M1 below reds the shortage pins,
+    the mutations that could hide there).
+  - `the_pre_write_disk_full_verdict_is_injectable_over_the_callers_own_
+probe` (integration) keeps its override(2) verdict and is renamed —
+    "the caller's own probe" no longer exists; the comment states the
+    real probe observes the live volume and the override stands in for
+    the injected one.
+  - ADDED IN THE REVIEW ROUND (`the_pre_write_probe_receives_the_
+targets_folder`, unit): the round-1 reviewer's P3-5 — no test pinned
+    the folder the probe RECEIVES (a wrong-path regression — probing
+    `.` or the file itself — was invisible). The pin captures the
+    probed path and asserts it equals `target.parent()`.
+
+Checks: the six-step chain (fmt, clippy -D warnings, nextest,
+`cargo test --doc --workspace` per D-195, cargo-deny, prettier —
+DECISIONS.md is touched), all exit-code gated. Mutation checks (rule 4,
+temporary code changes, never committed): M1 — the pre-write free-space
+gate lifted → the override shortage pins (unit + integration) red; M2 —
+`override_free_space`'s failed-probe arm replaced by the injected
+shortage → the override-armed interplay pin red (the plain failing-probe
+test arms no override and is untouched by this mutation); M3 — the
+pipeline handing the probe `.` instead of the derived folder → the
+folder pin red. Results recorded below after the runs.
+
+Mutation results: M1 (the gate lifted — the probe outcome shadowed with
+`Ok(u64::MAX)`) → `cargo nextest run -p eunomia-fs disk_full` exit 100,
+both shortage pins red (`atomic::tests::a_short_volume_fails_disk_full_
+before_anything_is_touched`, `fault_injection the_pre_write_disk_full_
+verdict_is_injectable_over_the_real_probe`); M2 (the failed-probe arm
+fabricating the shortage) → the moved interplay pin red (exit 100);
+M3 (the probe handed `.`) → `the_pre_write_probe_receives_the_targets_
+folder` red (exit 100). Both reverts restored the targeted cluster
+green (25 passed, exit 0).
+
+Review round 1 (deepseek-v4.1-flash): approve-with-nits, no P0/P1 —
+P2-1 (the integration suite header still described the deleted closure
+seam), P3-1 (the testing plan still said "drive the public function
+only"), P3-2 (an orphaned doc comment), P3-4 (the two wordings above,
+fixed), P3-5 (the folder pin, added — M3) all taken; P3-3 is the
+follow-up card itself (the main session's). Post-fix chain re-run, all
+exit-code gated: `cargo fmt --all -- --check` 0; `cargo clippy
+--workspace --all-targets -- -D warnings` 0; `cargo nextest run
+--no-fail-fast --test-threads=4` exit 0, 2326 passed workspace-wide
+(eunomia-fs 295: the deleted real-probe test and the moved integration
+pin net against the added interplay and folder pins); `cargo test
+--doc --workspace` 0; `cargo deny check` 0; `pnpm run format:check` 0.

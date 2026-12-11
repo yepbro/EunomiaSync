@@ -103,11 +103,15 @@
 //! # The pre-write space check
 //!
 //! §10's `E_DISK_FULL` row names the project volume during the write,
-//! so before anything is created the caller-supplied free-space source
-//! is consulted once — the same seam `free_space::check_backup_space`
-//! established (D-089): production passes
-//! `|| free_space::free_bytes(folder)`, tests substitute a plain
-//! number. The demand is exactly the content's byte count: §9.4's
+//! so before anything is created the pipeline probes the free bytes
+//! of the target's folder itself — `free_space::free_bytes(folder)`,
+//! consulted once (D-533: the caller-supplied closure of D-089 is
+//! gone — every production caller derived the same closure, and tests
+//! substitute the observation through
+//! `fault_injection::arm_free_space_override`; the unit tests keep
+//! the probe as this module's private parameter for what the override
+//! cannot express, a failing probe). The demand is exactly the
+//! content's byte count: §9.4's
 //! "plus a 20% margin" arithmetic belongs to the BACKUP volume check,
 //! and no margin is pinned for the write. Only the definitive
 //! shortage verdict aborts: a FAILED probe does not block the write
@@ -231,7 +235,10 @@
 //! # Testing plan
 //!
 //! Colocated tests over real temporary directories drive the public
-//! function only; failures at each pipeline step are injected through
+//! entries; the one exception is the failing-probe seam (D-533): the
+//! override cannot express a FAILED probe, so the ERR-003 pins call
+//! the private `write_with_anchor` with a failing closure. Failures
+//! at each pipeline step are injected through
 //! the crate's fault-injection module (spec 15.1's "failure points
 //! in `fs`": `fault_injection`, compiled for `cfg(test)` and for the
 //! non-default `fault-injection` feature — the pause and override
@@ -276,7 +283,7 @@ use eunomia_core::hash::Sha256Hex;
 
 #[cfg(any(test, feature = "fault-injection"))]
 use crate::fault_injection;
-use crate::free_space::{FreeSpaceError, check_space};
+use crate::free_space::{FreeSpaceError, check_space, free_bytes};
 use crate::temp_files::{TmpNameError, tmp_file_name};
 
 /// How many distinct staging names one write may try before giving
@@ -326,12 +333,13 @@ pub struct WrittenFile {
 ///
 /// `target` is the RESOLVED write path (§9.5 step 1 is the caller's —
 /// `paths::resolve_target_path`, D-092); this module renames over
-/// exactly the path it is given. `free_space` is the D-089 seam: the
-/// free bytes of the target's volume, consulted once before anything
-/// is created (production passes `|| free_space::free_bytes(folder)`,
-/// tests substitute a number); only a definitive shortage aborts the
-/// write as [`AtomicWriteError::DiskFull`] — a failed probe does not
-/// block it.
+/// exactly the path it is given. Before anything is created the
+/// pipeline probes the free bytes of `target`'s folder itself
+/// (`free_space::free_bytes`, D-533 — the caller-supplied closure is
+/// gone); only a definitive shortage aborts the write as
+/// [`AtomicWriteError::DiskFull`] — a failed probe does not block it
+/// (tests substitute the observation through
+/// `fault_injection::arm_free_space_override`).
 ///
 /// The operation is idempotent: re-running it with the same content
 /// converges to the same file (a fresh staging token each time), so a
@@ -365,15 +373,8 @@ pub struct WrittenFile {
 ///   match, or the target could not be read back. The file holds the
 ///   new content (unverified); it is deliberately NOT deleted — §10's
 ///   remedy is the backup copy.
-pub fn write_target_file<S>(
-    target: &Path,
-    contents: &[u8],
-    free_space: S,
-) -> Result<WrittenFile, AtomicWriteError>
-where
-    S: FnOnce() -> Result<u64, FreeSpaceError>,
-{
-    write_with_anchor(target, contents, free_space, AnchorPolicy::CallerNamed)
+pub fn write_target_file(target: &Path, contents: &[u8]) -> Result<WrittenFile, AtomicWriteError> {
+    write_with_anchor(target, contents, AnchorPolicy::CallerNamed, free_bytes)
 }
 
 /// Atomically replaces `target`'s content through the SAME §9.5
@@ -414,19 +415,15 @@ where
 /// walk starts at the filesystem root, so a relative target is
 /// refused typed before anything is touched.
 ///
-/// `free_space` and the error contract are [`write_target_file`]'s
+/// The probe and the error contract are [`write_target_file`]'s
 /// exactly (the anchor adds the `Anchor` step to the `WriteFailed`
 /// family; §10 folds it into `E_WRITE_FAILED` like every other
 /// step).
-pub fn write_target_file_anchored<S>(
+pub fn write_target_file_anchored(
     target: &Path,
     contents: &[u8],
-    free_space: S,
-) -> Result<WrittenFile, AtomicWriteError>
-where
-    S: FnOnce() -> Result<u64, FreeSpaceError>,
-{
-    write_with_anchor(target, contents, free_space, AnchorPolicy::Verified)
+) -> Result<WrittenFile, AtomicWriteError> {
+    write_with_anchor(target, contents, AnchorPolicy::Verified, free_bytes)
 }
 
 /// How the write obtains the parent-directory handle its §9.5 steps
@@ -448,15 +445,20 @@ enum AnchorPolicy {
 }
 
 /// The one §9.5 pipeline behind both public entries (the anchor
-/// policy is how the parent handle is obtained, nothing else).
-fn write_with_anchor<S>(
+/// policy is how the parent handle is obtained, nothing else). The
+/// `probe` is the pre-write free-space source, a private test seam
+/// (D-533): production passes `free_space::free_bytes`; the unit
+/// tests substitute fakes for what the override cannot express — a
+/// failing probe. It receives the folder the pipeline derived, so no
+/// caller derives the target's parent a second time.
+fn write_with_anchor<P>(
     target: &Path,
     contents: &[u8],
-    free_space: S,
     anchor: AnchorPolicy,
+    probe: P,
 ) -> Result<WrittenFile, AtomicWriteError>
 where
-    S: FnOnce() -> Result<u64, FreeSpaceError>,
+    P: FnOnce(&Path) -> Result<u64, FreeSpaceError>,
 {
     // A bare relative name ("AGENTS.md") has no folder to stage in —
     // the resolved targets of D-092 are absolute; refuse the shape
@@ -568,13 +570,13 @@ where
     // fault-injection override replaces what a SUCCESSFUL probe
     // observed (never the decision, which stays `check_space`'s, and
     // never a failed probe): 15.1's "out of space" row, drivable by
-    // integration tests that cannot reach into the caller-supplied
-    // closure.
+    // integration tests that cannot substitute the probe's answer any
+    // other way (D-533).
     let required = u64::try_from(contents.len()).unwrap_or(u64::MAX);
     #[cfg(any(test, feature = "fault-injection"))]
-    let probe_outcome = fault_injection::override_free_space(free_space());
+    let probe_outcome = fault_injection::override_free_space(probe(folder));
     #[cfg(not(any(test, feature = "fault-injection")))]
-    let probe_outcome = free_space();
+    let probe_outcome = probe(folder);
     if let Ok(reported_free) = probe_outcome
         && let Err(FreeSpaceError::NotEnoughSpace {
             free,
@@ -1949,15 +1951,16 @@ impl std::error::Error for AtomicWriteError {
 mod tests {
     #![allow(clippy::print_stderr)] // test skip-notices and benchmark timings print deliberately
 
+    use std::cell::RefCell;
     use std::error::Error as _;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::rc::Rc;
     use std::time::Duration;
 
     use tempfile::TempDir;
 
     use super::*;
-    use crate::free_space::free_bytes;
 
     /// The FIPS 180-2 vector for "abc" (re-checked with Python's
     /// hashlib) — the independent oracle for the fixture content.
@@ -1966,16 +1969,13 @@ mod tests {
     /// The FIPS 180-2 vector for the empty input.
     const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-    /// A fake free-space source for the substituted-source seam: a
-    /// closure over a plain number, no filesystem anywhere.
-    fn fake_free(free: u64) -> impl FnOnce() -> Result<u64, FreeSpaceError> {
-        move || Ok(free)
-    }
-
-    /// A plentiful fake source: no space trouble in the happy-path
-    /// fixtures.
-    fn plenty_free() -> impl FnOnce() -> Result<u64, FreeSpaceError> {
-        fake_free(1 << 40)
+    /// A failing pre-write probe: the ERR-003 fixture's dropped drive.
+    fn failing_probe() -> impl FnOnce(&Path) -> Result<u64, FreeSpaceError> {
+        |_| {
+            Err(FreeSpaceError::ProbeFailed {
+                source: io::Error::from_raw_os_error(2),
+            })
+        }
     }
 
     /// The sorted entry names of `folder` — the "no debris" oracle:
@@ -2036,8 +2036,7 @@ mod tests {
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let target = dir.path().join("AGENTS.md");
 
-        let written = write_target_file(&target, b"abc", plenty_free())
-            .expect("creating a new file must succeed");
+        let written = write_target_file(&target, b"abc").expect("creating a new file must succeed");
 
         assert_eq!(fs::read(&target).expect("the file must exist"), b"abc");
         assert_eq!(written.path, target);
@@ -2054,7 +2053,7 @@ mod tests {
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let target = existing(dir.path(), "AGENTS.md", b"the old content");
 
-        write_target_file(&target, b"the new content", plenty_free())
+        write_target_file(&target, b"the new content")
             .expect("replacing an existing file must succeed");
 
         assert_eq!(
@@ -2070,8 +2069,7 @@ mod tests {
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let target = dir.path().join("AGENTS.md");
 
-        let written =
-            write_target_file(&target, b"", plenty_free()).expect("an empty write is legal");
+        let written = write_target_file(&target, b"").expect("an empty write is legal");
 
         assert_eq!(fs::read(&target).expect("the file must exist"), b"");
         assert_eq!(written.size, 0);
@@ -2096,7 +2094,7 @@ mod tests {
             .map(|index| (index % 251) as u8)
             .collect();
 
-        let written = write_target_file(&target, &contents, plenty_free())
+        let written = write_target_file(&target, &contents)
             .expect("a multichunk write must verify like a small one");
 
         assert_eq!(written.size, contents.len() as u64);
@@ -2114,8 +2112,12 @@ mod tests {
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let contents = b"thirteen bytes";
         let target = existing(dir.path(), "AGENTS.md", b"untouched");
+        // The pipeline probes free_bytes(folder) itself (D-533); the
+        // override stands in for the observed volume: one byte short
+        // of the demand.
+        let _guard = fault_injection::arm_free_space_override(contents.len() as u64 - 1);
 
-        let err = write_target_file(&target, contents, fake_free(contents.len() as u64 - 1))
+        let err = write_target_file(&target, contents)
             .expect_err("one byte short of the content must refuse the write");
 
         let AtomicWriteError::DiskFull(failed) = &err else {
@@ -2142,11 +2144,14 @@ mod tests {
     #[test]
     fn a_volume_with_exactly_the_needed_space_passes() {
         // `check_space`'s strict-less-than ruling, inherited: the
-        // spec aborts only when there is LESS space than needed.
+        // spec aborts only when there is LESS space than needed. The
+        // override pins the observed number against the real probe's
+        // whatever-the-volume-has (D-533).
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let target = dir.path().join("AGENTS.md");
+        let _guard = fault_injection::arm_free_space_override(3);
 
-        write_target_file(&target, b"abc", fake_free(3)).expect("the exact boundary passes");
+        write_target_file(&target, b"abc").expect("the exact boundary passes");
     }
 
     #[test]
@@ -2154,29 +2159,59 @@ mod tests {
         // ERR-003's posture: the write, not the probe, is the
         // authority. A dropped drive fails the probe here and the
         // actual write call later; a flaky probe must not refuse a
-        // write that would succeed.
+        // write that would succeed. The failing probe rides the
+        // private seam (D-533): the override only masks successful
+        // probes, so a failure is inexpressible through it.
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let target = dir.path().join("AGENTS.md");
-        let probe = || {
-            Err(FreeSpaceError::ProbeFailed {
-                source: io::Error::from_raw_os_error(2),
-            })
-        };
 
-        write_target_file(&target, b"abc", probe).expect("a failed probe must not abort the write");
+        write_with_anchor(&target, b"abc", AnchorPolicy::CallerNamed, failing_probe())
+            .expect("a failed probe must not abort the write");
         assert_eq!(fs::read(&target).expect("the file must exist"), b"abc");
     }
 
     #[test]
-    fn the_real_free_space_probe_drives_a_successful_write() {
-        // The wiring check: production's closure shape over the real
-        // probe (the substituted-source tests above are the
-        // contract).
+    fn the_override_never_fabricates_a_shortage_from_a_failed_probe() {
+        // ERR-003's posture under injection (moved from the
+        // integration suite, D-533: the failing closure it needs no
+        // longer exists at the public boundary). An override armed on
+        // zero must NOT turn a failed probe into a shortage — the
+        // override replaces what a SUCCESSFUL probe observed, and the
+        // write stays the authority.
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let target = dir.path().join("AGENTS.md");
+        let _guard = fault_injection::arm_free_space_override(0);
 
-        write_target_file(&target, b"abc", || free_bytes(dir.path()))
-            .expect("a live volume must pass the check");
+        write_with_anchor(&target, b"abc", AnchorPolicy::CallerNamed, failing_probe())
+            .expect("a failed probe must not be overridden into a shortage");
+        assert_eq!(fs::read(&target).expect("the file must exist"), b"abc");
+    }
+
+    #[test]
+    fn the_pre_write_probe_receives_the_targets_folder() {
+        // D-533's new shape: the pipeline derives folder =
+        // target.parent() and hands it to the probe — the §9.4 volume
+        // decision answers for the TARGET's volume, never the
+        // process's working directory or any other path. A wrong-path
+        // regression (probing `.` or the file itself) flips this pin.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = dir.path().join("AGENTS.md");
+        let folder = dir.path().to_owned();
+        let received = Rc::new(RefCell::new(None::<PathBuf>));
+        let seen = Rc::clone(&received);
+
+        write_with_anchor(&target, b"abc", AnchorPolicy::CallerNamed, move |probed| {
+            *seen.borrow_mut() = Some(probed.to_owned());
+            Ok(1 << 40)
+        })
+        .expect("a plentiful probe must not refuse the write");
+
+        assert_eq!(
+            received.borrow().as_deref(),
+            Some(folder.as_path()),
+            "the probe must answer for the target's own folder"
+        );
+        assert_eq!(fs::read(&target).expect("the file must exist"), b"abc");
     }
 
     // ---- ENOSPC on the write path (§10 E_DISK_FULL, mid-write) ----------
@@ -2193,8 +2228,8 @@ mod tests {
             io::Error::from_raw_os_error(28),
         ));
 
-        let err = write_target_file(&target, b"abc", plenty_free())
-            .expect_err("a no-space refusal must fail the write");
+        let err =
+            write_target_file(&target, b"abc").expect_err("a no-space refusal must fail the write");
 
         let AtomicWriteError::DiskFull(failed) = &err else {
             panic!("ENOSPC must be classified DiskFull, got: {err:?}");
@@ -2426,7 +2461,7 @@ mod tests {
                 code: 32,
             });
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("a permanently locked target must fail the write");
 
         let AtomicWriteError::FileLocked(failed) = &err else {
@@ -2469,7 +2504,7 @@ mod tests {
                 code: 5,
             });
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("a permanently denied target must fail the write");
 
         let AtomicWriteError::FileLocked(_) = &err else {
@@ -2496,8 +2531,7 @@ mod tests {
                 code: 32,
             });
 
-        write_target_file(&target, b"new", plenty_free())
-            .expect("a lock that lifts must let the write land");
+        write_target_file(&target, b"new").expect("a lock that lifts must let the write land");
 
         assert_eq!(fs::read(&target).expect("the write must land"), b"new");
         assert_eq!(entry_names(dir.path()), ["AGENTS.md"]);
@@ -2520,8 +2554,7 @@ mod tests {
                 code: 32,
             });
 
-        write_target_file(&target, b"new", plenty_free())
-            .expect("a free target must replace immediately");
+        write_target_file(&target, b"new").expect("a free target must replace immediately");
 
         assert_eq!(fs::read(&target).expect("the write must land"), b"new");
         assert!(
@@ -2556,7 +2589,7 @@ mod tests {
             fault_injection::LockedReplacePlan::ExhaustWithRefusedCleanup { code: 32 },
         );
 
-        let result = write_target_file(&target, b"abc", plenty_free());
+        let result = write_target_file(&target, b"abc");
         // Restore even when the assertions below panic, so TempDir's
         // teardown can remove the directory.
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755))
@@ -2619,7 +2652,7 @@ mod tests {
             io::Error::from_raw_os_error(32),
         ));
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("the injected refusal must fail the write");
 
         let AtomicWriteError::WriteFailed(failed) = &err else {
@@ -2649,7 +2682,7 @@ mod tests {
             io::Error::from_raw_os_error(13),
         ));
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("an injected create refusal must fail the write");
 
         let AtomicWriteError::WriteFailed(failed) = &err else {
@@ -2675,7 +2708,7 @@ mod tests {
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let target = dir.path().join("never-created").join("AGENTS.md");
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("a missing folder must fail the staging create");
 
         let AtomicWriteError::WriteFailed(failed) = &err else {
@@ -2698,7 +2731,7 @@ mod tests {
             io::Error::from_raw_os_error(13),
         ));
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("an injected chmod refusal must fail the write");
 
         let AtomicWriteError::WriteFailed(failed) = &err else {
@@ -2726,7 +2759,7 @@ mod tests {
             io::Error::from_raw_os_error(13),
         ));
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("an injected write refusal must fail the write");
 
         let AtomicWriteError::WriteFailed(failed) = &err else {
@@ -2753,7 +2786,7 @@ mod tests {
             io::Error::from_raw_os_error(13),
         ));
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("an injected rename refusal must fail the write");
 
         let AtomicWriteError::WriteFailed(failed) = &err else {
@@ -2784,7 +2817,7 @@ mod tests {
             io::Error::from_raw_os_error(5),
         ));
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("an injected fsync refusal must fail the write");
 
         let AtomicWriteError::WriteFailed(failed) = &err else {
@@ -2813,7 +2846,7 @@ mod tests {
             io::Error::from_raw_os_error(13),
         ));
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("an injected read-back refusal must fail the write");
 
         let AtomicWriteError::VerifyFailed(failed) = &err else {
@@ -2842,7 +2875,7 @@ mod tests {
         let target = existing(dir.path(), "AGENTS.md", b"untouched");
         let _fault = fault_injection::arm_atomic_fault(fault_injection::AtomicFault::CorruptTarget);
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("a corrupted settled file must fail the check");
 
         let AtomicWriteError::VerifyFailed(failed) = &err else {
@@ -2891,7 +2924,7 @@ mod tests {
             fault_injection::AtomicFault::FailAndLockFolder(fault_injection::AtomicStep::WriteSync),
         );
 
-        let result = write_target_file(&target, b"abc", plenty_free());
+        let result = write_target_file(&target, b"abc");
         // Restore even when the assertions below panic, so TempDir's
         // teardown can remove the directory.
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755))
@@ -2949,8 +2982,7 @@ mod tests {
         fs::write(&colliding, b"foreign debris").expect("writing the fixture must work");
         let _tokens = fault_injection::fix_staging_tokens(&["abcd1234", "0f1e2d6c"]);
 
-        write_target_file(&target, b"abc", plenty_free())
-            .expect("a single collision must be retried, not fatal");
+        write_target_file(&target, b"abc").expect("a single collision must be retried, not fatal");
 
         assert_eq!(fs::read(&target).expect("the write must land"), b"abc");
         assert_eq!(
@@ -2976,7 +3008,7 @@ mod tests {
         // Every attempt collides on the same token.
         let _tokens = fault_injection::fix_staging_tokens(&["abcd1234", "abcd1234", "abcd1234"]);
 
-        let err = write_target_file(&target, b"abc", plenty_free())
+        let err = write_target_file(&target, b"abc")
             .expect_err("an exhausted token budget must fail the write");
 
         let AtomicWriteError::WriteFailed(failed) = &err else {
@@ -3016,7 +3048,7 @@ mod tests {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o604))
             .expect("chmod on the fixture must work");
 
-        write_target_file(&target, b"new", plenty_free()).expect("the write must succeed");
+        write_target_file(&target, b"new").expect("the write must succeed");
 
         assert_eq!(
             mode_of(&target),
@@ -3032,7 +3064,7 @@ mod tests {
         // module does; sticky rides along).
         fs::set_permissions(&target, fs::Permissions::from_mode(0o1604))
             .expect("chmod on the fixture must work");
-        write_target_file(&target, b"newer", plenty_free()).expect("the second write must succeed");
+        write_target_file(&target, b"newer").expect("the second write must succeed");
         assert_eq!(mode_of(&target), 0o1604);
     }
 
@@ -3055,8 +3087,7 @@ mod tests {
         let resolved = resolve_target_path(dir.path(), "CLAUDE.md").expect("the link must resolve");
         assert_eq!(resolved.file_name(), "AGENTS.md");
 
-        write_target_file(resolved.path(), b"new", plenty_free())
-            .expect("the write must land on the real file");
+        write_target_file(resolved.path(), b"new").expect("the write must land on the real file");
 
         assert_eq!(
             fs::read(dir.path().join("AGENTS.md")).expect("the real file"),
@@ -3078,7 +3109,7 @@ mod tests {
         // The resolved targets of D-092 are absolute; a bare name has
         // no folder to stage in and must be refused, not staged into
         // the process's working directory.
-        let err = write_target_file(Path::new("AGENTS.md"), b"abc", plenty_free())
+        let err = write_target_file(Path::new("AGENTS.md"), b"abc")
             .expect_err("a bare relative target must be refused");
 
         let AtomicWriteError::WriteFailed(failed) = &err else {
@@ -3098,8 +3129,8 @@ mod tests {
         // away into the no-file-name refusal above.)
         let target = PathBuf::from("/repo/AGENTS\0.md");
 
-        let err = write_target_file(&target, b"abc", plenty_free())
-            .expect_err("a degenerate name must be refused");
+        let err =
+            write_target_file(&target, b"abc").expect_err("a degenerate name must be refused");
 
         assert!(
             matches!(err, AtomicWriteError::NameFailed { .. }),
@@ -3162,7 +3193,7 @@ mod tests {
                 .expect("the fixture must be able to hold the target open");
             let _clock = fault_injection::arm_pause_recording();
 
-            let err = write_target_file(&target, b"abc", plenty_free())
+            let err = write_target_file(&target, b"abc")
                 .expect_err("a held-open target must fail the write");
 
             let AtomicWriteError::FileLocked(failed) = &err else {
@@ -3194,8 +3225,7 @@ mod tests {
         }
         // The holder is gone — §10's remedy is the idempotent retry:
         // the same write must now land.
-        write_target_file(&target, b"abc", plenty_free())
-            .expect("the write must land once the holder closed");
+        write_target_file(&target, b"abc").expect("the write must land once the holder closed");
         assert_eq!(fs::read(&target).expect("the file must exist"), b"abc");
     }
 
@@ -3381,7 +3411,7 @@ mod tests {
                 control_tx
                     .send(control)
                     .expect("handing the control over must work");
-                let outcome = write_target_file_anchored(&target, b"abc", plenty_free());
+                let outcome = write_target_file_anchored(&target, b"abc");
                 done_tx
                     .send(outcome)
                     .expect("reporting the outcome must work");
@@ -3491,7 +3521,7 @@ mod tests {
                 control_tx
                     .send(control)
                     .expect("handing the control over must work");
-                let outcome = write_target_file_anchored(&target, b"abc", plenty_free());
+                let outcome = write_target_file_anchored(&target, b"abc");
                 done_tx
                     .send(outcome.expect("the released write must land"))
                     .expect("reporting the outcome must work");
@@ -3545,7 +3575,7 @@ mod tests {
     /// disk, no OS code.
     #[test]
     fn an_anchored_relative_target_is_refused_before_anything_is_touched() {
-        let err = write_target_file_anchored(Path::new("repo/AGENTS.md"), b"abc", plenty_free())
+        let err = write_target_file_anchored(Path::new("repo/AGENTS.md"), b"abc")
             .expect_err("a relative target must be refused");
 
         let AtomicWriteError::WriteFailed(failed) = &err else {
@@ -3575,7 +3605,7 @@ mod tests {
         existing(&root, "AGENTS.md", b"old");
 
         let resolved = resolve_target_path(&root, "AGENTS.md").expect("the target must resolve");
-        let written = write_target_file_anchored(resolved.path(), b"abc", plenty_free())
+        let written = write_target_file_anchored(resolved.path(), b"abc")
             .expect("the anchored write must land");
 
         assert_eq!(
@@ -3719,8 +3749,7 @@ mod tests {
             .expect("planting the link entry must work");
         let target = dir.path().join("AGENTS.md");
 
-        write_target_file(&target, b"new", plenty_free())
-            .expect("replacing a link entry must succeed");
+        write_target_file(&target, b"new").expect("replacing a link entry must succeed");
 
         // The link entry was replaced by a regular file; the
         // pointed-to file keeps its own bytes and mode.
@@ -3770,7 +3799,7 @@ mod tests {
         symlink("real", temp.path().join("aliased")).expect("planting the alias must work");
 
         let target = temp.path().join("aliased").join("AGENTS.md");
-        write_target_file(&target, b"abc", plenty_free())
+        write_target_file(&target, b"abc")
             .expect("the caller-named write through the alias must land");
 
         assert_eq!(
@@ -3820,7 +3849,7 @@ mod tests {
                 control_tx
                     .send(control)
                     .expect("handing the control over must work");
-                let outcome = write_target_file(&target, b"abc", plenty_free());
+                let outcome = write_target_file(&target, b"abc");
                 done_tx
                     .send(outcome.expect("the released write must land"))
                     .expect("reporting the outcome must work");
@@ -3899,7 +3928,7 @@ mod tests {
         let restored = guard_restore(&shared);
 
         let resolved = resolve_target_path(&root, "AGENTS.md").expect("the target must resolve");
-        let written = write_target_file_anchored(resolved.path(), b"abc", plenty_free())
+        let written = write_target_file_anchored(resolved.path(), b"abc")
             .expect("the anchored write must descend through the execute-only ancestor");
 
         assert_eq!(

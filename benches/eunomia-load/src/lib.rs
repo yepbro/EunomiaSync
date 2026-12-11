@@ -1165,15 +1165,10 @@ impl SyncFixture {
         }
 
         // Phase 3 — the writes: §9.5's atomic pipeline per project,
-        // one by one, in order (the free-space closure is
-        // production's own: the target's folder).
+        // one by one, in order (the free-space probe is the
+        // pipeline's own: it queries the target's folder, D-533).
         for ready in &readies {
-            let folder = ready
-                .resolved
-                .parent()
-                .unwrap_or(&ready.resolved)
-                .to_owned();
-            write_target_file_anchored(&ready.resolved, &ready.final_bytes, || free_bytes(&folder))
+            write_target_file_anchored(&ready.resolved, &ready.final_bytes)
                 .map_err(LoadError::Write)?;
             stats.written += 1;
         }

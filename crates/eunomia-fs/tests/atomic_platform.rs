@@ -47,14 +47,7 @@ use std::path::Path;
 
 use eunomia_core::hash::Sha256Hex;
 use eunomia_fs::atomic::write_target_file;
-use eunomia_fs::free_space::FreeSpaceError;
 use tempfile::TempDir;
-
-/// A free-space probe that always reports plenty (the D-089 seam:
-/// these tests exercise the filesystem, not the volume).
-fn plenty_free() -> impl FnOnce() -> Result<u64, FreeSpaceError> {
-    || Ok(1 << 40)
-}
 
 /// The FIPS digest of `bytes`, in the crate's canonical spelling —
 /// computed here the way the assertions want it, never taken from the
@@ -92,8 +85,8 @@ fn a_crlf_document_round_trips_byte_for_byte() {
         .expect("writing the fixture file must work");
     let replacement = b"- one\r\n- two\r\n- three\r\n";
 
-    let written = write_target_file(&target, replacement, plenty_free())
-        .expect("writing the CRLF document must succeed");
+    let written =
+        write_target_file(&target, replacement).expect("writing the CRLF document must succeed");
 
     assert_eq!(
         written.size,
@@ -144,7 +137,7 @@ mod unix_rights_and_links {
             resolve_target_path(&root, "CLAUDE.md").expect("the link target must resolve");
         assert_eq!(resolved.file_name(), "AGENTS.md");
         check_write_access(resolved.path()).expect("the real file behind the link is writable");
-        write_target_file(resolved.path(), b"updated body\n", plenty_free())
+        write_target_file(resolved.path(), b"updated body\n")
             .expect("writing through the resolved path must succeed");
 
         // The write went to the real file, the link survived it, and
@@ -191,7 +184,7 @@ mod unix_rights_and_links {
         );
         // ...while the raw pipeline does not consult the target's mode
         // bits and lands the replace:
-        write_target_file(&target, b"replaced anyway\n", plenty_free())
+        write_target_file(&target, b"replaced anyway\n")
             .expect("the §9.5 rename is not stopped by the file's own mode bits");
         assert_eq!(
             fs::read(&target).expect("reading the replaced file must work"),
@@ -231,7 +224,7 @@ mod unix_rights_and_links {
         fs::set_permissions(&root, fs::Permissions::from_mode(0o555))
             .expect("removing the folder's write bits must work");
         let gate = check_write_access(&target);
-        let write = write_target_file(&target, b"denied\n", plenty_free());
+        let write = write_target_file(&target, b"denied\n");
         // Restore even when the assertions below panic, so TempDir's
         // teardown can remove the directory.
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755))
@@ -290,7 +283,7 @@ mod unix_rights_and_links {
         );
 
         let target = root.join("AGENTS.md");
-        write_target_file(&target, b"group-shared\n", plenty_free())
+        write_target_file(&target, b"group-shared\n")
             .expect("writing into the setgid folder must succeed");
 
         let file_gid = fs::metadata(&target)
@@ -368,7 +361,7 @@ mod windows_rights_and_long_path {
         );
 
         let gate = check_write_access(&target);
-        let write = write_target_file(&target, b"denied\n", plenty_free());
+        let write = write_target_file(&target, b"denied\n");
         // Restore even when the assertions below panic, so TempDir's
         // teardown can remove the directory.
         let restore = Command::new("icacls")
@@ -427,7 +420,7 @@ mod windows_rights_and_long_path {
              got {simplified} characters"
         );
 
-        let written = write_target_file(&target, b"beyond max path\n", plenty_free())
+        let written = write_target_file(&target, b"beyond max path\n")
             .expect("a verbatim long-path target must write");
 
         assert_eq!(
@@ -492,7 +485,7 @@ mod windows_rights_and_long_path {
              got {simplified} characters"
         );
 
-        write_target_file_anchored(&target, b"beyond max path\n", plenty_free())
+        write_target_file_anchored(&target, b"beyond max path\n")
             .expect("the anchored entry must create a long-path target");
         // The second sync's shape: the file EXISTS, so the resolver's
         // answer is canonicalize's verbatim form.
@@ -505,7 +498,7 @@ mod windows_rights_and_long_path {
                 .starts_with(b"\\\\?\\"),
             "precondition: the canonical answer must be the verbatim form, got {verbatim:?}"
         );
-        write_target_file_anchored(&verbatim, b"beyond max path, again\n", plenty_free())
+        write_target_file_anchored(&verbatim, b"beyond max path, again\n")
             .expect("the anchored entry must re-write the existing long-path target");
 
         assert_eq!(

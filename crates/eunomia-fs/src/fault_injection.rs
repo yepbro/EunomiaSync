@@ -359,7 +359,8 @@ pub fn arm_backup_copy_failure(fail_on_copy: usize, source: io::Error) -> Armed 
 
 /// Holds the free-space observation at `free` bytes: while the guard
 /// lives, every pre-write probe of the armed thread reports `free`
-/// instead of what the caller's source answered — the §10
+/// instead of what the pipeline's own `free_bytes` probe answered
+/// (D-533 — there is no caller-supplied source anymore) — the §10
 /// write-time `E_DISK_FULL` verdict then comes from the real
 /// `check_space` decision on the injected number. A FAILED probe is
 /// never overridden (the write, not the probe, stays the authority).

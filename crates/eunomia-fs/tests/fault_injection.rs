@@ -12,10 +12,13 @@
 //!   stays whole, the staging file is cleaned, and the fault dies
 //!   with its guard;
 //! * the pre-write disk-full verdict (15.1's "out of space") is
-//!   injected OVER the caller's own plentiful probe — the shape a
-//!   higher-layer test has, not owning the closure — while a FAILED
-//!   probe still passes through (the write stays the authority);
-//!   the mid-write `ENOSPC` shape rides the step fault;
+//!   injected OVER the pipeline's own `free_bytes` probe (D-533 —
+//!   there is no caller-owned probe to reach into, exactly the shape
+//!   a higher-layer test has): the override masks what a SUCCESSFUL
+//!   probe observed. A FAILED probe passes through untested here —
+//!   that pin lives in `atomic.rs`'s unit suite through the private
+//!   probe seam (`the_override_never_fabricates_a_shortage_from_a_
+//!   failed_probe`); the mid-write `ENOSPC` shape rides the step fault;
 //! * the read-only row: the write-rights gate is driven by a REAL
 //!   read-only mark (it needs no injection — the mark is cheaply
 //!   arrangeable and the probe is the production one), and the
@@ -75,7 +78,6 @@ use eunomia_fs::backup::{BackupError, BackupOutcome, BackupTarget, backup_target
 use eunomia_fs::fault_injection::{
     self, AtomicFault, AtomicStep, LockedReplacePlan, PausePlan, PausePoint,
 };
-use eunomia_fs::free_space::FreeSpaceError;
 use eunomia_fs::paths::resolve_target_path;
 use eunomia_fs::temp_files::is_app_tmp_file;
 use eunomia_fs::write_access::{WriteAccessError, check_write_access};
@@ -94,13 +96,6 @@ const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495
 /// How long a test waits for a worker thread's cooperation: far more
 /// than a healthy run needs, so a miss means a bug, not a flake.
 const WAIT: Duration = Duration::from_secs(30);
-
-/// The FIPS 180-2 digest of "one" and friends are computed by the
-/// assertions through the file contents themselves, not pinned here:
-/// what the tests pin is WHICH copies exist, not their spellings.
-fn plenty_free() -> impl FnOnce() -> Result<u64, FreeSpaceError> {
-    || Ok(1 << 40)
-}
 
 /// A target file with `contents`, for the overwrite fixtures.
 fn existing(dir: &Path, name: &str, contents: &[u8]) -> PathBuf {
@@ -240,8 +235,8 @@ fn an_injected_replace_refusal_keeps_the_original_and_cleans_up() {
         io::Error::from_raw_os_error(13),
     ));
 
-    let err = write_target_file(&target, b"abc", plenty_free())
-        .expect_err("the injected refusal must fail the write");
+    let err =
+        write_target_file(&target, b"abc").expect_err("the injected refusal must fail the write");
 
     let AtomicWriteError::WriteFailed(failed) = &err else {
         panic!("the refusal must be WriteFailed, got: {err:?}");
@@ -256,7 +251,7 @@ fn an_injected_replace_refusal_keeps_the_original_and_cleans_up() {
     assert_eq!(entry_names(dir.path()), ["AGENTS.md"], "no staging debris");
 
     drop(guard);
-    write_target_file(&target, b"abc", plenty_free())
+    write_target_file(&target, b"abc")
         .expect("a write after the guard dropped must land — no fault leaked");
     assert_eq!(fs::read(&target).expect("the write must land"), b"abc");
 }
@@ -264,15 +259,17 @@ fn an_injected_replace_refusal_keeps_the_original_and_cleans_up() {
 // ---- out of space (spec 15.1): the pre-write verdict, the mid-write --
 
 #[test]
-fn the_pre_write_disk_full_verdict_is_injectable_over_the_callers_own_probe() {
+fn the_pre_write_disk_full_verdict_is_injectable_over_the_real_probe() {
     let dir = TempDir::new().expect("a temporary directory must be creatable");
     let target = existing(dir.path(), "AGENTS.md", b"untouched");
-    // The closure reports a plentiful volume — an integration test of
-    // a HIGHER layer cannot reach into the closure the production
-    // caller passes; the override stands in for the full volume.
+    // The pipeline probes free_bytes(folder) itself (D-533) — a real
+    // statvfs over the fixture folder reporting whatever the live
+    // volume has. An integration test of a HIGHER layer cannot reach
+    // into that probe; the override stands in for the observed
+    // volume: two free bytes against three demanded.
     let _guard = fault_injection::arm_free_space_override(2);
 
-    let err = write_target_file(&target, b"abc", plenty_free())
+    let err = write_target_file(&target, b"abc")
         .expect_err("two free bytes against three demanded must refuse");
 
     let AtomicWriteError::DiskFull(failed) = &err else {
@@ -291,7 +288,7 @@ fn the_pre_write_disk_full_verdict_is_injectable_over_the_callers_own_probe() {
     // The override is a STATE, not a one-shot event: under the same
     // guard a second write's probe reports the same number (a
     // one-shot consumption would let this write through).
-    let err = write_target_file(&target, b"abc", plenty_free())
+    let err = write_target_file(&target, b"abc")
         .expect_err("the second probe under the same guard must see the same shortage");
     assert!(
         matches!(err, AtomicWriteError::DiskFull(_) if err.os_code().is_none()),
@@ -299,24 +296,10 @@ fn the_pre_write_disk_full_verdict_is_injectable_over_the_callers_own_probe() {
     );
 }
 
-#[test]
-fn the_override_never_fabricates_a_shortage_from_a_failed_probe() {
-    // ERR-003's posture under injection: the override replaces what a
-    // SUCCESSFUL probe observed; a failed probe still passes through
-    // and must not block the write — the write stays the authority.
-    let dir = TempDir::new().expect("a temporary directory must be creatable");
-    let target = dir.path().join("AGENTS.md");
-    let _guard = fault_injection::arm_free_space_override(0);
-    let probe = || {
-        Err(FreeSpaceError::ProbeFailed {
-            source: io::Error::from_raw_os_error(2),
-        })
-    };
-
-    write_target_file(&target, b"abc", probe)
-        .expect("a failed probe must not be overridden into a shortage");
-    assert_eq!(fs::read(&target).expect("the file must exist"), b"abc");
-}
+// The override×failed-probe interplay ("the override never fabricates
+// a shortage from a failed probe") moved to the unit suite (D-533):
+// the failing closure it needs no longer exists at the public
+// boundary, and the pin rides atomic.rs's private probe parameter.
 
 #[test]
 fn mid_write_enospc_is_injectable_as_disk_full() {
@@ -339,8 +322,8 @@ fn mid_write_enospc_is_injectable_as_disk_full() {
     let _guard =
         fault_injection::arm_atomic_fault(AtomicFault::Fail(AtomicStep::WriteSync, no_space));
 
-    let err = write_target_file(&target, b"abc", plenty_free())
-        .expect_err("a no-space refusal must fail the write");
+    let err =
+        write_target_file(&target, b"abc").expect_err("a no-space refusal must fail the write");
 
     let AtomicWriteError::DiskFull(failed) = &err else {
         panic!("the no-space refusal must be classified DiskFull, got: {err:?}");
@@ -400,8 +383,8 @@ fn a_read_only_volume_refusal_on_the_write_path_is_injectable() {
         io::Error::from_raw_os_error(30),
     ));
 
-    let err = write_target_file(&target, b"abc", plenty_free())
-        .expect_err("an injected EROFS must fail the write");
+    let err =
+        write_target_file(&target, b"abc").expect_err("an injected EROFS must fail the write");
 
     let AtomicWriteError::WriteFailed(failed) = &err else {
         panic!("a read-only-shaped refusal must be WriteFailed, got: {err:?}");
@@ -425,7 +408,7 @@ fn a_locked_replace_exhausts_into_file_locked() {
     let target = existing(dir.path(), "AGENTS.md", b"untouched");
     let _guard = fault_injection::arm_locked_replace(LockedReplacePlan::Exhaust { code: 32 });
 
-    let err = write_target_file(&target, b"abc", plenty_free())
+    let err = write_target_file(&target, b"abc")
         .expect_err("a permanently locked target must fail the write");
 
     let AtomicWriteError::FileLocked(failed) = &err else {
@@ -474,7 +457,7 @@ fn the_pause_inside_a_write_parks_between_staging_and_rename() {
                 skip: 0,
             });
             control_tx.send(control).expect("handing the control over");
-            let outcome = write_target_file(&target, b"new", plenty_free());
+            let outcome = write_target_file(&target, b"new");
             done_tx
                 .send(outcome.expect("the released write must complete"))
                 .expect("reporting the outcome");
@@ -535,8 +518,7 @@ fn the_pause_inside_a_write_parks_between_staging_and_rename() {
 
     // The guard died with the worker: no pause leaked into this
     // thread's writes.
-    write_target_file(&target, b"again", plenty_free())
-        .expect("a write on the test thread must not park");
+    write_target_file(&target, b"again").expect("a write on the test thread must not park");
     assert_eq!(fs::read(&target).expect("the rewrite must land"), b"again");
 }
 
@@ -566,8 +548,7 @@ fn the_pause_between_phases_parks_before_anything_the_write_touches() {
             control_tx.send(control).expect("handing the control over");
             backup_call(&target, &data_dir)
                 .expect("the backup phase must complete before the pause");
-            write_target_file(&target, b"new", plenty_free())
-                .expect("the released write must complete");
+            write_target_file(&target, b"new").expect("the released write must complete");
             done_tx.send(()).expect("reporting the outcome");
         })
     };
@@ -638,11 +619,10 @@ fn the_pause_skip_counter_selects_the_later_arrival() {
                 skip: 1,
             });
             control_tx.send(control).expect("handing the control over");
-            write_target_file(&target_a, b"new-a", plenty_free())
+            write_target_file(&target_a, b"new-a")
                 .expect("the skipped write must complete unparked");
-            write_target_file(&target_b, b"new-b", plenty_free())
-                .expect("the released write must complete");
-            write_target_file(&target_a, b"new-a-2", plenty_free())
+            write_target_file(&target_b, b"new-b").expect("the released write must complete");
+            write_target_file(&target_a, b"new-a-2")
                 .expect("a one-shot pause must not park the third write");
             done_tx.send(()).expect("reporting the outcome");
         })
@@ -732,7 +712,7 @@ fn an_entry_swapped_in_the_rename_verify_window_refuses_the_nofollow_verify_read
             control_tx
                 .send(control)
                 .expect("handing the control over must work");
-            let outcome = write_target_file_anchored(&target, b"abc", plenty_free());
+            let outcome = write_target_file_anchored(&target, b"abc");
             done_tx
                 .send(outcome)
                 .expect("reporting the outcome must work");
@@ -822,7 +802,7 @@ fn an_entry_swapped_in_the_rename_verify_window_refuses_the_nofollow_verify_read
     // seam: a clean anchored write replaces the planted link entry
     // (rename semantics — final components are never followed) and
     // lands verified.
-    write_target_file_anchored(&target, b"abc", plenty_free())
+    write_target_file_anchored(&target, b"abc")
         .expect("a write after the guard dropped must land — no pause leaked");
     assert_eq!(fs::read(&target).expect("the write must land"), b"abc");
     assert!(
@@ -866,7 +846,7 @@ fn an_external_write_in_the_rename_verify_window_fails_the_check_and_keeps_the_b
                 .expect("handing the control over must work");
             backup_call(&target, &data_dir)
                 .expect("the backup phase must complete before the write");
-            let outcome = write_target_file_anchored(&target, b"abc", plenty_free());
+            let outcome = write_target_file_anchored(&target, b"abc");
             done_tx
                 .send(outcome)
                 .expect("reporting the outcome must work");
@@ -961,7 +941,7 @@ fn an_external_write_in_the_rename_verify_window_fails_the_check_and_keeps_the_b
 
     // The guard died with the worker. The green control at the same
     // seam: a clean anchored write lands.
-    write_target_file_anchored(&target, b"abc", plenty_free())
+    write_target_file_anchored(&target, b"abc")
         .expect("a write after the guard dropped must land — no pause leaked");
     assert_eq!(fs::read(&target).expect("the write must land"), b"abc");
     assert_eq!(

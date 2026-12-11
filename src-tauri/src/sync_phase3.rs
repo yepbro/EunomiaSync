@@ -199,9 +199,10 @@ pub(crate) struct Phase3Outcome {
 /// one short verdict transaction.
 ///
 /// `write` is the §9.5 operation (the D-089/phase-2 seam):
-/// production passes [`production_write_anchored`] (which closes over
-/// [`eunomia_fs::atomic::write_target_file_anchored`] with the real
-/// free-space probe, the D-364 anchored entry); the tests inject the typed refusals of §10's write rows.
+/// production passes [`production_write_anchored`] — the D-364
+/// anchored entry, whose pipeline probes the target's folder itself
+/// (D-533);
+/// the tests inject the typed refusals of §10's write rows.
 /// `clock` is the marker's one capture — production passes
 /// [`now_marker_clock`](eunomia_core::marker_clock::now_marker_clock);
 /// tests fix the instant (and an empty `ready` list never captures
@@ -406,57 +407,19 @@ where
     })
 }
 
-/// The production §9.5 operation, the CALLER-NAMED entry (the
-/// `write` seam's caller-side half): [`write_target_file`] itself
-/// with the real free-space probe of the target's folder — the
-/// D-089 closure shape `atomic`'s docs prescribe. The consumer is
-/// the `backup_save` export (T-353/D-233: the dialog's verbatim
-/// spelling IS the resolution, so the path is the authority —
-/// no anchor); the SYNC path's write is [`production_write_anchored`]
-/// below. `pub(crate)`: the `backups.rs` call site passes it.
-pub(crate) fn production_write(
-    target: &Path,
-    contents: &[u8],
-) -> Result<WrittenFile, AtomicWriteError> {
-    // One code path, no dead arm (the round-1 P3-6): the frozen
-    // pipeline refuses a parent-less target BEFORE it consults the
-    // probe (its own no-parent check), so the `unwrap_or(target)`
-    // fallback's only job is handing the closure a path — never
-    // stat'ed for a target the pipeline refuses anyway (and
-    // unreachable for the resolved targets of D-092, which are
-    // absolute).
-    let folder = target
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(target)
-        .to_owned();
-    eunomia_fs::atomic::write_target_file(target, contents, || {
-        eunomia_fs::free_space::free_bytes(&folder)
-    })
-}
-
-/// The production §9.5 operation for the SYNC write (T-400/D-364):
-/// the ANCHORED entry — [`write_target_file_anchored`] with the same
-/// D-089 free-space closure shape — so the preflight-verified
-/// `resolved_path` the phase carries is re-verified at the write (a
-/// parent chain swapped between preflight and the replace refuses
-/// typed `E_WRITE_FAILED` with the anchor step and the OS code, and
-/// the external replacement is never touched; see `atomic`'s module
-/// docs for the platform map). `pub(crate)`: the `sync_run` command
-/// passes it as the phase's production write seam.
-pub(crate) fn production_write_anchored(
-    target: &Path,
-    contents: &[u8],
-) -> Result<WrittenFile, AtomicWriteError> {
-    let folder = target
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(target)
-        .to_owned();
-    eunomia_fs::atomic::write_target_file_anchored(target, contents, || {
-        eunomia_fs::free_space::free_bytes(&folder)
-    })
-}
+/// The production §9.5 operations, aliased under the seam names the
+/// app layer wires: the CALLER-NAMED entry for `backups::backup_save`
+/// (T-353/D-233 — the dialog's verbatim spelling IS the resolution,
+/// so the path is the authority — no anchor), and the ANCHORED entry
+/// for the sync run's `write` seam (T-400/D-364). D-533: plain path
+/// aliases of the fs entries, NOT wrappers — the old wrappers existed
+/// only to derive the D-089 free-space closure the entries no longer
+/// take (the pipeline probes the target's folder itself). The aliases
+/// keep `commands.rs`'s seam wiring and the test suites' references
+/// stable while `commands.rs` is T-589's frozen file; the follow-up
+/// rewrites the references and drops them.
+pub(crate) use eunomia_fs::atomic::write_target_file as production_write;
+pub(crate) use eunomia_fs::atomic::write_target_file_anchored as production_write_anchored;
 
 /// The final bytes of one write plan around the run's marker line:
 /// ALG-030's whole-file tail for schemes A and C, the REAL ALG-031
