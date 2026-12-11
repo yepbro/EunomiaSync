@@ -866,6 +866,26 @@ impl CancelToken {
     }
 }
 
+/// Test-support race constructor for the slot (T-636/D-549): the
+/// step-0 `publish` the production path makes inside `sync_run_with`,
+/// callable ALONE. The loser-won-the-publish / winner-took-the-flag
+/// interleaving is not deterministically constructible through the
+/// real API — the publish and the flag take share one await-free
+/// span, so a test has no point at which to interpose; the
+/// interleaving itself is REAL (it is the audit's race, brought about
+/// by a thread deschedule between the two operations), which is why
+/// the double-start test pins that outcome by publishing the loser's
+/// token directly, then drives everything else — the winner's real
+/// run, the loser's real refused start and its real lease drop, the
+/// real IPC cancel — through production code. Exists only under
+/// `cfg(test)`; no production caller (the `shares_latch` shape).
+#[cfg(test)]
+impl SyncCancelSlot {
+    pub(crate) fn publish_for_tests(&self, token: &CancelToken) {
+        self.publish(token);
+    }
+}
+
 /// The managed slot publishing the LIVE run's cancel token (D-138's
 /// recorded follow-up, landed here — T-258): [`sync_run_with`]
 /// publishes the token it drives the pipeline with at the run's start
@@ -885,7 +905,7 @@ impl CancelToken {
 /// | ------ | -------------- |
 /// | no run live (fresh app, between runs, recovery mode) | `None` |
 /// | `sync_run_with` entered, before the phase-0 flag take | the start's token (`publish`: set-if-empty) |
-/// | phase 0 answered `Ok` — the flag is held | the flag holder's token (`publish_owned`, unconditional: the pre-take race's loser must not stay published over the live run — the round-1 P2-1 fix) |
+/// | the flag take answered — inside phase 0, immediately after the take | the flag holder's token (`publish_owned`, unconditional: the pre-take race's loser must not stay published over the live run — the round-1 P2-1 fix, moved to the take itself by T-636/D-549, so the loser's exit can never empty the slot mid-run) |
 /// | the run runs (phases 0–4) | the run's token — a refused second start publishes nothing and clears nothing (its token is not current) |
 /// | the run answered — every exit: the finish, the D-25 stop, the cancel stop, the P3-4 wrapper's `Err`, a panic's unwind | `None` again (the [`CancelLease`] RAII drop's `clear_if_current`; the finish path drops the lease beside the guard, before the never-fatal aftermath — the D-138 P2-2 shape) |
 /// | the process dies mid-run | the slot dies with it (in-memory state); the corpse row is the startup `interrupted` recovery's case (§9.4, T-258) |
@@ -893,17 +913,31 @@ impl CancelToken {
 /// The publication is TWO steps by construction: the pre-take
 /// `publish` (set-if-empty) closes the missed-cancel window — a
 /// cancel latched while phase 0 builds its snapshot is honored at the
-/// check point — and the post-take `publish_owned` (unconditional,
-/// the flag holder alone) reconciles the two races that decide the
-/// slot and the run (the round-1 P2-1 fix): a start that pre-published
-/// but lost the flag would otherwise stay published over the winner,
-/// and its lease's exit would empty the slot mid-run. `publish` being
-/// set-if-empty means a second start can never evict a live token,
-/// and `clear_if_current` clears only the lease's OWN latch, so no
-/// run's exit can unpublish another's. A stale token cannot exist in
-/// a live process: every exit drops the lease, and a release-build
-/// panic aborts the process (the slot dies with it, the flag's own
-/// `panic = "abort"` caveat).
+/// check point — and the OWNED re-assertion (`publish_owned`,
+/// unconditional, the flag holder alone) lands INSIDE phase 0,
+/// immediately after the take (T-636/D-549 — the round-1 P2-1
+/// reconciliation moved from phase 0's end to the take itself): a
+/// start that pre-published but lost the flag would otherwise stay
+/// published over the winner, and its lease's exit would empty the
+/// slot mid-run. With the re-assertion at the take, the two races
+/// that decide the slot and the run reconcile in one await-free span
+/// — from the flag holder's `publish_owned` (a few instructions after
+/// its CAS, same span) to the answer the slot holds the flag holder's
+/// token, and a loser's `clear_if_current` no-ops over it (`ptr_eq`).
+/// `publish` being set-if-empty means a second start can never evict
+/// a live token, and `clear_if_current` clears only the lease's OWN
+/// latch, so no run's exit can unpublish another's. The accepted
+/// residual (D-549 reading 3): a cancel latching the eventual loser's
+/// token — or a loser's clear briefly emptying the slot — in the
+/// pre-publication span: the instructions between the two starts'
+/// publishes and the flag CAS, and the few between the CAS and the
+/// `publish_owned` store (nothing synchronizes the two states; the
+/// window is a handful of instructions, versus the winner's whole
+/// phase 0 before T-636). Either way the harmless no-op latch is the
+/// loser's own, cleared by its lease. A stale token cannot exist past
+/// the publication in a live process: every exit drops the lease, and
+/// a release-build panic aborts the process (the slot dies with it,
+/// the flag's own `panic = "abort"` caveat).
 ///
 /// Managed by `setup` in every mode (recovery included) beside
 /// [`sync_running::SyncRunning`], for the same reason the flag is:
@@ -966,7 +1000,11 @@ impl SyncCancelSlot {
     /// loser's later `clear_if_current` no-ops over the winner's
     /// latch (`ptr_eq`), and the pre-take `publish`'s window — a
     /// cancel latching during phase 0's snapshot build — is kept.
-    fn publish_owned(&self, token: &CancelToken) {
+    /// T-636/D-549 moved the call INSIDE phase 0, immediately after
+    /// the take (`sync_phase0::run_with_token`), so the two races
+    /// reconcile in one await-free span and the loser's exit can
+    /// never empty the slot mid-run.
+    pub(crate) fn publish_owned(&self, token: &CancelToken) {
         *self
             .token
             .lock()
@@ -1474,8 +1512,12 @@ pub(crate) async fn sync_run<R: Runtime>(
 ///    cancel latched during the snapshot build is honored at the
 ///    check point; a token whose take is refused is a harmless latch
 ///    the [`CancelLease`] clears on the way out), and the lease holds
-///    the clearing duty for every exit below.
-/// 1. Phase 0 ([`sync_phase0::run`]) — the flag-guarded start: a
+///    the clearing duty for every exit below. The OWNED half of the
+///    publication moved inside phase 0 (T-636/D-549): the flag holder
+///    re-asserts ownership immediately after the take, so a lost
+///    start's exit can never empty the slot mid-run.
+/// 1. Phase 0 ([`sync_phase0::run_with_token`]) — the flag-guarded
+///    start: a
 ///    second run meets the typed `E_SYNC_RUNNING` refusal here, the
 ///    snapshot is built in one read transaction, and the `running` row
 ///    is recorded. The outcome (the [`sync_running::SyncGuard`]
@@ -1563,25 +1605,22 @@ pub(crate) async fn sync_run_with<R: Runtime>(
     // start never evicts the live run's token). The lease is the
     // clearing half: every exit of this function — including the
     // `Err`s below and a panic's unwind — drops it, and the finish
-    // path drops it explicitly beside the guard.
+    // path drops it explicitly beside the guard. The publication's
+    // OWNED half moved inside phase 0 (T-636/D-549) — see step 1.
     app.state::<SyncCancelSlot>().publish(&cancel);
     let _cancel_lease = CancelLease {
         app: app.clone(),
         token: cancel.clone(),
     };
 
-    // Step 1 — phase 0. An `Err` here leaves no run row (the flag is
-    // RAII-released inside the phase), so there is nothing to abort.
-    let phase0 = sync_phase0::run(&app).await?;
-    // The flag holder re-asserts slot ownership (the round-1 P2-1
-    // fix): the pre-take `publish` and the flag's `compare_and_swap`
-    // are separate races, and a start that pre-published first but
-    // lost the flag must not stay published over THIS run — its lease
-    // exit would empty the slot while the live run still needs it.
-    // Only the flag holder reaches here, so exactly one run
-    // re-asserts; the loser's `clear_if_current` no-ops over this
-    // latch.
-    app.state::<SyncCancelSlot>().publish_owned(&cancel);
+    // Step 1 — phase 0, with the flag holder's publication inside it
+    // (T-636/D-549): the take and the owned re-assertion are now one
+    // await-free span, so the pre-take race's loser clears nothing
+    // and the slot holds THIS run's token from the publication (a
+    // few instructions after the take) to the answer. An `Err`
+    // here leaves no run row (the flag is RAII-released inside the
+    // phase), so there is nothing to abort.
+    let phase0 = sync_phase0::run_with_token(&app, &cancel).await?;
     let run_id = phase0.run.id.clone();
 
     // The run's progress reporter (T-119, SYS-003): the rate-bounded

@@ -88361,3 +88361,168 @@ exit 0 — 2372 tests, 0 failed; `cargo test --doc --workspace` 0;
 --workspace` 0; `cargo check -p eunomia-fs` 0. The two check steps
 also ran BEFORE the fix (both exit 101, the E0425) and after each
 mutation (red as recorded above).
+
+### D-549 — T-636: the flag holder's cancel-token publication moves inside phase 0, immediately after the take — the slot can no longer sit empty (or hold a dead token) while a run is live — the readings taken before the code — 2026-12-11
+
+Problem: the 2026-12-10 backend audit, part-5 P3. The sync slot's
+publication and the flag take are two separate races: step 0's
+`publish` is set-if-empty (`sync_run_with`, commands.rs:1567), the
+flag is a compare-and-swap inside phase 0 (`begin_sync`). When a
+loser wins the publish race and the winner takes the flag, the
+loser's exit runs `clear_if_current(loser)` while the slot still
+holds the loser's token — the winner re-asserts ownership only at
+the END of phase 0 (`publish_owned`, commands.rs:1584) — so for the
+rest of the winner's phase 0 the slot is empty although a run is
+live: `sync_cancel` answers `nothingToCancel` and latches nothing,
+against the lifecycle table (commands.rs:878-895). A second,
+unnamed face of the same root: before the loser exits, the slot
+holds the loser's DEAD token, and a cancel latches it while the
+live run's token is not published at all — the command answers
+`cancelled` and cancels nothing. The window is NOT microseconds at
+its far end, against the audit's estimate: the winner's
+`publish_owned` lands after phase 0's snapshot read, full content
+build and record transaction — the pipeline's heaviest span (the
+D-121 arithmetic) — so the empty-slot state can last hundreds of
+milliseconds on a real library. The task was parked once (the
+T-613 posture) because both readings the brief offered required
+editing `commands.rs`, then t-594's frozen zone; T-594 landed
+(3717667) and the zone freed.
+
+Readings, fixed before any code (rule 1):
+
+1. **The brief's reading (1) is taken: the flag holder publishes
+   its token inside phase 0, immediately after the take; the token
+   crosses the `sync_run_with` → phase 0 boundary as a parameter.**
+   The invariant the slot's lifecycle gains: FROM THE FLAG HOLDER'S
+   PUBLICATION ONWARD — a few instructions after its CAS, in the
+   same await-free span — the slot holds the flag holder's token.
+   The loser's later `clear_if_current` no-ops over it
+   (`Arc::ptr_eq`, the rule unchanged), so a loser's exit can never
+   empty the slot mid-run, and any cancel after the publication
+   latches the LIVE token. Reading (2) — the lease skips clearing
+   when the flag is held by another run — is rejected twice over:
+   (a) its premise was wrong
+   (verified before the park): `clear_if_current` (commands.rs:1020)
+   and the `CancelLease` (commands.rs:1045) live in commands.rs, not
+   in `sync_cancel.rs` — the command module only READS the slot — so
+   (2) needed the same frozen file; (b) on the merits it fails the
+   brief's own acceptance oracle ("cancel in the window latches"):
+   with the skip, the slot keeps the LOSER's stale token during the
+   winner's phase 0, a cancel latches that dead token and answers
+   `cancelled` while the live run proceeds to the point of no
+   return — the contradiction becomes a worse lie, not a fix.
+2. **Two entries, one phase body.** The production entry
+   `sync_phase0::run_with_token(app, &cancel)` takes the flag and
+   publishes through `.state::<SyncCancelSlot>()` (panics on a
+   missing slot — the same posture as the step-0 publish, whose
+   `state()` already proved the wiring before phase 0 runs). The
+   direct-call entry `sync_phase0::run(app)` stays `#[cfg(test)]`
+   and publishes NOTHING: the suites that call phase 0 directly
+   (sync_phase0/1/2/3/4, project_build_preview, ipc — 20 call sites
+   across seven test files, grep-verified at commit time) own no
+   `CancelLease`, so a publication there would strand a
+   token with no clearing duty in the slot, and most of their
+   harnesses manage no slot at all. This deviates from the brief's
+   one-signature plan (`run(app, cancel)`) on purpose: that shape
+   would have forced edits into all 20 call sites across those
+   seven files — including `sync_phase2_tests.rs` beside t-614's
+   live `sync_phase2.rs` — plus slot management in five harnesses. The
+   two-entry shape keeps every direct-call test's behavior bit
+   identical and touches no t-614 file (the forced-deviation
+   record rule 10 asks for). The phase body is spelled once; the
+   test entry documents why it publishes nothing.
+3. **The residual window is recorded, not hidden.** Between the
+   loser's step-0 `publish` and the winner's take there is no
+   await, and the winner's publication is a few instructions after
+   its CAS — with nothing synchronizing the flag's state and the
+   slot's state, two sub-spans remain reachable by a thread
+   deschedule: a cancel latching the EVENTUAL loser's token in the
+   pre-take span, and a loser's clear landing between the winner's
+   CAS and its `publish_owned` store, briefly emptying the slot
+   while the flag is up. Both are the same harmless no-op latch
+   the design already accepts (the pre-take publish's own
+   missed-cancel window, the D-138 posture) — the user clicks
+   again; the window is a handful of instructions. What this task
+   closes is the wide span (loser exit → winner phase-0 end) where
+   the slot was empty or held the loser's dead token for the whole
+   of the winner's phase 0. The round-1 review (P2-2) required the
+   invariant sentences to be stated FROM THE PUBLICATION, not the
+   take, and this reading to name the post-take sub-span — done in
+   the same change.
+4. **The post-phase-0 `publish_owned` is deleted as redundant** —
+   the publication it re-asserted now lands at the take, on the
+   same success condition (phase 0's `?`), re-storing the same
+   latch. The lifecycle table's row moves from "phase 0 answered
+   Ok" to "the flag take answered — inside phase 0, immediately
+   after the take"; rule 11: the table and the step comments are
+   trued in the same change.
+5. **The loser's token after its exit: no leak, no re-publish.**
+   The loser's lease drops its own token; `clear_if_current`'s
+   rule (identity, not value) is unchanged; only WHERE the slot's
+   occupancy stands at the loser's exit changes (the winner's
+   token, from the publication onward). An error after the take still
+   unwinds through guard then lease — the publication is balanced
+   by the lease on every path, so no stale token survives a failed
+   run.
+6. **Boundary: only the sync slot.** `ScanCancelSlot` (scan.rs) is
+   a different, closed shape — its `try_publish` IS the second-start
+   refusal (one atomic step), a refused start never creates a
+   lease, so no loser exit can empty it; `UpdateCancelSlot`
+   (updater.rs) holds an in-flight set with `cancel_all`, no
+   pre-take/owned two-step. Neither shares the window; observation
+   for the board (follow-up card below), no edit.
+7. **The test is the deterministic two-overlapping-starts
+   sequence** the brief's oracle asks for: the race outcome "the
+   loser won the publish, the winner took the flag" is constructed
+   by a `#[cfg(test)]` slot helper (`publish_for_tests`, the
+   `shares_latch` probe's shape — the production publish→take span
+   is await-free, so a TEST has no point at which to interpose; the
+   interleaving itself is REAL (the audit's race, brought about by a
+   thread deschedule between the two operations), and every other
+   step runs the real path — the winner's `sync_run_with` parked at the
+   `DatabaseGate` inside its snapshot read, the loser's real
+   refused start (its lease drop is the real `clear_if_current`),
+   the real IPC `sync_cancel`. Oracle: after the loser's exit the
+   slot still holds the winner's token, the cancel answers
+   `cancelled` and latches the live token, the released run answers
+   the `aborted` summary, and not one observable of a successful
+   sync moves. Mutation: removing the post-take publication
+   reddens it (the rendezvous on the winner's publication times
+   out — the invariant is the thing under test).
+
+Verification (appended after the checks the readings gated): the
+oracle test is red-green proven — RED on the base (the publication
+rendezvous times out: the invariant does not hold pre-fix, 10.2 s),
+GREEN after the fix (0.15 s), RED again under the mutation (the
+post-take publication removed — the same timeout signature).
+`cargo fmt --all -- --check` 0; `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings` 0; `CARGO_BUILD_JOBS=2
+cargo nextest run --no-fail-fast --test-threads=4` 0 — 2373 tests,
+0 failed; `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0;
+`cargo deny check` 0; `pnpm run format:check` 0 (DECISIONS.md is in
+the diff). The task lands one commit; review fixes amend it.
+
+Follow-up for the board: "the slot-shaped cancel machinery is three
+spellings (sync's two-step publish/owned, scan's one-step
+try_publish-as-refusal, updater's in-flight set) — audit their
+race windows in one pass" — T-636's observation (D-549 reading 6):
+the scan and updater shapes carry no such window, but a consolidated
+pass would pin it for all three.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict
+approve-with-fixes): P2-1 — the helper doc's "unreachable through
+the real API" requalified (the interleaving is REAL — a thread
+deschedule between the await-free span's two operations; only a
+TEST cannot interpose deterministically), the same correction in
+reading 7 and the commit body; P2-2 — the invariant sentences are
+stated FROM THE PUBLICATION, not the take, at every site, and
+reading 3 names the post-take CAS→store sub-span; P2-3 — the
+non-test docs point at `run_with_token`, the cfg(test) twin's
+mention unlinked (rustdoc link safety in a non-test build);
+P3-4 — the call-site arithmetic corrected (20 call sites across
+seven test files, sync_phase2_tests listed); P3-5 — the test pins
+the refusal's `E_SYNC_RUNNING` code instead of a bare `is_err`;
+P3-6 informational (the D-547/D-548 numbering gap — parallel
+sessions, no action). All five accepted findings were verified
+against the code before the fix; the full check chain rerun green
+after them (fmt/clippy/nextest 2373/doc/deny/prettier all exit 0).

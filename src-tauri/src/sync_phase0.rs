@@ -10,11 +10,15 @@
 //!    `sync_running`; a second start while one runs gets the typed
 //!    `E_SYNC_RUNNING` §7.10 envelope (SYS-004, D-123). `Ok` carries
 //!    the RAII [`SyncGuard`] this module holds for the whole run and
-//!    hands to its caller inside [`Phase0Outcome`]. The run's start
-//!    time is captured **here**, the moment the flag is taken — the
-//!    value `sync_runs.started_at` records (§9.4 phase 0 step 2's
-//!    "record the start time"), so the column names the run's start,
-//!    not the record's later insert.
+//!    hands to its caller inside [`Phase0Outcome`]. Immediately after
+//!    the take, the flag holder publishes its cancel token into the
+//!    managed slot (`publish_owned`, T-636/D-549 — the round-1 P2-1
+//!    reconciliation moved from phase 0's end to the take itself, so
+//!    a lost start's exit can never empty the slot mid-run). The
+//!    run's start time is captured **here**, the moment the flag is
+//!    taken — the value `sync_runs.started_at` records (§9.4 phase 0
+//!    step 2's "record the start time"), so the column names the
+//!    run's start, not the record's later insert.
 //! 2. One **read** transaction ([`Db::run`]) reads the ALG-001 build
 //!    snapshot (T-100/D-105). One transaction is not a style choice:
 //!    WAL pins the transaction's view at its first read, so the
@@ -102,19 +106,22 @@
 //! guard's drop releases the flag on the way out, so a syncless app
 //! cannot wedge the flag behind a refusal.
 //!
-//! The `sync_run` command (T-118/D-138) calls [`run`] as the
-//! pipeline's first phase — after the cancel-token publication
-//! (T-258's step 0) — so this module is a consumed seam, like the
-//! flag (T-105) and the snapshot read (T-100) before it.
+//! The `sync_run` command (T-118/D-138) calls [`run_with_token`] as
+//! the pipeline's first phase — after the pre-take cancel-token
+//! publication (T-258's step 0), with the flag holder's owned
+//! publication inside the phase itself (T-636/D-549) — so this module
+//! is a consumed seam, like the flag (T-105) and the snapshot read
+//! (T-100) before it. The `#[cfg(test)]` `run` twin serves the
+//! direct-call suites and publishes nothing.
 
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 use eunomia_core::content_build::BuiltProject;
 use eunomia_core::snapshot::BuildSnapshot;
 use eunomia_store::build_snapshot::read as read_build_snapshot;
 use eunomia_store::sync_runs::{NewSyncRunProject, SyncRun};
 
-use crate::commands::{begin_sync, managed_db};
+use crate::commands::{CancelToken, SyncCancelSlot, begin_sync, managed_db};
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
 use crate::dirty_recalc::build_snapshot_to_app_error;
 use crate::errors::{AppError, d037_fallback};
@@ -153,16 +160,57 @@ pub(crate) struct Phase0Outcome {
     pub(crate) projects: Vec<PreparedProject>,
 }
 
-/// Runs §9.4 phase 0 end to end: take the flag, read the snapshot in
-/// one transaction, build every active project's content on the
-/// blocking pool, record the `running` run in one transaction, and
-/// return the whole state to the pipeline.
+/// The production entry (T-636/D-549): phase 0 WITH the flag
+/// holder's publication — `publish_owned` lands immediately after
+/// the take, in the same await-free span, so FROM THE FLAG HOLDER'S
+/// PUBLICATION ONWARD the managed [`SyncCancelSlot`] holds THIS
+/// run's token and a lost start's exit can never empty the slot
+/// mid-run (the audit's part-5 P3 window: the winner used to
+/// re-assert ownership only at phase 0's end, so the loser's exit
+/// emptied the slot for the whole of the winner's phase 0 — the
+/// snapshot read, the content build, the record transaction). The
+/// few instructions between the flag's CAS and this store remain
+/// the accepted residual of D-549 reading 3 — nothing synchronizes
+/// the two states; the span shrank from the winner's whole phase 0
+/// to a handful of instructions. Production reaches this entry only
+/// through `sync_run_with`, whose `CancelLease` balances the
+/// publication on every exit; a `state()`-missing slot is the same
+/// wiring bug the step-0 publish would have panicked on a line
+/// earlier.
+pub(crate) async fn run_with_token<R: Runtime>(
+    app: &AppHandle<R>,
+    cancel: &CancelToken,
+) -> Result<Phase0Outcome, AppError> {
+    run_impl(app, Some(cancel)).await
+}
+
+/// The direct-call entry (the suites that drive phase 0 without the
+/// pipeline): everything but the publication. `#[cfg(test)]` — no
+/// production caller (grep-verified): a direct phase-0 call owns no
+/// [`CancelLease`](crate::commands::CancelLease), so a publication
+/// here would strand a token in the slot with no clearing duty, and
+/// most of the calling harnesses manage no slot at all. The
+/// publication's behavior is pinned at the pipeline level, through
+/// the real `sync_run_with` path (the ipc suite's double-start test,
+/// D-549 reading 7).
+#[cfg(test)]
+pub(crate) async fn run<R: Runtime>(app: &AppHandle<R>) -> Result<Phase0Outcome, AppError> {
+    run_impl(app, None).await
+}
+
+/// The phase body the two entries share: take the flag, publish (the
+/// production entry only), read the snapshot in one transaction,
+/// build every active project's content on the blocking pool, and
+/// record the `running` run in one transaction.
 ///
 /// Every failure path is total: the flag is released by the guard's
 /// drop (RAII, D-123), the read transaction wrote nothing, and a
 /// failed write transaction rolled its inserts back — a refused or
 /// failed start leaves no run row and no held flag behind
 /// (idempotence by construction: nothing a retry must recognize).
+/// The publication is balanced the same way: the caller's lease
+/// clears it on every exit (production's `sync_run_with` owns the
+/// lease; the direct-call entry publishes nothing to balance).
 ///
 /// # Errors
 ///
@@ -172,7 +220,10 @@ pub(crate) struct Phase0Outcome {
 /// read and the run insert ([`build_snapshot_to_app_error`],
 /// [`crate::db::sync_runs_to_app_error`]); and the blocking-join
 /// failure of the build step.
-pub(crate) async fn run<R: Runtime>(app: &AppHandle<R>) -> Result<Phase0Outcome, AppError> {
+async fn run_impl<R: Runtime>(
+    app: &AppHandle<R>,
+    cancel: Option<&CancelToken>,
+) -> Result<Phase0Outcome, AppError> {
     // Step 1 — §9.4 phase 0 step 1. The guard local is the run's
     // lease from here on: every `?` below releases it on the way
     // out, and on success it moves into the outcome (never dropped
@@ -181,6 +232,19 @@ pub(crate) async fn run<R: Runtime>(app: &AppHandle<R>) -> Result<Phase0Outcome,
     // taken: `sync_runs.started_at` names the run's start, not the
     // later insert (§9.4 phase 0 step 2's "record the start time").
     let guard = begin_sync(app)?;
+    // The flag holder's publication (T-636/D-549), immediately after
+    // the take and before any await: the store is a few instructions
+    // past the CAS (the accepted residual of D-549 reading 3 —
+    // nothing synchronizes the two states, so a loser's clear can
+    // still land in that handful of instructions), and from this
+    // line to the answer the invariant holds absolutely: the slot
+    // holds THIS run's token, and the pre-take race's loser clears
+    // nothing — its `clear_if_current` no-ops over this latch (the
+    // round-1 P2-1 reconciliation now happens at the take, not at
+    // phase 0's end).
+    if let Some(cancel) = cancel {
+        app.state::<SyncCancelSlot>().publish_owned(cancel);
+    }
     let started_at = eunomia_store::values::now_utc();
 
     // Step 2 — the one-transaction snapshot read (SYS-005/D-105; the
@@ -226,7 +290,8 @@ pub(crate) async fn run<R: Runtime>(app: &AppHandle<R>) -> Result<Phase0Outcome,
 /// module docs before changing the transaction boundary.
 ///
 /// `pub(crate)`: the criterion test drives the steps around a
-/// mid-run edit; production reaches it through [`run`].
+/// mid-run edit; production reaches it through
+/// [`run_with_token`](crate::sync_phase0::run_with_token).
 pub(crate) async fn read_snapshot<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<BuildSnapshot, AppError> {
@@ -258,7 +323,8 @@ pub(crate) fn build_projects(snapshot: &BuildSnapshot) -> Vec<PreparedProject> {
 /// §9.4 phase 0's write half: the `running` run and its `not_started`
 /// rows in **one** `Db::run` write transaction (`create_running`
 /// joins it, D-037). `started_at` is the run's start — the value the
-/// caller captured when the flag was taken (see [`run`]'s step 1);
+/// caller captured when the flag was taken (see
+/// [`run_with_token`](crate::sync_phase0::run_with_token)'s step 1);
 /// `inputs` are the owned `(project_id, target_path, build_hash)`
 /// triples — the executor's closure is `'static`, so the borrowed
 /// store inputs are built inside it.

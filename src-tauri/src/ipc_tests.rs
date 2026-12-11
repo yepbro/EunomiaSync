@@ -15344,6 +15344,173 @@ fn sync_cancel_answers_nothing_to_cancel_in_recovery_mode() {
 }
 
 #[test]
+fn a_lost_starts_exit_leaves_the_live_runs_token_published() {
+    // T-636/D-549 (the audit's part-5 P3): two overlapping starts
+    // where the loser wins the publish race and the winner takes the
+    // flag. The loser's exit runs its real lease drop while the
+    // winner is parked inside phase 0 — and with the flag holder's
+    // publication INSIDE phase 0 (immediately after the take), the
+    // slot already holds the winner's token by then: the loser's
+    // `clear_if_current` no-ops, the cancel in that window latches
+    // the LIVE run, and the released run answers the `aborted`
+    // summary. The interleaving's one unreachable-through-the-API
+    // step — the loser publishing FIRST — is constructed by the
+    // cfg(test) `publish_for_tests` helper (D-549 reading 7); every
+    // other step runs production code: the winner's real
+    // `sync_run_with` parked at the database gate, the loser's real
+    // refused start (whose lease drop is the real clear), the real
+    // IPC cancel. The mutation — reverting the post-take publication
+    // — empties the slot right here: the winner's publication would
+    // sit at phase 0's end, parked behind the gate, and the loser's
+    // clear would match its own token.
+    let (temp, app) = sync_app();
+    let repos = temp.path().join("repos");
+    std::fs::create_dir(&repos).expect("the repos root must be creatable");
+    let (project, repo) = sync_repo_project(
+        &app,
+        &repos,
+        16,
+        eunomia_store::settings::Scheme::A,
+        eunomia_store::settings::BaseName::AgentsMd,
+    );
+    sync_seed_instruction(&app, &project, "Be brief.");
+    let target = repo.join("AGENTS.md");
+    std::fs::write(&target, format!("Be brief.\n\n{SYNC_MARKER}\n"))
+        .expect("writing the matching fixture must work");
+
+    // The race outcome under test: the loser's step-0 publication
+    // landed FIRST — the slot holds the loser's token when the
+    // winner starts.
+    let loser = crate::commands::CancelToken::new();
+    app.state::<crate::commands::SyncCancelSlot>()
+        .publish_for_tests(&loser);
+
+    // The gate: the one database connection, parked in its own
+    // transaction — the winner's phase 0 will queue on it (the flag
+    // and the publication are already behind it).
+    let gate = DatabaseGate::hold(&app);
+
+    // The winner: driven through the body seam with the test's token
+    // (the identity legs need the latch it consults).
+    let winner = crate::commands::CancelToken::new();
+    let running_token = winner.clone();
+    let handle = app.app_handle().clone();
+    let running = tauri::async_runtime::spawn(async move {
+        crate::commands::sync_run_with(
+            handle,
+            None,
+            running_token,
+            crate::commands::SyncRunSeams::production(),
+        )
+        .await
+    });
+    wait_for_sync_flag_up(&app);
+
+    // The publication rendezvous: FROM THE TAKE ONWARD the slot holds
+    // the flag holder's token (D-549's invariant — the publish is a
+    // few instructions after the take this wait already proved, but
+    // another thread may observe the flag between the two). A bounded
+    // condition-wait, never a wall-time sleep.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(published) = published_cancel_token(&app)
+            && published.shares_latch(&winner)
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the flag holder's token must be published right after the \
+             take (the invariant under test — pre-fix the publication \
+             sits at phase 0's end, parked behind the gate)"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+
+    // The loser's exit, through the real path: a refused start whose
+    // lease drop performs the real `clear_if_current`.
+    let loser_handle = app.app_handle().clone();
+    let loser_token = loser.clone();
+    let refused = tauri::async_runtime::block_on(crate::commands::sync_run_with(
+        loser_handle,
+        None,
+        loser_token,
+        crate::commands::SyncRunSeams::production(),
+    ));
+    assert_eq!(
+        refused
+            .expect_err("the second start must be refused")
+            .code
+            .as_str(),
+        "E_SYNC_RUNNING",
+        "the loser's exit is the typed flag refusal — the envelope \
+         whose lease drop is the subject of this test"
+    );
+
+    // THE window: after the loser's exit the slot still holds the
+    // winner's token — the loser's clear matched nothing.
+    let published = published_cancel_token(&app)
+        .expect("the loser's exit must not empty the slot while the winner is live");
+    assert!(
+        published.shares_latch(&winner),
+        "the slot holds the flag holder's token, not the loser's"
+    );
+
+    // The cancel in the window: the answer is the advisory
+    // `cancelled`, and the latch it set is the LIVE run's own.
+    let webview = main_webview(&app);
+    let answer =
+        invoke_sync_cancel(&webview).expect("a cancel is an outcome, not an error (D-138)");
+    assert_eq!(
+        answer,
+        crate::sync_cancel::SyncCancelOutcome::Cancelled,
+        "the run is live and has not passed the point of no return"
+    );
+    assert!(
+        winner.is_cancelled(),
+        "the command latched the pipeline's own token through the slot"
+    );
+
+    // Release: the winner's phase 0 completes, the checkpoint runs,
+    // phase 1 verdicts, the D-25 gate (empty list), then the ONE
+    // consultation sees the latch — the stop, before the backups.
+    gate.release();
+    let outcome = tauri::async_runtime::block_on(running)
+        .expect("the run must join")
+        .expect("the cancelled run is an outcome, not an error");
+    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+        panic!("the cancelled run answers its summary, got {outcome:?}");
+    };
+    assert_eq!(summary.verdict, "aborted");
+
+    // THE DoD: not one target byte moved, no backup, no stamp; the
+    // run's answer cleared the slot with its lease; the run table
+    // holds the aborted row alone.
+    assert_eq!(
+        std::fs::read(&target).expect("the target must be readable"),
+        format!("Be brief.\n\n{SYNC_MARKER}\n").into_bytes(),
+        "not one target byte moved"
+    );
+    assert!(sync_backup_files(temp.path()).is_empty(), "no backup");
+    assert_eq!(
+        sync_project_stamps(&app, &project),
+        (None, None),
+        "OUT-020: a cancelled run stamps nothing"
+    );
+    assert!(
+        published_cancel_token(&app).is_none(),
+        "the answered run cleared the slot with its lease"
+    );
+    assert_eq!(
+        sync_all_runs(&app),
+        vec![(summary.run_id.clone(), "aborted".to_owned())],
+        "the aborted row is the run table's only row"
+    );
+    drop(app);
+    drop(temp);
+}
+
+#[test]
 fn the_point_of_no_return_knowledge_resets_between_runs() {
     // The knowledge latch's lifecycle: it resets with the lease when
     // the run that marked it answers. Run 1 completes past the point
