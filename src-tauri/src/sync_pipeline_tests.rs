@@ -1086,8 +1086,9 @@ fn wait_for_verdicts(world: &World, expected: &[(usize, bool, bool)]) {
 }
 
 /// Asserts the watch service's verdicts are ALREADY the expected ones —
-/// for a service whose quieting has been OBSERVED (the run's own
-/// awaited after-sync pass, or an awaited probe pass over the settled
+/// for a service whose quieting has been OBSERVED (the run's
+/// fire-and-forget after-sync permit having converged, or an awaited
+/// probe pass over the settled
 /// world — the T-326 method, D-227), never on a debounce window that
 /// has merely elapsed.
 fn assert_verdicts(world: &World, expected: &[(usize, bool, bool)], what: &str) {
@@ -1711,12 +1712,24 @@ fn an_external_edit_is_overwritten_by_the_next_sync_and_backed_up_in_every_schem
         "scheme B: the first run's copy of the fenced file stays"
     );
 
-    // The run's own after-sync pass cleared the state — it is awaited
-    // inside the run, so the clearing is already on record.
+    // The run's after-sync trigger converged the world — the permit is
+    // fire-and-forget since T-589/D-532 (its PUSH is pinned at the ipc
+    // level, by the parked-bus test), so the clearing is OBSERVED here
+    // rather than assumed to have happened inside the run: one awaited
+    // full probe (the mutation seam) queues behind the run's own
+    // permit and any debounced batch, and its ack proves a pass that
+    // re-read the rewritten files has completed.
+    let settle =
+        tauri::async_runtime::block_on(file_watch::refresh_after_mutation(world.app.handle()))
+            .expect("the settle probe must answer Ok");
+    assert!(
+        settle.is_empty(),
+        "the settled world re-diffs to nothing: {settle:?}"
+    );
     assert_verdicts(
         &world,
         &[(0, false, false), (1, false, false), (2, false, false)],
-        "the run's own after-sync pass cleared the state",
+        "the world reads clean after the run",
     );
 }
 
@@ -1738,17 +1751,19 @@ fn a_watch_event_flips_the_externally_modified_state_and_never_writes_a_file_in_
     let synced = all_targets(&world);
     // The run's own writes raised watch events too. Their settling is
     // OBSERVED, not slept for (the T-326 method, D-227): one awaited
-    // full probe pass — the same seam the run itself awaits. The
+    // full probe pass (the mutation seam driven directly — the one
+    // awaited seam since T-589; the run's own after-sync trigger is
+    // the same pass requested fire-and-forget). The
     // Refresh joins the service loop's queue behind any pending
     // debounced batch, and the pass re-reads every watched target from
     // the disk the run left, so the ack proves a pass has already
     // derived the settled verdicts — a settled service reads every
     // project clean — and the probe's own diff, asserted empty, is the
-    // re-diff oracle beside them. The probe's await carries no budget —
-    // the same unbounded ack the run itself holds (the D-137 hang
-    // note) — so a verdict is never read mid-flight.
+    // re-diff oracle beside them. The probe's await is budgeted (the
+    // mutation seam's 10 s default — an order of magnitude above any
+    // healthy pass), so a verdict is never read mid-flight.
     let settle_diff =
-        tauri::async_runtime::block_on(file_watch::refresh_after_sync(world.app.handle()))
+        tauri::async_runtime::block_on(file_watch::refresh_after_mutation(world.app.handle()))
             .expect("the settle probe must answer Ok");
     assert!(
         settle_diff.is_empty(),
@@ -1818,7 +1833,7 @@ fn a_watch_event_flips_the_externally_modified_state_and_never_writes_a_file_in_
     // below — and the probe's empty diff is the settled re-diff: no
     // pass over the current disk has anything further to report.
     let settle_diff =
-        tauri::async_runtime::block_on(file_watch::refresh_after_sync(world.app.handle()))
+        tauri::async_runtime::block_on(file_watch::refresh_after_mutation(world.app.handle()))
             .expect("the settle probe must answer Ok");
     assert!(
         settle_diff.is_empty(),
@@ -1954,8 +1969,14 @@ fn a_target_deleted_outside_the_app_is_recreated_in_schemes_a_and_c_while_scheme
         b_stamps,
         "OUT-020: a skipped project keeps the sync state of the run that wrote it"
     );
-    // The run's own after-sync pass cleared the hint of the recreated
-    // targets; scheme B keeps its hint.
+    // The recreated targets' hint cleared; scheme B keeps its hint —
+    // the permit is fire-and-forget since T-589/D-532, so the
+    // clearing is OBSERVED, not assumed (the T-326 method, D-227):
+    // the awaited probe queues behind the run's own permit, and its
+    // ack proves the pass that re-read the recreated targets has
+    // completed.
+    let _ = tauri::async_runtime::block_on(file_watch::refresh_after_mutation(world.app.handle()))
+        .expect("the settle probe must answer Ok");
     assert_verdicts(
         &world,
         &[(0, false, false), (1, false, true), (2, false, false)],

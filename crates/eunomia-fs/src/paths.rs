@@ -1140,6 +1140,15 @@ impl TargetPath {
 ///   containment: a link resolving to a folder outside the root
 ///   reports IsDir, not OutsideRoot — both are §9.4 skips, and the
 ///   folder fact is the nearer cause.
+/// - The target entry is not a regular file — a FIFO, socket or
+///   device node, as itself or as the real file a link resolves to
+///   (T-589/D-532): [`TargetPathError::NotRegularFile`]. The write
+///   never reads the target, but every reader down the pipeline does,
+///   and an open-for-read on an empty FIFO blocks (the D-131
+///   host-verified fact) — so the entry kind is this function's
+///   verdict, not a second probe each consumer re-derives. No §10
+///   code names "wrong entry kind"; the command layer files the skip
+///   under `E_PROJECT_UNAVAILABLE` (the D-131 ruling, kept).
 /// - An OS probe was REFUSED (denied access on the way to the entry,
 ///   a dropped drive): [`TargetPathError::NotReadable`] with the exact
 ///   [`io::Error`] — "could not check" is not any of §9.4's verdicts
@@ -1332,16 +1341,32 @@ pub fn resolve_target_path(root: &Path, file_name: &str) -> Result<TargetPath, T
                 return Err(TargetPathError::IsDir {
                     path: candidate.to_string_lossy().into_owned(),
                 });
+            } else if !metadata.is_file() {
+                // A FIFO, socket or device node named like a target:
+                // not a verdict §9.4 can use. The write never reads
+                // the target, but every consumer that does — phase 1's
+                // read, the watch pass, the backup snapshot — would
+                // open it, and an open-for-read on an empty FIFO
+                // BLOCKS (the D-131 host-verified fact). The entry
+                // kind is therefore this function's own verdict
+                // (T-589/D-532), not a second probe each consumer is
+                // trusted to remember: the refusal files under
+                // `E_PROJECT_UNAVAILABLE` at the command layer, the
+                // D-131 ruling that no §10 code names "wrong entry
+                // kind".
+                return Err(TargetPathError::NotRegularFile {
+                    path: candidate.to_string_lossy().into_owned(),
+                });
             } else {
-                // A regular file (or any non-directory, non-link
-                // entry) — possibly reached THROUGH intermediate
-                // links (the probe followed them): resolve the whole
-                // path so containment judges the real location and
-                // the write lands on the real file. For a contract
-                // name (one component under the canonical root) this
-                // is the same path spelled by the join — one extra
-                // realpath is the price of not trusting the name.
-                // The atomic rename replaces it in place.
+                // A regular file — possibly reached THROUGH
+                // intermediate links (the probe followed them):
+                // resolve the whole path so containment judges the
+                // real location and the write lands on the real file.
+                // For a contract name (one component under the
+                // canonical root) this is the same path spelled by the
+                // join — one extra realpath is the price of not
+                // trusting the name. The atomic rename replaces it in
+                // place.
                 canonicalize_raw(&candidate).map_err(|source| TargetPathError::NotReadable {
                     path: candidate.to_string_lossy().into_owned(),
                     source,
@@ -1467,9 +1492,17 @@ fn resolve_link(candidate: &Path) -> Result<std::path::PathBuf, TargetPathError>
         }
     };
     // The chain ended at something: classify the FINAL file (a link
-    // resolving to a directory is the folder verdict, §9.4).
+    // resolving to a directory is the folder verdict, §9.4; a link
+    // resolving to a FIFO or device node is the non-regular refusal,
+    // the same verdict the plain arm takes — T-589/D-532).
     match fs::metadata(&real) {
         Ok(metadata) if metadata.is_dir() => Err(TargetPathError::IsDir {
+            path: real.to_string_lossy().into_owned(),
+        }),
+        // A FIFO, socket or device node at the end of the chain: the
+        // entry-kind verdict (see the plain arm) — reading it would
+        // block or stream without end, so it is refused here too.
+        Ok(metadata) if !metadata.is_file() => Err(TargetPathError::NotRegularFile {
             path: real.to_string_lossy().into_owned(),
         }),
         // The file vanished between the resolution and this stat: the
@@ -1530,13 +1563,16 @@ fn inside_root(root: &Path, candidate: &Path) -> bool {
 /// Why [`resolve_target_path`] refused the target: one variant per
 /// §10 code of the row "The target is a folder, a dangling link, or
 /// outside the project root", named for its `E_TARGET_*` code, plus
-/// the refused-probe bucket. `BrokenLink` and `NotReadable` carry the
+/// the refused-probe bucket and the entry-kind refusal
+/// (`NotRegularFile`, T-589/D-532 — a tree fact the command layer
+/// files under `E_PROJECT_UNAVAILABLE`, no §10 code of its own).
+/// `BrokenLink` and `NotReadable` carry the
 /// OS failure (its `raw_os_error` and `ErrorKind` are §10's log
-/// facts); `OutsideRoot` and `IsDir` are facts about the tree no OS
-/// call failed for — their `os_code()` is `None`, the D-090
-/// negative-lookup/refusal split. Hand-rolled impls, not `thiserror`:
-/// the crate's §5.2 dependency list has none (the DECISIONS.md D-017
-/// store precedent).
+/// facts); `OutsideRoot`, `IsDir` and `NotRegularFile` are facts about
+/// the tree no OS call failed for — their `os_code()` is `None`, the
+/// D-090 negative-lookup/refusal split. Hand-rolled impls, not
+/// `thiserror`: the crate's §5.2 dependency list has none (the
+/// DECISIONS.md D-017 store precedent).
 #[derive(Debug)]
 pub enum TargetPathError {
     /// The target is a symlink whose chain does not end at a real
@@ -1571,6 +1607,18 @@ pub enum TargetPathError {
         /// one.
         path: String,
     },
+    /// The target entry is not a regular file — a FIFO, socket or
+    /// device node, as the plain entry or as the real file a link
+    /// chain resolves to (T-589/D-532). No OS call failed (the entry
+    /// was probed and answered), so there is no io error to carry;
+    /// the command layer files the skip under `E_PROJECT_UNAVAILABLE`
+    /// (the D-131 ruling: no §10 code names "wrong entry kind").
+    NotRegularFile {
+        /// The entry's path (lossy form): the joined spelling for a
+        /// plain entry, the resolved path for a link chain ending at
+        /// one.
+        path: String,
+    },
     /// An OS probe on the way to a verdict was refused: denied access
     /// on the target or an ancestor, a drive dropped mid-check, a
     /// resolution failure that is neither dangling nor a loop. The
@@ -1596,6 +1644,7 @@ impl TargetPathError {
             TargetPathError::BrokenLink { path, .. }
             | TargetPathError::OutsideRoot { path, .. }
             | TargetPathError::IsDir { path }
+            | TargetPathError::NotRegularFile { path }
             | TargetPathError::NotReadable { path, .. } => path,
         }
     }
@@ -1607,7 +1656,9 @@ impl TargetPathError {
         match self {
             TargetPathError::BrokenLink { source, .. }
             | TargetPathError::NotReadable { source, .. } => Some(source),
-            TargetPathError::OutsideRoot { .. } | TargetPathError::IsDir { .. } => None,
+            TargetPathError::OutsideRoot { .. }
+            | TargetPathError::IsDir { .. }
+            | TargetPathError::NotRegularFile { .. } => None,
         }
     }
 
@@ -1638,6 +1689,9 @@ impl fmt::Display for TargetPathError {
             TargetPathError::IsDir { path } => {
                 write!(f, "target path {path} is a directory")
             }
+            TargetPathError::NotRegularFile { path } => {
+                write!(f, "target path {path} is not a regular file")
+            }
             TargetPathError::NotReadable { path, source } => {
                 write!(f, "target path {path} cannot be inspected: {source}")
             }
@@ -1652,7 +1706,9 @@ impl std::error::Error for TargetPathError {
             | TargetPathError::NotReadable { source, .. } => {
                 Some(source as &(dyn std::error::Error + 'static))
             }
-            TargetPathError::OutsideRoot { .. } | TargetPathError::IsDir { .. } => None,
+            TargetPathError::OutsideRoot { .. }
+            | TargetPathError::IsDir { .. }
+            | TargetPathError::NotRegularFile { .. } => None,
         }
     }
 }
@@ -3398,6 +3454,90 @@ mod tests {
             err.os_code(),
             None,
             "the probes succeeded: a fact about the tree, no OS code"
+        );
+    }
+
+    /// mkfifo(1) builds the FIFO fixture std cannot create — the same
+    /// environment-owned-fixture posture as the app-layer gate's test
+    /// (D-131); the production code carries no platform fact.
+    #[cfg(unix)]
+    fn fifo_or_panic(path: &Path) {
+        let status = std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .expect("running mkfifo must work");
+        assert!(status.success(), "mkfifo must create the fixture");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_target_is_refused_as_not_a_regular_file() {
+        // T-589/D-532: a FIFO named like a target classifies exactly
+        // like a regular file under the old verdicts — and an
+        // open-for-read on it BLOCKS (the D-131 host-verified fact), so
+        // the entry kind is now this function's own refusal. The
+        // refusal is a tree fact: no OS call failed, no io error
+        // rides, and the command layer files it under
+        // E_PROJECT_UNAVAILABLE (the D-131 ruling).
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let root = dir.path().join("repo");
+        fs::create_dir(&root).expect("creating the fixture repository must work");
+        fifo_or_panic(&root.join("AGENTS.md"));
+
+        let err = resolve_target_path(&root, "AGENTS.md")
+            .expect_err("a FIFO named like a target must be refused");
+        assert!(
+            matches!(&err, TargetPathError::NotRegularFile { .. }),
+            "the FIFO must be the entry-kind refusal, got: {err:?}"
+        );
+        assert_eq!(
+            err.path(),
+            canonicalize(&root)
+                .expect("the fixture root must canonicalize")
+                .join("AGENTS.md")
+                .to_string_lossy(),
+            "the refusal names the joined spelling"
+        );
+        assert_eq!(
+            err.os_code(),
+            None,
+            "the probe succeeded: a fact about the tree, no OS code"
+        );
+        assert!(err.io_error().is_none() && err.source().is_none());
+        assert!(
+            err.to_string().contains("is not a regular file"),
+            "the Display states the class fact: {err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_chain_ending_at_a_fifo_is_refused_as_not_a_regular_file() {
+        // The link-chained shape of the same verdict: a `CLAUDE.md`
+        // link whose chain ends at a FIFO inside the root (the
+        // audit's entry point) — the chain classifies its FINAL entry
+        // exactly like the plain arm does.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let root = dir.path().join("repo");
+        fs::create_dir(&root).expect("creating the fixture repository must work");
+        fifo_or_panic(&root.join("pipe.md"));
+        if !symlink_or_report_untestable(Path::new("pipe.md"), &root.join("CLAUDE.md")) {
+            return;
+        }
+
+        let err = resolve_target_path(&root, "CLAUDE.md")
+            .expect_err("a link ending at a FIFO must be refused");
+        assert!(
+            matches!(&err, TargetPathError::NotRegularFile { .. }),
+            "the chain's final entry must take the entry-kind refusal, got: {err:?}"
+        );
+        assert_eq!(
+            err.path(),
+            canonicalize(&root)
+                .expect("the fixture root must canonicalize")
+                .join("pipe.md")
+                .to_string_lossy(),
+            "the refusal names the RESOLVED path the chain ended at"
         );
     }
 

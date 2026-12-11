@@ -1025,6 +1025,10 @@ fn error_kind(error: &BackupError) -> &'static str {
         BackupError::NameFailed { .. } => "NameFailed",
         BackupError::FolderCreateFailed { .. } => "FolderCreateFailed",
         BackupError::SourceFailed { .. } => "SourceFailed",
+        // T-589/D-532's entry-kind gate: its own discriminable class
+        // on the BKP-005 "OS code or error type" line (no OS code —
+        // the entry was probed and answered).
+        BackupError::SourceNotFile { .. } => "SourceNotFile",
         BackupError::CopyFailed { .. } => "CopyFailed",
         BackupError::VerifyFailed { .. } => "VerifyFailed",
     }
@@ -1168,6 +1172,14 @@ mod tests {
                     source: io(),
                 },
                 "SourceFailed",
+            ),
+            // T-589/D-532's entry-kind gate: its own discriminable
+            // class (no OS call failed).
+            (
+                BackupError::SourceNotFile {
+                    path: PathBuf::from("/r/AGENTS.md"),
+                },
+                "SourceNotFile",
             ),
             (
                 BackupError::CopyFailed {

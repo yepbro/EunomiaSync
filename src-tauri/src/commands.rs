@@ -1510,8 +1510,9 @@ pub(crate) async fn sync_run<R: Runtime>(
 /// 5. Phases 2 → 3 → 4 — backups, the per-project writes, the finish;
 ///    after phase 2 no stop exists (§9.4's own point of no return).
 /// 6. The watcher's after-sync refresh
-///    ([`file_watch::refresh_after_sync`], SYS-008) and the finish's
-///    never-fatal reports (D-134): reported through
+///    ([`file_watch::refresh_after_sync`], SYS-008 — fire-and-forget
+///    since T-589/D-532: the answer never waits on the watch service)
+///    and the finish's never-fatal reports (D-134): reported through
 ///    [`logging::sync_run_degraded`], never `Err` — the verdict is
 ///    committed, and the next trigger retries everything that refused.
 /// 7. The summary — the committed rows read back ([`summary_of`]).
@@ -1893,22 +1894,23 @@ pub(crate) async fn sync_run_with<R: Runtime>(
     drop(_cancel_lease);
 
     // Step 6 — the never-fatal aftermath: the watcher's after-sync
-    // refresh (SYS-008; its class-only §10 code is all that rides the
-    // line — SEC-008) and the finish's three reports (D-134).
-    let watch_failure = match file_watch::refresh_after_sync(&app).await {
-        Ok(_) => None,
-        Err(error) => Some(error.code.as_str().to_owned()),
-    };
+    // refresh (SYS-008), FIRE-AND-FORGET since T-589/D-532: the run
+    // row is terminal and the SYS-004 flag is released above, so
+    // nothing about this command's answer may wait on the watch
+    // service — the permit is pushed onto the bus and a wedged or
+    // missing service degrades silently (a failed pass is the
+    // service's own §10 line, D-155; the `watch` member this step
+    // used to add to `sync_run_degraded` is retired with the await).
+    // The finish's three reports (D-134) follow.
+    file_watch::refresh_after_sync(&app);
     if !phase4.retention.failures.is_empty()
         || !phase4.journal.failures.is_empty()
         || phase4.dirty.failure.is_some()
-        || watch_failure.is_some()
     {
         logging::sync_run_degraded(
             &phase4.retention.failures,
             &phase4.journal.failures,
             phase4.dirty.failure.as_deref(),
-            watch_failure.as_deref(),
         );
     }
 

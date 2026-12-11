@@ -11686,6 +11686,16 @@ watchdog (a worker thread + bounded channel receive) so a gate
 regression fails the test loudly instead of hanging the suite to the
 CI timeout.
 
+Amended by D-532 (T-589, 2026-12-11): the gate's "the fs crate is a
+frozen zone, so the gate lives in the app layer" premise is retired —
+the entry-kind verdict is now `resolve_target_path`'s own
+(`TargetPathError::NotRegularFile`), the app-layer second stat
+collapsed into the refusal mapping (the §10 wire is byte-identical:
+the same `E_PROJECT_UNAVAILABLE` skip, the same class-only message),
+and the `mkfifo` pin kept green through the new path. The 2026-12-10
+audit's framing — the app-layer gate was a rule-10 deviation, not a
+design — is hereby reconciled.
+
 ### D-132 — T-115: sync phase 2 (backups) over Phase1Outcome — the store's `backup_records` writer, the BKP-010 dedup ruling under the UNIQUE column, and the E_BACKUP_FAILED abort — 2026-11-21
 
 Problem: T-115 turns §9.4 phase 2 into code: for every project the
@@ -17240,6 +17250,23 @@ code and record, the `params` rendering pinned — and re-ran the gate
 chain green by exit code: fmt 0, clippy 0, the four new tests 0, the
 app-crate lib suite 0 (553/0), the workspace suite 0 (1713/0)). The
 review phase is complete after this round (no third round).
+
+Amended by D-532 (T-589, 2026-12-11): the reading "_The other callers
+keep the unbounded wait_" — and its premise, "a mount hung enough to
+hang the aftermath pass would have hung the phases long before it" —
+are disproved and retired. The watch pass reads a path the phases
+REFUSE (a FIFO or device-shaped target), so the service could be
+wedged while every phase completed; worse, the premise's own
+conclusion ("bounding only the aftermath protects nothing there")
+inverted the actual exposure: the run row was terminal and the flag
+released BEFORE the await, so the unbounded wait was the one seam that
+could park `sync_run` with nothing else wrong. The sync pipeline's
+aftermath is now fire-and-forget (`refresh_after_sync` pushes
+`Refresh { done: None }` and returns — the `watch` member of
+`sync_run_degraded` retired with the await), leaving
+`refresh_after_mutation` as the ONLY awaited seam and this entry's
+budget its one bound; "a future owner may revisit" (the closing note
+below) is settled by exactly that revisit.
 
 ### D-157 — T-138: the assignment-toggle save benchmark — §12.2's third budget row measured through the store's own `reassign`, the alternation keeping every iteration a real write — 2026-11-22
 
@@ -85419,3 +85446,343 @@ exit-code gated: `cargo fmt --all -- --check` 0; `cargo clippy
 (eunomia-fs 295: the deleted real-probe test and the moved integration
 pin net against the added interplay and folder pins); `cargo test
 --doc --workspace` 0; `cargo deny check` 0; `pnpm run format:check` 0.
+
+### D-532 — T-589: the entry-kind verdict moves into eunomia-fs and the after-sync refresh goes fire-and-forget — a FIFO-shaped target can no longer wedge the watch service and park sync_run — 2026-12-11
+
+Problem: the 2026-12-10 backend audit's P1 chain (REPORT.md §2.1, parts
+2/4/5 — one defect served three times). `resolve_target_path`
+(`crates/eunomia-fs/src/paths.rs:1335`) classifies a FIFO, socket or
+device node named like a target exactly as a regular file — the
+regular-file verdict was left to every consumer, and one consumer never
+asked: the watch pass (`src-tauri/src/file_watch.rs:1010`) reads every
+resolved target with `std::fs::read` and no kind gate, and its fallback
+(`:1052-1058`) reads THROUGH a link the resolution refused (a target
+symlink to `/dev/zero` reads unboundedly — the OOM class). One FIFO
+`AGENTS.md` in a registered repository therefore parks the single
+consumer of the watch service for the whole session (the startup
+`Refresh`, D-131's host-verified blocking-open fact), and every later
+`sync_run` then awaits `refresh_after_sync`'s ack with no budget
+(`commands.rs:1892-1898`) — the run row is terminal and the SYS-004
+flag is released BEFORE that await, so the command never returns while
+nothing else is wrong. Two premises fell: D-156's "a mount hung enough
+to hang the aftermath pass would have hung the phases long before it"
+(the watch pass reads a path the phases REFUSE), and D-131's "the fs
+crate is a frozen zone, so the gate lives in the app layer" (a rule-10
+deviation of its day, not a design).
+
+Readings recorded BEFORE coding (rule 1):
+
+- _The kind verdict's shape: a refusal variant, not a `kind` field or a
+  shared `read_target`._ `TargetPathError::NotRegularFile` refuses the
+  non-regular arm in `resolve_target_path` (and a link chain ending at
+  one, in `resolve_link`) — the audit's own option ("TargetPath.kind
+  или read_target" are the card's words; the consolidated report's fix
+  list names the refusal variant first). Why: `Ok(TargetPath)` then
+  MEANS "regular file or absent", which is all any consumer needs
+  before its read (the read itself answers NotFound, and the watch read
+  re-stats for its own TOCTOU honesty); a `kind: TargetKind` field would
+  carry a fact no consumer branches on, and a shared `read_target`
+  would drag phase 1's read semantics (the creation case, the skip arm)
+  into the fs crate — a bigger seam than this card. The app-layer gate
+  in phase 1 (D-131's P2-4 fix) collapses into the refusal mapping: the
+  double stat the audit criticizes ("a second stat between the
+  containment check and the read") disappears, and the §10 wire is
+  byte-identical (same `E_PROJECT_UNAVAILABLE` skip, same class-only
+  message "the target entry is not a regular file" — D-131's ruling
+  that no §10 code names "wrong entry kind" stands; the message stays
+  the app layer's literal, the fs `Display` keeps its house shape with
+  the path).
+- _The watch read's gate and cap live in `file_watch`, immediately
+  before the read._ The card's own point (2) wording ("gate+cap перед
+  fs::read"). The gate: one `symlink_metadata` no-follow stat — not a
+  regular file → keep the last known flags (the unreadable branch's
+  posture at `:1013-1022`); the cap: `TARGET_READ_CAP_BYTES = 16 MiB`
+  (a named constant, the `MUTATION_REFRESH_BUDGET` precedent — §5.8's
+  constants-not-config ruling), a heuristic ceiling above any
+  plausible managed file (the store caps one instruction's CONTENT at
+  262 144 characters — up to ~1 MiB of UTF-8 bytes — and no spec rule
+  bounds a target file's size; the round-2 review's P3-2 corrected
+  this sentence's first draft, which misstated the store bound as
+  "256 KiB" and implied a bound no rule states), so a healthy file
+  never trips it while a pass's memory stays bounded; a
+  file above it is treated as unreadable — flags kept, next pass
+  retries. The residual window (a swap between the gate stat and the
+  read) is the module's honest-TOCTOU posture (D-084), the same shape
+  phase 1's read already carries.
+- _A refused resolution is never read, but still watched at the plain
+  joined path._ `target_of`'s fallback keeps its watch-table role (the
+  honest "gone" shape for the WATCH, events still route), and the read
+  loop takes a `PassTarget::WatchOnly` continue — the audit's "вести
+  прошлые флаги, как ветка :1013-1022". This kills the `/dev/zero`
+  shape (the read is what follows the link) and the plain-FIFO shape
+  (the refusal classifies it) in one seam. [Amended by the round-1
+  review's P2-1, taken: a DANGLING chain (`BrokenLink` with a
+  `NotFound` cause) is the one refusal that is an absence fact — the
+  pre-fix fallback read of the link answered `ENOENT` immediately and
+  showed SYS-009's "target deleted" hint, which the blanket
+  keep-flags would have frozen — so `target_of` answers that one
+  refusal as `PassTarget::Gone` and the pass reports the deleted
+  verdict from the refusal itself, with no read; loops, outside-root
+  escapes, non-regular entries and refused probes stay WatchOnly
+  (the loop's old fallback read answered `ELOOP` — flags kept, the
+  same posture preserved).]
+- _The after-sync seam is fire-and-forget (the owner's ruling, given in
+  the card)._ `refresh_after_sync` becomes a synchronous producer: one
+  `Refresh { done: None }` pushed through the state's `try_send`
+  trigger (the pump's contract — a full bus drops the refresh, honest
+  abandonment, convergence is the anchor set's; a closed bus —
+  teardown, or a receiver a caller dropped — drops it silently, while
+  the recovery-mode bus is merely PARKED (`StateServices` holds the
+  receiving half until a recovery arms the service, so a permit pushed
+  there would queue and run at the arming — the round-1 review's P2-2
+  corrected an earlier draft's "dead bus" claim; the seam is
+  unreachable there anyway, `sync_run` needs the database). The run row is terminal and the flag is released before
+  the seam, so NOTHING about the sync's answer may wait on the watch
+  service; the service's own fire-and-forget arm logs a failed pass
+  through `file_watch_pass_failed` (D-155's every-error-once — the
+  failure's durable half moves from `sync_run_degraded`'s watch member
+  to the service's line). The `watch` member of `sync_run_degraded` is
+  REMOVED (the owner decision the card records); `refresh_after_mutation`
+  (T-280/D-156's bounded twin) becomes the only awaited seam, and the
+  awaited full-pass probes in the tests migrate to it. A bounded timeout
+  with its own `FileWatchTimeout` class was the alternative: it would
+  keep the member and add a vocabulary word for a caller that no longer
+  needs to wait — the cheaper correct variant is the owner's pick.
+- _`hash_source` gates the same way (the card's point 1 tail)._ One
+  `symlink_metadata` no-follow stat before the `File::open`: a
+  non-regular entry (or a symlink — the resolved contract says the
+  source is the real file) refuses with a new class-only
+  `BackupError::SourceNotFile` variant (no OS call failed, so no io
+  error rides); a refused stat maps to the existing `SourceFailed`
+  (what the open would have answered — the missing-source pin stays
+  green). The belt's reachability is TOCTOU-only (phase 1 refuses
+  non-regular targets before phase 2 opens them), which is the
+  D-349 belt posture. The variant forces one exhaustive-match arm in
+  `sync_phase2.rs`'s `error_kind` — a consumer edit outside this task's
+  named file list (owned by no parallel task either), kept to that one
+  line and recorded here.
+- _Consumers outside the named file list, minimal-mechanical._
+  `sync_phase1.rs` (the gate block's removal, the mapping arm, the
+  module docs) and `sync_phase2.rs` (the `error_kind` arm) are forced by
+  the new enum variants' exhaustive matches — the
+  migrate-callers-then-delete rule; no behavior of either module
+  changes beyond the verdict's new home.
+
+Solution — the four files the card names, plus the two consumer arms:
+
+- `paths.rs`: `TargetPathError::NotRegularFile { path }` (a tree-fact
+  variant — `os_code()` None, like `IsDir`), the refusal in the plain
+  arm and in `resolve_link`'s final classification, the verdict list
+  and the arm's docs rewritten, and the doctest untouched (a regular
+  file resolves as before).
+- `backup.rs`: `BackupError::SourceNotFile { path }` + the
+  `hash_source` stat gate + the module's error list and TOCTOU notes.
+- `file_watch.rs`: `PassTarget` (Readable/WatchOnly) from `target_of`,
+  `read_watch_target` (the gate + cap + the three-way outcome), the
+  read loop's WatchOnly continue, `refresh_after_sync` as the
+  fire-and-forget producer, and the module/`Command`/loop docs updated.
+- `commands.rs`: step 6 sends the refresh without awaiting and the
+  `watch_failure` member leaves the degraded report; `logging.rs`'s
+  `sync_run_degraded` drops its fourth parameter with its docs.
+
+Tests (all red-first where a behavior is new, green after):
+
+- `eunomia-fs` `paths.rs` (2, cfg(unix) — mkfifo(1) is the
+  environment's fixture, the D-131 posture): a plain FIFO target and
+  a link CHAIN ending at a FIFO both refuse `NotRegularFile` with the
+  tree-fact shape (`os_code()` None, no source, the resolved path on
+  the chain arm).
+- `eunomia-fs` `backup.rs` (1, cfg(unix)): `hash_source`'s gate — a
+  FIFO source refuses `SourceNotFile` before any open, nothing
+  created, behind the 60 s worker-thread watchdog (the
+  sync_phase1_tests precedent).
+- `src-tauri` `file_watch.rs` (4): the cap literal pin (16 MiB); the
+  gated read's three arms (regular → Bytes, absent → Absent, a
+  SPARSE over-cap file → KeepLast — `set_len` builds the length the
+  read would allocate without writing it); the gate's own unit pin (a
+  FIFO handed straight to `read_watch_target` answers KeepLast,
+  watchdog-guarded); and the composite `blocking_half` pin over the
+  fake backend — a plain-FIFO project and a
+  link-to-an-outside-root-FIFO project (the audit's `/dev/zero`
+  class, built as a FIFO so a read-through regression blocks instead
+  of streaming without end) contribute no verdict, stay covered and
+  watched (the routing table's WatchOnly halves keyed by the plain
+  joined spelling, the resolved half canonical), the healthy sibling
+  classified; watchdog-guarded.
+- `src-tauri` `sync_phase1.rs`: the refusal-tables row for
+  `NotRegularFile` → `E_PROJECT_UNAVAILABLE`; the module docs'
+  gate section rewritten. The D-131 `mkfifo` wire pin
+  (sync_phase1_tests) is UNCHANGED and green through the new path —
+  same code, same class-only message — which is the byte-identical
+  wire claim above.
+- `src-tauri` `ipc_tests.rs` (2 new + 1 rewritten): the
+  fire-and-forget pin — `sync_run` over the parked-bus world (the
+  receiver alive, never consumed — the D-137 hang shape) answers
+  `Completed` behind a 60 s watchdog and leaves EXACTLY one
+  `Refresh { done: None }` permit on the bus; the acceptance
+  scenario — a FIFO `AGENTS.md` in a registered repository with the
+  real service live: the startup pass completes (the pass counter),
+  the FIFO project contributes no verdict, `sync_run` answers
+  `partial` with the skip's class-only line in the log
+  (`E_PROJECT_UNAVAILABLE` + "the target entry is not a regular
+  file"), the service stays alive and converges; the recovery-mode
+  test rewritten — the after-sync seam is total in a database-less
+  world and pushes its no-ack permit, the mutation twin keeps its
+  honest `NoDatabase`.
+- Migrations, mechanical: the ~19 awaited full-pass probes across
+  `ipc_tests.rs`/`sync_pipeline_tests.rs`/`file_watch.rs` moved from
+  the retired awaited `refresh_after_sync` to `refresh_after_mutation`
+  (the one awaited seam; healthy passes answer in milliseconds, the
+  10 s default budget holds); two `sync_pipeline_tests` that pinned
+  the run's own awaited clearing now OBSERVE it (the T-326/D-227
+  settle probe) — the new semantics' honest form.
+
+Mutation-verified, each red observed then reverted to green (the
+watchdog-guarded reds fail by name at the 60 s bound, the hang-shaped
+premise of the fix):
+
+- M1 the resolve refusal removed (the FIFO takes the regular-file
+  path) → the paths FIFO pin red in 36 ms;
+- M2 the `WatchOnly` continue removed (the refused resolution read
+  through, the pre-fix `std::fs::read`) → the composite pin red at
+  60 s (the blocking open);
+- M3 the read gate's `is_file` removed → the gate unit pin red at
+  60 s;
+- M4 the cap raised to `u64::MAX / 2` → both cap pins red (the
+  over-cap file read; the literal);
+- M5 the awaited after-sync restored (the pre-fix shape verbatim) →
+  the parked-bus pin red at 60 s — the audit's P1 reproduced in
+  miniature: the run row terminal, the flag free, the answer parked
+  forever;
+- M6 `hash_source`'s gate removed → the backup pin red at 60 s;
+- M7 the refusal mapping pointed at `E_TARGET_IS_DIR` → both
+  phase-1 pins red (the table test and the mkfifo wire test).
+
+Checks green by exit code after the last revert (the full chain
+re-run): `cargo fmt --all -- --check`,
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --
+-D warnings`, `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` (2332/2332), `CARGO_BUILD_JOBS=2 cargo test --doc
+--workspace` (100), `cargo-deny check` (advisories/bans/licenses/
+sources ok; the 51 duplicate-crate warnings are the pre-existing
+lock noise — this diff touches no manifest or lock file, no new
+ignores), `pnpm run format:check`. No `.ts`/`.vue` file is touched,
+so the frontend chain and `bindings.ts` regeneration do not apply
+(no command signature changed shape).
+
+Honest boundaries: the OOM half of the audit's second shape is
+proven by its BLOCKING twin, not by a real `/dev/zero` stream — a
+test that reads the device would consume memory without bound and
+was rejected on those grounds (the same code path, `Err(_) =>
+WatchOnly`, answers both; the composite pin names it). The
+watch read's gate stat and open keep the honest TOCTOU window
+between them (D-084's posture, the same shape phase 1's read
+carries); the O_NONBLOCK open-plus-fstat alternative the audit also
+names stays a possible future hardening, not this card's. The
+service task's own liveness beyond a wedged pass is unchanged by
+design — the fire-and-forget protects the SYNC ANSWER, and the
+D-156-recorded residual (a genuinely stuck pass stays stuck until an
+anchor heals it) is now the only unbounded thing left on the watch
+side, with no caller waiting on it. `sync_phase1.rs`/`sync_phase2.rs`
+carry the two forced consumer arms recorded in the readings above.
+
+Round-1 review addendum (D-532, same task; report
+`/tmp/opencode/review-t-589-r1.md`, deepseek-v4.1-flash — verdict
+approve-with-fixes: 3×P2, 6×P3; the round independently re-derived the
+M1–M7 mutation reds by reading and audited the four test checks),
+findings processed here —
+
+- P2-1 (taken, the reviewer's preferred variant adapted): the blanket
+  WatchOnly continue froze SYS-009's "target deleted" hint for a
+  SYMLINKED target whose real file was deleted outside the app (the
+  plain-file deletion path — an `Ok` absent resolution — was never
+  affected). The `PassTarget::Gone` half (the reading's amendment
+  above) answers that one refusal — `BrokenLink` with a `NotFound`
+  cause — as the absence fact itself, with no read; a loop keeps
+  flags. Pinned by `a_dangling_target_link_reports_the_deleted_hint_
+a_loop_keeps_the_flags` (a hand-built store row makes the project
+  ever-synced, DB-024 — the difference between the hint and a
+  never-synced project's clean absence); mutation M8 (the arm removed)
+  → that pin red (no verdict), reverted green. The composite
+  refused-resolutions pin still covers the FIFO and outside-root
+  shapes.
+- P2-2 (taken): "a dead bus drops the permit" was false for recovery
+  mode — `lib.rs` PARKS the bus's receiving half in `StateServices`
+  (managed state) until a recovery command arms the service, so a
+  permit pushed there would queue and run at the arming; the seam is
+  unreachable there anyway (`sync_run` needs the database). The
+  module docs, `refresh_after_sync`'s docs, the recovery-mode test's
+  comment and this entry's reading now say exactly that; only a
+  CLOSED bus (teardown, or a receiver a caller dropped) drops the
+  send.
+- P2-3 (taken): `every_backup_error_names_its_kind` gained the
+  `SourceNotFile` row (the enumeration the phase-1 twin already had).
+- P3-1 (taken): the cap boundary pin — a sparse file at EXACTLY the
+  cap is read whole (an off-by-one to `<` reds it).
+- P3-2 (taken, the minimal variant): the copy pass re-opens the
+  source by pathname — `copy_file` now runs the same
+  `gate_regular_source` before its own open, pinned directly by
+  `the_copy_pass_gates_the_entry_kind_before_its_own_open` (the public
+  entry's hashing gate would refuse first, so the arm is reachable
+  only through the between-opens race the pin drives directly). The
+  single-shared-handle refactor that would close the swap-after-open
+  window is the audit's P3-8 — another card's.
+- P3-3 (taken): the eight stale doc sites reworded (the pump/loop
+  "both awaited seams" phrasings, `send_refresh_command`/`await_ack`
+  "both seams share", the ipc fixture "goes live BEFORE the first run"
+  rationale, the "awaited through the after-sync seam" comments, the
+  over-claimed "unpinned until now" and "the run's own after-sync
+  permit included" lines, the phase-1 test's "gate regressed" panic).
+- P3-4 (taken): the load bench's copy of the retired app-layer gate
+  deleted (the verdict lives in `resolve_target_path`, which the
+  bench already calls; its doc rows now say so — the bench's refusal
+  mapping stays `LoadError::Target`, a fixture error, honestly named
+  in the comment).
+- P3-5 (taken, plus the hard fix): the cap doc corrected (262 144
+  CHARACTERS per instruction content, a heuristic ceiling, the
+  freeze-until-shrinks posture stated), AND the read is now genuinely
+  bounded — `read_bounded` opens and reads at most `cap + 1` bytes
+  (`Read::take`), so a file growing between the gate's stat and EOF is
+  refused the same way instead of streamed whole.
+- P3-6 (taken, the reword variant): the two migrated sync tests and
+  the ipc comments now claim only what they assert — the state is
+  observed settled via the probe; the permit's PUSH stays pinned where
+  it is observable (the parked-bus ipc test). No pass-count dance: the
+  counter cannot attribute a pass to the permit, and pretending it
+  could would be the lie the round flagged.
+
+Mutation M8 recorded above; M1–M7 unchanged. The full check chain
+re-run green after the fixes (see the amended commit).
+
+Round-2 review addendum (D-532, same task; report
+`/tmp/opencode/review-t-589-r2.md`, hy4-flash — verdict
+approve-with-fixes: 0×P0/P1/P2, 3×P3; the round re-verified all nine
+round-1 fixes as real and complete by reading, and re-derived the
+M8 red), findings processed here —
+
+- P3-1 (taken): two stale "awaited after-sync" claims the round-1
+  sweep missed — `MUTATION_REFRESH_BUDGET`'s doc ("the bounded twin
+  of the after-sync seam's unbounded wait") and
+  `assert_verdicts`' precondition ("the run's own awaited after-sync
+  pass") — reworded to the post-T-589 vocabulary (the retired seam;
+  the run's fire-and-forget permit having converged).
+- P3-2 (taken): this entry's cap reading carried the round-1 P3-5
+  misstatement forward ("256 KiB by the DB", "single-digit MiB") while
+  the code doc was already corrected — the reading now states the real
+  bound (262 144 characters, up to ~1 MiB of UTF-8, no spec rule
+  bounds a target file's size) and names its own correction.
+- P3-3 (taken): the grew-past-cap arm had no falsifiable pin — the
+  decision is extracted into the pure `within_cap` (bytes within the
+  cap are the answer; a read that crossed it keeps the flags) and
+  pinned at both edges (`a_read_that_crossed_the_cap_keeps_the_
+flags`); mutation M9 (the check removed) → that pin red, reverted
+  green. Honest boundary: `read_bounded`'s `Read::take` bound itself
+  is observable only under a real growth race (a sparse file of any
+  fixed length returns the same bytes with or without the take), so
+  the take remains unpinned-by-construction — defense in depth behind
+  the pinned decision, the same posture as the backup gates' race
+  windows.
+
+The full check chain re-run green after these fixes (the amended
+commit); the review phase is complete after this round (no third
+round).

@@ -1303,12 +1303,12 @@ fn phase_1_without_a_database_refuses_honestly() {
 #[cfg(unix)]
 #[test]
 fn a_non_regular_target_entry_skips_instead_of_blocking_the_phase() {
-    // The regular-file gate: `resolve_target_path` accepts any
-    // non-directory, non-link entry by design, but a FIFO named like
-    // a target would block the sequential preflight's read until a
-    // writer appears (verified: an open-for-read on an empty FIFO
-    // hangs) — hanging the whole run and its flag for the process's
-    // life. The gate refuses the entry kind up front with the
+    // The entry-kind verdict (T-589/D-532, formerly this phase's own
+    // app-layer gate): `resolve_target_path` refuses a FIFO named like
+    // a target itself, because a FIFO would block the sequential
+    // preflight's read until a writer appears (verified: an
+    // open-for-read on an empty FIFO hangs) — hanging the whole run
+    // and its flag for the process's life. The refusal skips with the
     // unavailability row's class-only message, and the run continues.
     let (_temp, app, repos) = phase1_app();
     let (fifo, fifo_repo) = seed_repo_project(
@@ -1361,7 +1361,7 @@ fn a_non_regular_target_entry_skips_instead_of_blocking_the_phase() {
     let outcome = match watchdog.recv_timeout(std::time::Duration::from_secs(60)) {
         Ok(outcome) => outcome,
         Err(_) => panic!(
-            "the regular-file gate regressed: the preflight did not settle \
+            "the entry-kind verdict regressed: the preflight did not settle \
              within 60 s — the FIFO read is blocking the sequential pass"
         ),
     };

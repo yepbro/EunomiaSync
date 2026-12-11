@@ -1369,14 +1369,22 @@ directory watch per set of target files, name-filtered — the inode-trap
 rationale in the module docs), the semantic half in `src-tauri`
 (`file_watch`: the SYS-008 re-read-and-compare verdicts behind the
 `state://file-changed` event; subscriptions refresh at startup, on
-availability events, through the after-sync seam the sync pipeline
-calls, and through that seam's BOUNDED twin after the project
+availability events, through the after-sync trigger the sync pipeline
+pushes FIRE-AND-FORGET (T-589/D-532: the run row is terminal and the
+SYS-004 flag released before it, so the sync's answer never waits on
+the watch service — a wedged pass degrades silently, and a failed
+pass is the service's own §10 line), and through the BOUNDED awaited
+seam after the project
 mutations that change the watched set — a wait budget (10 s,
 D-156) so the watch pass can no longer hang an interactive answer
 on a stuck mount; the mutation flow's own older probe/canonicalize
 exposure stays D-144's recorded boundary;
 `project_add_manual`'s committed arm today,
 the scheme/name/archive/restore commands as they land, D-144; the
+watch read itself is gated — a refused resolution is never read
+through, a non-regular entry never opened, and a file above a
+16 MiB cap never read whole (T-589/D-532, the entry-kind verdict
+living in `eunomia-fs`'s `resolve_target_path`); the
 verdicts are readable by any caller through the `projects_list`
 column carrier). On Linux, the `fs.inotify.max_user_watches` limit must be
 respected: an event-queue overflow degrades to one full re-check
@@ -1393,8 +1401,9 @@ a poll — the `unwatched_reason` field on the `projects_list`
 carrier, `None` for watched/archived/unavailable rows, never an
 event (D-137's P2-4 loop ruling); neither case ever crashes. The
 watcher's other diagnostic edges — the init-failure warn, the
-pass-failure error (fire-and-forget triggers only; an awaited
-failure's line is the caller's) and the emit-failure warn — flow
+pass-failure error (fire-and-forget triggers, the after-sync permit
+included since T-589; an awaited failure's line is the caller's) and
+the emit-failure warn — flow
 through the same facade (D-155).
 
 ## Updater

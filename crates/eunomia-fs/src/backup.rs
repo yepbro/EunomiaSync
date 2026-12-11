@@ -135,7 +135,15 @@
 //! backs up files phase 1 just read, and the written target is
 //! verified separately in §9.5), and the check's threat model is
 //! silent copy corruption, not adversarial concurrent mutation.
-//! The source file is never modified by this module.
+//! The source file is never modified by this module. The entry-kind
+//! gate (T-589/D-532, [`gate_regular_source`]) probes WITHOUT
+//! following a final link before EACH source open — the hashing pass
+//! and the copy pass — so a special file swapped in between the two
+//! opens is refused at the second gate too (the round-1 review's
+//! P3-2). Each gate's own window is the swap between its stat and its
+//! open (the D-084 honest-races posture: the same shape phase 1's
+//! read carries); the swap-after-open window only a single shared
+//! handle would close is the audit's P3-8 finding — another card's.
 //!
 //! # Testing plan
 //!
@@ -330,6 +338,10 @@ pub struct BackupTarget<'a> {
 ///   included).
 /// - [`BackupError::SourceFailed`]: the source could not be opened,
 ///   statted or read to the end; nothing was created.
+/// - [`BackupError::SourceNotFile`]: the source entry is not a
+///   regular file (a FIFO, device node, or a symlink — T-589/D-532's
+///   gate, refused before the open so a blocking or endless read
+///   cannot start); nothing was created.
 /// - [`BackupError::CopyFailed`]: the copy could not be created
 ///   (an existing destination is never overwritten), written, or
 ///   synced; the partial bytes were removed unless even the removal
@@ -404,10 +416,41 @@ pub fn backup_target_file(target: &BackupTarget<'_>) -> Result<BackupOutcome, Ba
     }))
 }
 
+/// The entry-kind gate both source-opening passes share (T-589/D-532):
+/// the source is probed WITHOUT following a final link first — a
+/// FIFO, socket, device node or a symlink refuses as
+/// [`BackupError::SourceNotFile`] BEFORE the open (an open-for-read
+/// on an empty FIFO blocks, the D-131 host-verified fact; a device
+/// node can stream without end). The gate is a belt under the
+/// pipeline's own refusal — phase 1 refuses non-regular targets
+/// before phase 2 opens them — in the D-349 posture: reachable only
+/// through a mid-run swap, honest when it is.
+fn gate_regular_source(source: &Path) -> Result<(), BackupError> {
+    match fs::symlink_metadata(source) {
+        // A regular file: the open is the truth (its own refusal
+        // maps to SourceFailed).
+        Ok(metadata) if metadata.is_file() => Ok(()),
+        // Not a regular file, or a symlink (the resolved contract
+        // says the source is the real file, never a link spelling):
+        // refuse before any open can block.
+        Ok(_) => Err(BackupError::SourceNotFile {
+            path: source.to_owned(),
+        }),
+        // The probe itself failed: the open would fail the same way —
+        // SourceFailed keeps the shape (and the missing-source pin).
+        Err(err) => Err(BackupError::SourceFailed {
+            path: source.to_owned(),
+            source: err,
+        }),
+    }
+}
+
 /// Streams `source` through the incremental SHA-256, returning the
 /// size taken from the open file's metadata and the full lowercase-hex
-/// digest of the bytes actually read.
+/// digest of the bytes actually read. The source passes the
+/// entry-kind gate (see [`gate_regular_source`]) before the open.
 fn hash_source(source: &Path) -> Result<(u64, String), BackupError> {
+    gate_regular_source(source)?;
     let mut file = File::open(source).map_err(|err| BackupError::SourceFailed {
         path: source.to_owned(),
         source: err,
@@ -442,6 +485,14 @@ fn hash_source(source: &Path) -> Result<(u64, String), BackupError> {
 /// partial copy is removed (a refused removal is reported in the
 /// error's `cleanup`).
 fn copy_file(source: &Path, copy_path: &Path) -> Result<(), BackupError> {
+    // The copy re-opens the source by pathname after the hashing pass
+    // — its own gate (the same helper) closes the same window the
+    // hash's gate closes: a special file swapped in between the two
+    // opens is refused here instead of blocking or streaming (the
+    // round-1 review's P3-2; the swap-after-open window a single
+    // shared handle would close instead is the audit's P3-8, another
+    // card's).
+    gate_regular_source(source)?;
     let mut reader = File::open(source).map_err(|err| BackupError::SourceFailed {
         path: source.to_owned(),
         source: err,
@@ -712,6 +763,15 @@ pub enum BackupError {
         /// The OS failure, carrying the raw error code.
         source: io::Error,
     },
+    /// The backup source is not a regular file — a FIFO, socket or
+    /// device node (or a symlink: the resolved contract says the
+    /// source is the real file), refused BEFORE the open so a
+    /// blocking or endless read cannot start (T-589/D-532). Nothing
+    /// was created; no OS call failed, so no io error rides.
+    SourceNotFile {
+        /// The refused source path.
+        path: PathBuf,
+    },
     /// The copy could not be created (an existing destination is
     /// never overwritten — a same-millisecond name collision is this
     /// error, not a clobber), written, or synced to disk. The partial
@@ -737,7 +797,7 @@ impl BackupError {
     /// same shape as `paths`/`temp_files` errors).
     pub fn io_error(&self) -> Option<&io::Error> {
         match self {
-            BackupError::NameFailed { .. } => None,
+            BackupError::NameFailed { .. } | BackupError::SourceNotFile { .. } => None,
             BackupError::FolderCreateFailed { source, .. }
             | BackupError::SourceFailed { source, .. }
             | BackupError::CopyFailed { source, .. } => Some(source),
@@ -769,6 +829,13 @@ impl fmt::Display for BackupError {
                 write!(
                     f,
                     "cannot read the source file {}: {source}",
+                    path.display()
+                )
+            }
+            BackupError::SourceNotFile { path } => {
+                write!(
+                    f,
+                    "the backup source {} is not a regular file",
                     path.display()
                 )
             }
@@ -826,6 +893,7 @@ impl std::error::Error for BackupError {
             BackupError::FolderCreateFailed { source, .. }
             | BackupError::SourceFailed { source, .. }
             | BackupError::CopyFailed { source, .. } => Some(source),
+            BackupError::SourceNotFile { .. } => None,
             BackupError::VerifyFailed(failed) => failed
                 .mismatch
                 .io_error()
@@ -1516,6 +1584,112 @@ mod tests {
             !data_dir.join(BACKUPS_DIR).exists(),
             "a failed snapshot must leave the backups tree uncreated"
         );
+    }
+
+    /// mkfifo(1) builds the fixture std cannot create — the
+    /// environment owns the fixture (the D-131 posture), the
+    /// production code carries no platform fact.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_source_is_refused_before_the_open_instead_of_blocking() {
+        // T-589/D-532's hash_source gate: an open-for-read on an empty
+        // FIFO BLOCKS (the D-131 host-verified fact), so the entry
+        // kind is refused BEFORE the open. The watchdog (the
+        // sync_phase1_tests precedent): the call runs on a worker
+        // thread and the assertion waits behind a bounded receive — a
+        // gate regression fails THIS test, loudly, instead of hanging
+        // the harness.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let data_dir = dir.path().join("data");
+        fs::create_dir(&data_dir).expect("creating the fixture data dir must work");
+        let fifo = data_dir.join("pipe-source.md");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("running mkfifo must work");
+        assert!(status.success(), "mkfifo must create the fixture");
+
+        let worker_fifo = fifo.clone();
+        let worker_data = data_dir.clone();
+        let (settled, watchdog) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = backup_call(&worker_fifo, &worker_data, None);
+            settled.send(result).expect("the channel must be alive");
+        });
+        let error = match watchdog.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(result) => result.expect_err("a FIFO source must be refused"),
+            Err(_) => panic!(
+                "the entry-kind gate regressed: the snapshot did not settle \
+                 within 60 s — the FIFO open is blocking the backup pass"
+            ),
+        };
+
+        let BackupError::SourceNotFile { path } = &error else {
+            panic!("the FIFO source must be SourceNotFile, got: {error:?}");
+        };
+        assert_eq!(path, &fifo);
+        assert_eq!(
+            error.os_code(),
+            None,
+            "no OS call failed: the entry was probed and answered"
+        );
+        assert!(error.source().is_none());
+        assert!(
+            !data_dir.join(BACKUPS_DIR).exists(),
+            "a refused source leaves the backups tree uncreated"
+        );
+        assert!(
+            error.to_string().contains("is not a regular file"),
+            "the Display states the class fact: {error}"
+        );
+        // The worker finished its send; joining only reaps it.
+        worker.join().expect("the backup worker must not panic");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_pass_gates_the_entry_kind_before_its_own_open() {
+        // The round-1 review's P3-2: the copy pass re-opens the source
+        // by pathname after the hashing pass, so its own gate
+        // ([`gate_regular_source`]) is what refuses a special file
+        // swapped in between the two opens. Driven directly (the
+        // public entry's hashing pass would refuse first — this arm
+        // is reachable only through that race), behind the same
+        // watchdog: an ungated open on the FIFO blocks.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let data_dir = dir.path().join("data");
+        fs::create_dir(&data_dir).expect("creating the fixture data dir must work");
+        let fifo = data_dir.join("pipe-source.md");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("running mkfifo must work");
+        assert!(status.success(), "mkfifo must create the fixture");
+        let copy_path = data_dir.join("copy.md");
+
+        let worker_fifo = fifo.clone();
+        let worker_copy = copy_path.clone();
+        let (settled, watchdog) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = copy_file(&worker_fifo, &worker_copy);
+            settled.send(result).expect("the channel must be alive");
+        });
+        let error = match watchdog.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(result) => result.expect_err("the copy pass must refuse a FIFO source"),
+            Err(_) => panic!(
+                "the copy pass's gate regressed: it did not settle within \
+                 60 s — the FIFO open is blocking the copy"
+            ),
+        };
+        let BackupError::SourceNotFile { path } = &error else {
+            panic!("the copy's refusal must be SourceNotFile, got: {error:?}");
+        };
+        assert_eq!(path, &fifo);
+        assert!(
+            !copy_path.exists(),
+            "a refused copy leaves no partial bytes"
+        );
+        worker.join().expect("the copy worker must not panic");
     }
 
     #[test]

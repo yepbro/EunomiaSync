@@ -79,15 +79,17 @@
 //! the scheme for phase 3's purposes: A and C share the whole-file
 //! shape, so no third home for the scheme column is needed.
 //!
-//! **The regular-file gate.** `resolve_target_path` accepts any
-//! non-directory, non-link entry by design (the write decides), but
-//! a FIFO or device node named like a target would BLOCK this
-//! phase's sequential read until a writer appears — hanging the run
-//! and its flag for the process's life. The app layer (the fs crate
-//! is a frozen zone for this task) refuses the entry kind between
-//! steps 2 and 3 with the unavailability row's class-only message;
-//! no §10 code names "wrong entry kind", and the ruling is recorded
-//! in the task's D-entry.
+//! **The entry-kind verdict (T-589/D-532).** A FIFO, socket or device
+//! node named like a target would BLOCK this phase's sequential read
+//! until a writer appears — hanging the run and its flag for the
+//! process's life — so the entry kind is `resolve_target_path`'s own
+//! verdict now (`TargetPathError::NotRegularFile`), not a second stat
+//! this app layer re-derives between the containment check and the
+//! read (the D-131 app-layer gate was a frozen-zone deviation, retired
+//! by the verdict's move). The refusal maps to the unavailability
+//! row's class-only message below; no §10 code names "wrong entry
+//! kind", and the ruling (D-131, kept) is recorded with this task's
+//! D-entry.
 //!
 //! **The free-space tail.** After the per-project cycle, the phase
 //! sizes its `ready` projects' existing files (phase 2's future
@@ -580,35 +582,16 @@ fn preflight_one(
     }
 
     // Step 2 — the resolved target path (D-092): symlink chains,
-    // containment, the folder verdict.
+    // containment, the folder verdict, and the entry-kind verdict
+    // (T-589/D-532: `resolve_target_path` itself refuses a FIFO,
+    // socket or device node named like a target — the refusal maps to
+    // the unavailability row below, the D-131 ruling, so this phase no
+    // longer re-derives the kind with a second stat between the
+    // containment check and the read).
     let target = match resolve_target_path(root, file_name) {
         Ok(target) => target,
         Err(error) => return skip_target_refusal(&error),
     };
-
-    // The regular-file gate: `resolve_target_path` accepts any
-    // non-directory, non-link entry by design (the write decides),
-    // but a FIFO or device node named like a target would BLOCK this
-    // phase's read until a writer appears — the whole preflight runs
-    // sequentially on one blocking task, so one such entry hangs the
-    // run for the process's life. The fs crate is a frozen zone, so
-    // the app layer refuses the entry kind here: the class-only skip
-    // under §10's unavailability row (no §10 code names "wrong entry
-    // kind"; the ruling is recorded in the task's D-entry).
-    match std::fs::metadata(target.path()) {
-        Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => {
-            return skip_verdict(
-                ErrorCode::ProjectUnavailable,
-                "the target entry is not a regular file",
-                None,
-            );
-        }
-        // Absent here is a mid-run race (steps 1–3 saw it): the read
-        // below answers the creation case, and any other refusal has
-        // its own arm there.
-        Err(_) => {}
-    }
 
     // Step 3 — write rights (D-094): the resolved path is the input.
     if let Err(error) = check_write_access(target.path()) {
@@ -757,15 +740,31 @@ fn skip_verdict(
 /// verdicts — the D-090 split — so it files under
 /// `E_PROJECT_UNAVAILABLE`'s "folder cannot be inspected" situation
 /// with the OS facts riding in the details; the ruling is recorded
-/// with this task's D-entry.
+/// with this task's D-entry. The entry-kind refusal (`NotRegularFile`,
+/// T-589/D-532) files under the same unavailability row — no §10 code
+/// names "wrong entry kind" — and its wire message is the D-131
+/// class-only literal, spelled here at the layer that owns wire
+/// messages rather than interpolating the fs `Display` (which carries
+/// the path).
 fn skip_target_refusal(error: &TargetPathError) -> PreflightVerdict {
     let code = match error {
         TargetPathError::BrokenLink { .. } => ErrorCode::TargetBrokenLink,
         TargetPathError::OutsideRoot { .. } => ErrorCode::TargetOutsideRoot,
         TargetPathError::IsDir { .. } => ErrorCode::TargetIsDir,
-        TargetPathError::NotReadable { .. } => ErrorCode::ProjectUnavailable,
+        TargetPathError::NotReadable { .. } | TargetPathError::NotRegularFile { .. } => {
+            ErrorCode::ProjectUnavailable
+        }
     };
-    skip_verdict(code, &error.to_string(), error.io_error())
+    let message = match error {
+        // The D-131 class-only literal, spelled at the layer that
+        // owns wire messages instead of interpolating the fs
+        // `Display` (which carries the path).
+        TargetPathError::NotRegularFile { .. } => {
+            "the target entry is not a regular file".to_owned()
+        }
+        _ => error.to_string(),
+    };
+    skip_verdict(code, &message, error.io_error())
 }
 
 /// Step 3's refusal table (D-094): both rights verdicts are the §10
@@ -980,6 +979,14 @@ mod tests {
                 },
                 // The D-090 ruling: a refusal files under the
                 // unavailability row, not a target verdict.
+                ErrorCode::ProjectUnavailable,
+            ),
+            (
+                TargetPathError::NotRegularFile {
+                    path: "/r/AGENTS.md".to_owned(),
+                },
+                // T-589/D-532: the entry-kind verdict, the same
+                // unavailability row (D-131's ruling).
                 ErrorCode::ProjectUnavailable,
             ),
         ] {

@@ -660,7 +660,8 @@ impl AssignmentToggle {
 /// transaction for the ALG-001 snapshot and
 /// [`content_build::build_projects`] (phase 0's pure half), then per
 /// project in `sort_order`: the availability probe, the D-092 target
-/// resolution, the regular-file gate, the D-094 write-access probe,
+/// resolution (the entry-kind verdict included since T-589/D-532),
+/// the D-094 write-access probe,
 /// the existing file's read, the scheme branch (A/C: the ALG-033
 /// comparison against the built managed text; B: the real ALG-031
 /// splice of the NEW managed text into the file just read, compared
@@ -1033,20 +1034,13 @@ impl SyncFixture {
         for (meta, project) in self.metas.iter().zip(built) {
             // Step 1 — availability (D-084).
             check_project_available(&meta.root).map_err(LoadError::Unavailable)?;
-            // Step 2 — the resolved target path (D-092).
+            // Step 2 — the resolved target path (D-092). The
+            // entry-kind verdict is this call's own since T-589/D-532
+            // (`TargetPathError::NotRegularFile`): the bench's
+            // generated dataset is regular files only, so a refusal
+            // here is a bench fixture error, not a modelled skip.
             let target =
                 resolve_target_path(&meta.root, &meta.file_name).map_err(LoadError::Target)?;
-            // The regular-file gate (the app layer's own ruling,
-            // between steps 2 and 3: a non-file entry is a skip, not
-            // a hang).
-            match fs::metadata(target.path()) {
-                Ok(metadata) if metadata.is_file() => {}
-                Ok(_) => {
-                    stats.skipped += 1;
-                    continue;
-                }
-                Err(_) => {}
-            }
             // Step 3 — write rights (D-094).
             check_write_access(target.path()).map_err(LoadError::Access)?;
             // Step 4 — the existing file (the creation case is None).

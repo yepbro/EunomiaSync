@@ -51,11 +51,16 @@
 //!   return. Registered in `lib.rs` BEFORE the startup
 //!   availability recheck is spawned, so the session's first verdict
 //!   cannot slip past the listener.
-//! - **After a sync** — [`refresh_after_sync`], the awaited seam the
-//!   sync pipeline (T-118/D-138) calls once its writes and DB-024
-//!   hash updates committed: files may have appeared, and every
-//!   written/unchanged project's external state must be re-computed
-//!   (SYS-008's "right after a sync").
+//! - **After a sync** — [`refresh_after_sync`], the FIRE-AND-FORGET
+//!   trigger (T-589/D-532) the sync pipeline (T-118/D-138) calls once
+//!   its writes and DB-024 hash updates committed: files may have
+//!   appeared, and every written/unchanged project's external state
+//!   must be re-computed (SYS-008's "right after a sync"). The run
+//!   row is terminal and the flag released before the call, so the
+//!   permit is pushed and the sync's answer never waits on this
+//!   service's liveness (the pre-T-589 await parked `sync_run` on a
+//!   wedged pass — the audit's P1); a failed pass is the service's
+//!   own §10 line (D-155).
 //! - **Debounced watch events** — the pump thread turns the watcher's
 //!   file deliveries into `FilesChanged` batches (the backend's
 //!   lost-events signal becomes a full `Refresh`, below); the pass
@@ -149,16 +154,25 @@
 //! ticket guard**: every pass — startup, availability-triggered,
 //! after-sync, debounced — runs on the single service task, so passes
 //! serialize on the bus and cannot finish out of order;
-//! [`refresh_after_sync`] does not run a pass of its own but awaits
-//! one on that task through its ack channel.
+//! [`refresh_after_mutation`] (the one awaited seam since T-589) does
+//! not run a pass of its own but awaits one on that task through its
+//! ack channel, and [`refresh_after_sync`] asks for one
+//! fire-and-forget.
 //!
 //! # Recovery mode
 //!
-//! No database (the T-024 state): the honest `NoDatabase` answer
-//! through the [`crate::commands::managed_db`] edge, no event, no
-//! panic; the service is never spawned there (no database is managed
-//! until a recovery command's shared tail runs, and nothing is armed
-//! before that).
+//! No database (the T-024 state): the awaited mutation seam answers
+//! the honest `NoDatabase` refusal through the
+//! [`crate::commands::managed_db`] edge, no event, no panic; the
+//! service is never spawned there (no database is managed until a
+//! recovery command's shared tail runs, and nothing is armed before
+//! that). The after-sync fire-and-forget permit is unreachable there
+//! in practice (`sync_run` needs the database), and were it pushed
+//! anyway the bus is PARKED, not dead — the setup parks the receiving
+//! half in `StateServices` until a recovery arms the service, so the
+//! permit would queue and run when that happens; only a closed bus
+//! (teardown, or a test fixture that drops the receiver) drops the
+//! send silently — never a hang and never a panic.
 //!
 //! # The diagnostic edges (D-137's follow-up 1, landed D-155)
 //!
@@ -168,12 +182,13 @@
 //! this session, the launch unaffected, SYS-010's no-crash posture),
 //! the pass-failure error (`file_watch_pass_failed`, §10's
 //! every-error rule — logged by the service loop for the
-//! FIRE-AND-FORGET triggers; an awaited seam failure's durable half
-//! is the caller's own line, so every failure logs exactly once —
-//! the add flow's awaited seam stays T-278's line and logs nowhere
-//! until that card lands; the mutation twin's budget expiry is a
-//! third class beside the refused seam and the pass failure, its
-//! boundary recorded in D-156),
+//! FIRE-AND-FORGET triggers (startup, the lost-events signal, and the
+//! after-sync seam's permit since T-589/D-532); an awaited seam
+//! failure's durable half is the caller's own line, so every failure
+//! logs exactly once — the add flow's awaited seam stays T-278's
+//! line and logs nowhere until that card lands; the mutation twin's
+//! budget expiry is a third class beside the refused seam and the
+//! pass failure, its boundary recorded in D-156),
 //! the emit warn (`file_watch_emit_failed`, a missed UI update —
 //! the at-least-once retry contract) and the refused-watch warn
 //! (`file_watch_refused`, once per degradation episode over the
@@ -186,7 +201,8 @@
 //! forwards are the honest unpinned remainder (the D-146 shape).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -206,7 +222,7 @@ use eunomia_core::marker::{MarkerTime, creation_marker_line};
 use eunomia_core::project::Scheme;
 use eunomia_core::snapshot::{BuildSnapshot, SnapshotProject};
 use eunomia_core::target_file::build_content;
-use eunomia_fs::paths::resolve_target_path;
+use eunomia_fs::paths::{TargetPathError, resolve_target_path};
 use eunomia_fs::watcher::{
     TargetWatcher, WatchBackend, WatchEvent, WatchRefusalKind, WatcherInitError,
 };
@@ -229,7 +245,9 @@ pub(crate) const DEBOUNCE: Duration = Duration::from_millis(300);
 /// How long an INTERACTIVE caller waits for its mutation-initiated
 /// refresh pass ([`refresh_after_mutation`], T-280/D-156) before
 /// degrading and answering without the pass — the bounded twin of the
-/// after-sync seam's unbounded wait. Ten seconds sits an order of
+/// RETIRED after-sync seam's unbounded wait (T-589/D-532: the
+/// after-sync trigger is fire-and-forget, so this is the only awaited
+/// seam left). Ten seconds sits an order of
 /// magnitude above every healthy full pass's worst case (local-fs
 /// work: one DB transaction, per project a stat, a symlink
 /// resolution, a read and an in-memory build — milliseconds per
@@ -240,6 +258,22 @@ pub(crate) const DEBOUNCE: Duration = Duration::from_millis(300);
 /// [`FileWatchState`] only so the tests can run a short window (the
 /// [`DEBOUNCE`] parameter precedent).
 pub(crate) const MUTATION_REFRESH_BUDGET: Duration = Duration::from_secs(10);
+
+/// The watch read's size cap (T-589/D-532): a target file larger than
+/// this is treated as unreadable — the project keeps its last known
+/// flags (silently, the unreadable posture: no log line names it) and
+/// the next pass retries, so the flags unfreeze when the file
+/// shrinks — instead of being read whole into memory. The value is a
+/// heuristic ceiling, not a spec bound: the store caps one
+/// instruction's CONTENT at 262 144 characters (up to ~1 MiB of
+/// UTF-8 bytes), and no spec rule names a target file's size, so the
+/// ceiling sits well above any plausible managed file while keeping a
+/// pass's memory bounded. The read itself is hard-bounded
+/// ([`read_bounded`]): a file growing between the gate's stat and EOF
+/// is still read at most one byte past the cap. A named constant, not
+/// a setting — the `MUTATION_REFRESH_BUDGET` precedent (§5.8's
+/// constants-not-config ruling for this class).
+const TARGET_READ_CAP_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The capacity of the command bus: room for a burst of debounced
 /// batches behind a running pass. The pump uses `try_send` — a drop
@@ -295,19 +329,20 @@ impl Event for FileChangedEvent {
 
 /// What wakes the service task: a full pass (subscriptions + every
 /// verdict) or a debounced batch touching one file set. A full pass
-/// may carry an ack — the completion channel of both refresh seams
-/// ([`refresh_after_sync`]'s unbounded await and
-/// [`refresh_after_mutation`]'s budgeted one; the service cannot
-/// tell them apart — one command, two wait policies).
-/// `pub(crate)` because it rides the pub(crate) signatures of
-/// [`FileWatchState::new`], [`FileWatchState::trigger`] and
-/// [`spawn_service`].
+/// may carry an ack — the completion channel of the one AWAITED seam
+/// ([`refresh_after_mutation`], T-280/D-156); the fire-and-forget
+/// triggers (startup, the backend's lost-events signal, and — since
+/// T-589/D-532 — the after-sync refresh) pass `None`: no caller waits
+/// on those outcomes. `pub(crate)` because it rides the pub(crate)
+/// signatures of [`FileWatchState::new`], [`FileWatchState::trigger`]
+/// and [`spawn_service`].
 pub(crate) enum Command {
     /// Recompute the watch set and every available project's verdict.
-    /// `done` receives the pass's result (both awaited seams — the
-    /// after-sync one and its bounded mutation twin); the
-    /// fire-and-forget triggers (startup, the backend's
-    /// lost-events signal) pass `None`. The availability trigger
+    /// `done` receives the pass's result (the awaited mutation seam
+    /// only); the fire-and-forget triggers (startup, the backend's
+    /// lost-events signal, the after-sync refresh) pass `None`, and
+    /// the service logs a failed pass itself in that shape
+    /// (D-155's every-error-once). The availability trigger
     /// does NOT ride this command: its permit is the dedicated
     /// [`Command::AvailabilityRefresh`] variant below, whose
     /// consumption is the one thing that releases the slot.
@@ -942,8 +977,9 @@ fn blocking_half<B: WatchBackend>(
     // watched and read path is the REAL file behind a symlinked
     // target (`CLAUDE.md` → `AGENTS.md`, the spec's "common case") —
     // the name an external editor actually changes. A resolution
-    // refusal falls back to the plain joined path (target_of's docs).
-    let targets: HashMap<String, PathBuf> = available
+    // refusal is the WatchOnly half of [`PassTarget`] (its docs): the
+    // plain joined path is watched, never read.
+    let targets: HashMap<String, PassTarget> = available
         .iter()
         .map(|fact| (fact.id.clone(), target_of(fact)))
         .collect();
@@ -955,7 +991,8 @@ fn blocking_half<B: WatchBackend>(
                     targets
                         .get(fact.id.as_str())
                         .expect("every available fact has a resolved target")
-                        .clone(),
+                        .path()
+                        .to_owned(),
                     fact.id.clone(),
                 )
             })
@@ -1007,19 +1044,32 @@ fn blocking_half<B: WatchBackend>(
         let target = targets
             .get(fact.id.as_str())
             .expect("every classified fact has a resolved target");
-        let disk = match std::fs::read(target) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_unseen) => {
-                // An unreadable file (permissions, a dying drive) is
-                // not a verdict: keep the last known state and let
-                // the next pass try again — claiming "deleted" or
-                // "matches" here would be a guess. Staying OUT of the
-                // verdicts is what keeps the promise: the prune set
-                // is the covered ids, not the classified-successful
-                // ones (record's docs).
-                continue;
-            }
+        // The watch read's split (T-589/D-532): a REFUSED resolution
+        // is never read — reading the fallback path would read
+        // through the very link or entry the sync's own preflight
+        // refuses (the audit's `AGENTS.md -> /dev/zero` shape). The
+        // project keeps its last known flags, exactly like the
+        // unreadable file below: staying OUT of the verdicts is what
+        // keeps the promise (the prune set is the covered ids, not
+        // the classified-successful ones — record's docs). The one
+        // exception is the DANGLING chain: the refusal itself proves
+        // the target is gone, so it answers the absence fact with no
+        // read at all (SYS-009's hint — the round-1 review's P2-1).
+        let disk = match target {
+            PassTarget::WatchOnly(_) => continue,
+            PassTarget::Gone(_) => None,
+            PassTarget::Readable(path) => match read_watch_target(path) {
+                ReadOutcome::Bytes(bytes) => Some(bytes),
+                ReadOutcome::Absent => None,
+                ReadOutcome::KeepLast => {
+                    // An unreadable file (permissions, a dying drive,
+                    // a non-regular entry, a file over the cap) is
+                    // not a verdict: keep the last known state and
+                    // let the next pass try again — claiming "deleted"
+                    // or "matches" here would be a guess.
+                    continue;
+                }
+            },
         };
         let verdict =
             classify_target_file(fact.scheme, body, &lines, disk.as_deref(), fact.ever_synced);
@@ -1038,23 +1088,156 @@ fn blocking_half<B: WatchBackend>(
     }
 }
 
+/// The pass's target for one project (T-589/D-532): §9.4 preflight
+/// step 2's resolution split into its verdict halves. A resolution
+/// that ANSWERED (`Ok`) means a regular file or an absent creation
+/// case — the path is read (through the watch read's own gate and
+/// cap) and watched. A resolution that proved the chain DANGLING
+/// (a `CLAUDE.md` → `AGENTS.md` link whose real file was deleted
+/// outside the app — `BrokenLink` with a `NotFound` cause) is the
+/// deleted-verdict's own evidence: the pass answers "absent" from the
+/// refusal itself, with no read — the pre-T-589 fallback read of the
+/// link answered `ENOENT` immediately, and this variant preserves
+/// that SYS-009 hint without the read. Every OTHER refusal (a loop
+/// the OS refuses to follow, a target escaping the root, a failed
+/// probe, a non-regular entry) keeps only the watch half: the plain
+/// joined path is watched (the honest "gone" shape for the WATCH —
+/// events still route) but NEVER read, because reading it means
+/// reading THROUGH the link or entry the resolution refused — the
+/// audit's `/dev/zero` shape (a loop's old fallback read answered
+/// `ELOOP` immediately and kept the flags; the flags-keeping is
+/// preserved the same way).
+enum PassTarget {
+    /// The resolution answered: read (gated) and watch this path.
+    Readable(PathBuf),
+    /// The resolution proved the chain dangling: the deleted
+    /// verdict's input, answered without any read; the path is
+    /// watched.
+    Gone(PathBuf),
+    /// The resolution refused: watch the plain joined path, never
+    /// read it — the project keeps its last known flags until a
+    /// later pass resolves again.
+    WatchOnly(PathBuf),
+}
+
+impl PassTarget {
+    /// The path all halves carry: the routing table's key and the
+    /// watch set's member.
+    fn path(&self) -> &Path {
+        match self {
+            PassTarget::Readable(path) | PassTarget::Gone(path) | PassTarget::WatchOnly(path) => {
+                path
+            }
+        }
+    }
+}
+
 /// The watched and read path of one project's target: §9.4 preflight
 /// step 2's resolution — a symlinked target (`CLAUDE.md` points at
 /// `AGENTS.md`, the spec's "common case") resolves to the REAL file,
 /// so the watch sits on the name external editors actually change and
 /// the read sees the bytes a sync would compare (an event delivered
 /// for the link spelling would never fire: §9.5 writes and atomic
-/// saves rename over the real file). A resolution refusal (a broken
-/// link, a target escaping the root, a failed probe) falls back to
-/// the plain joined path — for regular and absent files the resolved
-/// path IS the joined path, so nothing regresses, and a genuinely
-/// refused target reports its state honestly on the next pass.
-fn target_of(fact: &ProjectFact) -> PathBuf {
+/// saves rename over the real file). A dangling chain is
+/// [`PassTarget::Gone`] (the refusal IS the absence fact — the
+/// SYS-009 hint, answered with no read); every other refusal
+/// (a loop, a target escaping the root, a non-regular entry, a failed
+/// probe) is [`PassTarget::WatchOnly`] — the plain joined path,
+/// watched but never read (the pre-T-589 fallback read through the
+/// link the sync refuses; D-532's reading).
+fn target_of(fact: &ProjectFact) -> PassTarget {
     let name = target_file_name(fact.scheme, fact.base_name);
     match resolve_target_path(&fact.root, name) {
-        Ok(resolved) => resolved.path().to_owned(),
-        Err(_) => fact.root.join(name),
+        Ok(resolved) => PassTarget::Readable(resolved.path().to_owned()),
+        // A dangling chain (the kernel answered NotFound somewhere on
+        // it): the resolution itself is the "the target is gone"
+        // evidence — the pre-T-589 fallback read answered ENOENT
+        // immediately, and this arm answers the same fact without the
+        // read (the round-1 review's P2-1: the blanket keep-flags
+        // would have frozen the SYS-009 hint).
+        Err(TargetPathError::BrokenLink { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            PassTarget::Gone(fact.root.join(name))
+        }
+        Err(_) => PassTarget::WatchOnly(fact.root.join(name)),
     }
+}
+
+/// One watched target's read outcome (T-589/D-532): the watch read is
+/// GATED — a non-regular entry refuses before the open (an
+/// open-for-read on an empty FIFO blocks, the D-131 host-verified
+/// fact), and a regular file above [`TARGET_READ_CAP_BYTES`] refuses
+/// with the same posture — the classification cannot honestly
+/// compute a verdict it cannot read, so the project keeps its last
+/// known flags and the next pass retries.
+enum ReadOutcome {
+    /// The file was read.
+    Bytes(Vec<u8>),
+    /// The target is absent — the deleted/missing verdict's input.
+    Absent,
+    /// Not a regular file, over the cap, or unreadable: keep the last
+    /// known flags (the `blocking_half` unreadable posture).
+    KeepLast,
+}
+
+/// The gated watch read: one no-follow stat answers the entry kind
+/// and the size (the cap's input — a regular file's length is the
+/// truth the read would allocate), then the bounded read itself. The
+/// gate's own window (a swap between the stat and the open) is the
+/// honest TOCTOU posture the module's probes already carry (D-084):
+/// the verdict is what the probes observed at their moment.
+fn read_watch_target(path: &Path) -> ReadOutcome {
+    match std::fs::symlink_metadata(path) {
+        // A regular file under the cap: read it, hard-bounded.
+        Ok(metadata) if metadata.is_file() && metadata.len() <= TARGET_READ_CAP_BYTES => {
+            match read_bounded(path) {
+                Ok(Some(bytes)) => within_cap(bytes),
+                Ok(None) => ReadOutcome::Absent,
+                Err(_unseen) => ReadOutcome::KeepLast,
+            }
+        }
+        // Not a regular file (a FIFO, socket, device node — or a
+        // symlink the resolution already refused), or a regular file
+        // above the cap: no verdict, keep the last known flags.
+        Ok(_) => ReadOutcome::KeepLast,
+        // Absent at the gate: the creation case — the read loop's
+        // `None` (the deleted/missing verdict).
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ReadOutcome::Absent,
+        Err(_unseen) => ReadOutcome::KeepLast,
+    }
+}
+
+/// The bounded read's verdict: bytes that stayed within the cap are
+/// the answer; a read that crossed it (a file growing between the
+/// gate's stat and EOF — [`read_bounded`] stops one byte past the
+/// cap) takes the keep-the-flags posture. Pure so the cap's edge is
+/// unit-testable without a growth race (the round-2 review's P3-3).
+fn within_cap(bytes: Vec<u8>) -> ReadOutcome {
+    if (bytes.len() as u64) <= TARGET_READ_CAP_BYTES {
+        ReadOutcome::Bytes(bytes)
+    } else {
+        ReadOutcome::KeepLast
+    }
+}
+
+/// The bounded read behind the gate: opens the path and reads at most
+/// `TARGET_READ_CAP_BYTES + 1` bytes — the hard bound that holds even
+/// for a file GROWING between the gate's stat and EOF (a plain
+/// `fs::read` would follow the growth). Answers `None` for a file
+/// that vanished between the probes (the creation/deletion race the
+/// read itself resolves); every other refusal is the caller's
+/// keep-the-flags posture.
+fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    let mut capped = file.take(TARGET_READ_CAP_BYTES + 1);
+    capped.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
 }
 
 /// The pass every trigger shares (the service task's own body):
@@ -1300,7 +1483,8 @@ pub(crate) fn listen_availability<R: Runtime>(app: &AppHandle<R>) {
 /// riding an ordinary batch — or a stream-error batch alike, D-139)
 /// is the one full re-check of everything, FIRE-AND-FORGET:
 /// `done: None`, because no caller waits on this trigger's outcome
-/// (both awaited seams build their own ack pairs).
+/// (the one awaited seam — the mutation twin — builds its own ack
+/// pair).
 ///
 /// The send is a `try_send` onto the bounded bus: a FULL bus drops
 /// the delivery instead of blocking the pump behind a slow pass (the
@@ -1380,9 +1564,10 @@ pub(crate) fn spawn_service<R: Runtime>(
                 Command::Refresh { done } => {
                     let result = refresh_pass(&app, &service_watcher, &mut by_path, None).await;
                     // The §10 every-error line, only for the
-                    // fire-and-forget trigger: an awaited failure's
-                    // durable half is the CALLER's (the sync
-                    // pipeline's `sync_run_degraded` watch arm; the
+                    // fire-and-forget trigger (startup, the
+                    // lost-events signal, and — since T-589/D-532 —
+                    // the after-sync seam's permit): an awaited
+                    // failure's durable half is the CALLER's (the
                     // add flow's line is T-278's card), so every
                     // failure is logged exactly once (D-155).
                     if let (Err(error), None) = (&result, done.as_ref()) {
@@ -1519,61 +1704,58 @@ pub(crate) fn spawn_service<R: Runtime>(
 }
 
 /// The after-sync seam (SYS-008's "right after a sync"; the §9.4
-/// pipeline's T-118 entry): one FULL pass — subscriptions re-converged
-/// (a sync may have created files), every available project's verdict
-/// recomputed, `written`/`unchanged` projects therefore clean again —
-/// awaited through the service task's own ack channel, so the caller
-/// sees the computed diff when the pass completes. A failed emit is
-/// NOT the caller's problem to detect: the diff is returned anyway,
-/// the cache deliberately stays unrecorded, and the next trigger
-/// re-detects and re-emits it (the at-least-once contract — the same
-/// posture as `dirty_recalc`'s seam). The project-mutation commands
-/// refresh through the BOUNDED twin of this seam
-/// ([`refresh_after_mutation`], T-280/D-156): the same `Refresh`
-/// command and ack, but an interactive answer that waits at most a
-/// budget instead of as long as a stuck mount — one refresh path,
-/// two wait policies (`project_add_manual`'s committed arm since
-/// T-280; the scheme/name/archive/restore commands join as they
-/// land).
+/// pipeline's T-118 entry), FIRE-AND-FORGET (T-589/D-532): one FULL
+/// pass is requested — subscriptions re-converged (a sync may have
+/// created files), every available project's verdict recomputed,
+/// `written`/`unchanged` projects therefore clean again — by pushing
+/// a `Refresh { done: None }` permit onto the service bus and
+/// returning at once. The run row is terminal and the SYS-004 flag is
+/// released BEFORE the sync pipeline calls this seam, so NOTHING
+/// about the sync's answer may wait on the watch service: the
+/// pre-T-589 await parked `sync_run` forever on the one consumer
+/// task's liveness (the audit's P1 — a wedged pass is exactly the
+/// world the await could not outlive, and D-156's "the phases would
+/// have hung first" premise was disproved by the watch pass reading a
+/// path the phases refuse).
 ///
-/// # Errors
+/// The never-fatal posture is structural now: a full bus drops the
+/// permit (the [`FileWatchState::trigger`] contract — honest
+/// abandonment, convergence is the anchor set's: every full pass
+/// re-derives the watch set from the project table, and the next
+/// anchor re-derives it without loss), and a CLOSED bus (teardown, or
+/// a receiver a caller dropped) drops it silently — while the
+/// recovery-mode bus is merely PARKED (`StateServices` holds the
+/// receiving half until a recovery command arms the service), so a
+/// permit pushed there would queue and run at the arming. The seam is
+/// unreachable without a database anyway (`sync_run` needs one). A
+/// FAILED pass is logged by the service loop's own fire-and-forget
+/// arm ([`logging::file_watch_pass_failed`], D-155's every-error-once
+/// — the durable half that `sync_run_degraded`'s retired `watch`
+/// member used to carry). The callers that DO need an answer — the
+/// interactive project mutations — await the bounded twin
+/// ([`refresh_after_mutation`], T-280/D-156); this seam asks for
+/// convergence, never for a result.
 ///
-/// The pass's [`AppError`]. Recovery mode (no `Db` managed) is
-/// answered HERE, before anything is sent: the service is never
-/// spawned there, so waiting for its ack would be waiting for a
-/// courier that does not exist — the honest `NoDatabase` answer
-/// through the [`managed_db`] edge instead, like every database
-/// command. If the service task itself is gone while its channel
-/// still accepts the send (a reasoned-impossible panic;
-/// blocking-half panics surface as join errors instead), the ack
-/// never arrives and the await never returns — the reasoned-away
-/// branch, stated here so it is not discovered by a hang. The
-/// callers treat the refusal as never-fatal aftermath (the sync
-/// pipeline logs its class-only §10 code; the add flow degrades
-/// silently — its `logging.rs` line is the recorded follow-up).
-pub(crate) async fn refresh_after_sync<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<Vec<ProjectFileChange>, AppError> {
-    // The recovery-mode fast answer (module docs): the check is the
-    // command edge's own, so the seam is honest with or without the
-    // service task behind it.
-    managed_db(app)?;
-    let (done_sender, mut done) =
-        tauri::async_runtime::channel::<Result<Vec<ProjectFileChange>, AppError>>(1);
-    send_refresh_command(app, done_sender).await?;
-    await_ack(&mut done).await
+/// # Panics
+///
+/// Never: the send is the whole body, and `try_send` onto a full or
+/// dead bus is the intended drop, not an error path.
+pub(crate) fn refresh_after_sync<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<FileWatchState>()
+        .trigger(Command::Refresh { done: None });
 }
 
-/// The bounded twin of [`refresh_after_sync`] for INTERACTIVE
-/// mutation callers (T-280/D-156): the same `Refresh` command, the
-/// same ack channel, the same single service pass — but the caller
-/// waits at most [`FileWatchState`]'s budget
-/// ([`MUTATION_REFRESH_BUDGET`] in production) for the answer,
-/// because an interactive command's response must not hang on a
-/// stuck mount the pass probes. The budget bounds the WHOLE
-/// send-and-await region: a full bus backpressures the send behind a
-/// hung pass just as it would delay the ack, and bounding only half
-/// the region would leave the unbounded path (D-156).
+/// The BOUNDED awaited seam for INTERACTIVE mutation callers
+/// (T-280/D-156; since T-589/D-532 the only awaited seam — the
+/// after-sync trigger is fire-and-forget): the same `Refresh`
+/// command and ack, but the caller waits at most
+/// [`FileWatchState`]'s budget ([`MUTATION_REFRESH_BUDGET`] in
+/// production) for the answer, because an interactive command's
+/// response must not hang on a stuck mount the pass probes. The
+/// budget bounds the WHOLE send-and-await region: a full bus
+/// backpressures the send behind a hung pass just as it would delay
+/// the ack, and bounding only half the region would leave the
+/// unbounded path (D-156).
 ///
 /// # Degrade (the honest reading, D-156)
 ///
@@ -1598,8 +1780,9 @@ pub(crate) async fn refresh_after_sync<R: Runtime>(
 /// [`send_error()`]'s `FileWatchGone` when the bus itself is gone
 /// (no service — the fast refusal, unchanged by the budget);
 /// [`mutation_refresh_timeout`] when the budget expires. Recovery
-/// mode is answered HERE exactly like [`refresh_after_sync`] — the
-/// honest `NoDatabase` through [`managed_db`], never a wait.
+/// mode is answered HERE with the honest `NoDatabase` through
+/// [`managed_db`], never a wait (the after-sync seam, fire-and-forget
+/// since T-589/D-532, has no answer to give and no wait to arm).
 pub(crate) async fn refresh_after_mutation<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<Vec<ProjectFileChange>, AppError> {
@@ -1622,9 +1805,11 @@ pub(crate) async fn refresh_after_mutation<R: Runtime>(
     }
 }
 
-/// The command send both seams share: one `Refresh` with an ack, onto
+/// The command send of the one awaited seam
+/// ([`refresh_after_mutation`]): one `Refresh` with an ack, onto
 /// the single service task's bus — there is no second refresh path
-/// (D-144), only a second WAIT POLICY ([`refresh_after_mutation`]).
+/// (D-144), and since T-589 no second WAIT POLICY either (the
+/// after-sync trigger is fire-and-forget).
 async fn send_refresh_command<R: Runtime>(
     app: &AppHandle<R>,
     done: tauri::async_runtime::Sender<Result<Vec<ProjectFileChange>, AppError>>,
@@ -1637,9 +1822,9 @@ async fn send_refresh_command<R: Runtime>(
         .map_err(|_send| send_error())
 }
 
-/// The ack await both seams share: the pass's own result, or the
-/// honest "the service is not answering" fallback when the channel
-/// closed first.
+/// The ack await of the one awaited seam: the pass's own result, or
+/// the honest "the service is not answering" fallback when the
+/// channel closed first.
 async fn await_ack(
     done: &mut tauri::async_runtime::Receiver<Result<Vec<ProjectFileChange>, AppError>>,
 ) -> Result<Vec<ProjectFileChange>, AppError> {
@@ -2266,6 +2451,374 @@ mod tests {
         );
     }
 
+    // ---- the gated watch read (T-589/D-532) -------------------------------
+
+    #[test]
+    fn the_watch_read_cap_is_the_recorded_sixteen_mebibytes() {
+        // The literal pin (the MUTATION_REFRESH_BUDGET precedent): the
+        // cap is a recorded decision, not a tunable — a heuristic
+        // ceiling above any plausible managed file (the store caps an
+        // instruction's content at 262 144 characters; no spec rule
+        // names a target file's size).
+        assert_eq!(TARGET_READ_CAP_BYTES, 16 * 1024 * 1024);
+    }
+
+    #[test]
+    fn the_gated_read_answers_bytes_absent_and_keep_last() {
+        // The pure gate's three honest arms over a regular file, an
+        // absent path and a file ABOVE the cap (a sparse file: the
+        // length is the truth the read would allocate, no bytes are
+        // written to get it).
+        let dir = tempfile::tempdir().expect("a temp directory must be creatable");
+        let regular = dir.path().join("regular.md");
+        std::fs::write(&regular, b"a healthy target\n")
+            .expect("writing the fixture file must work");
+        match read_watch_target(&regular) {
+            ReadOutcome::Bytes(bytes) => assert_eq!(bytes, b"a healthy target\n"),
+            ReadOutcome::Absent | ReadOutcome::KeepLast => {
+                panic!("a regular file under the cap must be read")
+            }
+        }
+
+        match read_watch_target(&dir.path().join("absent.md")) {
+            ReadOutcome::Absent => {}
+            ReadOutcome::Bytes(_) | ReadOutcome::KeepLast => {
+                panic!("an absent target must answer Absent (the deleted verdict's input)")
+            }
+        }
+
+        let huge = dir.path().join("huge.md");
+        std::fs::File::create(&huge)
+            .and_then(|file| file.set_len(TARGET_READ_CAP_BYTES + 1))
+            .expect("extending the sparse fixture must work");
+        match read_watch_target(&huge) {
+            ReadOutcome::KeepLast => {}
+            ReadOutcome::Bytes(_) | ReadOutcome::Absent => {
+                panic!("a file above the cap must keep the last known flags")
+            }
+        }
+
+        // The boundary itself (the round-1 review's P3-1): a file at
+        // EXACTLY the cap is read — the comparison is `<=`, and an
+        // off-by-one to `<` must redden here.
+        let at_cap = dir.path().join("at-cap.md");
+        std::fs::File::create(&at_cap)
+            .and_then(|file| file.set_len(TARGET_READ_CAP_BYTES))
+            .expect("extending the sparse boundary fixture must work");
+        match read_watch_target(&at_cap) {
+            ReadOutcome::Bytes(bytes) => assert_eq!(
+                bytes.len() as u64,
+                TARGET_READ_CAP_BYTES,
+                "the boundary file is read whole"
+            ),
+            ReadOutcome::Absent | ReadOutcome::KeepLast => {
+                panic!("a file at exactly the cap must be read")
+            }
+        }
+    }
+
+    #[test]
+    fn a_read_that_crossed_the_cap_keeps_the_flags() {
+        // The grew-past-cap arm's pure pin (the round-2 review's
+        // P3-3): a read that crossed the cap — a file growing between
+        // the gate's stat and EOF, `read_bounded` stopping one byte
+        // past it — takes the keep-the-flags posture. The pure
+        // decision is pinned at both edges without a growth race.
+        let at_cap = vec![0u8; TARGET_READ_CAP_BYTES as usize];
+        match within_cap(at_cap) {
+            ReadOutcome::Bytes(bytes) => assert_eq!(
+                bytes.len() as u64,
+                TARGET_READ_CAP_BYTES,
+                "a read at exactly the cap is the answer"
+            ),
+            ReadOutcome::Absent | ReadOutcome::KeepLast => {
+                panic!("a read at exactly the cap must be the bytes")
+            }
+        }
+        match within_cap(vec![0u8; TARGET_READ_CAP_BYTES as usize + 1]) {
+            ReadOutcome::KeepLast => {}
+            ReadOutcome::Bytes(_) | ReadOutcome::Absent => {
+                panic!("a read that crossed the cap must keep the flags")
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_by_the_read_gate_before_the_open() {
+        // The gate's own unit pin (independent of the resolution
+        // verdict — the belt behind it): a FIFO handed to the read
+        // gate answers KeepLast without opening it. The watchdog (the
+        // sync_phase1_tests precedent): a gate regression — a read
+        // attempted on the FIFO — blocks, and THIS test fails loudly
+        // instead of hanging the harness.
+        let dir = tempfile::tempdir().expect("a temp directory must be creatable");
+        let fifo = dir.path().join("pipe.md");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("running mkfifo must work");
+        assert!(status.success(), "mkfifo must create the fixture");
+
+        let probe_fifo = fifo.clone();
+        let (settled, watchdog) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let outcome = read_watch_target(&probe_fifo);
+            settled.send(outcome).expect("the channel must be alive");
+        });
+        let outcome = match watchdog.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(outcome) => outcome,
+            Err(_) => panic!(
+                "the read gate regressed: the FIFO read did not settle \
+                 within 60 s — the open is blocking the pass"
+            ),
+        };
+        assert!(
+            matches!(outcome, ReadOutcome::KeepLast),
+            "a FIFO must answer KeepLast, never a read"
+        );
+        worker.join().expect("the probe worker must not panic");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refused_resolutions_are_watched_but_never_read() {
+        // T-589/D-532's composite pin over the REAL `blocking_half`
+        // (the fake backend never refuses): the audit's two entry
+        // shapes — a plain FIFO named like a target, and a target
+        // SYMLINK whose chain leaves the root for a special file (the
+        // `/dev/zero` class, built as an outside-root FIFO so a
+        // read-through regression BLOCKS instead of streaming without
+        // end) — contribute NO verdict (flags kept), stay covered and
+        // watched (the routing table names their paths), and the
+        // healthy sibling is classified normally. The watchdog turns
+        // a read-through regression into THIS test failing by name.
+        let temp = tempfile::tempdir().expect("a temp directory must be creatable");
+        let healthy_root = repo_root(&temp, "healthy");
+        let fifo_root = repo_root(&temp, "fifo");
+        let linked_root = repo_root(&temp, "linked");
+        std::fs::write(healthy_root.join("AGENTS.md"), b"An editor left this.\n")
+            .expect("writing the healthy fixture must work");
+        let status = std::process::Command::new("mkfifo")
+            .arg(fifo_root.join("AGENTS.md"))
+            .status()
+            .expect("running mkfifo must work");
+        assert!(status.success(), "mkfifo must create the fixture");
+        // The second shape: a target symlink whose chain leaves the
+        // root — the resolution refuses (the entry-kind verdict is
+        // the nearer cause, the IsDir-before-containment precedent),
+        // and reading the LINK (the pre-T-589 fallback) would follow
+        // it to the special file.
+        let outside_fifo = temp.path().join("outside-pipe");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&outside_fifo)
+            .status()
+            .expect("running mkfifo must work");
+        assert!(status.success(), "mkfifo must create the fixture");
+        std::os::unix::fs::symlink(&outside_fifo, linked_root.join("AGENTS.md"))
+            .expect("creating the link fixture must work");
+
+        let project = |id: &str, root: &std::path::Path| SnapshotProject {
+            id: ProjectId::new(id.to_owned()),
+            name: format!("project {id}"),
+            root: root.to_owned(),
+            settings: ProjectWriteSettings {
+                scheme: Scheme::A,
+                base_name: BaseName::AgentsMd,
+                extra_local: off(),
+                extra_project: off(),
+            },
+        };
+        let snapshot = BuildSnapshot::new(
+            vec![
+                project("healthy", &healthy_root),
+                project("fifo", &fifo_root),
+                project("linked", &linked_root),
+            ],
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("the fixture is a valid snapshot");
+        let facts = facts_of(&snapshot, &[]);
+        // The empty plan: the fake backend refuses nothing, so the
+        // watch set arms for every wanted path.
+        let plan = std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
+        let watcher = Arc::new(Mutex::new(TargetWatcher::with_backend(RefusingBackend {
+            plan,
+            kind: WatchRefusalKind::Limit,
+        })));
+
+        let (settled, watchdog) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let outcome = blocking_half(&watcher, &snapshot, &facts, None);
+            settled.send(outcome).expect("the channel must be alive");
+        });
+        let outcome = match watchdog.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(outcome) => outcome,
+            Err(_) => panic!(
+                "the pass regressed: it did not settle within 60 s — a \
+                 refused resolution is being read through (the blocking \
+                 FIFO open, or the endless device stream)"
+            ),
+        };
+        // The verdicts: ONLY the healthy sibling — the FIFO and the
+        // outside-root link kept their (clean baseline) flags.
+        assert_eq!(
+            outcome.verdicts,
+            vec![(
+                "healthy".to_owned(),
+                FileFlags {
+                    external_changed: true,
+                    file_deleted: false,
+                }
+            )],
+            "the pre-existing differing file is reported; the refused \
+             resolutions contributed no verdict"
+        );
+        // Covered: all three (the prune set is the covered ids, not
+        // the classified-successful ones — the record's own rule).
+        assert_eq!(outcome.covered.len(), 3);
+        // The routing table: every target is WATCHED. The refused
+        // halves ride as the SNAPSHOT root's plain joined spelling
+        // (WatchOnly never resolves — target_of's fallback), the
+        // healthy half as the CANONICAL resolved path (the
+        // a19fe45 class: fixtures spell paths the way the pass
+        // composes them, whatever the platform does to spellings).
+        let by_path = outcome.by_path.expect("a full pass builds the table");
+        assert!(
+            by_path.contains_key(
+                &eunomia_fs::paths::canonicalize(&healthy_root)
+                    .expect("the fixture root must canonicalize")
+                    .join("AGENTS.md")
+            ),
+            "the resolved half is keyed by its canonical spelling"
+        );
+        assert!(
+            by_path.contains_key(&fifo_root.join("AGENTS.md"))
+                && by_path.contains_key(&linked_root.join("AGENTS.md")),
+            "the watch-only halves are keyed by the plain joined spelling"
+        );
+        worker.join().expect("the pass worker must not panic");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_target_link_reports_the_deleted_hint_a_loop_keeps_the_flags() {
+        // The round-1 review's P2-1: the blanket keep-flags froze the
+        // SYS-009 "target deleted" hint for a SYMLINKED target whose
+        // real file was deleted outside the app — the pre-T-589
+        // fallback read of the dangling link answered ENOENT
+        // immediately and the hint showed. The `Gone` half restores
+        // exactly that fact with NO read at all (the resolution's own
+        // NotFound refusal is the evidence); a LOOP the OS refuses to
+        // follow keeps the flags (the old fallback read answered
+        // ELOOP → the unreadable posture). Both projects here are
+        // ever-synced (a hand-built row carries a stored build hash,
+        // DB-024), which is what makes "absent" mean the deleted hint.
+        let temp = tempfile::tempdir().expect("a temp directory must be creatable");
+        let dangling_root = repo_root(&temp, "dangling");
+        let loop_root = repo_root(&temp, "loop");
+        // `CLAUDE.md -> gone.md`: the chain dangles immediately.
+        std::os::unix::fs::symlink("gone.md", dangling_root.join("CLAUDE.md"))
+            .expect("creating the dangling link fixture must work");
+        // `CLAUDE.md -> loop-a`, `loop-a -> CLAUDE.md`: a cycle.
+        std::os::unix::fs::symlink("loop-a", loop_root.join("CLAUDE.md"))
+            .expect("creating the loop link fixture must work");
+        std::os::unix::fs::symlink("CLAUDE.md", loop_root.join("loop-a"))
+            .expect("creating the loop cycle fixture must work");
+
+        let project = |id: &str, root: &std::path::Path| SnapshotProject {
+            id: ProjectId::new(id.to_owned()),
+            name: format!("project {id}"),
+            root: root.to_owned(),
+            settings: ProjectWriteSettings {
+                scheme: Scheme::A,
+                base_name: BaseName::ClaudeMd,
+                extra_local: off(),
+                extra_project: off(),
+            },
+        };
+        let snapshot = BuildSnapshot::new(
+            vec![
+                project("dangling", &dangling_root),
+                project("loop", &loop_root),
+            ],
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("the fixture is a valid snapshot");
+        // A store row carrying a stored build hash for the DANGLING
+        // project only: `facts_of` joins the row to make it
+        // ever-synced (DB-024/D-068), the difference between the
+        // deleted hint and a never-synced project's clean absence.
+        let rows = [eunomia_store::projects::Project {
+            id: "dangling".to_owned(),
+            path: format!("{}", dangling_root.display()),
+            path_key: format!("{}", dangling_root.display()),
+            name: "project dangling".to_owned(),
+            label: "d".to_owned(),
+            color: "blue".to_owned(),
+            description: String::new(),
+            state: eunomia_store::projects::ProjectState::Active,
+            added_via: eunomia_store::projects::AddedVia::Manual,
+            sort_order: 1,
+            scheme: eunomia_store::settings::Scheme::A,
+            base_name: eunomia_store::settings::BaseName::ClaudeMd,
+            extra_local: eunomia_store::settings::ExtraFile {
+                enabled: false,
+                position: eunomia_store::settings::Position::End,
+            },
+            extra_project: eunomia_store::settings::ExtraFile {
+                enabled: false,
+                position: eunomia_store::settings::Position::End,
+            },
+            last_synced_at: Some("2026-12-11T00:00:00.000Z".to_owned()),
+            last_synced_hash: Some("a-stored-build-hash".to_owned()),
+            created_at: "2026-12-11T00:00:00.000Z".to_owned(),
+            updated_at: "2026-12-11T00:00:00.000Z".to_owned(),
+            archived_at: None,
+        }];
+        let facts = facts_of(&snapshot, &rows);
+        assert!(
+            facts
+                .iter()
+                .find(|fact| fact.id == "dangling")
+                .expect("the dangling project is in the facts")
+                .ever_synced,
+            "the row's hash makes the dangling project ever-synced"
+        );
+
+        let plan = std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
+        let watcher = Arc::new(Mutex::new(TargetWatcher::with_backend(RefusingBackend {
+            plan,
+            kind: WatchRefusalKind::Limit,
+        })));
+
+        let outcome = blocking_half(&watcher, &snapshot, &facts, None);
+        // The dangling link answers the DELETED hint (SYS-009) from
+        // the refusal itself; the loop keeps its flags (no verdict).
+        assert_eq!(
+            outcome.verdicts,
+            vec![(
+                "dangling".to_owned(),
+                FileFlags {
+                    external_changed: false,
+                    file_deleted: true,
+                }
+            )],
+            "the dangling chain is the absence fact; the loop is not a \
+             verdict (flags kept, the unreadable posture)"
+        );
+        assert_eq!(outcome.covered.len(), 2);
+        // Both are still WATCHED at their plain spellings.
+        let by_path = outcome.by_path.expect("a full pass builds the table");
+        assert!(
+            by_path.contains_key(&dangling_root.join("CLAUDE.md"))
+                && by_path.contains_key(&loop_root.join("CLAUDE.md")),
+            "both halves are keyed by the plain joined spelling"
+        );
+    }
+
     #[test]
     fn a_failed_emit_still_records_the_refused_watch_and_opens_the_episode() {
         // The round-2 F-1 pin, the reason `finish_pass` exists: the
@@ -2393,8 +2946,8 @@ mod tests {
         // and the stream-error batch), and the pump's whole answer is
         // the one full re-check the spec sanctions — a `Refresh` with
         // no ack. `done` must be `None`: no caller waits on this
-        // trigger (both awaited seams build their own ack pairs), so a
-        // sender here would answer a channel nobody receives.
+        // trigger (the one awaited seam builds its own ack pair), so
+        // a sender here would answer a channel nobody receives.
         let (command, mut commands) = pumped(WatchEvent::Backend);
         match command {
             Command::Refresh { done } => assert!(
@@ -2832,9 +3385,9 @@ mod tests {
              refusal set a partial pass never writes"
         );
 
-        // The service survived: the loop is alive and the awaited
-        // seam still answers through it.
-        let probe = tauri::async_runtime::block_on(refresh_after_sync(app.handle()))
+        // The service survived: the loop is alive and the one awaited
+        // seam (the mutation twin) still answers through it.
+        let probe = tauri::async_runtime::block_on(refresh_after_mutation(app.handle()))
             .expect("the service must still answer after the fault");
         assert!(
             probe.is_empty(),

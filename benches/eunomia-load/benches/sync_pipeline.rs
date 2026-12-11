@@ -6,7 +6,7 @@
 //! 100-project fixture: the ALG-001 snapshot read (one transaction,
 //! SYS-005) and `build_projects` (phase 0's pure half), then per
 //! project the seven preflight steps (availability, target-path
-//! resolution, the regular-file gate, write access, the existing
+//! resolution with the entry-kind verdict, write access, the existing
 //! file's read, the ALG-033 unchanged check, the stale-tmp sweep),
 //! the free-space tail, phase 2's verified backup copies, and phase
 //! 3's §9.5 atomic writes (temp file, fsync, rename, directory

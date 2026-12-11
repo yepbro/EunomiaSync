@@ -2368,26 +2368,22 @@ pub(crate) fn sync_project_refused(
 /// The never-fatal aftermath of a finished run (T-118, D-134's
 /// follow-up: "T-118's log lines consume RetentionReport/
 /// JournalReport/DirtyReport"): the retention sweep's, the journal's
-/// and the after-commit dirty pass's reported refusals, plus the
-/// watcher's after-sync refresh (SYS-008) — counted and carried as
-/// their own class-only lines (the reports are Display strings the
-/// services built; SEC-008 holds at their producers). `warn`: the
-/// verdict is committed, the summary was served, and the next trigger
-/// retries everything that refused (D-122/D-121's at-least-once). The
-/// `watch` param is the §10 code literal of the refresh refusal — the
-/// class-only fact, never the error's params.
-pub(crate) fn sync_run_degraded(
-    retention: &[String],
-    journal: &[String],
-    dirty: Option<&str>,
-    watch: Option<&str>,
-) {
+/// and the after-commit dirty pass's reported refusals, counted and
+/// carried as their own class-only lines (the reports are Display
+/// strings the services built; SEC-008 holds at their producers).
+/// `warn`: the verdict is committed, the summary was served, and the
+/// next trigger retries everything that refused (D-122/D-121's
+/// at-least-once). The watcher's after-sync refresh is NOT a member
+/// since T-589/D-532: the trigger is fire-and-forget, and a failed
+/// watch pass is the service's own §10 line
+/// ([`file_watch_pass_failed`], D-155) — the retired `watch` member
+/// answered for an await that no longer exists.
+pub(crate) fn sync_run_degraded(retention: &[String], journal: &[String], dirty: Option<&str>) {
     tracing::warn!(
         target: "eunomia::sync",
         retention_failures = retention.len(),
         journal_failures = journal.len(),
         dirty_failure = dirty,
-        watch_failure = watch,
         retention_lines = ?retention,
         journal_lines = ?journal,
         "the finished sync's housekeeping reported failures; the verdict stands"
@@ -2757,11 +2753,11 @@ pub(crate) fn file_watch_init_failed(error: &eunomia_fs::watcher::WatcherInitErr
 /// error's own §7.10 vocabulary — the code literal, its
 /// interpolation params, the OS facts — in the
 /// `availability_check_failed` shape. An AWAITED pass failure is
-/// deliberately NOT logged here, for either awaited seam
-/// (`refresh_after_sync`, or its bounded mutation twin
-/// `refresh_after_mutation`): the awaiting caller owns the durable
-/// half — the sync pipeline's `sync_run_degraded` watch arm answers
-/// for its calls, and the add flow's line is
+/// deliberately NOT logged here: the one awaited seam
+/// (`refresh_after_mutation`, T-280/D-156 — since T-589/D-532 the
+/// after-sync trigger is fire-and-forget and its failures ARE this
+/// edge's) has the awaiting caller as its durable half — the add
+/// flow's line is
 /// [`file_watch_mutation_refresh_degraded`] (T-278) — so this edge
 /// carries the fire-and-forget triggers' failures and every class the
 /// caller OBSERVES is logged exactly once (the one window: a pass
@@ -2836,8 +2832,10 @@ pub(crate) fn file_watch_refused(gone: usize, limit: usize, other: usize) {
 /// init warn at launch was a different episode, so this line is the
 /// only record that the user's new project joins no watch this
 /// session), the pass's own §10 failure answered within the budget
-/// (the sync pipeline carries its equivalent through
-/// `sync_run_degraded`'s watch arm), and `FileWatchTimeout` (the
+/// (the after-sync trigger's equivalent is the service's own
+/// `file_watch_pass_failed` line since T-589/D-532 retired
+/// `sync_run_degraded`'s watch member with the await), and
+/// `FileWatchTimeout` (the
 /// budget's expiry — the most likely real-world refusal, a stuck
 /// mount). Recovery mode's `NoDatabase` is not in the set: the
 /// committed arm runs after the flow's own transaction, a database is

@@ -1452,7 +1452,8 @@ fn db_recreate_arms_the_state_services_over_the_fresh_database() {
     // first assignment together — and the dirty verdict must reach
     // the wire without a restart; the external edit of that project's
     // target file must reach it too once the watch set has caught up
-    // through the after-sync seam (the refresh point a real sync is).
+    // through the awaited full-pass probe (the same pass a real
+    // sync's after-sync trigger requests).
     let _serial = IPC_RECOVERY_TESTS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1518,7 +1519,7 @@ fn db_recreate_arms_the_state_services_over_the_fresh_database() {
 
     // The watch half: the watch set catches up through the seam the
     // sync pipeline calls, then the external edit lands on the wire.
-    tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+    tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
         .expect("the full watch pass must succeed");
     let settled = converge_startup_watch(&app, &target);
     std::fs::write(&target, "My own edit, made in an editor.\n")
@@ -1595,8 +1596,9 @@ fn a_second_recovery_in_one_session_arms_no_second_set_of_services() {
     app.state::<crate::dirty_recalc::DirtyState>()
         .trigger(crate::dirty_recalc::Trigger::Immediate);
     wait_for_dirty_passes(&app, dirty_started + 1);
-    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
-        .expect("the baseline probe pass must succeed");
+    let probe =
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
+            .expect("the baseline probe pass must succeed");
     assert!(
         probe.is_empty(),
         "an empty world re-diffs to nothing: {probe:?}"
@@ -1659,8 +1661,9 @@ fn a_second_recovery_in_one_session_arms_no_second_set_of_services() {
          probe's own pass is the only one (its startup trigger would \
          have run a pass that shows here)"
     );
-    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
-        .expect("the silence probe pass must succeed");
+    let probe =
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
+            .expect("the silence probe pass must succeed");
     assert!(
         probe.is_empty(),
         "the refused retry left no watched world behind — the probe \
@@ -1697,8 +1700,9 @@ fn a_second_recovery_in_one_session_arms_no_second_set_of_services() {
     // before it completed, and the count names them all: the refused
     // retry's probe (+1), the recheck's one pass (+1), this probe
     // (+1).
-    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
-        .expect("the listener probe pass must succeed");
+    let probe =
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
+            .expect("the listener probe pass must succeed");
     assert!(
         probe.is_empty(),
         "the missing-folder projects are unwatched — the probe \
@@ -1873,8 +1877,9 @@ fn the_shared_tail_publishes_a_database_and_arms_the_services_once_per_session()
     app.state::<crate::dirty_recalc::DirtyState>()
         .trigger(crate::dirty_recalc::Trigger::Immediate);
     wait_for_dirty_passes(&app, before_marker + 2);
-    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
-        .expect("the baseline probe pass must succeed");
+    let probe =
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
+            .expect("the baseline probe pass must succeed");
     assert!(
         probe.is_empty(),
         "a project-less world re-diffs to nothing: {probe:?}"
@@ -1938,8 +1943,9 @@ fn the_shared_tail_publishes_a_database_and_arms_the_services_once_per_session()
         "first",
         "the second database was not published — the first stays the session's"
     );
-    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
-        .expect("the silence probe pass must succeed");
+    let probe =
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
+            .expect("the silence probe pass must succeed");
     assert!(
         probe.is_empty(),
         "a project-less world is unwatched — the probe re-diffs to \
@@ -9216,9 +9222,11 @@ fn an_external_edit_marks_the_project_externally_modified_without_writing_anythi
     // holds the external bytes after the pass (the display-only pin),
     // and no other surface appears. The story then continues into the
     // honest half of "the next sync overwrites": the simulated sync
-    // write (the bytes a real sync would leave) plus the
-    // `refresh_after_sync` seam clear the state — T-F13's readiness
-    // for T-118, whose pipeline will do exactly this write.
+    // write (the bytes a real sync would leave) plus the awaited
+    // full-pass probe clear the state — T-F13's readiness
+    // for T-118, whose pipeline will do exactly this write (its own
+    // after-sync trigger is the same pass, requested
+    // fire-and-forget).
     let (temp, app, commands) = file_watch_app();
     let database = watch_database_of(&app);
     let root = repo_dir(temp.path(), "alpha");
@@ -9303,13 +9311,13 @@ fn an_external_edit_marks_the_project_externally_modified_without_writing_anythi
         "a watch event must never write a file (OUT-014)"
     );
     // Idempotence, deterministically: one more FULL pass over the
-    // unchanged world, awaited through the after-sync seam — the
+    // unchanged world, awaited through the probe seam — the
     // service emits synchronously BEFORE it counts the pass, so the
     // ack proves both the completion and the delivery: a re-reporting
     // verdict cache would land on the wire inside the observed pass,
     // not after a 300 ms settle window this used to hope for.
     let idempotence =
-        tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
             .expect("the idempotence probe pass must succeed");
     assert!(
         idempotence.is_empty(),
@@ -9318,7 +9326,7 @@ fn an_external_edit_marks_the_project_externally_modified_without_writing_anythi
     assert!(events.try_recv().is_err(), "an unchanged verdict is silent");
 
     // The simulated next sync: the pipeline's own write (fresh build
-    // bytes) plus the hash store, then the after-sync seam — the
+    // bytes) plus the hash store, then the probe pass — the
     // state clears through the same wire. Which pass emits the
     // clearing — the write's own debounced partial re-check or the
     // seam's full one — is a scheduling race (the DB commit between
@@ -9329,7 +9337,7 @@ fn an_external_edit_marks_the_project_externally_modified_without_writing_anythi
     std::fs::write(&target, &synced_file).expect("the sync's rewrite must work");
     simulate_sync_hash(&database, project_id.clone(), hash);
     let cleared =
-        tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
             .expect("the after-sync pass must succeed");
     let expected_clearing = crate::file_watch::ProjectFileChange {
         project_id: project_id.clone(),
@@ -10559,16 +10567,26 @@ fn a_correctly_synced_scheme_a_project_with_extras_at_different_positions_matche
 #[test]
 fn the_refresh_seams_answer_honestly_without_a_database() {
     // The recovery-mode contract (the availability/dirty precedent):
-    // no `Db` managed — the honest `NoDatabase` answer, no event, no
-    // panic — for BOTH awaited seams (the after-sync one and its
-    // bounded mutation twin). The service itself is never spawned in
-    // that mode (the `lib.rs` setup returns before the spawn), pinned
-    // by the source
-    // scan below.
+    // no `Db` managed — no event, no panic, never a wait. The AWAITED
+    // seam (the mutation twin, the only one since T-589/D-532) answers
+    // the honest `NoDatabase` refusal, refused BEFORE any wait is
+    // armed (T-280/D-156: waiting for a courier that does not exist is
+    // a hang, not an error path — D-137's lesson). The AFTER-SYNC seam
+    // is fire-and-forget now: it pushes its `Refresh { done: None }`
+    // permit onto the bus and returns — the call is total in a
+    // database-less world, the permit is a dead letter only because
+    // THIS TEST holds the receiver unconsumed; in production the
+    // recovery-mode bus is PARKED (`StateServices` holds the
+    // receiving half until a recovery command arms the service — a
+    // permit pushed there would queue and run at the arming), and the
+    // seam is unreachable there anyway (`sync_run` needs the
+    // database). No event is emitted. The service's absence in that
+    // mode is
+    // pinned by the source scan below.
     let app = mock_builder()
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
-    let (state, _commands) = crate::file_watch::FileWatchState::new();
+    let (state, mut commands) = crate::file_watch::FileWatchState::new();
     app.manage(state);
     tauri_specta::Builder::<tauri::test::MockRuntime>::new()
         .events(tauri_specta::collect_events![
@@ -10577,21 +10595,26 @@ fn the_refresh_seams_answer_honestly_without_a_database() {
         .mount_events(&app);
     let events = listen_file_changed(&app);
 
-    let error = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
-        .expect_err("a database-less pass must fail honestly");
-    assert_eq!(
-        error
-            .details
-            .as_ref()
-            .and_then(|details| details.os_kind.as_deref()),
-        Some("NoDatabase"),
-        "the honest no-database answer, the managed_db edge every \
-         database command shares"
+    crate::file_watch::refresh_after_sync(app.handle());
+    match commands.try_recv() {
+        Ok(crate::file_watch::Command::Refresh { done }) => assert!(
+            done.is_none(),
+            "the after-sync permit is fire-and-forget: done must be None"
+        ),
+        // The enum carries no Debug by design (the pump battery's
+        // note): name the arm, never the value.
+        Ok(crate::file_watch::Command::AvailabilityRefresh)
+        | Ok(crate::file_watch::Command::FilesChanged(_))
+        | Ok(crate::file_watch::Command::Shutdown { .. }) => {
+            panic!("the after-sync seam must push a plain Refresh");
+        }
+        Err(_) => panic!("the permit must land on the live bus"),
+    }
+    assert!(
+        commands.try_recv().is_err(),
+        "the fire-and-forget seam pushes exactly one permit"
     );
-    // The bounded mutation twin answers the same way — recovery mode
-    // is refused BEFORE any wait is armed (T-280/D-156: waiting for a
-    // courier that does not exist is a hang, not an error path —
-    // D-137's lesson, restated at this seam).
+
     let error =
         tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
             .expect_err("a database-less mutation refresh must fail honestly");
@@ -10601,8 +10624,8 @@ fn the_refresh_seams_answer_honestly_without_a_database() {
             .as_ref()
             .and_then(|details| details.os_kind.as_deref()),
         Some("NoDatabase"),
-        "the twin seam's recovery answer is the same honest edge, \
-         never a budget wait"
+        "the awaited seam's honest no-database answer, the managed_db \
+         edge every database command shares — never a budget wait"
     );
     assert!(events.try_recv().is_err(), "no event without a database");
 }
@@ -10767,8 +10790,9 @@ fn a_refused_add_runs_no_watch_pass() {
     // awaited pass and this probe and shows in the count. The probe's
     // diff is the second oracle: the refusal wrote nothing, so the
     // re-read over the world it left diffs empty.
-    let probe = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
-        .expect("the silence probe pass must succeed");
+    let probe =
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
+            .expect("the silence probe pass must succeed");
     assert!(
         probe.is_empty(),
         "a refused add leaves the world unchanged — the probe re-diffs \
@@ -11318,9 +11342,12 @@ fn synced_world_between_syncs(
     );
     sync_seed_instruction(&app, &project, "Be brief.");
     let target = repo.join("AGENTS.md");
-    // The watcher goes live BEFORE the first run: the run's finish
-    // awaits the after-sync seam's ack, and only a live service can
-    // answer it (the harness doc's hang note).
+    // The watcher goes live BEFORE the first run so the run's write and
+    // its after-sync permit find a consumer: the run's answer no
+    // longer waits on the service (T-589/D-532's fire-and-forget),
+    // but this test wants the wire quiet at its end, which needs the
+    // service converging (the settle probe would degrade on a
+    // 10 s budget otherwise).
     crate::file_watch::spawn_service(app.handle().clone(), commands, WATCH_DEBOUNCE)
         .expect("the watcher must start");
     let events = listen_file_changed(&app);
@@ -11344,7 +11371,7 @@ fn synced_world_between_syncs(
     // assert. A debounced batch still pending from the run's write is
     // subsumed by the Refresh, never left to race a 300 ms window.
     let settle_diff =
-        tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
             .expect("the settle pass must succeed");
     assert!(
         settle_diff.is_empty(),
@@ -11420,7 +11447,7 @@ fn drain_the_clearing(
     // pass's diff must be empty AND the wire must hold nothing after
     // it (both observed through the ack, not a 300 ms window).
     let settled =
-        tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
             .expect("the post-clearing settle pass must succeed");
     assert!(
         settled.is_empty(),
@@ -11442,9 +11469,13 @@ fn a_real_sync_run_overwrites_the_external_edit_backs_it_up_and_clears_the_state
     // through the carrier, MAIN-028), and the NEXT REAL `sync_run`
     // overwrites the file with the same build bytes, keeps a backup of
     // the external bytes, and clears the state on the same wire — the
-    // run's own `refresh_after_sync` arm (commands.rs), unpinned until
-    // now: the `sync_app` doc's "the one test that wants a converging
-    // refresh spawns the real service itself" finally has its test.
+    // wire the run's after-sync permit (fire-and-forget since
+    // T-589/D-532) and the write's own debounced pass both converge;
+    // the permit's PUSH is pinned separately (the parked-bus test in
+    // the sync section), and this test pins the convergence over the
+    // real pipeline (the `sync_app` doc's "the one test that wants a
+    // converging refresh spawns the real service itself" finally has
+    // its test).
     let (temp, app, webview, target, project, synced, events) = synced_world_between_syncs(8);
 
     // The external edit, completely outside the app. The pass-count
@@ -11584,7 +11615,7 @@ fn a_real_sync_run_recreates_a_deleted_target_and_clears_the_hint() {
         file_deleted: true,
     };
     let deletion_diff =
-        tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
             .expect("the deletion's full pass must succeed");
     assert!(
         deletion_diff.is_empty() || deletion_diff == vec![deletion_hint.clone()],
@@ -11601,7 +11632,7 @@ fn a_real_sync_run_recreates_a_deleted_target_and_clears_the_hint() {
     // probe pass's completion is observed, so a re-emitting
     // regression lands on the wire before the assert runs.
     let post_hint =
-        tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
             .expect("the post-hint settle pass must succeed");
     assert!(
         post_hint.is_empty(),
@@ -11674,7 +11705,7 @@ fn an_archived_projects_edits_no_longer_reach_the_wire_while_its_active_sibling_
     // archive goes through the store directly (the command exists,
     // T-108, but the archive is the world's PRE-state here — the
     // archived-row test's precedent); the full pass is driven by
-    // the after-sync seam, the same Refresh every full pass runs.
+    // the awaited probe seam, the same Refresh every full pass runs.
     let (temp, app, commands) = file_watch_app();
     let database = watch_database_of(&app);
     let off = eunomia_core::project::ExtraFile {
@@ -11749,8 +11780,9 @@ fn an_archived_projects_edits_no_longer_reach_the_wire_while_its_active_sibling_
         ),
         "the store confirmed the archive"
     );
-    let diff = tauri::async_runtime::block_on(crate::file_watch::refresh_after_sync(app.handle()))
-        .expect("the full pass must succeed");
+    let diff =
+        tauri::async_runtime::block_on(crate::file_watch::refresh_after_mutation(app.handle()))
+            .expect("the full pass must succeed");
     assert!(
         diff.is_empty(),
         "the prune is silent — an archived project has no column: {diff:?}"
@@ -12044,9 +12076,10 @@ fn a_project_can_be_dirty_and_externally_modified_at_once() {
 /// availability cache (the DB-032 checkpoint inside the run), the
 /// dirty cache (the after-commit pass), and the watch state (the
 /// after-sync refresh). The watch bus's RECEIVING half is dropped on
-/// purpose: with no service spawned the refresh answers its honest
-/// `FileWatchGone` refusal immediately (never a hang), which every
-/// test here reads as the never-fatal aftermath it is; the positive
+/// purpose: with no service spawned the fire-and-forget refresh
+/// permit is dropped by the dead bus — the silent never-fatal
+/// aftermath every test here runs under (T-589/D-532: the run's
+/// answer never waits on the service); the positive
 /// proof — a run whose refresh CONVERGES — runs in the watch
 /// section's [`sync_watch_app`] with the real service live
 /// (the `add_manual_app` wording's precedent). This is a delegating
@@ -12064,12 +12097,12 @@ fn sync_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
 /// command a plain sync test never calls changes nothing) and the
 /// sync reads `sync_status`/`sync_last_result` registered beside
 /// them (T-121 — the same posture), and the
-/// watch command bus's receiving half returned **unspawned**, so the
-/// fixture can seed its world and go live in the order the awaited
-/// seam requires: the service must be spawned before any `sync_run`,
-/// because a run awaits [`file_watch::refresh_after_sync`]'s ack and
-/// that await carries no budget — a bus nobody consumes is the D-137
-/// session-history hang, not a test shape.
+/// watch command bus's receiving half returned **unspawned**: a test
+/// that wants the run's refresh consumed spawns the service itself
+/// (a bus nobody consumes is fine for `sync_run` — the permit is
+/// fire-and-forget and the drop is the silent aftermath — but a
+/// wedged-consumer world for the fire-and-forget pin keeps it
+/// unconsumed deliberately).
 #[test]
 fn the_watch_service_stops_on_the_teardown_seam() {
     // T-342's seam, driven directly: a live service is stopped, the
@@ -12096,6 +12129,198 @@ fn the_watch_service_stops_on_the_teardown_seam() {
     // the seam's own no-op contract.
     stop_watch_service(app.handle());
 
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn a_sync_run_answer_never_waits_on_the_watch_service() {
+    // T-589/D-532's headline shape, at the command seam: the run row
+    // is terminal and the SYS-004 flag is released BEFORE the
+    // after-sync refresh, so the answer must not depend on the watch
+    // service answering. The parked-bus world (the D-137 hang shape):
+    // the bus's receiving half is held ALIVE but never consumed — a
+    // send succeeds (capacity), an ack never exists — exactly the
+    // world the pre-T-589 unbounded await parked `sync_run` in
+    // forever. The fire-and-forget permit lands on the bus and the
+    // run answers; the watchdog (the sync_phase1_tests precedent)
+    // turns a regression — any restored wait on the service — into
+    // THIS test failing loudly instead of hanging the harness.
+    let (temp, app, commands) = sync_watch_app();
+    let repos = temp.path().join("repos");
+    std::fs::create_dir(&repos).expect("the repos root must be creatable");
+    let (_project, _repo) = sync_repo_project(
+        &app,
+        &repos,
+        589,
+        eunomia_store::settings::Scheme::A,
+        eunomia_store::settings::BaseName::AgentsMd,
+    );
+    sync_seed_instruction(&app, &_project, "Be brief.");
+
+    let run_app = app.app_handle().clone();
+    let (settled, watchdog) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let outcome = tauri::async_runtime::block_on(crate::commands::sync_run_with(
+            run_app,
+            None,
+            crate::commands::CancelToken::new(),
+            crate::commands::SyncRunSeams::production(),
+        ));
+        settled.send(outcome).expect("the channel must be alive");
+    });
+    let outcome = match watchdog.recv_timeout(std::time::Duration::from_secs(60)) {
+        Ok(outcome) => outcome,
+        Err(_) => panic!(
+            "the after-sync seam regressed: the run did not settle within \
+             60 s — its answer is waiting on the watch service again"
+        ),
+    };
+    let crate::commands::SyncRunOutcome::Completed { summary } =
+        outcome.expect("the parked watch service must not stop the run")
+    else {
+        panic!("the run completes");
+    };
+    assert_eq!(
+        (summary.verdict.as_str(), summary.projects_total),
+        ("success", 1),
+        "the run wrote its project and answered"
+    );
+
+    // The permit the run left behind: exactly one fire-and-forget
+    // `Refresh` on the parked bus (no ack sender — no caller waits),
+    // and nothing else queued by the answer.
+    let mut commands = commands;
+    match commands.try_recv() {
+        Ok(crate::file_watch::Command::Refresh { done }) => assert!(
+            done.is_none(),
+            "the after-sync permit is fire-and-forget: done must be None"
+        ),
+        Ok(crate::file_watch::Command::AvailabilityRefresh)
+        | Ok(crate::file_watch::Command::FilesChanged(_))
+        | Ok(crate::file_watch::Command::Shutdown { .. }) => {
+            panic!("the run's after-sync trigger must push a plain Refresh");
+        }
+        Err(_) => panic!("the run must leave its refresh permit on the bus"),
+    }
+    assert!(
+        commands.try_recv().is_err(),
+        "the fire-and-forget seam pushes exactly one permit"
+    );
+
+    // The worker finished its send; joining only reaps it.
+    worker.join().expect("the sync worker must not panic");
+    drop(app);
+    drop(temp);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_target_skips_the_project_and_never_wedges_the_watch_service() {
+    // The audit's P1 scenario end to end (T-589/D-532's "Проверка"): a
+    // registered repository whose target file is a FIFO. The startup
+    // watch pass completes over it (the resolution refuses the entry
+    // kind and the pass never reads it — a read-through regression
+    // parks the service HERE, at the pass counter the test waits on);
+    // `sync_run` completes with the FIFO project skipped under the
+    // unavailability row's class-only message in the log; the service
+    // stays alive and converges the healthy sibling's verdict.
+    let (temp, app, commands) = sync_watch_app();
+    let repos = temp.path().join("repos");
+    std::fs::create_dir(&repos).expect("the repos root must be creatable");
+    let (fifo, fifo_repo) = sync_repo_project(
+        &app,
+        &repos,
+        590,
+        eunomia_store::settings::Scheme::A,
+        eunomia_store::settings::BaseName::AgentsMd,
+    );
+    let (healthy, healthy_repo) = sync_repo_project(
+        &app,
+        &repos,
+        591,
+        eunomia_store::settings::Scheme::A,
+        eunomia_store::settings::BaseName::AgentsMd,
+    );
+    sync_seed_instruction(&app, &fifo, "Be brief.");
+    sync_seed_instruction(&app, &healthy, "Be brief.");
+    // mkfifo(1) builds the fixture std cannot create — the
+    // environment owns the fixture (the D-131 posture).
+    let status = std::process::Command::new("mkfifo")
+        .arg(fifo_repo.join("AGENTS.md"))
+        .status()
+        .expect("running mkfifo must work");
+    assert!(status.success(), "mkfifo must create the fixture");
+    // The healthy sibling's target pre-exists and differs from its
+    // build — the pass must report it (the one verdict the FIFO
+    // project must not dilute).
+    std::fs::write(healthy_repo.join("AGENTS.md"), b"An editor left this.\n")
+        .expect("the pre-existing target must be writable");
+
+    crate::file_watch::spawn_service(app.handle().clone(), commands, WATCH_DEBOUNCE)
+        .expect("the watcher must start");
+    // The startup pass over the FIFO world: it must COMPLETE (the
+    // deadline here is the "Refresh завершается" pin — the read
+    // through a refused resolution is exactly what parked the service
+    // before T-589).
+    wait_for_watch_passes(&app, 1);
+    assert_eq!(
+        app.state::<crate::file_watch::FileWatchState>().snapshot(),
+        vec![crate::file_watch::ProjectFileChange {
+            project_id: healthy.clone(),
+            external_changed: true,
+            file_deleted: false,
+        }],
+        "the FIFO project contributed no verdict (flags kept, never a \
+         guess); the healthy sibling is reported"
+    );
+
+    // The run: phase 1 skips the FIFO project with the class-only
+    // message in the log, writes the healthy one, and the
+    // fire-and-forget after-sync permit leaves the service converging
+    // (pass 2). The capture runs on this thread — the skip lines log
+    // in the command body (commands.rs's loop right after phase 1).
+    let capture = WarnCapture::new();
+    let subscriber = warn_capture_subscriber(&capture);
+    let run_app = app.app_handle().clone();
+    let outcome = tracing::subscriber::with_default(subscriber, || {
+        tauri::async_runtime::block_on(crate::commands::sync_run_with(
+            run_app,
+            None,
+            crate::commands::CancelToken::new(),
+            crate::commands::SyncRunSeams::production(),
+        ))
+    })
+    .expect("the FIFO project must skip, never stop the run");
+    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+        panic!("the run completes");
+    };
+    assert_eq!(
+        (summary.verdict.as_str(), summary.projects_total),
+        ("partial", 2),
+        "one written, one skipped — the §9.4 verdict vocabulary's \
+         partial, the skip is deliberate"
+    );
+    assert_eq!(summary.projects_skipped, 1);
+    let log = capture.text();
+    assert!(
+        log.contains("the target entry is not a regular file")
+            && log.contains("E_PROJECT_UNAVAILABLE"),
+        "the skip's class-only §10 line names the unavailability row: {log}"
+    );
+
+    // The service is alive and its passes keep completing over the
+    // FIFO world (debounced and full alike — which passes exactly ran
+    // is the counter's, not this assert's, business; the permit's
+    // push is pinned by the parked-bus test).
+    wait_for_watch_passes(&app, 2);
+    assert!(
+        app.state::<crate::file_watch::FileWatchState>()
+            .service_alive(),
+        "the service survived the FIFO world"
+    );
+
+    stop_watch_service(app.handle());
     drop(app);
     drop(temp);
 }
