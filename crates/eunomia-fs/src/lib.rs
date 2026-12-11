@@ -12,7 +12,10 @@
 //! — neither routes them through this crate, and the store and this
 //! crate never import each other (the Layering contract,
 //! ARCHITECTURE.md, pinned by `crate_layer_boundaries_hold` in
-//! `src-tauri/src/layering_tests.rs`). It has no dependency on Tauri
+//! `src-tauri/src/layering_tests.rs`), with one exception: the SEC-007
+//! mode step of the shell's layout and recovery paths goes through
+//! this crate's [`perms::set_owner_only`] (DECISIONS.md D-540). The
+//! crate has no dependency on Tauri
 //! so that file-system logic can be developed and tested independently
 //! of the UI layer, and it keeps the "touch real files" side effects
 //! out of the pure-logic `eunomia-core` (see DECISIONS.md D-010).
@@ -23,6 +26,8 @@
 //!   [`scan_classify`] as its ALG-052/053 classification half)
 //! - [`paths`] — path normalization, validation and target-path
 //!   resolution
+//! - [`perms`] — SEC-007's owner-only mode enforcement (the one home
+//!   of the raw `0700`/`0600` mode values, DECISIONS.md D-540)
 //! - [`backup`] — backup copies before writes (§7.6)
 //! - [`atomic`] — atomic writes with retries (§9.5)
 //! - [`free_space`], [`temp_files`], [`write_access`] — the §9.4
@@ -45,9 +50,9 @@
 //! tasks, [`scan`]/[`scan_classify`] since T-061/T-068,
 //! [`free_space`]/[`temp_files`]/[`write_access`] since the §9.4
 //! preflight tasks, [`backup`] since T-064/D-091, [`atomic`] since
-//! T-066/T-067 (D-095/D-099) and [`watcher`] since T-102 (spec 5.7,
+//! T-066/T-067 (D-095/D-099), [`watcher`] since T-102 (spec 5.7,
 //! together with the `notify-debouncer-full` dependency the §5.2 fs
-//! row pins).
+//! row pins) and [`perms`] since T-598 (D-540).
 
 pub mod atomic;
 pub mod backup;
@@ -55,6 +60,7 @@ pub mod backup;
 pub mod fault_injection;
 pub mod free_space;
 pub mod paths;
+pub mod perms;
 pub mod scan;
 pub mod scan_classify;
 pub mod temp_files;

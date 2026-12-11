@@ -53,6 +53,7 @@ crates/
     src/fault_injection.rs     #   Spec 15.1 failure points (test builds, fault-injection feature)
     src/free_space.rs          #   §9.4 preflight: free space on the data volume (working)
     src/paths.rs               #   Path normalization and validation (working)
+    src/perms.rs               #   SEC-007 owner-only mode enforcement (working)
     src/scan.rs                #   Repository tree scanning (working)
     src/scan_classify.rs       #   ALG-053 classification: path_key, New/Known/Archived/Excluded (working)
     src/temp_files.rs          #   Staging temp-file names + stale-file sweep (working)
@@ -247,8 +248,10 @@ Two finer rules complete the graph:
   directly for its own files — `config.toml`, the log tree, the
   data-directory layout, the recovery copies — and for the target
   reads its services own (the watch pass, phase 1's existing-file
-  read, the backups export); it does not route those through
-  `eunomia-fs`.
+  read, the backups export); it does not route that I/O through
+  `eunomia-fs`, with one exception: the SEC-007 mode step of the
+  data-directory layout and the recovery paths goes through fs's
+  `perms::set_owner_only` (DECISIONS.md D-540).
 - **SQL lives in the store.** All schema and statement text — the
   embedded migrations and every repository — is `eunomia-store`'s; the
   only other `rusqlite` edges are the shell's executor and the bench's

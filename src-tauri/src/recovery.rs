@@ -708,27 +708,20 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// Sets `0600` on Unix (SEC-007/D-048 — a preserve target and a staged
-/// copy are database data at rest), no-op on Windows where the rights
-/// come from the user profile. A failure aborts the calling step
-/// before any rename: continuing would move user data into a backups
-/// directory with wider bits than every other copy in it.
-#[cfg(unix)]
+/// copy are database data at rest) through the fs crate's shared
+/// primitive ([`eunomia_fs::perms::set_owner_only`], DECISIONS.md
+/// D-540); nothing is chmod'ed on Windows, where the rights come from
+/// the user profile. A failure aborts the calling step before any
+/// rename: continuing would move user data into a backups directory
+/// with wider bits than every other copy in it.
 fn secure_owner_only(path: &Path) -> Result<(), RecoveryError> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|source| {
-        RecoveryError::Io {
+    eunomia_fs::perms::set_owner_only(path, eunomia_fs::perms::OwnerOnlyMode::File).map_err(
+        |source| RecoveryError::Io {
             op: "secure",
             path: path.to_path_buf(),
             source,
-        }
-    })
-}
-
-/// The Windows half of [`secure_owner_only`]: nothing to enforce
-/// (SEC-007 assigns the rights to the user profile).
-#[cfg(not(unix))]
-fn secure_owner_only(_path: &Path) -> Result<(), RecoveryError> {
-    Ok(())
+        },
+    )
 }
 
 /// The best-effort sibling of [`secure_owner_only`]: the same `0600`
@@ -737,16 +730,9 @@ fn secure_owner_only(_path: &Path) -> Result<(), RecoveryError> {
 /// artifacts already on their way out of `db/`; the D-048-critical
 /// modes are the main file's and the staged copy's, both enforced
 /// hard).
-#[cfg(unix)]
 fn secure_owner_only_best_effort(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    let _ = eunomia_fs::perms::set_owner_only(path, eunomia_fs::perms::OwnerOnlyMode::File);
 }
-
-/// The non-Unix half of [`secure_owner_only_best_effort`]: nothing to
-/// enforce (SEC-007 assigns the rights to the user profile).
-#[cfg(not(unix))]
-fn secure_owner_only_best_effort(_path: &Path) {}
 
 /// Formats a file's modification time as UTC ISO-8601 (`RFC 3339`,
 /// `Z` suffix) — jiff's own `Timestamp` rendering, reached through the

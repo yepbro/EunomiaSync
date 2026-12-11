@@ -241,29 +241,21 @@ fn create_dir(path: &Path) -> Result<(), DataLayoutError> {
     })
 }
 
-/// Enforces SEC-007's `0700` on one backups directory: no group or
-/// other access, exact mode — a chmod, not a `DirBuilder` mode, so
-/// neither a pre-existing directory nor the process umask can leave
-/// wider bits in place. The copies inside (DB copies in `db-backups/`,
-/// project file backups in `backups/`) are the user's data, which is
-/// what the directory mode shields at rest.
-#[cfg(unix)]
+/// Enforces SEC-007's `0700` on one backups directory through the fs
+/// crate's shared primitive ([`eunomia_fs::perms::set_owner_only`],
+/// DECISIONS.md D-540): no group or other access, exact mode — a
+/// chmod, not a `DirBuilder` mode, so neither a pre-existing directory
+/// nor the process umask can leave wider bits in place. The copies
+/// inside (DB copies in `db-backups/`, project file backups in
+/// `backups/`) are the user's data, which is what the directory mode
+/// shields at rest.
 fn secure_backups_dir(path: &Path) -> Result<(), DataLayoutError> {
-    use std::os::unix::fs::PermissionsExt;
-    const BACKUPS_DIR_MODE: u32 = 0o700;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(BACKUPS_DIR_MODE)).map_err(
+    eunomia_fs::perms::set_owner_only(path, eunomia_fs::perms::OwnerOnlyMode::Directory).map_err(
         |source| DataLayoutError {
             path: path.to_path_buf(),
             source,
         },
     )
-}
-
-/// The non-Unix half of [`secure_backups_dir`]: SEC-007 inherits the
-/// user profile's rights on Windows, so nothing is chmod'ed.
-#[cfg(not(unix))]
-fn secure_backups_dir(_path: &Path) -> Result<(), DataLayoutError> {
-    Ok(())
 }
 
 #[cfg(test)]

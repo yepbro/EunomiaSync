@@ -86845,3 +86845,218 @@ Post-round-2 chain re-run, all exit-code gated: `cargo fmt --all
 warnings` 0; `cargo nextest run --no-fail-fast --test-threads=4`
 exit 0; `cargo test --doc --workspace` 0; `cargo deny check` 0;
 `pnpm run format:check` 0.
+
+### D-540 — T-598: the SEC-007 owner-only mode spellings consolidate onto one eunomia-fs helper (`perms::set_owner_only`) — the shell's layout and recovery chmods and backup.rs's creation mode lose their local spellings; the store's site keeps its own cfg-gated helper pending the owner's store→fs ruling — 2026-12-11
+
+Problem: the 2026-12-10 audit, part-6 duplication row 5 (with part-2
+P3-5): SEC-007's owner-only modes are spelled at five production sites
+across three crates — `data_dirs.rs` (`0700`, re-asserted at every
+startup), `recovery.rs` twice (`0600`, hard and best-effort),
+`backup.rs` (`0700` at creation — unreachable in production, the
+startup layout always runs first), `storage.rs` (`0600` — the one
+cfg-gated helper). One primitive, five spellings: a mode-policy fix
+must be edited five times.
+
+Readings fixed before code (rule 1):
+
+1. **The store's site does not migrate in this task.** The card's "all
+   callers onto the fs helper" includes `storage.rs`'s caller, but
+   migrating it needs a `eunomia-store → eunomia-fs` dependency edge,
+   and the Layering contract (D-536/T-592, landed 2026-12-11, the day
+   before this task) machine-checks the opposite:
+   `crate_layer_boundaries_hold` requires the store's tracked manifest
+   set to equal exactly `{eunomia-core, rusqlite, rusqlite_migration}`
+   and forbids the `eunomia_fs` needle in the store's sources ("Store
+   and fs never import each other", ARCHITECTURE.md's Layering
+   contract). Project rule 9 (dependencies are owner decisions) and the
+   audit's own proposal 9 — which defers exactly this edge to the owner
+   (options a/b/c) — put the ruling outside this task's authority.
+   `storage.rs` therefore keeps its existing cfg-gated
+   `set_owner_only_mode` — the card itself cites it as the model shape
+   ("the sole cfg-gated helper") — and the one-helper consolidation
+   for the store is reported as a follow-up pending the owner's
+   proposal-9 ruling (escalated to the orchestrator in the task
+   report). A contract-compliant alternative was evaluated and
+   deferred alongside it: moving the value vocabulary
+   (`OwnerOnlyMode` + `raw_mode`) into `eunomia-core` would remove the
+   store's last raw literal without a new edge, but it puts POSIX mode
+   values into the pure-logic crate (core has no `cfg(unix)` and no
+   I/O today — a D-017 design departure) and still leaves the store
+   its own chmod call, so the one-helper consolidation the card asks
+   for stays edge-dependent either way; recorded as option (d) for the
+   owner's proposal-9 decision.
+2. **Helper home: a new module `perms.rs`.** No existing fs module owns
+   "file modes": `paths.rs` already carries four concerns (audit part-2
+   P3-7), `atomic.rs`/`write_access.rs` own the write pipeline,
+   `backup.rs` owns backup copies. A dedicated module keeps the crate's
+   one-concern-per-module shape; registered `pub mod perms;` in
+   `lib.rs` (the file is free — no parallel task owns it).
+3. **Signature: `set_owner_only(path: &Path, mode: OwnerOnlyMode) ->
+io::Result<()>`.** The path is borrowed — every caller owns its own
+   binding and maps the error into its own error shape (the recorded
+   pattern of the store's helper, whose doc states it). The mode is not
+   a raw `u32`: a raw parameter would let raw mode literals reappear at
+   call sites — the exact thing this task removes — so the enum
+   `OwnerOnlyMode { Directory, File }` carries the two SEC-007 values
+   (`0o700`, `0o600`), and `raw_mode()` feeds the one creation site that
+   must set the mode at `mkdir` time (backup.rs). The raw literals
+   exist in exactly one module (rule 3: platform facts and raw modes
+   behind the helper).
+4. **backup.rs's creation site: the mode knowledge moves, the creation
+   policy stays.** The card's fork ("transfer onto the helper or delete
+   as dead") is read as: the raw `0o700` literal moves into `perms`
+   (`OwnerOnlyMode::Directory.raw_mode()` feeds `DirBuilder::mode`),
+   while the create-in-one-step policy stays. Replacing
+   `DirBuilder::mode(0o700)` with create-then-chmod would regress the
+   module's documented no-window guarantee ("the folder is born
+   private, so no window exists in which a permissive root is on disk"),
+   and deleting the mode entirely would leave the root at the platform
+   default for any direct caller of the fs crate's public API —
+   unreachable in production (the startup layout creates and re-asserts
+   `0700` first, part-2 P3-5), but the behavior is pinned by
+   backup.rs's own test and kept as defense in depth.
+5. **Error mapping stays at the call sites.** The helper returns the
+   raw `io::Result<()>`; the `DataLayoutError` and `RecoveryError::Io`
+   mappings are unchanged — the layer that owns the error vocabulary
+   maps the failure.
+6. **Doc truth-updates accompany the change (rule 11).** The shell's
+   data-directory-layout and recovery I/O now route their mode step
+   through `eunomia_fs::perms`, so the two statements that said the
+   shell's own-file I/O "does not route through eunomia-fs"
+   (ARCHITECTURE.md's Layering contract bullet, the fs crate's
+   `lib.rs` root doc) gain a one-clause exception naming the SEC-007
+   mode primitive. The crate graph itself is untouched (shell → fs is a
+   sanctioned edge); the store↔fs exclusion stands unchanged.
+
+Implementation (one commit with this entry):
+
+- `crates/eunomia-fs/src/perms.rs` (new): `OwnerOnlyMode`,
+  `set_owner_only` with the `#[cfg(unix)]` chmod arm and the
+  `#[cfg(not(unix))]` no-op arm (SEC-007: Windows inherits the user
+  profile's rights; compile-checked by CI's Windows leg, the D-048
+  pattern), module docs, Unix behavior tests.
+- `crates/eunomia-fs/src/lib.rs`: `pub mod perms;` + the module-list
+  line + the root-doc exception clause.
+- `src-tauri/src/data_dirs.rs`: `secure_backups_dir` loses its cfg
+  split and its `BACKUPS_DIR_MODE` literal; the body is the helper call
+  mapped into `DataLayoutError`.
+- `src-tauri/src/recovery.rs`: `secure_owner_only` /
+  `secure_owner_only_best_effort` lose their cfg splits and literals;
+  bodies are the helper call (hard) / `let _ =` (best-effort).
+- `crates/eunomia-fs/src/backup.rs`: `create_backups_root`'s Unix arm
+  feeds `DirBuilder::mode` from `OwnerOnlyMode::Directory.raw_mode()`.
+- `ARCHITECTURE.md`: the shell sentence of the store↔fs bullet gains
+  the mode-primitive exception clause.
+
+Testing:
+
+- `perms.rs` Unix tests: a pre-loosened directory (`0755`) and file
+  (`0644`) land at exactly `0o700`/`0o600` on the next call — the
+  fixtures are put into explicit pre-call modes, not freshly created
+  paths, because a fresh `create_dir`/`write` mode is umask-filtered
+  and would coincide with the expected result under a restrictive
+  umask (review round 1, finding 6); a missing path is an `Err` (the
+  callers' mapping input); a non-Unix test pins the no-op arm's
+  `Ok(())` (runs on CI's Windows leg, REL-001). The assertions pin
+  literal expected modes through a `0o7777` mask — never read from
+  `OwnerOnlyMode`, and wide enough to catch setuid/setgid/sticky
+  pollution — so a mutated value fails its own test.
+- The site pins stay green unchanged: data_dirs' `0700`-exact /
+  converge / rerun pins, recovery's `0600` pins (the preserved file,
+  the sibling, the replaced database), backup.rs's born-`0700` pin, and
+  the store's `0600` suite (untouched code).
+
+Mutation record (rule 4, run before the check chain; re-run after the
+review-round test changes, counts are the re-run's):
+
+- M1 — the helper's Unix arm replaced with a silent `Ok(())`: reddens
+  all three Unix `perms` tests (the two exact-mode pins and the
+  missing-path `expect_err`) AND the shell site pins (data_dirs ×3,
+  recovery ×3 — the sites genuinely depend on the helper). backup.rs's
+  born-`0700` pin is NOT M1-sensitive — it consumes `raw_mode()`,
+  which M1 leaves intact; it is covered by M2.
+- M2 — `raw_mode()` returning a wrong value (`0o666`, and `0o1700`
+  for the widened `0o7777` mask): reddens the exact-mode pins, the
+  backup.rs born-`0700` pin's source, and (for `0o1700`) demonstrates
+  the mask catches setuid/sticky pollution the earlier `0o777` mask
+  ignored.
+- The `pub(crate)` + `#[cfg(unix)]` tightening of `raw_mode()`
+  (review round 1, findings 9 and its Windows-build follow-up) is
+  verified at two levels: an out-of-crate caller of `raw_mode` fails
+  with E0624, and the Windows `cargo check -p eunomia-fs --all-targets
+--target x86_64-pc-windows-msvc` compiles warning-free (the
+  ungated-crate-internal version produced a dead_code warning on the
+  Windows leg — the gate removed it).
+- All mutations verified red (exit 100 / compile failure), then green
+  after restore.
+
+Review round 1 (record; model `opencode-go/deepseek-v4.1-flash`,
+verdict "request changes", P0/P1 — none):
+
+- **P2-1, accepted.** ARCHITECTURE.md's fs module tree gains
+  `src/perms.rs`.
+- **P3-2, accepted.** The blanket negative + exception sentences in
+  ARCHITECTURE.md and the fs root doc reworded into an explicit
+  exception form ("with one exception: …").
+- **P3-3, accepted.** The fs root doc's implemented-modules
+  enumeration names `[`perms`] since T-598 (D-540)`.
+- **P3-4, accepted.** The M1 record corrected: five → (after finding
+  6's consolidation) three Unix `perms` pins; backup.rs's born-`0700`
+  pin named M2-only (M1 leaves `raw_mode` intact).
+- **P3-5, accepted.** The test mode reader masks `0o7777`, not
+  `0o777` — the `0o1700` mutant reddens under the widened mask (the
+  old mask ignored setuid/sticky pollution).
+- **P3-6, accepted.** The umask-dependent fresh-path pair dropped; the
+  explicit-fixture-mode pair (`0755`/`0644`) is the exact-mode
+  contract's guard, umask-independent by construction.
+- **P3-7 + P3-8, accepted.** `use std::fs;` is `#[cfg(unix)]`-gated
+  and a `#[cfg(not(unix))]` test pins the no-op arm's `Ok(())` on a
+  missing path (runs on CI's Windows leg; compile-verified by this
+  task's Windows-target check).
+- **P3-9, accepted.** `raw_mode()` is `pub(crate)` and (the
+  Windows-warning follow-up) `#[cfg(unix)]` — verified by E0624 on an
+  out-of-crate caller and a warning-free Windows check.
+- **P3-10, accepted.** The D-540 Russian quotation translated ("the
+  sole cfg-gated helper").
+- **P3-12, accepted (recorded, not implemented).** The core-vocabulary
+  option (d) recorded under reading 1 for the owner's proposal-9
+  decision.
+- **P3-11, P3-13 — follow-ups, not findings.** The machine pin for the
+  no-inline-mode invariant and the callers' error-mapping coverage
+  (pre-existing) go to the follow-up list.
+
+Grep acceptance (the card's check; method and numbers, recorded per the
+card):
+
+- Method: `rg -n "set_permissions|from_mode|DirBuilder" src-tauri/src
+crates/eunomia-fs/src crates/eunomia-store/src` — each hit classified
+  production vs `#[cfg(test)]` fixture by brace-matching the enclosing
+  test-module gate (the D-536 counting method); test fixtures are out
+  of scope — they set arbitrary fixture modes (`0o500`, `0o555`,
+  `0o000`), not SEC-007's owner-only modes.
+- Before: production spellings — `data_dirs.rs:254`, `recovery.rs:718`,
+  `recovery.rs:743`, `storage.rs:370`, plus backup.rs's creation
+  `DirBuilder::mode(0o700)`.
+- After: production raw owner-only modes exist only in `perms.rs` (the
+  helper's arm and `raw_mode()`) and in the store's own `storage.rs`
+  helper (reading 1); the shell sites carry no mode literals.
+
+Follow-ups for the board (the orchestrator cards them):
+
+- The store→fs edge ruling (audit proposal 9): if the owner takes
+  option (b), `storage.rs`'s `set_owner_only_mode` folds onto
+  `eunomia_fs::perms::set_owner_only` and the Layering contract text
+  and the pin's expected set gain the sanctioned edge (the audit
+  bundles the same ruling for the retry ladder and the no-clobber
+  publish — one decision, three consolidations); if option (a), the
+  two-helper shape recorded here is the end state. Escalated in this
+  task's report; the board card is the owner's.
+- A machine pin for this task's invariant (review round 1 P3-11):
+  a `config_tests`-family scan asserting no raw `0o700|0o600` in
+  production sources outside `perms.rs` (and the store's documented
+  exception) — so a future inline chmod cannot regress silently; the
+  manual grep in this entry is the interim guard.
+- The callers' chmod-failure error mapping has no forcing test
+  (review round 1 P3-13 — pre-existing coverage debt, unchanged by
+  this task): `DataLayoutError`'s chmod arm and `RecoveryError::Io`
+  op "secure" are exercised only through the mode pins' happy paths.

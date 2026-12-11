@@ -176,6 +176,8 @@ use eunomia_core::project::{BaseName, ProjectId, Scheme};
 
 #[cfg(any(test, feature = "fault-injection"))]
 use crate::fault_injection;
+#[cfg(unix)]
+use crate::perms::OwnerOnlyMode;
 
 /// The `backups` folder of the §5.5 layout, relative to the data
 /// directory — the first component of every path the core builders
@@ -620,19 +622,21 @@ fn ensure_backup_folders(data_dir: &Path, copy_path: &Path) -> Result<(), Backup
     Ok(())
 }
 
-/// Creates the `backups` root in ONE step with SEC-007's `0700` (Unix):
-/// the folder is born private, so no window exists in which a
-/// permissive root is on disk, and there is no chmod to fail after
-/// creation. The OS still applies the umask to the requested mode, but
-/// a umask can only REMOVE bits, and `0700` has no group/other bits to
-/// remove. An existing root keeps its rights — the module does not
-/// fight the owner's choices after the first creation.
+/// Creates the `backups` root in ONE step with SEC-007's `0700` (Unix,
+/// the mode value taken from [`OwnerOnlyMode::Directory`] so the raw
+/// bits live only in `perms` — DECISIONS.md D-540): the folder is born
+/// private, so no window exists in which a permissive root is on disk,
+/// and there is no chmod to fail after creation. The OS still applies
+/// the umask to the requested mode, but a umask can only REMOVE bits,
+/// and `0700` has no group/other bits to remove. An existing root keeps
+/// its rights — the module does not fight the owner's choices after the
+/// first creation.
 #[cfg(unix)]
 fn create_backups_root(backups_root: &Path) -> Result<(), BackupError> {
     use std::os::unix::fs::DirBuilderExt;
 
     fs::DirBuilder::new()
-        .mode(0o700)
+        .mode(OwnerOnlyMode::Directory.raw_mode())
         .create(backups_root)
         .or_else(|source| {
             if source.kind() == io::ErrorKind::AlreadyExists {
