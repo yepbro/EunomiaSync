@@ -224,10 +224,12 @@ fn set_then_get_round_trips_and_stores_canonical_json() {
             "100000",
         ),
         (SettingKey::LogMaxDays, SettingValue::Int(3650), "3650"),
+        // The shipped-locale member (D-531): the ui.language
+        // vocabulary is the locales the interface ships — "en" today.
         (
             SettingKey::UiLanguage,
-            SettingValue::Str("cs".to_owned()),
-            "\"cs\"",
+            SettingValue::Str("en".to_owned()),
+            "\"en\"",
         ),
         (
             SettingKey::UiTreeCollapse,
@@ -440,25 +442,53 @@ fn a_stored_value_outside_the_contract_fails_the_read_explicitly() {
     /// Decides whether an error is the variant its case expects.
     type ExpectedError = fn(&SettingsError) -> bool;
 
-    let cases: [(&str, &str, ExpectedError); 3] = [
-        ("backup.retention", "500", |source| {
+    // The string-shaped bounds (D-531) are part of the stored
+    // contract, so a planted over-cap cell fails its read exactly
+    // like any other corruption — loudly, never a silent default.
+    // The big cells are built, not spelled.
+    let over_count = {
+        let items: Vec<String> = (0..1_001).map(|at| format!("name-{at}")).collect();
+        serde_json::to_string(&items).expect("a string list always serializes")
+    };
+    let mut cases: Vec<(String, String, ExpectedError)> = vec![
+        ("scan.exclude_names".to_owned(), over_count, |source| {
             matches!(source, SettingsError::Range { .. })
         }),
-        ("sync.skip_identical", "\"yes\"", |source| {
-            matches!(source, SettingsError::Type { .. })
-        }),
-        ("default.extra_local", "{\"enabled\":true}", |source| {
-            matches!(source, SettingsError::Shape { .. })
+        (
+            "ui.tree_collapse".to_owned(),
+            format!("[\"{}\"]", "x".repeat(257)),
+            |source| matches!(source, SettingsError::Range { .. }),
+        ),
+        (
+            "ui.language".to_owned(),
+            format!("\"{}\"", "x".repeat(65)),
+            |source| matches!(source, SettingsError::Range { .. }),
+        ),
+        ("ui.language".to_owned(), "\"ru\"".to_owned(), |source| {
+            matches!(source, SettingsError::Member { .. })
         }),
     ];
+    cases.push(("backup.retention".to_owned(), "500".to_owned(), |source| {
+        matches!(source, SettingsError::Range { .. })
+    }));
+    cases.push((
+        "sync.skip_identical".to_owned(),
+        "\"yes\"".to_owned(),
+        |source| matches!(source, SettingsError::Type { .. }),
+    ));
+    cases.push((
+        "default.extra_local".to_owned(),
+        "{\"enabled\":true}".to_owned(),
+        |source| matches!(source, SettingsError::Shape { .. }),
+    ));
     for (key, json, is_expected) in cases {
         conn.execute(
-            "INSERT INTO settings (key, value, updated_at)
+            "INSERT OR REPLACE INTO settings (key, value, updated_at)
              VALUES (?1, ?2, '2026-11-18T10:00:00.000Z')",
             rusqlite::params![key, json],
         )
         .unwrap();
-        let setting_key = SettingKey::from_key(key).expect("the test keys are known");
+        let setting_key = SettingKey::from_key(&key).expect("the test keys are known");
         let err = get(&conn, setting_key)
             .expect_err("a stored value outside the contract must fail the read");
         match &err {
@@ -466,12 +496,65 @@ fn a_stored_value_outside_the_contract_fails_the_read_explicitly() {
                 key: errored,
                 source,
             } => {
-                assert_eq!(errored, key);
+                assert_eq!(errored, &key);
                 assert!(is_expected(source), "{key}: unexpected error {source:?}");
             }
             other => panic!("expected StorageError::Settings, got {other:?}"),
         }
     }
+
+    drop(conn);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn set_rejects_over_cap_values_without_writing_a_row() {
+    // D-531: the string-shaped bounds hold on the write path too — a
+    // refusal leaves the table untouched (the rejected-writes rule),
+    // and the boundary value itself stores and reads back.
+    let (conn, dir) = settings_db("cap-refusals");
+
+    let over_count: Vec<String> = (0..1_001).map(|at| format!("name-{at}")).collect();
+    let over_length = vec!["x".repeat(257)];
+    for (key, value) in [
+        (
+            SettingKey::ScanExcludeNames,
+            SettingValue::StrList(over_count),
+        ),
+        (
+            SettingKey::ScanExcludeNames,
+            SettingValue::StrList(over_length),
+        ),
+        (SettingKey::UiLanguage, SettingValue::Str("ru".to_owned())),
+    ] {
+        match set(&conn, key, value) {
+            Err(StorageError::Settings { key: errored, .. }) => {
+                assert_eq!(errored, key.as_str());
+            }
+            other => panic!(
+                "{:?}: expected a validation refusal, got {other:?}",
+                key.as_str()
+            ),
+        }
+    }
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM settings", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 0, "rejected writes must not create rows");
+
+    // The boundary: 1,000 short names store and read back intact.
+    let at_limit: Vec<String> = (0..1_000).map(|at| format!("name-{at}")).collect();
+    set(
+        &conn,
+        SettingKey::ScanExcludeNames,
+        SettingValue::StrList(at_limit.clone()),
+    )
+    .expect("1,000 names is inside the cap");
+    assert_eq!(
+        get(&conn, SettingKey::ScanExcludeNames).expect("the boundary row must read back"),
+        SettingValue::StrList(at_limit),
+        "the stored boundary value reads back unchanged"
+    );
 
     drop(conn);
     std::fs::remove_dir_all(&dir).unwrap();

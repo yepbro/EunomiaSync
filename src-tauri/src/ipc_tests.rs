@@ -2558,6 +2558,21 @@ fn journal_entries(database: &crate::db::Db) -> Vec<eunomia_store::action_log::L
     .expect("reading the journal through the executor must work")
 }
 
+/// One setting's STORED cell (raw JSON text), or `None` when the row
+/// does not exist — the fact a settings map cannot distinguish, since
+/// `settings_get` applies the default for an absent row.
+fn stored_setting(database: &crate::db::Db, key: &'static str) -> Option<String> {
+    use rusqlite::OptionalExtension;
+    tauri::async_runtime::block_on(database.run(move |tx| {
+        tx.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()
+        .map_err(crate::db::sqlite_error_to_app_error)
+    }))
+    .expect("reading the settings table through the executor must work")
+}
+
 /// One setting's value from a settings map, panicking with the map on
 /// a missing key (the map always holds all fourteen).
 fn value_of<'a>(items: &'a [crate::commands::SettingItem], key: &str) -> &'a str {
@@ -2627,12 +2642,14 @@ fn settings_set_applies_without_a_restart_and_journals_each_changed_key() {
     let database = app.state::<crate::db::Db>().inner().clone();
     let webview = main_webview(&app);
 
-    // Act: a partial update — two of the fourteen keys.
+    // Act: a partial update — two of the fourteen keys. The language
+    // value is the shipped locale (the store's ui.language vocabulary,
+    // D-531): the interface ships one catalog, "en".
     let applied = invoke_settings_set(
         &webview,
         serde_json::json!([
             { "key": "scan.max_depth", "value": "9" },
-            { "key": "ui.language", "value": "\"cs\"" },
+            { "key": "ui.language", "value": "\"en\"" },
         ]),
     )
     .expect("the save must succeed");
@@ -2641,21 +2658,26 @@ fn settings_set_applies_without_a_restart_and_journals_each_changed_key() {
     // keys applied, everything else at its default, §6.5 table order.
     assert_eq!(applied.len(), 14);
     assert_eq!(value_of(&applied, "scan.max_depth"), "9");
-    assert_eq!(value_of(&applied, "ui.language"), "\"cs\"");
+    assert_eq!(value_of(&applied, "ui.language"), "\"en\"");
     assert_eq!(value_of(&applied, "backup.retention"), "10");
 
     // Assert (2): DEF-001…004's "each setting applies without a
-    // restart", pinned at the read path: the NEXT read — a new command
-    // call over the same session's `Db` — returns the new values. The
-    // mechanism the criterion stands on is exactly this: every reader
-    // goes through the repository to the table, nothing caches in
-    // between — the scanner included (T-076: its per-scan snapshot
-    // reads the settings through the repository at every scan start),
-    // so "the next scan takes the new depth" follows from the same
-    // read path this pins.
+    // restart", pinned at the STORED row: the value lands in the
+    // table, not merely into a map that would serve the same "en"
+    // default for an absent row. The mechanism the criterion stands on
+    // is exactly this: every reader goes through the repository to the
+    // table, nothing caches in between — the scanner included (T-076:
+    // its per-scan snapshot reads the settings through the repository
+    // at every scan start), so "the next scan takes the new depth"
+    // follows from the same read path this pins.
     let items = invoke_settings_get(&webview).expect("the read must succeed");
     assert_eq!(value_of(&items, "scan.max_depth"), "9");
-    assert_eq!(value_of(&items, "ui.language"), "\"cs\"");
+    assert_eq!(
+        stored_setting(&database, "ui.language"),
+        Some("\"en\"".to_owned()),
+        "the ui.language write must land as its own stored row, not ride \
+         the default for an absent one"
+    );
 
     // Assert (3): LOG-001…004 — one `settings.changed` entry per
     // changed key, Info/User/Ok, the dotted key as the setting entity
@@ -2936,12 +2958,13 @@ fn a_failed_settings_set_rolls_back_its_journal_entries() {
     .expect("staging the trigger must work");
 
     // Act: scan.max_depth=12 applies and journals; then ui.language
-    // applies, and its journal insert aborts the whole transaction.
+    // applies (the shipped-locale member, D-531), and its journal
+    // insert aborts the whole transaction.
     let error = invoke_settings_set(
         &webview,
         serde_json::json!([
             { "key": "scan.max_depth", "value": "12" },
-            { "key": "ui.language", "value": "\"cs\"" },
+            { "key": "ui.language", "value": "\"en\"" },
         ]),
     )
     .expect_err("the staged abort must fail the save");
@@ -2960,10 +2983,17 @@ fn a_failed_settings_set_rolls_back_its_journal_entries() {
     // (scan.max_depth) and the one whose journal insert aborted
     // (ui.language) — and the journal still holds exactly the
     // baseline's one entry: the rolled-back entry vanished with the
-    // rolled-back set.
+    // rolled-back set. The language half is pinned at the STORED row:
+    // the rolled-back write must leave no row at all (a fresh
+    // database starts without one), which a settings-map assertion
+    // cannot see — the map serves the same "en" default either way.
     let items = invoke_settings_get(&webview).expect("the read must succeed");
     assert_eq!(value_of(&items, "scan.max_depth"), "9");
-    assert_eq!(value_of(&items, "ui.language"), "\"en\"");
+    assert_eq!(
+        stored_setting(&database, "ui.language"),
+        None,
+        "the rolled-back ui.language write must leave no stored row"
+    );
     let entries = journal_entries(&database);
     assert_eq!(entries.len(), 1, "only the baseline entry survived");
     assert_eq!(
@@ -3114,10 +3144,12 @@ fn a_corrupt_settings_cell_answers_the_fallback_envelope_not_validation() {
 
     // The save command's final map fails the same way — its read half
     // uses the read mapping (a healthy key cannot be saved past a
-    // corrupt sibling).
+    // corrupt sibling). The language value is the shipped locale (the
+    // store's ui.language vocabulary, D-531), so validation passes and
+    // the corrupt-sibling read is what fails.
     let error = invoke_settings_set(
         &webview,
-        serde_json::json!([{ "key": "ui.language", "value": "\"cs\"" }]),
+        serde_json::json!([{ "key": "ui.language", "value": "\"en\"" }]),
     )
     .expect_err("the save's final map must fail on the corrupt cell");
     assert_eq!(error["code"], serde_json::json!("E_DB_LOCKED"));
@@ -3153,7 +3185,7 @@ fn settings_commands_answer_honestly_without_a_database() {
     );
     let error = invoke_settings_set(
         &webview,
-        serde_json::json!([{ "key": "ui.language", "value": "\"cs\"" }]),
+        serde_json::json!([{ "key": "ui.language", "value": "\"en\"" }]),
     )
     .expect_err("the save without a database must fail");
     assert_eq!(error["code"], serde_json::json!("E_DB_LOCKED"));

@@ -33,6 +33,14 @@
 //! them. The copy into a newly created project belongs to the future
 //! project-creation task; nothing in this module reads `default.*`
 //! into any project row.
+//!
+//! The free-text shapes carry stated size bounds (D-531): a `Str`
+//! value is at most 64 characters, a `StrList` at most 1,000 items of
+//! at most 256 characters each, and `ui.language` must be one of the
+//! locales the interface ships. The bounds are part of the key
+//! contract on every path through [`SettingValue::from_json`] — a
+//! stored cell over the bound fails its read under the corrupt-cell
+//! policy, exactly like any other out-of-contract value.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -53,6 +61,33 @@ const HISTORY_MAX_REVISIONS_RANGE: (i64, i64) = (10, 1000);
 const LOG_MAX_ENTRIES_RANGE: (i64, i64) = (1000, 100000);
 /// The §6.5 `log.max_days` range: 7–3650.
 const LOG_MAX_DAYS_RANGE: (i64, i64) = (7, 3650);
+
+/// The stated size bound of a §6.5 free-form string (D-531): at most
+/// 64 characters. Any well-formed language tag fits with wide margin,
+/// and the bound keeps every [`SettingsError::Member`] on a string
+/// key from carrying more than this much user text.
+const STR_MAX_CHARS: usize = 64;
+
+/// The stated bounds of a §6.5 string list (D-531): at most 1,000
+/// items — ~140× the seven-name `scan.exclude_names` default, and
+/// far above any collapsed-section set the tree can produce.
+const STR_LIST_MAX_ITEMS: usize = 1_000;
+
+/// The stated per-item size bound of a §6.5 string list (D-531): at
+/// most 256 characters per item. A filesystem name component is at
+/// most 255 units on every supported platform (Unix `NAME_MAX` bytes,
+/// NTFS UTF-16 units), so a longer exclusion could never match a real
+/// folder; the cap admits every matchable name. Character counts
+/// (`chars().count()`), the unit SQLite's `length()` measures.
+const STR_LIST_ITEM_MAX_CHARS: usize = 256;
+
+/// The `ui.language` members (D-531): the locales the interface
+/// ships — one today (`src/i18n/index.ts`: `AppLocale = 'en'`, a
+/// single catalog). A stored value outside the shipped set can never
+/// be applied by the UI; when a second locale ships, this list grows
+/// in the same change as the frontend's locale type, the store
+/// staying the single owner of the §6.5 vocabulary.
+const UI_LANGUAGE_MEMBERS: [&str; 1] = ["en"];
 
 /// The §6.5 `scan.exclude_names` default (owner decision D-05).
 const DEFAULT_SCAN_EXCLUDE_NAMES: [&str; 7] = [
@@ -81,9 +116,10 @@ enum ValueKind {
     Boolean,
     /// An integer within the key's range.
     Integer,
-    /// A free-form string.
+    /// A closed-vocabulary string (the `ui.language` members, within
+    /// the stated size bound).
     Str,
-    /// A list of strings.
+    /// A list of strings, within the stated size bounds.
     StrList,
 }
 
@@ -126,7 +162,9 @@ pub enum SettingKey {
     /// `scan.max_depth` — repository scan depth (owner decision D-04).
     ScanMaxDepth,
     /// `scan.exclude_names` — directory names the scan skips (owner
-    /// decision D-05).
+    /// decision D-05). Bounded (D-531): at most 1,000 names of at
+    /// most 256 characters each — every matchable folder-name
+    /// component fits, nothing unbounded reaches the walk.
     ScanExcludeNames,
     /// `history.max_revisions` — revisions kept per entity.
     HistoryMaxRevisions,
@@ -134,13 +172,17 @@ pub enum SettingKey {
     LogMaxEntries,
     /// `log.max_days` — activity-log retention in days.
     LogMaxDays,
-    /// `ui.language` — the interface language.
+    /// `ui.language` — the interface language. One of the shipped
+    /// locales, at most 64 characters (D-531): today exactly `"en"`,
+    /// the single catalog the frontend carries.
     UiLanguage,
     /// `ui.tree_collapse` — the identity tokens of the collapsed
     /// section headings (UI-004's collapse state across launches;
     /// T-430/D-394). The tokens are the serving layer's own identity
     /// vocabulary; stale tokens (renamed or deleted headings) are
-    /// inert — the walk simply never matches them.
+    /// inert — the walk simply never matches them. Bounded like every
+    /// string list (D-531): at most 1,000 tokens of at most 256
+    /// characters each.
     UiTreeCollapse,
     /// `update.check_on_start` — look for updates at launch.
     UpdateCheckOnStart,
@@ -392,9 +434,11 @@ pub enum SettingValue {
     Bool(bool),
     /// An integer within the key's range (the five ranged keys).
     Int(i64),
-    /// A free-form string (`ui.language`).
+    /// A closed-vocabulary string (`ui.language`: one of the shipped
+    /// locales, at most 64 characters — D-531).
     Str(String),
-    /// A list of strings (`scan.exclude_names`).
+    /// A list of strings (`scan.exclude_names`, `ui.tree_collapse`;
+    /// at most 1,000 items of at most 256 characters — D-531).
     StrList(Vec<String>),
 }
 
@@ -421,18 +465,23 @@ impl SettingValue {
     /// range; enum members are case-sensitive strings matching the
     /// schema CHECK vocabularies; the extra-file shape is an object
     /// with exactly `enabled` (boolean) and `position`
-    /// (`"start"`/`"end"`); `scan.exclude_names` is an array whose
-    /// every element is a string (§6.5 pins no further content rules,
-    /// so an empty list and empty names are accepted).
+    /// (`"start"`/`"end"`); the string lists are arrays whose every
+    /// element is a string, within the stated size bounds (D-531: at
+    /// most 1,000 items of at most 256 characters, empty lists and
+    /// empty names included); `ui.language` is a shipped locale within
+    /// the 64-character string bound — the size check runs first, so
+    /// a long string reports the bound and a short non-member reports
+    /// the vocabulary.
     ///
     /// # Errors
     ///
     /// Returns [`SettingsError::Type`] when the JSON value is not of
     /// the key's type, [`SettingsError::Range`] when an integer is
-    /// outside the key's range, [`SettingsError::Member`] when a
-    /// string is not one of the key's allowed members, and
-    /// [`SettingsError::Shape`] when the extra-file object does not
-    /// have exactly the two required fields.
+    /// outside the key's range or a string/list size is outside the
+    /// key's bounds, [`SettingsError::Member`] when a string is not
+    /// one of the key's allowed members, and [`SettingsError::Shape`]
+    /// when the extra-file object does not have exactly the two
+    /// required fields.
     pub fn from_json(key: SettingKey, json: &serde_json::Value) -> Result<Self, SettingsError> {
         match key {
             SettingKey::DefaultScheme => Ok(SettingValue::Scheme(Scheme::from_member(
@@ -469,7 +518,20 @@ impl SettingValue {
                 json,
                 LOG_MAX_DAYS_RANGE,
             )?)),
-            SettingKey::UiLanguage => Ok(SettingValue::Str(expect_string(json)?.to_owned())),
+            SettingKey::UiLanguage => {
+                // D-531: the size cap first, the shipped-locale
+                // vocabulary second — both checks stay observable.
+                let text = expect_string(json)?;
+                if text.chars().count() > STR_MAX_CHARS {
+                    return Err(size_out_of_bounds(text.chars().count(), STR_MAX_CHARS));
+                }
+                let Some(member) = UI_LANGUAGE_MEMBERS.iter().find(|kept| **kept == text) else {
+                    return Err(SettingsError::Member {
+                        found: text.to_owned(),
+                    });
+                };
+                Ok(SettingValue::Str((*member).to_owned()))
+            }
             SettingKey::UiTreeCollapse => Ok(SettingValue::StrList(string_list(json)?)),
         }
     }
@@ -511,13 +573,19 @@ pub enum SettingsError {
         /// What the JSON value actually is.
         found: &'static str,
     },
-    /// An integer outside the key's inclusive range (§6.5 "Range"
-    /// column). `value` is wide because a JSON integer can exceed
-    /// i64 while still being stored exactly (serde_json keeps up to
-    /// u64; anything larger is held as a float and therefore reported
-    /// as a type error instead).
+    /// A bounded quantity outside its inclusive bounds: an integer
+    /// outside the key's §6.5 "Range" column, a string longer than the
+    /// key's size bound, or a string list with more items than the
+    /// key's count bound (D-531). `value` is the rejected QUANTITY —
+    /// the integer, the character count, or the item count — never
+    /// the text itself (rule 8), and `min`/`max` are the bound's
+    /// inclusive lower and upper edges (0..=MAX for the size bounds).
+    /// `value` is wide (i128) because a JSON integer can exceed i64
+    /// while still being stored exactly (serde_json keeps up to u64;
+    /// anything larger is held as a float and therefore reported as a
+    /// type error instead).
     Range {
-        /// The rejected integer.
+        /// The rejected quantity (an integer, a length, or a count).
         value: i128,
         /// The range's inclusive lower bound.
         min: i64,
@@ -525,9 +593,11 @@ pub enum SettingsError {
         max: i64,
     },
     /// A string that is not one of the key's allowed members (scheme,
-    /// base name, extra-file position).
+    /// base name, extra-file position, `ui.language` locale).
     Member {
-        /// The offending string.
+        /// The offending string. On `ui.language` this is bounded by
+        /// the key's size cap (at most 64 characters) because the cap
+        /// check runs first (D-531).
         found: String,
     },
     /// The extra-file object does not have exactly the fields
@@ -618,19 +688,41 @@ fn integer_in_range(json: &serde_json::Value, range: (i64, i64)) -> Result<i64, 
     }
 }
 
-/// Extracts an array in which every element is a string.
+/// Extracts an array in which every element is a string, within the
+/// stated size bounds (D-531): at most [`STR_LIST_MAX_ITEMS`] items,
+/// each at most [`STR_LIST_ITEM_MAX_CHARS`] characters. An over-count
+/// list reports the count; an over-length element reports its
+/// character count — numbers on the error, never the text (rule 8).
 fn string_list(json: &serde_json::Value) -> Result<Vec<String>, SettingsError> {
     let serde_json::Value::Array(items) = json else {
         return Err(type_error("array of strings", json));
     };
+    if items.len() > STR_LIST_MAX_ITEMS {
+        return Err(size_out_of_bounds(items.len(), STR_LIST_MAX_ITEMS));
+    }
     let mut names = Vec::with_capacity(items.len());
     for item in items {
         let serde_json::Value::String(name) = item else {
             return Err(type_error("string array element", item));
         };
+        let chars = name.chars().count();
+        if chars > STR_LIST_ITEM_MAX_CHARS {
+            return Err(size_out_of_bounds(chars, STR_LIST_ITEM_MAX_CHARS));
+        }
         names.push(name.clone());
     }
     Ok(names)
+}
+
+/// The size-bound refusal (D-531): the rejected quantity and its
+/// bound, as the shared `Range` carrier — the number travels, the
+/// text does not.
+fn size_out_of_bounds(found: usize, max: usize) -> SettingsError {
+    SettingsError::Range {
+        value: i128::from(found as u64),
+        min: 0,
+        max: i64::try_from(max).expect("the stated bounds fit i64"),
+    }
 }
 
 /// Parses the `default.extra_*` object: exactly `enabled` (boolean)
@@ -946,8 +1038,8 @@ mod tests {
             ),
             (
                 SettingKey::UiLanguage,
-                SettingValue::Str("cs".to_owned()),
-                serde_json::json!("cs"),
+                SettingValue::Str("en".to_owned()),
+                serde_json::json!("en"),
             ),
             (
                 SettingKey::UiTreeCollapse,
@@ -1110,6 +1202,155 @@ mod tests {
             parsed(SettingKey::ScanExcludeNames, &serde_json::json!([])),
             SettingValue::StrList(Vec::new())
         );
+    }
+
+    /// Builds a JSON array of `count` string items, each `chars`
+    /// characters long, with the item's index spelled at the tail.
+    fn json_list(count: usize, chars: usize) -> serde_json::Value {
+        serde_json::Value::Array(
+            (0..count)
+                .map(|at| {
+                    let tail = format!("{at:06}");
+                    serde_json::Value::String("x".repeat(chars.saturating_sub(tail.len())) + &tail)
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn string_lists_accept_the_cap_boundary_and_reject_one_past() {
+        // The stated bounds (D-531): 1,000 items, 256 characters per
+        // item — hardcoded here, an oracle independent of the
+        // production constants, so a mutated cap fails this test.
+        let at_limit = json_list(1_000, 16);
+        let expected: Vec<String> = match &at_limit {
+            serde_json::Value::Array(items) => items
+                .iter()
+                .map(|item| item.as_str().expect("built strings").to_owned())
+                .collect(),
+            other => panic!("the helper must build an array, got {other:?}"),
+        };
+        assert_eq!(
+            parsed(SettingKey::ScanExcludeNames, &at_limit),
+            SettingValue::StrList(expected),
+            "1,000 items is inside the cap"
+        );
+        match SettingValue::from_json(SettingKey::ScanExcludeNames, &json_list(1_001, 16)) {
+            Err(SettingsError::Range { value, min, max }) => {
+                assert_eq!(value, 1_001);
+                assert_eq!((min, max), (0, 1_000));
+            }
+            other => panic!("1,001 items must be a range error, got {other:?}"),
+        }
+        // The second string-list key rides the same bounds.
+        match SettingValue::from_json(SettingKey::UiTreeCollapse, &json_list(1_001, 16)) {
+            Err(SettingsError::Range { value, min, max }) => {
+                assert_eq!(value, 1_001);
+                assert_eq!((min, max), (0, 1_000));
+            }
+            other => panic!("1,001 collapse tokens must be a range error, got {other:?}"),
+        }
+        // Per-item length: 256 characters parses, 257 is a range
+        // error naming the size, never the text. The multibyte pair
+        // pins the UNIT of the count — characters (`chars().count()`),
+        // not bytes: "é" is 2 bytes, so a byte-counting implementation
+        // refuses the at-limit name and reports 514 for the over-limit
+        // one, and both wrong answers redden here.
+        assert_eq!(
+            parsed(SettingKey::ScanExcludeNames, &json_list(2, 256)),
+            SettingValue::StrList(match json_list(2, 256) {
+                serde_json::Value::Array(items) => items
+                    .iter()
+                    .map(|item| item.as_str().expect("built strings").to_owned())
+                    .collect(),
+                other => panic!("the helper must build an array, got {other:?}"),
+            }),
+            "256 characters per item is inside the cap"
+        );
+        match SettingValue::from_json(SettingKey::ScanExcludeNames, &json_list(1, 257)) {
+            Err(SettingsError::Range { value, min, max }) => {
+                assert_eq!(value, 257);
+                assert_eq!((min, max), (0, 256));
+            }
+            other => panic!("a 257-character item must be a range error, got {other:?}"),
+        }
+        let two_byte = "é";
+        let at_limit_two_byte = two_byte.repeat(256);
+        assert_eq!(
+            parsed(
+                SettingKey::ScanExcludeNames,
+                &serde_json::json!([at_limit_two_byte]),
+            ),
+            SettingValue::StrList(vec![two_byte.repeat(256)]),
+            "256 two-byte characters (512 bytes) is inside the character cap"
+        );
+        match SettingValue::from_json(
+            SettingKey::ScanExcludeNames,
+            &serde_json::json!([two_byte.repeat(257)]),
+        ) {
+            Err(SettingsError::Range { value, min, max }) => {
+                assert_eq!(value, 257, "the count is characters, not bytes");
+                assert_eq!((min, max), (0, 256));
+            }
+            other => panic!("a 257-character item must be a range error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ui_language_is_the_shipped_locale_within_a_size_cap() {
+        // D-531: the member set is the locales the interface ships —
+        // `{"en"}` (src/i18n: `AppLocale = 'en'`, one catalog); any
+        // other string is dead text the UI can never apply. The size
+        // cap runs FIRST, so both checks stay observable: a
+        // 65-character string reports the cap (Range), a short
+        // non-member reports the vocabulary (Member) — and no Member
+        // error on this key can carry more than 64 characters of
+        // user text.
+        assert_eq!(
+            parsed(SettingKey::UiLanguage, &serde_json::json!("en")),
+            SettingValue::Str("en".to_owned())
+        );
+        for rejected in ["ru", "cs", "", "EN"] {
+            match SettingValue::from_json(SettingKey::UiLanguage, &serde_json::json!(rejected)) {
+                Err(SettingsError::Member { found }) => {
+                    assert_eq!(found, rejected, "the member error names the rejected text");
+                }
+                other => panic!("{rejected:?} must be a member error, got {other:?}"),
+            }
+        }
+        match SettingValue::from_json(SettingKey::UiLanguage, &serde_json::json!("x".repeat(64))) {
+            Err(SettingsError::Member { .. }) => {}
+            other => panic!(
+                "a 64-character string is inside the cap, so it must reach \
+                            the member check, got {other:?}"
+            ),
+        }
+        match SettingValue::from_json(SettingKey::UiLanguage, &serde_json::json!("x".repeat(65))) {
+            Err(SettingsError::Range { value, min, max }) => {
+                assert_eq!(value, 65);
+                assert_eq!((min, max), (0, 64));
+            }
+            other => panic!("a 65-character string must be a range error, got {other:?}"),
+        }
+        // The multibyte pair pins the cap's UNIT — characters, not
+        // bytes ("я" is 2 bytes): a byte-counting implementation
+        // refuses the at-limit 64 as 128 and reports 130 for the
+        // 65-character over-limit string, and both wrong answers
+        // redden here.
+        match SettingValue::from_json(SettingKey::UiLanguage, &serde_json::json!("я".repeat(64))) {
+            Err(SettingsError::Member { .. }) => {}
+            other => panic!(
+                "a 64-character two-byte string is inside the cap, so it \
+                 must reach the member check, got {other:?}"
+            ),
+        }
+        match SettingValue::from_json(SettingKey::UiLanguage, &serde_json::json!("я".repeat(65))) {
+            Err(SettingsError::Range { value, min, max }) => {
+                assert_eq!(value, 65, "the count is characters, not bytes");
+                assert_eq!((min, max), (0, 64));
+            }
+            other => panic!("a 65-character string must be a range error, got {other:?}"),
+        }
     }
 
     #[test]

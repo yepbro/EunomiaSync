@@ -85120,3 +85120,170 @@ Post-fix chain re-run (the amended commit, all exit-code gated):
 295 (the salt seam pin in; the false live assertion removed, its test
 kept for the counter class); `cargo test --doc --workspace` 0;
 `cargo deny check` 0; `pnpm run format:check` 0.
+
+### D-531 — T-603: the §6.5 free-text keys gain stated bounds (Str 64, StrList 1000×256, `ui.language` members) and the scan exclusion list becomes a hash set — the four readings taken before the code — 2026-12-10
+
+Problem: the 2026-12-10 backend audit (part-2 P2-2, part-3
+P3-settings-bounds) leaves `settings.value` as the one user-writable
+TEXT without any size bound, and `is_excluded_name`
+(`crates/eunomia-fs/src/scan.rs`) comparing every directory entry
+against every exclusion-list name — O(entries × list), the list
+unbounded user data IPC-reachable through `settings_set`. The brief
+names the fix (a `HashSet<&str>` built once; caps in
+`SettingValue::from_json`; a `ui.language` member check; the bounds
+documented on `SettingKey`) but the "≈" caps, the failure shape at
+the boundary, the member set, and the complexity pin's oracle are
+open readings. Rule 1: fixed here before the code.
+
+Readings:
+
+1. **The exact caps.** `Str` = 64 characters; `StrList` = 1,000
+   items × 256 characters per item. Char counts (`str::chars().count()`),
+   not bytes or graphemes — the `library_validators` precedent, the
+   same unit SQLite's `length()` measures. 64: any well-formed
+   BCP-47 language tag fits with wide margin, the same spirit as the
+   schema's small-text CHECKs (name ≤ 100, title ≤ 200, label ≤ 6).
+   1,000 items: D-05's default list is 7, the settings window adds
+   names one chip at a time, and the collapsed-section set is a
+   tree's sections — 1,000 bounds the `settings_get` payload and the
+   scan's per-scan set build with ~140× headroom over the default.
+   256 chars/item: a filesystem name component is ≤ 255 units on
+   every supported platform (Unix `NAME_MAX` bytes, NTFS UTF-16
+   units), so a longer exclusion can never match a real folder — the
+   cap admits every matchable name and nothing else is lost. The
+   caps live in `from_json` (the D-039 single validation path), so
+   write validation ≡ read validation ≡ IPC validation, and a
+   corrupt cell over the cap fails its read loudly (the D-039
+   corrupt-cell policy — never a silent default).
+
+2. **The failure shape at the boundary.** A typed validation
+   refusal, never silent truncation — the D-039 explicit-over-silent
+   policy. Carrier: the existing `SettingsError::Range` variant, its
+   doc widened from "an integer outside the key's §6.5 range" to a
+   bounded quantity (an integer, a string length, a list item count)
+   outside its bounds; `value` carries the rejected NUMBER (never the
+   text — rule 8), and `min`/`max` carry the bound. Reusing `Range`
+   instead of adding `Length`/`Count` variants is deliberate: the
+   class→diagnostic table `settings_corrupt_diagnostic`
+   (`src-tauri/src/commands.rs:2828`) matches `SettingsError`
+   exhaustively and its test pins the five-class table — commands.rs
+   is t-589's frozen zone for this task, so new variants would force
+   a stop-and-report over a behaviorally identical shape; the
+   existing "outside its key's range" class-only diagnostic reads
+   honestly for a size bound. Check order on `ui.language`: the
+   length cap first, the member check second — both checks stay
+   independently observable (a 65-char string reports the cap; a
+   short non-member reports the member), and as a side effect a
+   `Member` error on this key can never carry more than 64 chars of
+   user text.
+
+3. **The `ui.language` member set.** The locales the interface
+   ships — `{"en"}` today (`src/i18n/index.ts`: `AppLocale = 'en'`,
+   one catalog). The store owns the §6.5 vocabularies (D-039); a
+   stored value outside the shipped set can never be applied by the
+   UI, so it is dead text — the exact unbounded-dead-text complaint
+   of the audit. When a second locale ships, the member list grows in
+   the same change as the frontend's locale type, the same
+   single-canon caveat every §6.5 vocabulary carries. Consequences,
+   all accepted: (a) the test suites' `"cs"` samples of the old
+   any-string contract (`src-tauri/src/ipc_tests.rs` — saves, the
+   corrupt-sibling save and the no-database save; this crate's own
+   `tests/settings.rs` round-trip; the incidental `tests/action_log.rs`
+   write inside the rollback fixture) align mechanically to `"en"`,
+   preserving each pin — `ipc_tests.rs` and `action_log.rs` are
+   unowned files, verified collision-free against the parallel
+   worktrees; (b) an existing row with a non-`"en"` value would
+   start failing its read under the corrupt-cell policy — loud, never
+   silent — and no production migration is needed because the UI never
+   offered another language: real databases hold `"en"` or no row.
+
+4. **The complexity pin's oracle.** The scan's rule-6 claim is
+   inherently temporal, so the pin is a ratio, not a wall clock: one
+   fixture tree (flat, depth-bounded), scanned twice — first with a
+   cap-sized exclusion list (1,000 names), then with the D-05 default
+   seven — and the max-list scan must stay under 20× the small-list
+   scan of the SAME tree. Correctness at cap size rides the same
+   test: the scan with the 1,000-name list still skips an excluded
+   folder and finds a repository.
+
+   Mutation verification (rule 4, measured on the fixture, debug
+   build): building the set per ENTRY instead of once — the realistic
+   regression the audit's "build a `HashSet<&str>` once" wording
+   guards — lands at ratio 66 (pin red, 3× under the bound's
+   complement); walking the SET linearly per entry (losing the
+   lookup, keeping the structure) lands at ratio 87 (red). The exact
+   pre-fix revert — a linear walk over the caller's `Vec<String>` —
+   measures ratio 5.8 and stays under the bound: std's memcmp-backed
+   equality is cheap enough that at the store's cap (1,000 × ≤256
+   chars) the linear shape costs well under a second on a 10,000-folder
+   tree. That residual is what the store caps exist to bound (reading
+   1), and the pin's floor is documented here rather than tightened:
+   a bound low enough to redden the exact revert (≈3×) would share
+   the noise floor of the filesystem walk and flake.
+
+**Review round 1 (report `/tmp/opencode/review-t-603-r1.md`,
+opencode-go/deepseek-v4.1-flash — VERDICT: APPROVE WITH FIXES, 0×P0,
+0×P1, 2×P2, 5×P3).** Taken into the amended commit, each with its own
+falsification:
+
+- **P2-1 (taken)** — the walk-level pin's comment claimed the exact
+  linear revert reddens its ratio, contradicting this entry's own 5.8
+  measurement. The comment now states what the walk pin actually
+  reddens (per-entry set rebuild 66×, linear-over-the-set 87×) and
+  what stays below its bound (the exact revert, 5.8× — the noise-floor
+  reading above). The lookup-cost claim gained its own helper-level
+  pin, `the_exclusion_lookup_cost_does_not_grow_with_the_list_size`:
+  filesystem-free, 5,000 `is_excluded_name` misses against the
+  cap-sized set versus the D-05 default set, bound 8× (green runs
+  1.2×). Mutation: the linear walk over the set structure lands at
+  200× — red; the exact-signature revert (back to
+  `options.exclude_names`) reddens by not compiling the call site.
+- **P2-2 (taken)** — every cap sample was ASCII, so the
+  "characters, not bytes" unit was unpinned and a `.len()` mutant
+  stayed green. Multibyte pairs added: `"é".repeat(256/257)` for the
+  list-item cap and `"я".repeat(64/65)` for `Str`, each expecting the
+  CHARACTER count in the error. Mutation: `chars().count()` →
+  `len()` in both checks reddens the new assertions (the at-limit
+  multibyte value refuses; the over-limit error reports the byte
+  count).
+- **P3-1 (taken)** — the `"cs"` → `"en"` alignment made the
+  `ui.language` value read-backs tautological (the write's value
+  equals the §6.5 default, so a dropped write still read back the
+  same). The applied-save test now pins the STORED row
+  (`stored_setting` — the raw cell the map cannot distinguish from a
+  default), and the rollback test pins the row's ABSENCE after the
+  rollback (stronger than the value assertion it replaces).
+  Falsification: a flipped expectation reddens (negative control;
+  commands.rs is t-589's frozen zone, so the production mutant
+  "drop the write" was not executable — the control demonstrates the
+  pin reads the stored fact, which is what changes under that
+  mutant).
+- **P3-4 (taken)** — the walk pin's baseline list was six names, the
+  comment said "the D-05 default seven". `.venv` restored; the
+  baseline is now the real default and this entry's ~140× is the
+  true ratio.
+- **P3-5 (taken)** — `ValueKind::Str` and `SettingValue::Str` no
+  longer say "free-form" (closed-vocabulary string within the stated
+  bound), and `SettingsError::Member` names `ui.language` in its
+  vocabulary list.
+- **P3-2 (follow-up, not fixed)** — the frontend's
+  `src/stores/settings/mappers.ts:22/121` and
+  `mappers.spec.ts:365-389` still describe the pair as "stored,
+  unbounded"; the mapper's own behavior (any hostile wire text walked
+  linearly) is unchanged and true, but the store contract it
+  describes is now bounded. The frontend files are outside this
+  task's grant — reported to the orchestrator as a follow-up card
+  (reword to "bounded by the store (D-531); the mapper still walks
+  any wire text", re-base the spec test's oversized sample on a
+  tampered-wire rationale).
+- **P3-3 (follow-up, not fixed)** — `docs/spec.md` §6.5 Range cells
+  for `scan.exclude_names`, `ui.language` and `ui.tree_collapse` are
+  empty, so the spec table now understates (does not falsify) the
+  contract. Spec text is the owner's document — reported as a
+  follow-up card (add `≤ 1,000 × ≤ 256 chars` / `one of: en`, owner
+  decision).
+
+Checks after the fixes (all exit 0, real exit codes): fmt --check,
+clippy --workspace --all-targets -D warnings, nextest
+(2,329 tests), `cargo test --doc --workspace`, cargo-deny (no new
+ignores), prettier format:check (DECISIONS.md touched).

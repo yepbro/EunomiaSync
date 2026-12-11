@@ -333,7 +333,7 @@ fn the_fail_then_log_error_entry_survives_the_rolled_back_operation() {
         eunomia_store::settings::set(
             &tx,
             eunomia_store::settings::SettingKey::UiLanguage,
-            eunomia_store::settings::SettingValue::Str("cs".to_owned()),
+            eunomia_store::settings::SettingValue::Str("en".to_owned()),
         )?;
         insert(
             &tx,

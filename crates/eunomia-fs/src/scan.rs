@@ -172,6 +172,7 @@
 //! than all events arrive). Parallel delivery means every assertion is
 //! on SETS of paths, never on sequences.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -271,7 +272,14 @@ pub struct ScanOptions {
     /// Folder names to skip during the walk (exact name match,
     /// case-sensitive: the list is user data and the spec pins no case
     /// folding for it). The four ALG-051 system folders are skipped in
-    /// addition to whatever is configured here.
+    /// addition to whatever is configured here. The command layer
+    /// passes the list as stored by the settings repository, whose
+    /// §6.5 bounds (D-531: at most 1,000 names of at most 256
+    /// characters) keep this parameter a bounded input; the walk
+    /// itself matches a folder's name against the whole list once,
+    /// through one hash set built at the start of
+    /// [`scan_repositories`] — the per-entry cost is one lookup, not
+    /// a walk over the list.
     pub exclude_names: Vec<String>,
 }
 
@@ -497,13 +505,29 @@ pub fn scan_repositories(
     // thread has finished, so no reference outlives it.
     let quit_observed = AtomicBool::new(false);
 
+    // The exclusion match is a per-entry HASH LOOKUP, not a per-entry
+    // walk over the list (rule 6's stated complexity; D-531): the set
+    // is built ONCE here, borrowing the names, and every walker
+    // thread's visitor shares it. Building it per entry — or matching
+    // the list linearly per entry — would make the walk cost grow
+    // with the list size; the walk stays flat from the cap-sized list
+    // down to the empty one (the ratio pin in the tests).
+    let excluded: HashSet<&str> = options
+        .exclude_names
+        .iter()
+        .map(String::as_str)
+        .chain(SYSTEM_FOLDER_NAMES.iter().copied())
+        .collect();
+
     walker.build_parallel().run(|| {
         // One visitor per walker thread, all sharing the caller's
-        // callback and the token behind shared references.
+        // callback, the exclusion set, and the token behind shared
+        // references.
         let on_event = &on_event;
         let quit_observed = &quit_observed;
+        let excluded = &excluded;
         Box::new(move |entry: Result<ignore::DirEntry, ignore::Error>| {
-            visit_entry(cancel, quit_observed, options, on_event, entry)
+            visit_entry(cancel, quit_observed, excluded, on_event, entry)
         })
     });
 
@@ -520,7 +544,7 @@ pub fn scan_repositories(
 fn visit_entry(
     cancel: &CancelToken,
     quit_observed: &AtomicBool,
-    options: &ScanOptions,
+    excluded: &HashSet<&str>,
     on_event: &impl Fn(&ScanEvent),
     entry: Result<ignore::DirEntry, ignore::Error>,
 ) -> WalkState {
@@ -595,7 +619,7 @@ fn visit_entry(
             // wins over repository detection (see the module docs).
             // The root (depth 0) is the user's explicit choice and is
             // exempt.
-            if entry.depth() > 0 && is_excluded_name(path.file_name(), options) {
+            if entry.depth() > 0 && is_excluded_name(path.file_name(), excluded) {
                 on_event(&ScanEvent::Skipped {
                     path: path.to_path_buf(),
                     reason: SkipReason::Excluded,
@@ -670,16 +694,19 @@ fn error_path(error: &ignore::Error) -> Option<&Path> {
 /// the spec pins no case folding; the system names are matched as the
 /// platforms spell them. A name-less path (the filesystem root) is
 /// never excluded.
-fn is_excluded_name(name: Option<&std::ffi::OsStr>, options: &ScanOptions) -> bool {
+///
+/// The `excluded` set is built once per walk ([`scan_repositories`]),
+/// so this check is one hash lookup per entry — the walk's cost does
+/// not grow with the list size (rule 6, D-531). The lookup goes
+/// through `to_str` because the UTF-8 gate has already accepted the
+/// whole path at this point, so the name is valid UTF-8 and the
+/// comparison stays byte-exact; a non-UTF-8 name never reaches this
+/// check (it was skipped as [`SkipReason::NotUtf8`] first).
+fn is_excluded_name(name: Option<&std::ffi::OsStr>, excluded: &HashSet<&str>) -> bool {
     let Some(name) = name else {
         return false;
     };
-    options
-        .exclude_names
-        .iter()
-        .map(String::as_str)
-        .chain(SYSTEM_FOLDER_NAMES.iter().copied())
-        .any(|excluded| std::ffi::OsStr::new(excluded) == name)
+    name.to_str().is_some_and(|name| excluded.contains(name))
 }
 
 /// `min(4, available cores)`, per ALG-050's thread cap; one thread when
@@ -1576,6 +1603,205 @@ mod tests {
             "the walk must not have delivered every folder: got {delivered} of \
              {} folders",
             FOLDER_COUNT + 1
+        );
+    }
+
+    /// Builds one 200-character exclusion/folder name: shared filler,
+    /// the index spelled at the tail. The shared filler is the point —
+    /// under a per-entry linear list walk every comparison pays the
+    /// full length before differing at the tail bytes.
+    fn wide_name(prefix: &str, index: usize) -> String {
+        let tail = format!("{index:06}");
+        format!("{prefix}{}", "f".repeat(200 - prefix.len() - tail.len())) + &tail
+    }
+
+    #[test]
+    fn a_cap_sized_exclusion_list_keeps_the_scan_cost_flat() {
+        // Rule 6's END-TO-END half (D-531): scanning the same fixture
+        // tree with the store's cap-sized list (1,000 names, the §6.5
+        // bound `settings.rs` enforces) must cost about the same as
+        // scanning it with the D-05 default seven, and the cap-sized
+        // scan must still classify correctly. What this walk-level
+        // ratio reddens, measured on this fixture (debug build): a
+        // per-entry SET REBUILD (the "built once" contract lost) lands
+        // at ratio 66, and a linear walk over the set structure at 87.
+        // What it deliberately does NOT redden: the exact pre-fix
+        // revert — a linear walk over the caller's Vec — measures 5.8
+        // here, because std's memcmp-backed equality is cheap at the
+        // capped list size; that residual is what the store's caps
+        // bound, and the lookup-cost claim itself is pinned at the
+        // helper level by
+        // `the_exclusion_lookup_cost_does_not_grow_with_the_list_size`
+        // below, where the same revert is ~140× and reddens.
+        const FOLDER_COUNT: usize = 10_000;
+        const LIST_CAP: usize = 1_000;
+        const RATIO_BOUND: u32 = 20;
+
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let root = dir.path();
+        // 10,000 plain folders with wide, tail-differing names; one of
+        // them shares its name with a list entry (excluded, correct at
+        // any list size), and one is a small repository the scan must
+        // still find.
+        let excluded_folder = root.join(wide_name("dir-", 500));
+        fs::create_dir_all(&excluded_folder).expect("creating the fixture tree must work");
+        for index in (0..FOLDER_COUNT).filter(|at| *at != 500) {
+            fs::create_dir_all(root.join(wide_name("dir-", index)))
+                .expect("creating the fixture tree must work");
+        }
+        let repo = repo_with_git_dir(root, "repo-plain");
+
+        let mut big_list: Vec<String> = (0..LIST_CAP - 1)
+            .map(|at| wide_name("dir-", 200_000 + at))
+            .collect();
+        // The one REAL match: a cap-sized list still excludes exactly
+        // the folder it names.
+        big_list.push(wide_name("dir-", 500));
+
+        // The D-05 default seven, verbatim — the comparison baseline
+        // is the real default list, not an abbreviation of it.
+        let small_list: Vec<String> = [
+            "node_modules",
+            "vendor",
+            ".git",
+            "dist",
+            "build",
+            "target",
+            ".venv",
+        ]
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+
+        let scan = |list: &[String]| {
+            let options = ScanOptions {
+                max_depth: NonZeroUsize::new(1).expect("1 is non-zero"),
+                exclude_names: list.to_vec(),
+            };
+            let excluded = std::sync::Mutex::new(false);
+            let found = std::sync::Mutex::new(false);
+            let started = std::time::Instant::now();
+            let outcome =
+                scan_repositories(root, &options, &CancelToken::new(), |event| match event {
+                    ScanEvent::Skipped { path, reason } => {
+                        if matches!(reason, SkipReason::Excluded) && path == &excluded_folder {
+                            *excluded.lock().expect("the test flag cannot be poisoned") = true;
+                        }
+                    }
+                    ScanEvent::Repository { path } => {
+                        if path == &repo {
+                            *found.lock().expect("the test flag cannot be poisoned") = true;
+                        }
+                    }
+                    ScanEvent::Directory { .. } => {}
+                });
+            (outcome, started.elapsed(), excluded, found)
+        };
+
+        // The big list first: under the mutation (a linear per-entry
+        // walk) this scan carries the whole O(entries × list) cost.
+        let (big_outcome, big_elapsed, big_excluded, big_found) = scan(&big_list);
+        let (small_outcome, small_elapsed, _small_excluded, small_found) = scan(&small_list);
+
+        assert_eq!(big_outcome, ScanOutcome::Completed);
+        assert_eq!(small_outcome, ScanOutcome::Completed);
+        assert!(
+            *big_excluded
+                .lock()
+                .expect("the test flag cannot be poisoned"),
+            "the cap-sized list must still exclude the folder it names"
+        );
+        assert!(
+            *big_found.lock().expect("the test flag cannot be poisoned")
+                && *small_found
+                    .lock()
+                    .expect("the test flag cannot be poisoned"),
+            "the small repository must be found under both list sizes"
+        );
+        eprintln!(
+            "exclusion-cost pin: cap-sized list {:?}, default list {:?}, ratio {:.1}",
+            big_elapsed,
+            small_elapsed,
+            big_elapsed.as_secs_f64() / small_elapsed.as_secs_f64().max(1e-9)
+        );
+        assert!(
+            big_elapsed.as_millis() < u128::from(RATIO_BOUND) * small_elapsed.as_millis(),
+            "the cap-sized list must not degrade the scan beyond {RATIO_BOUND}× the \
+             default list's scan: big {big_elapsed:?} vs small {small_elapsed:?} \
+             (the per-entry cost must be one hash lookup, not a list walk)"
+        );
+    }
+
+    #[test]
+    fn the_exclusion_lookup_cost_does_not_grow_with_the_list_size() {
+        // Rule 6's HELPER-LEVEL half (D-531): the per-name cost through
+        // the hash set must not grow with the list size — a cap-sized
+        // set (1,000 names) costs about the same per lookup as the
+        // D-05 default seven. Filesystem-free, so the bound is a pure
+        // CPU ratio and stable: under the pre-fix linear match the
+        // cap-sized walk pays a full-length comparison per list name
+        // (the query names share the filler and differ at the tail)
+        // — ~140× the default list's cost — and reddens; under the
+        // set it rides ~1. The exact-signature revert (back to
+        // `options.exclude_names`) reddens by not compiling this
+        // call site; the runtime-demonstrated mutation is the linear
+        // walk over the set structure (measured ~100× at the walk
+        // level, same shape here).
+        const QUERIES: usize = 5_000;
+        const LIST_CAP: usize = 1_000;
+        const RATIO_BOUND: u32 = 8;
+
+        let big_list: Vec<String> = (0..LIST_CAP).map(|at| wide_name("dir-", at)).collect();
+        let small_list: Vec<String> = [
+            "node_modules",
+            "vendor",
+            ".git",
+            "dist",
+            "build",
+            "target",
+            ".venv",
+        ]
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+        let big_set: HashSet<&str> = big_list.iter().map(String::as_str).collect();
+        let small_set: HashSet<&str> = small_list.iter().map(String::as_str).collect();
+
+        // A miss that shares the filler with the set's names: a linear
+        // match pays every byte of the shared prefix before differing
+        // at the tail; a hash lookup pays one hash either way.
+        let query = wide_name("dir-", 900_000);
+
+        let timed = |set: &HashSet<&str>| {
+            let started = std::time::Instant::now();
+            let mut hits = 0usize;
+            for _ in 0..QUERIES {
+                if is_excluded_name(Some(std::ffi::OsStr::new(query.as_str())), set) {
+                    hits += 1;
+                }
+            }
+            (started.elapsed(), hits)
+        };
+
+        let (big_elapsed, big_hits) = timed(&big_set);
+        let (small_elapsed, small_hits) = timed(&small_set);
+
+        assert_eq!(
+            (big_hits, small_hits),
+            (0, 0),
+            "the query must miss both sets — the fixtures are misses by construction"
+        );
+        eprintln!(
+            "exclusion-lookup pin: cap-sized set {:?}, default set {:?}, ratio {:.2}",
+            big_elapsed,
+            small_elapsed,
+            big_elapsed.as_secs_f64() / small_elapsed.as_secs_f64().max(1e-9)
+        );
+        assert!(
+            big_elapsed.as_micros() < u128::from(RATIO_BOUND) * small_elapsed.as_micros(),
+            "the per-name lookup cost must not grow with the list size beyond \
+             {RATIO_BOUND}×: cap-sized {big_elapsed:?} vs default {small_elapsed:?} \
+             (one hash lookup, not a walk over the list)"
         );
     }
 }
