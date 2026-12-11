@@ -1194,6 +1194,68 @@ is a finding: on Linux, first check it against D-485's recorded
 WebKitGTK defect classes (the OCR/escalation trail) — a NEW class is
 app-side and gets its own follow-up.
 
+## 19. A symlinked target loop reports the broken-link error (Windows)
+
+Source: spec §9.4 phase 1 step 2 ("A dangling link … `skipped`,
+`E_TARGET_BROKEN_LINK`"), §10's `E_TARGET_BROKEN_LINK` row; the fs
+layer's loop classification (`is_filesystem_loop` in `eunomia-fs`,
+T-604/D-538). The classification is automated where automation can
+reach: the Unix arm runs a real ELOOP fixture on every Unix CI leg (the
+self-symlink pin in `paths.rs`), the Windows arm's arithmetic is pinned
+by its `#[cfg(windows)]` unit test, compiled on the Windows legs — and
+the fact this item walks is what no Linux runner can produce: a REAL
+Windows symlink loop surfacing the Win32 refusal
+(`ERROR_CANT_RESOLVE_FILENAME`) through the app's path resolution. That
+refusal is what the fix routes to the broken-link verdict the spec
+promises; before T-604 it fell into the coarse "cannot inspect" bucket
+(`E_PROJECT_UNAVAILABLE`), sending the user hunting for a missing
+folder or a dead drive.
+
+**Prepare.** A Windows release build of the app (the common
+preparation), a throwaway scheme-A repo added as a project (the
+scenario section's common preparation). Make the project's target file
+a self-pointing symlink — creating a symlink needs the privilege
+(`SeCreateSymbolicLinkPrivilege`): run the one command below from an
+ELEVATED PowerShell, or enable Developer Mode first, then come back to
+the plain window for the run itself:
+
+```powershell
+New-Item -ItemType SymbolicLink -Path "<repo>\AGENTS.md" -Target "<repo>\AGENTS.md" -Force
+```
+
+(AGENTS.md pointing at itself: the loop the OS refuses to follow. A
+two-link loop — `AGENTS.md → CLAUDE.md → AGENTS.md` — walks the same
+verdict.)
+
+**Do.**
+
+1. Run sync (the §7.10 `sync_run` command; MAIN-024…027's "Run sync"
+   button).
+2. Read the summary's per-project rows, the target path's entry and
+   the file log for the skip line.
+
+**Pass when.**
+
+- The project's row reads `skipped` with `E_TARGET_BROKEN_LINK` and a
+  message naming the link spelling — NOT `E_PROJECT_UNAVAILABLE`
+  (§9.4 step 2's verdict; T-604's whole point). The run verdict
+  follows §9.4 phase 4 step 3: `partial` or `success` when other
+  projects were written or left unchanged beside the skip, and
+  `failed` when this skipped project is the ONLY active one — the
+  skipped row with its code is the pass signal either way, not the
+  run's overall verdict.
+- The skip's log line carries an OS code (§10: every error logs its
+  code) — the Win32 refusal rides in the details, it is not swallowed
+  by the classification.
+- The link is untouched after the run: `Get-Item <repo>\AGENTS.md`
+  still reports `LinkType: SymbolicLink` (resolution only reads; §9.4
+  preflight "changes nothing").
+
+**Restore.** Delete the symlink (`Remove-Item <repo>\AGENTS.md`),
+restore a real `AGENTS.md` (one more sync after deleting the project,
+or a manual write) if the repo is to be reused, and drop the scratch
+repo with the scenario section's common-preparation cleanup.
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for

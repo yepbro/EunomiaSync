@@ -15,7 +15,7 @@ non-prerelease release (CONTRIBUTING.md, "Making a release").
 - This document is the release gate and the index of its evidence. It
   states what is checked, by whom and when; it does not repeat the
   executable procedures. `docs/manual-smoke.md` is the in-repo home of the
-  manual smoke items (its items 1–17) and of the full Prepare/Do/Pass-when
+  manual smoke items (its numbered items) and of the full Prepare/Do/Pass-when
   scenario runs (its "Scenario runs S1–S7, S9, S10" section). A release run
   walks both files, exactly as §15.5 requires.
 - Mark a box only with a recorded result: the OS and architecture leg, the

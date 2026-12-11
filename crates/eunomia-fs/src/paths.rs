@@ -1123,7 +1123,8 @@ impl TargetPath {
 ///   and the write both want. A `read_link` composition would
 ///   re-implement the walk with a depth bound for no gain.
 /// - The link does not end at a real file — a dangling link, or a
-///   loop the OS refuses to follow (ELOOP):
+///   loop the OS refuses to follow (ELOOP on Unix,
+///   `ERROR_CANT_RESOLVE_FILENAME` on Windows):
 ///   [`TargetPathError::BrokenLink`], the `E_TARGET_BROKEN_LINK`
 ///   variant.
 /// - The resolved real path lies outside the project root:
@@ -1524,19 +1525,43 @@ fn resolve_link(candidate: &Path) -> Result<std::path::PathBuf, TargetPathError>
 /// Whether an OS refusal means the link chain cannot be followed
 /// (ELOOP — a loop, or a chain past the OS's depth cap): the
 /// resolution can never end at a real file, so the verdict is broken,
-/// like a dangling link. The constant is spelled per platform (errno
-/// values are platform-defined; Linux carries ELOOP at 40, macOS at
-/// 62 — verified against xnu's `bsd/sys/errno.h`; 32 there is EPIPE);
-/// where the platform's spelling is unknown here the refusal
-/// classifies as the coarse [`TargetPathError::NotReadable`] bucket —
-/// the exact OS code still rides in the source for the §10 log line.
+/// like a dangling link. The constant is the platform's own spelling,
+/// not a hand-copied number (T-604/D-538): rustix's
+/// `Errno::LOOP` carries the errno value on every Unix target (Linux
+/// 40, macOS 62 — 32 there is EPIPE), and on Windows the Win32
+/// `ERROR_CANT_RESOLVE_FILENAME` is what std itself classifies as
+/// `ErrorKind::FilesystemLoop` — the unstable std kind
+/// (std 1.99.1 `library/std/src/sys/io/error/windows.rs:66`), so the
+/// raw-code comparison stays. A refusal carrying any other code —
+/// or no code at all — classifies as the coarse
+/// [`TargetPathError::NotReadable`] bucket: the exact OS code still
+/// rides in the source for the §10 log line.
 fn is_filesystem_loop(raw_os_error: Option<i32>) -> bool {
     match raw_os_error {
-        Some(code) if cfg!(target_os = "linux") => code == 40, // ELOOP
-        Some(code) if cfg!(target_os = "macos") => code == 62, // ELOOP
+        #[cfg(unix)]
+        Some(code) => code == rustix::io::Errno::LOOP.raw_os_error(),
+        #[cfg(windows)]
+        Some(code) => code == ERROR_CANT_RESOLVE_FILENAME,
         _ => false,
     }
 }
+
+/// `ERROR_CANT_RESOLVE_FILENAME`: the Win32 refusal resolving a
+/// symlink loop surfaces — std classifies it as
+/// `ErrorKind::FilesystemLoop` (the unstable kind; std 1.99.1
+/// `library/std/src/sys/io/error/windows.rs:66`), so it is this
+/// module's Windows loop constant. The named constant comes from
+/// windows-sys itself: the crate's `Win32_Storage_FileSystem` feature
+/// transitively enables `Win32_Foundation` (the windows-sys 0.61.2
+/// feature closure: FileSystem → Storage → Win32 → Foundation, its
+/// `Cargo.toml` features table; verified by `cargo tree -e features`),
+/// so the platform's own spelling is used, not a hand-copied number
+/// (T-604/D-538 — the review round corrected the D-095-era
+/// "Foundation is not enabled" premise that atomic.rs's
+/// `ERROR_SHARING_VIOLATION` comment still carries).
+#[cfg(windows)]
+const ERROR_CANT_RESOLVE_FILENAME: i32 =
+    windows_sys::Win32::Foundation::ERROR_CANT_RESOLVE_FILENAME as i32;
 
 /// Whether `candidate` lies inside `root`, compared component-wise
 /// between the two canonical forms — BYTE-EXACT on every platform;
@@ -1577,7 +1602,8 @@ fn inside_root(root: &Path, candidate: &Path) -> bool {
 pub enum TargetPathError {
     /// The target is a symlink whose chain does not end at a real
     /// file: dangling (`NotFound`), or a loop the OS refuses to
-    /// follow (ELOOP, where the platform's spelling is known) — the
+    /// follow (ELOOP on Unix, `ERROR_CANT_RESOLVE_FILENAME` on
+    /// Windows — the platform's own constants, T-604/D-538) — the
     /// `E_TARGET_BROKEN_LINK` variant. The
     /// path is the link spelling the probes were asked about; the OS
     /// error distinguishes the two shapes.
@@ -3343,9 +3369,78 @@ mod tests {
             matches!(&err, TargetPathError::BrokenLink { .. }),
             "a loop must be BrokenLink, got: {err:?}"
         );
+        assert_eq!(
+            err.os_code(),
+            Some(rustix::io::Errno::LOOP.raw_os_error()),
+            "the OS code the §10 log line carries is the platform's own ELOOP \
+             (rustix's constant, never a hand-copied number)"
+        );
+    }
+
+    /// Whether an OS refusal is classified as the link chain's loop
+    /// refusal (the private classifier's contract, T-604): the
+    /// platform's own loop constant is the classification, and every
+    /// other refusal — a denied probe, a missing code — stays out of
+    /// it (the coarse not-readable bucket keeps them, the
+    /// D-084/D-090 posture).
+    #[cfg(unix)]
+    #[test]
+    fn the_loop_classifier_answers_only_the_platforms_loop_code() {
+        // The positive: the platform's own ELOOP spelling (rustix's
+        // constant — Linux 40, macOS 62 — never a hand-copied number).
         assert!(
-            err.os_code().is_some(),
-            "the OS refused the resolution: the code rides along"
+            is_filesystem_loop(Some(rustix::io::Errno::LOOP.raw_os_error())),
+            "the platform's loop refusal must classify as a loop"
+        );
+        // The negative that guards the coarse bucket: a denied probe
+        // (EPERM) is an access refusal, never a broken link.
+        assert!(
+            !is_filesystem_loop(Some(rustix::io::Errno::PERM.raw_os_error())),
+            "a denied probe must not classify as a loop"
+        );
+        assert!(
+            !is_filesystem_loop(None),
+            "no OS code — nothing to classify as a loop"
+        );
+    }
+
+    /// The Windows arm's arithmetic, pinned where it compiles (run by
+    /// the CI Windows legs; compile-verified from Linux with
+    /// `cargo check --all-targets --target x86_64-pc-windows-msvc`).
+    /// The REAL Windows fact — that resolving a symlink loop surfaces
+    /// exactly this Win32 refusal — is the manual smoke item
+    /// (docs/manual-smoke.md, item 19).
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_loop_code_classifies_as_a_filesystem_loop() {
+        // The external vector, pinned once: windows-sys's constant is
+        // the 1921 the classification fact was verified against
+        // (windows-sys 0.61.2 `Win32/Foundation/mod.rs:1209`). A
+        // windows-sys bump drifting the value reddens this pin instead
+        // of silently re-pointing the classifier.
+        assert_eq!(
+            windows_sys::Win32::Foundation::ERROR_CANT_RESOLVE_FILENAME as i32,
+            1921,
+            "the dependency's loop constant must stay the verified 1921"
+        );
+        assert!(
+            is_filesystem_loop(Some(ERROR_CANT_RESOLVE_FILENAME)),
+            "the platform's loop refusal (ERROR_CANT_RESOLVE_FILENAME) \
+             must classify as a loop"
+        );
+        // The denied-probe negative (the Windows twin of the Unix
+        // PERM negative): an access refusal is never a broken link —
+        // the over-broad-classifier direction the coarse bucket
+        // depends on (the D-084/D-090 posture).
+        assert!(
+            !is_filesystem_loop(Some(
+                windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32
+            )),
+            "a denied probe must not classify as a loop"
+        );
+        assert!(
+            !is_filesystem_loop(None),
+            "no OS code — nothing to classify as a loop"
         );
     }
 

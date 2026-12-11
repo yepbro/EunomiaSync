@@ -86481,3 +86481,200 @@ zero Cyrillic inside this entry (grep), zero `eunomi-fs` spellings in
 the pin (grep), and the eight-entry count now stated. The full check
 chain re-run green after them (the amended commit); the review phase
 is complete after this round (no third round).
+
+### D-538 — T-604: the symlink-loop classification carries the platforms' own constants — rustix `Errno::LOOP` under `cfg(unix)`, windows-sys's `ERROR_CANT_RESOLVE_FILENAME` under `cfg(windows)` — 2026-12-11
+
+Problem: the 2026-12-10 audit, part-2 P2-1. `paths.rs`'s
+`is_filesystem_loop` — the classifier that routes a link chain the OS
+refuses to follow into [`TargetPathError::BrokenLink`] (`E_TARGET_BROKEN_LINK`,
+the §9.4 preflight step 2 promise) — hand-copies the errno values under
+`cfg!` (`target_os = "linux"` → 40, `target_os = "macos"` → 62) and answers
+`false` on every other target. A Windows symlink loop therefore leaves
+`resolve_link` as `NotReadable`, which the command layer maps to
+`E_PROJECT_UNAVAILABLE` ("folder moved or deleted, drive disconnected, no
+read rights") while the module's own contract and the spec promise
+`E_TARGET_BROKEN_LINK` — the user hunts a missing folder instead of the
+broken link. The hand-copied numbers are also a rule-3 violation kept true
+by reading headers, where each platform's own constant exists.
+
+Verified facts (rule 2, installed sources; the ТЗ's "check the Win32
+number against the header" instruction earned its keep):
+
+- `ERROR_CANT_RESOLVE_FILENAME` is **1921**, not the plausible-looking 192
+  a hand-spelling could guess: windows-sys 0.61.2
+  `src/Windows/Win32/Foundation/mod.rs:1209` (`pub const
+ERROR_CANT_RESOLVE_FILENAME: WIN32_ERROR = 1921u32`). std 1.99.1
+  classifies exactly this code as `ErrorKind::FilesystemLoop` on Windows
+  (`library/std/src/sys/io/error/windows.rs:66`), and `libc::ELOOP` as
+  `FilesystemLoop` on every Unix (`…/unix.rs:156`). **Correction
+  (review round 1, below):** the first implementation spelled 1921 by
+  hand under the premise "the named constant lives in the not-enabled
+  `Win32_Foundation`" — a premise inherited from atomic.rs's
+  `ERROR_SHARING_VIOLATION` comment (D-095 era) and FALSE:
+  windows-sys's feature closure (`Win32_Storage_FileSystem` →
+  `Win32_Storage` → `Win32` → `Win32_Foundation`, the crate's own
+  `Cargo.toml` features table; confirmed by `cargo tree -e features`)
+  enables `Win32_Foundation` in this crate's Windows build already, so
+  the platform's own constant is now used directly and the hand-copied
+  number is gone from the production arm.
+- `rustix::io::Errno::LOOP` is usable with the crate's existing edge:
+  rustix 1.1.6's `io` module is NOT feature-gated (`src/lib.rs:226`, the
+  crate enables only `fs`), `Errno` is re-exported there
+  (`src/io/mod.rs:20`), `LOOP` is defined on both backends the workspace
+  builds (`backend/linux_raw/io/errno.rs:395-396`, from
+  `errno::ELOOP`; `backend/libc/io/errno.rs:527`, from `c::ELOOP` — Linux
+  linux_raw, macOS libc), and `raw_os_error()` is a `const fn` returning
+  `i32` (`backend/linux_raw/io/errno.rs:74`;
+  `backend/libc/io/errno.rs:1101`). No new dependency, no new feature, no
+  new ignore — cargo-deny stays untouched (rule 9).
+- std's `ErrorKind::FilesystemLoop` would collapse both platforms but is
+  still `#[unstable]` in 1.99.1 (`core/src/io/error.rs:840-841`, per the
+  audit) — hence the raw-code classification stays.
+
+Forks, decided before code (rule 1):
+
+1. **One platform-neutral classifier with cfg-gated arms** (the ТЗ's
+   "cfg structure that compiles on both platforms"): `is_filesystem_loop`
+   keeps its signature and its one call site (`resolve_link`); the Unix
+   arm compares against `rustix::io::Errno::LOOP.raw_os_error()`, the
+   Windows arm against `ERROR_CANT_RESOLVE_FILENAME` under
+   `#[cfg(windows)]` — after the review-round correction (below), the
+   constant is windows-sys's own `Win32::Foundation` item aliased to
+   `i32`, not a hand-copied number. The residual `_ => false` arm keeps
+   the fn total on exotic targets (the old "unknown spelling → coarse
+   bucket" posture, stated in the rewritten doc).
+2. **Windows-arm testing fork.** The OS-behavior fact — that a real
+   Windows symlink loop surfaces this Win32 refusal through the app's
+   canonicalization — cannot be produced on a Linux runner: it is manual
+   smoke item 19 in `docs/manual-smoke.md` (rule 11: what automation
+   cannot prove goes to the checklist, not a pseudo-test). What CAN be
+   automated is: the arm's arithmetic and the constant pairing — a
+   `#[cfg(windows)]` unit test (positive on the constant, the
+   denied-probe negative on `ERROR_ACCESS_DENIED`, negative on `None`,
+   and the external-vector pin of the constant's verified value 1921)
+   compiled for Windows targets and run by the CI Windows legs, whose
+   compilation is verified on this Linux box by a cargo check of the
+   crate against the `x86_64-pc-windows-msvc` target (`--all-targets`,
+   so the test targets compile too; the target's std is installed here,
+   per `rustup target list --installed`). The Unix arm is pinned twice:
+   the existing real-ELOOP fixture (a self-symlink in a tempdir →
+   `BrokenLink`) gains the exact-code pin (`os_code()` ==
+   `Errno::LOOP.raw_os_error()`, the platform's own constant — never a
+   hand-copied 40/62), and a direct classifier unit test adds the
+   negatives (a `PERM` refusal and a `None` are never a loop — guarding
+   the over-classification direction the D-084/D-090 access-bucket
+   posture depends on).
+3. **No red-first on Linux — stated honestly.** The bug is invisible on
+   Linux: the old hand-copied `40 == 40` and the new
+   `Errno::LOOP.raw_os_error() == 40` agree there, so the new tests are
+   born green on this platform. The changed-platform proof is smoke item
+   19; the tests' teeth are proven by mutation instead (the record below),
+   which is the posture the ТЗ names for the mutation check ("revert to
+   the NotReadable classification → the test goes red"). A revert to the
+   hand-copied numbers is behaviorally identical on Linux by definition —
+   it is a rule-3 discipline violation caught by review, not by a runtime
+   test, and this entry is the record that says so.
+4. **spec.md untouched.** §9.4 step 2 promises `E_TARGET_BROKEN_LINK` for
+   "a dangling link" and names no loop; the loop → broken-link verdict is
+   the module's own contract (the `resolve_target_path` verdict list),
+   which this fix makes true on Windows. No spec sentence becomes true or
+   false by this change; the §10 wire is unchanged (the same
+   `E_TARGET_BROKEN_LINK` skip, now on Windows too).
+5. **Collateral doc riders** (rule 11, same change):
+   `tests/fault_injection.rs`'s no-follow oracle cites "paths.rs's errno
+   table" — reworded to the constant (its hand-copied `eloop = 40/62`
+   assertion pin stays: it is a correct, independent §10 log-line oracle
+   in a test this task does not own beyond the citation); and
+   `docs/release-checklist.md`'s "items 1–17" count — already stale since
+   smoke item 18 landed — is generalized when smoke item 19 joins.
+
+Falsifiability (rule 4): the strengthened fixture test pins the verdict
+variant (BrokenLink — the mutation that restores the NotReadable
+classification reddens it) and the exact OS code; the classifier unit
+test pins the positive (the platform's loop code) and the negatives (a
+denied probe, a missing code — the over-broad-classifier mutation
+reddens the negative). The oracle is the platform's own constant
+(`rustix::io::Errno::LOOP` / the named Win32 const), never a mirror of
+the classifier's body.
+
+Review round 1 (deepseek-v4.1-flash; report
+`/tmp/opencode/review-t-604-r1.md`): no P0/P1, one P2 and six P3 — one
+rejected with the code checked, the rest fixed in this amend.
+
+- **P2-1, accepted — the "not-enabled `Win32_Foundation`" premise was
+  false.** The first implementation spelled 1921 by hand, copying
+  atomic.rs's D-095-era spelling-note premise that the named constant
+  lives in a feature the crate does not enable. The reviewer verified
+  (and this session re-verified: the features table, `cargo tree -e
+features --target x86_64-pc-windows-msvc`, and the compile) that
+  windows-sys's feature closure `Win32_Storage_FileSystem` →
+  `Win32_Storage` → `Win32` → `Win32_Foundation` enables Foundation in
+  this crate's Windows build already. The production arm now aliases
+  windows-sys's own constant (`windows_sys::Win32::Foundation::
+ERROR_CANT_RESOLVE_FILENAME as i32`) — the platform fact comes from
+  the platform's crate, no `Cargo.toml` change, cargo-deny untouched —
+  and the const doc, this entry's verified-facts bullet and fork 1, and
+  the commit message state the corrected premise. The value fact (1921,
+  `Foundation/mod.rs:1209`) survives as the test's external-vector pin.
+- **P3-1, accepted.** The Windows test's evidence comment now quotes the
+  check WITH `--all-targets` (plain `cargo check` does not compile test
+  code; D-538 fork 2 already had it right).
+- **P3-2, accepted.** The Windows test gains the denied-probe negative
+  (`ERROR_ACCESS_DENIED`, the Windows twin of the Unix `PERM` negative —
+  guarding the over-broad direction on the only platform where the arm
+  compiles) and the external-vector value pin (`assert_eq!(… as i32,
+1921)`) — the reviewer's value-blindness point (the test and the arm
+  sharing one const name would let a value drift through green) is
+  closed by pinning the verified number once, with its source citation.
+  The cfg(windows) mutations' red can only be demonstrated on a Windows
+  runner (not runnable from this Linux box); their shape is the same
+  M1/M2 shape proven red on the Unix side, and the compile-level proof
+  (the `--target x86_64-pc-windows-msvc --all-targets` check, exit 0)
+  covers what this machine can reach.
+- **P3-3, accepted.** Smoke item 19: "every CI leg" → "every Unix CI
+  leg" (the fixture is `#[cfg(unix)]`; the matrix includes
+  `windows-latest`).
+- **P3-4, accepted.** Smoke item 19's pass criterion now states the
+  §9.4 phase 4 step 3 rule honestly: the skipped row with its code is
+  the pass signal; the run verdict is `partial`/`success` beside other
+  written/unchanged projects and `failed` when the skipped project is
+  the only active one — an operator following the item literally no
+  longer reads the correct behavior as a failure.
+- **P3-5, accepted.** The `resolve_target_path` contract bullet names
+  both loop spellings (ELOOP on Unix, `ERROR_CANT_RESOLVE_FILENAME` on
+  Windows), as the `BrokenLink` variant doc already did.
+- **P3-6, rejected as a fix — follow-up card.** The reviewer's own
+  verified residual: an ELOOP on an INTERMEDIATE component (a
+  multi-component name — unreachable through the pipeline, whose names
+  are enum-sourced single components, §5.7) still lands in NotReadable
+  from the plain-probe refusal arms. Pre-existing behavior outside this
+  task's path; widening `resolve_target_path`'s refusal arms is its own
+  task. Follow-up for the orchestrator's board.
+- Also adopted from the round's observations: the D-538 fork 2 wording
+  ("compiled everywhere" → compiled for Windows targets).
+
+Mutation record for the amended code: M1 (classifier always false) and
+M2 (`Some(_) => true`) were re-verified against the Unix pins before the
+amend (both red, exit 100, then green after restore — the record above);
+the new Windows-side pins (value 1921, `ACCESS_DENIED` negative) are
+their shape twins and run on the CI Windows legs.
+
+Post-fix chain re-run, all exit-code gated: `cargo fmt --all --check` 0;
+`cargo clippy --workspace --all-targets -- -D warnings` 0;
+`cargo nextest run --no-fail-fast --test-threads=4` exit 0 (2348
+passed); `cargo test --doc --workspace` 0; `cargo deny check` 0 (no new
+ignores); `cargo check -p eunomia-fs --all-targets --target
+x86_64-pc-windows-msvc` 0; `pnpm run format:check` 0 (after prettier on
+DECISIONS.md and manual-smoke.md).
+
+Follow-ups for the board (the orchestrator cards them):
+
+- atomic.rs:1262-1267 (and DECISIONS.md's D-095-era claim at the
+  :7956 area) carry the same false "Foundation is not enabled" premise
+  the review corrected here — atomic.rs is outside this task's owned
+  files, so its comment and the alias opportunity (the same feature
+  closure enables it) belong to a follow-up.
+- The intermediate-component ELOOP residual (P3-6, above): route
+  `resolve_target_path`'s plain-probe/parent refusal arms through the
+  loop classifier too, or state the single-component restriction in the
+  contract — its own task.

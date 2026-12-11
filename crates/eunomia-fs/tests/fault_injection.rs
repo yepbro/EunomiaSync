@@ -770,8 +770,9 @@ fn an_entry_swapped_in_the_rename_verify_window_refuses_the_nofollow_verify_read
         "the no-follow read refuses the link instead of reading it: {:?}",
         failed.mismatch
     );
-    // ELOOP's spelling is platform-defined (paths.rs's errno table,
-    // `is_filesystem_loop`): Linux 40, macOS 62 (xnu's
+    // ELOOP's spelling is platform-defined (paths.rs's
+    // `is_filesystem_loop`, now carrying the platforms' own constants
+    // — T-604/D-538): Linux 40, macOS 62 (xnu's
     // `bsd/sys/errno.h`). The exact code rides for the §10 log line;
     // a verify read that followed the link answers the digest shape
     // instead — this code is the no-follow oracle.
