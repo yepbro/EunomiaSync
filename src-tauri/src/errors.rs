@@ -248,15 +248,20 @@ pub(crate) struct ErrorDetails {
     /// `ErrorKind`'s Debug name (`"PermissionDenied"`,
     /// `"StorageFull"`, …); the shared SQLite base classifier
     /// (`db::sqlite_error_to_app_error`) records rusqlite `ErrorCode`'s
-    /// Debug name (`"DatabaseBusy"`, `"SystemIoFailure"`, …) — and
-    /// those tags are load-bearing: `Db::run`'s busy-retry cycle
-    /// reads exactly `"DatabaseBusy"`/`"DatabaseLocked"` from this
-    /// field to decide what to replay (D-050), so a producer must not
-    /// "tidy" them into io-kinds; and command code attaches its own
-    /// named labels where no OS fact exists (`"OpenerError"`, …).
-    /// The fallback that keeps a diagnostic value on platforms and
-    /// errors that carry no raw OS code (BKP-005: "OS code **or**
-    /// error type").
+    /// Debug name (`"DatabaseBusy"`, `"SystemIoFailure"`, …); and
+    /// command code attaches its own named labels where no OS fact
+    /// exists (`"OpenerError"`, …). Pure diagnostics (T-631/D-534):
+    /// the values feed the §10 log line and the UI's Details section —
+    /// the frontend keys on specific labels such as `"NoDatabase"` —
+    /// and nothing on the Rust side parses them: the busy-retry
+    /// admission reads the typed `AppError::busy_locked_class` marker
+    /// only the base classifier sets, never these strings, so a
+    /// producer reusing a busy-looking label cannot wander into the
+    /// retry cycle. The classifier's
+    /// per-class Debug spellings stay a stable diagnostic vocabulary,
+    /// pinned by `db_tests.rs`. The fallback that keeps a diagnostic
+    /// value on platforms and errors that carry no raw OS code
+    /// (BKP-005: "OS code **or** error type").
     pub(crate) os_kind: Option<String>,
     /// The underlying error's `Display` text (e.g.
     /// `"Permission denied (os error 13)"`) — raw diagnostic material
@@ -305,6 +310,23 @@ pub(crate) struct AppError {
     /// the OS code, kind, and message, when the failure came from the
     /// OS. `null` when there is nothing technical to attach.
     pub(crate) details: Option<ErrorDetails>,
+    /// The busy-retry admission marker (D-534): `true` only when this
+    /// error was classified from SQLite's busy/locked class by the base
+    /// classifier (`db::sqlite_error_to_app_error`), the field's only
+    /// writer — it sets the marker from the same typed
+    /// `rusqlite_error_is_busy_locked` verdict the executor's own
+    /// `BEGIN`/`COMMIT` edges check. `Db::run`'s retry cycle reads it
+    /// (through `db::app_error_is_busy_locked`) instead of the
+    /// free-form `details.os_kind` label it read before (T-631, the
+    /// audit's stringly-typed-predicate finding): a hand-built error
+    /// carrying a busy-looking kind label no longer enters the cycle.
+    /// Never serialized: the marker is an in-process executor fact,
+    /// not part of the §7.10 wire contract (`#[serde(skip)]` keeps the
+    /// exported types unchanged), so a deserialized — or
+    /// wire-round-tripped — error simply arrives unmarked, which is
+    /// the honest form: nothing past the process boundary retries.
+    #[serde(skip)]
+    pub(crate) busy_locked_class: bool,
 }
 
 impl AppError {
@@ -317,6 +339,7 @@ impl AppError {
             message_key: code.message_key().to_owned(),
             params: BTreeMap::new(),
             details: None,
+            busy_locked_class: false,
         }
     }
 
@@ -539,6 +562,7 @@ mod tests {
                 os_kind: Some("PermissionDenied".to_owned()),
                 os_message: Some("Permission denied (os error 13)".to_owned()),
             }),
+            busy_locked_class: false,
         };
 
         // Act: the §7.10 wire form, exactly as the webview receives it.

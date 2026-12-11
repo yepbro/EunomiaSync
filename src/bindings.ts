@@ -2725,15 +2725,20 @@ export type ErrorDetails_Deserialize = {
 	 *  `ErrorKind`'s Debug name (`"PermissionDenied"`,
 	 *  `"StorageFull"`, …); the shared SQLite base classifier
 	 *  (`db::sqlite_error_to_app_error`) records rusqlite `ErrorCode`'s
-	 *  Debug name (`"DatabaseBusy"`, `"SystemIoFailure"`, …) — and
-	 *  those tags are load-bearing: `Db::run`'s busy-retry cycle
-	 *  reads exactly `"DatabaseBusy"`/`"DatabaseLocked"` from this
-	 *  field to decide what to replay (D-050), so a producer must not
-	 *  "tidy" them into io-kinds; and command code attaches its own
-	 *  named labels where no OS fact exists (`"OpenerError"`, …).
-	 *  The fallback that keeps a diagnostic value on platforms and
-	 *  errors that carry no raw OS code (BKP-005: "OS code **or**
-	 *  error type").
+	 *  Debug name (`"DatabaseBusy"`, `"SystemIoFailure"`, …); and
+	 *  command code attaches its own named labels where no OS fact
+	 *  exists (`"OpenerError"`, …). Pure diagnostics (T-631/D-534):
+	 *  the values feed the §10 log line and the UI's Details section —
+	 *  the frontend keys on specific labels such as `"NoDatabase"` —
+	 *  and nothing on the Rust side parses them: the busy-retry
+	 *  admission reads the typed `AppError::busy_locked_class` marker
+	 *  only the base classifier sets, never these strings, so a
+	 *  producer reusing a busy-looking label cannot wander into the
+	 *  retry cycle. The classifier's
+	 *  per-class Debug spellings stay a stable diagnostic vocabulary,
+	 *  pinned by `db_tests.rs`. The fallback that keeps a diagnostic
+	 *  value on platforms and errors that carry no raw OS code
+	 *  (BKP-005: "OS code **or** error type").
 	 */
 	os_kind?: string | null,
 	/**
@@ -2765,15 +2770,20 @@ export type ErrorDetails_Serialize = {
 	 *  `ErrorKind`'s Debug name (`"PermissionDenied"`,
 	 *  `"StorageFull"`, …); the shared SQLite base classifier
 	 *  (`db::sqlite_error_to_app_error`) records rusqlite `ErrorCode`'s
-	 *  Debug name (`"DatabaseBusy"`, `"SystemIoFailure"`, …) — and
-	 *  those tags are load-bearing: `Db::run`'s busy-retry cycle
-	 *  reads exactly `"DatabaseBusy"`/`"DatabaseLocked"` from this
-	 *  field to decide what to replay (D-050), so a producer must not
-	 *  "tidy" them into io-kinds; and command code attaches its own
-	 *  named labels where no OS fact exists (`"OpenerError"`, …).
-	 *  The fallback that keeps a diagnostic value on platforms and
-	 *  errors that carry no raw OS code (BKP-005: "OS code **or**
-	 *  error type").
+	 *  Debug name (`"DatabaseBusy"`, `"SystemIoFailure"`, …); and
+	 *  command code attaches its own named labels where no OS fact
+	 *  exists (`"OpenerError"`, …). Pure diagnostics (T-631/D-534):
+	 *  the values feed the §10 log line and the UI's Details section —
+	 *  the frontend keys on specific labels such as `"NoDatabase"` —
+	 *  and nothing on the Rust side parses them: the busy-retry
+	 *  admission reads the typed `AppError::busy_locked_class` marker
+	 *  only the base classifier sets, never these strings, so a
+	 *  producer reusing a busy-looking label cannot wander into the
+	 *  retry cycle. The classifier's
+	 *  per-class Debug spellings stay a stable diagnostic vocabulary,
+	 *  pinned by `db_tests.rs`. The fallback that keeps a diagnostic
+	 *  value on platforms and errors that carry no raw OS code
+	 *  (BKP-005: "OS code **or** error type").
 	 */
 	os_kind: string | null,
 	/**

@@ -2789,6 +2789,111 @@ fn the_busy_discriminators_match_only_the_busy_locked_class() {
 }
 
 #[test]
+fn a_foreign_busy_label_does_not_enter_the_retry_cycle() {
+    // T-631 (the 2026-12-10 audit, part 4, P3; D-534): the retry
+    // admission must never parse the free-form `os_kind` diagnostic.
+    // The old predicate compared the label against the classifier's
+    // Debug spellings, so any producer that hand-built an
+    // `E_DB_LOCKED` error carrying the literal `"DatabaseBusy"` kind
+    // label — the exact string a real busy carries — silently entered
+    // the §9.5 retry cycle and got replayed. Spelled as a literal on
+    // purpose (the suite's mutation-honesty rule): if the predicate
+    // ever reads the label again, this test is the red that catches
+    // the foreign producer wandering into the cycle.
+    let mut foreign = AppError::new(crate::errors::ErrorCode::DbLocked);
+    foreign.details = Some(crate::errors::ErrorDetails {
+        os_code: None,
+        os_kind: Some("DatabaseBusy".to_owned()),
+        os_message: Some("a hand-built label, not a classified failure".to_owned()),
+    });
+    assert!(
+        !crate::db::app_error_is_busy_locked(&foreign),
+        "a foreign \"DatabaseBusy\" kind label must not enter the \
+         busy-retry cycle: admission is the classifier's typed marker, \
+         never the diagnostic string"
+    );
+
+    // And the marker is not a master key on its own: busy/locked is
+    // `E_DB_LOCKED` by the §10 registry, so a marked error carrying
+    // any other code is a producer bug — the `DbLocked` conjunct
+    // refuses it (D-534's second admission half).
+    let mut rogue = AppError::new(crate::errors::ErrorCode::Validation);
+    rogue.busy_locked_class = true;
+    assert!(
+        !crate::db::app_error_is_busy_locked(&rogue),
+        "a typed marker on a non-DbLocked error must not enter the \
+         busy-retry cycle: the DbLocked conjunct is part of the \
+         admission contract"
+    );
+
+    // Positive control, the test's own (P3-4 of review round 1): the
+    // arms above assert refusals, so a predicate broken the OTHER way
+    // (always false) would pass them. A genuinely classified busy
+    // error must be admitted by the same predicate — the property the
+    // discriminator test pins globally, pinned locally too.
+    let classified_busy = sqlite_error_to_app_error(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+        None,
+    ));
+    assert!(
+        crate::db::app_error_is_busy_locked(&classified_busy),
+        "a classifier-produced busy error must enter the busy-retry \
+         cycle: the refusal arms above are only meaningful beside this \
+         admission"
+    );
+}
+
+#[test]
+fn a_foreign_busy_label_body_error_is_not_retried() {
+    // The end-to-end half of the foreign-label pin (review round 1,
+    // P2-3; D-534): the predicate-level refusals above are necessary,
+    // but the name of the contract is the CYCLE — and a body-path
+    // error carrying the foreign label is reachable through the real
+    // executor (the same harness the T-324 acceptance test fakes a
+    // real busy with). Pinned: a `Db::run` body that reports the
+    // hand-built `"DatabaseBusy"`-labeled error on its first attempt
+    // surfaces that error WITHOUT a second attempt — under the old
+    // string predicate the label admitted it into §9.5's ladder and
+    // the replay would have consumed attempt 1 (attempts == 2).
+    let (_temp, db) = probe_db();
+    let attempts = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let seen_by_operation = std::sync::Arc::clone(&attempts);
+    let failing = db.clone();
+
+    let error = async_runtime::block_on(failing.run::<(), _>(move |_tx| {
+        let attempt = seen_by_operation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if attempt == 0 {
+            // Hand-built per attempt (the closure is `FnMut`: it
+            // cannot carry a moved value across invocations) — the
+            // same shape the predicate-level pin builds.
+            let mut foreign = AppError::new(crate::errors::ErrorCode::DbLocked);
+            foreign.details = Some(crate::errors::ErrorDetails {
+                os_code: None,
+                os_kind: Some("DatabaseBusy".to_owned()),
+                os_message: Some("a hand-built label, not a classified failure".to_owned()),
+            });
+            Err(foreign)
+        } else {
+            Ok(())
+        }
+    }))
+    .expect_err("the foreign-labeled error must surface");
+
+    assert_eq!(
+        error.code,
+        crate::errors::ErrorCode::DbLocked,
+        "the foreign-labeled error keeps its E_DB_LOCKED carrier"
+    );
+    assert_eq!(
+        attempts.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "a foreign \"DatabaseBusy\" label must not be retried: the \
+         first attempt is the verdict, exactly as for the recorded \
+         fallback (D-037)"
+    );
+}
+
+#[test]
 fn the_connection_lock_is_free_during_retry_pauses() {
     // The "guard dropped before the pause" property (ARCHITECTURE.md,
     // D-050): while a busy operation is between attempts, the one
@@ -3621,7 +3726,7 @@ fn a_committed_operation_mirrors_exactly_one_line_per_journal_entry() {
 /// buffer dies with its rollback, and only the successful attempt's
 /// flushes — exactly one mirror line despite two attempts, each of
 /// which recorded the entry. The first attempt's busy failure is the
-/// body-path shape the executor trusts (`details.os_kind` from the
+/// body-path shape the executor admits (`busy_locked_class` from the
 /// shared classifier, the way a real busy statement surfaces): it is
 /// returned by the operation after its insert+record rather than
 /// produced by a statement, because a REAL mid-transaction busy is

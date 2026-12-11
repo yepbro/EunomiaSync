@@ -85964,3 +85964,161 @@ release pins still redden under the D-535 mutations, re-verified by
 the post-restore scoped runs); the doc/comment fixes are
 documentation-only — the pins they could affect are the docs
 themselves, verified by the chain and this record.
+
+### D-534 — T-631: the busy-retry admission reads a typed marker on `AppError`, not the free-form `os_kind` label — 2026-12-11
+
+Source: the 2026-12-10 backend audit, part 4, P3 (stringly-typed retry
+predicate). `db.rs`'s `app_error_is_busy_locked` — the body half of
+`Db::run`'s busy-retry admission — compared `details.os_kind` against the
+Debug spellings `format!("{:?}", SqliteCode::DatabaseBusy/DatabaseLocked)`,
+the very strings the shared classifier (`sqlite_error_to_app_error`) writes
+into the same field for every classified failure. The contract was
+documented as load-bearing (`errors.rs`'s `os_kind` doc): any producer that
+hand-built an `E_DB_LOCKED` error carrying the kind label `"DatabaseBusy"` —
+a family label, a typo, a copy-paste — silently entered the §9.5 retry cycle
+and had its operation replayed up to three times.
+
+The readings (the ТЗ offers two shapes): (a) a typed marker carried by the
+error envelope, read by the predicate; (b) `const` kind strings in one place
+
+- `match code == DbLocked` + the string as the marker. **Chosen: (a), with
+  the marker on `AppError`**, because:
+
+1. (b) keeps the string as the only carrier: at runtime a hand-written
+   `"DatabaseBusy"` is indistinguishable from a classified one, so the ТЗ's
+   own falsifiability criterion — the reverse mutation ("return the string
+   comparison with arbitrary producers") must turn a test red — cannot be
+   satisfied: the post-fix predicate IS a string comparison. Only a typed
+   marker makes "a foreign busy label does not enter the cycle" expressible
+   and pinnable.
+2. The audit's fix sketch named `ErrorDetails` as the marker's home. That
+   home is blocked by the frozen-zone rule (AGENTS.md rule 10):
+   `ErrorDetails { … }` struct literals exist in ~52 sites across 13
+   files (review round 1's exact count), among them the
+   t-589 frozen files (`logging.rs` ×28 test fixtures, `sync_phase1.rs:532`,
+   `sync_phase2.rs:1012`, `ipc_tests.rs` ×2) — a new field breaks every one
+   of them at compile time, and the fix would have to edit frozen files.
+   `AppError { … }` literals exist only in `errors.rs` (the constructor and
+   one round-trip test) — both this task's zone. Semantically the marker is
+   an envelope-level executor fact (retry admission), not a UI-011 "Details"
+   wire fact: `ErrorDetails` is the wire half of the error, and an
+   in-process scheduling decision does not belong on it.
+3. The marker is `busy_locked_class: bool` with `#[serde(skip)]`: never
+   serialized, never deserialized (a wire-round-tripped error arrives
+   unmarked — fine: the marker is an in-process executor fact), and —
+   verified against the installed sources (rule 2: specta-macros
+   2.0.0-rc.28 `src/type/field.rs:104` — a skipped field's type never enters
+   the datatype graph; `src/type/attr/field.rs:40` — `#[serde(skip)]` maps
+   to skip) — the exported `src/bindings.ts` keeps its wire SHAPE (the
+   skipped field never enters the exported `AppError`/`ErrorDetails`
+   types); what does change are the exported `os_kind` doc comments —
+   specta exports Rust doc comments, and this rewrite rewords one — so the
+   regenerated `src/bindings.ts` rides this change (zero non-comment diff
+   lines, verified on the regeneration). The §7.10 wire contract and the
+   frontend are untouched. **Correction of the planning-stage expectation
+   (rule 2, recorded at review-fix time):** the working hypothesis stated
+   before the implementation — "wire/bindings do not change", derived from
+   the same specta source reading — was RIGHT about the type shape and
+   INCOMPLETE about the file: specta also exports the Rust doc comments of
+   the registered types, and this task rewords one (`os_kind`), so the
+   regenerated file is textually different from main (46 lines vs main,
+   all 46 comment lines, zero type-level changes — verified by diff). The
+   premise was corrected by the evidence, not kept: the first full
+   nextest pass reddened `export_bindings_are_up_to_date`, the diff
+   showed comment-only changes, and the regenerated file rides the
+   commit. Because the final diff touches frontend TypeScript, the
+   frontend checks (eslint, vue-tsc ×2, vitest) run in the final chain
+   beside the Rust ones.
+4. The predicate keeps the `code == DbLocked` conjunct (the ТЗ's
+   alternative (b) hint, folded into (a)): busy/locked is `E_DB_LOCKED` by
+   the §10 registry, so a marked error with any other code is a producer bug
+   and does not retry — the conjunct is the cheap second half of the
+   admission contract.
+
+Migration (callers-then-delete): the string contract had exactly one
+producer (the classifier's `os_kind` Debug spellings) and one reader (the
+predicate). The classifier now sets the marker from the same typed
+`rusqlite_error_is_busy_locked` verdict its raw-error edges use; the
+predicate reads the marker; the load-bearing claim in `errors.rs`'s
+`os_kind` doc is rewritten to the diagnostics-only truth (the labels feed
+the §10 log line and the UI's Details section — the frontend keys on labels
+like `"NoDatabase"` — and nothing in Rust parses them). The `os_kind` values
+themselves are unchanged, so the wire pins (`db_tests.rs`'s `"DatabaseBusy"`
+wire assertions) and the frontend stay valid.
+
+Falsifiability (rule 4):
+
+- `a_foreign_busy_label_does_not_enter_the_retry_cycle` (db_tests.rs): a
+  hand-built `E_DB_LOCKED` error with the literal kind label
+  `"DatabaseBusy"` must be refused by `app_error_is_busy_locked`. Red first
+  under the old string predicate (the label matched the Debug spelling); red
+  again under the reverse mutation (the predicate re-reading the label) —
+  the "foreign DatabaseBusy enters retry" detector.
+- The rogue-marker arm: a marked error with a non-`DbLocked` code
+  (`E_VALIDATION`) must be refused — red under the mutation that drops the
+  `code == DbLocked` conjunct.
+- M-forward (the ТЗ's "rename the label in one place" mutation, typed form):
+  rename the marker field on one side only → the compiler refuses
+  (`cargo check` exit ≠ 0) — the one-sided rename is inexpressible.
+- The existing discriminator test
+  (`the_busy_discriminators_match_only_the_busy_locked_class`) drives
+  classifier → predicate over the real busy family (positive) and the
+  no-details negative; the end-to-end body-path pin
+  (`a_busy_retry_flushes_only_the_successful_attempt`) retries through the
+  marker.
+
+Mutation results: the red-first record — the foreign-label test landed
+BEFORE the implementation and ran red under the string predicate
+(`cargo nextest run` exit 100). M-forward (the field renamed in `errors.rs`
+alone — the struct and the constructor — the classifier write and the
+predicate left on the old name) → `cargo check -p eunomia-sync` exit 101,
+E0609 "no field `busy_locked_class` on type `&AppError`" at both remaining
+sites (the predicate, the classifier write) — the one-sided rename is
+inexpressible, the compiler is the catcher. M-reverse (the predicate body
+reverted to the `os_kind` Debug-spelling comparison) →
+`a_foreign_busy_label_does_not_enter_the_retry_cycle` red (exit 100) — the
+"foreign DatabaseBusy enters retry" detector. M-conjunct (the predicate
+reduced to the bare marker) → the same test red on exactly the rogue-marker
+arm (assertion at db_tests.rs:2822, "a typed marker on a non-DbLocked
+error must not enter the busy-retry cycle") — the `DbLocked` conjunct is
+pinned. All reverts restored the cluster green (56 db_tests passed,
+exit 0).
+
+Checks: the six-step chain, all exit-code gated — `cargo fmt --all --
+--check` 0; `cargo clippy --workspace --all-targets -- -D warnings` 0;
+`cargo nextest run --no-fail-fast --test-threads=4` exit 0, 2332 passed
+workspace-wide (the first full pass carried one red:
+`export_bindings_are_up_to_date` — the export carries the rewritten
+`os_kind` doc comments; the regenerated `src/bindings.ts` is committed with
+this change, its wire shape unchanged); `cargo test --doc --workspace` 0;
+`cargo deny check` 0 (no new ignores); `pnpm run format:check` 0 (after
+prettier --write on DECISIONS.md).
+
+Review round 1 (deepseek-v4.1-flash): no P0/P1, seven findings, all taken.
+P2-1 — the T-324 acceptance test's header still named `details.os_kind` as
+what the executor trusts (rule 11): reworded to the typed marker. P2-2 —
+ARCHITECTURE.md's retry paragraph attributed the cycle's separation to
+`os_kind`: the typed-marker admission clause added (the wire/log
+separability claim kept, the mechanism corrected). P2-3 — the foreign-label
+pin was predicate-level only, although a body-path foreign error is
+reachable through the real executor: the end-to-end pin
+`a_foreign_busy_label_body_error_is_not_retried` added (a `Db::run` body
+reporting the hand-built `"DatabaseBusy"` label on attempt 0 must surface
+with attempts == 1); M-reverse re-run → exactly that pin red at the
+attempts assertion (exit 100). P3-1 — the field doc's "keeps the exported
+bindings byte-identical" was literally false (the doc comments move the
+file): corrected to "keeps the exported types unchanged". P3-2 — the
+record's "~35 sites" was an undercount: the reviewer's exact count is 52
+`ErrorDetails { … }` literals across 13 files (enumeration above exact),
+adopted. P3-3 — the Rust intra-doc link in the `os_kind` doc leaked into
+the exported TS docs: the marker is spelled in plain text there, bindings
+regenerated (zero non-comment diff lines). P3-4 — the refusal arms had no
+positive control of their own: a classifier-produced busy admission is now
+pinned locally beside them; M-classifier (the classifier's verdict
+shadowed with `false`) → exactly that control red (exit 100). Post-fix
+chain re-run, all exit-code gated: fmt 0; clippy 0; nextest exit 0 (57
+db_tests including both new pins; workspace 2333 passed); doc-tests 0;
+cargo-deny 0; prettier 0 — plus the frontend half the regenerated
+`bindings.ts` obliges (the orchestrator's ruling): `pnpm run lint` 0,
+`pnpm run typecheck` (vue-tsc ×2) 0, `pnpm run test` (vitest) exit 0,
+114 files / 3014 tests passed.

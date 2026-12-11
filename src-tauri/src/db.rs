@@ -588,9 +588,10 @@ impl Db {
     /// builds. Only that class is retried, however the operation
     /// reports it: the executor sees the raw rusqlite error of its own
     /// `BEGIN`/`COMMIT` edges, and — for a statement inside the
-    /// operation body — the `details.os_kind` the shared classifier
-    /// recorded (`"DatabaseBusy"`/`"DatabaseLocked"`; see
-    /// [`app_error_is_busy_locked`]). Everything else, including the
+    /// operation body — the typed busy/locked marker the shared
+    /// classifier records (see [`app_error_is_busy_locked`];
+    /// T-631/D-534 replaced the `os_kind` label reading it used
+    /// before). Everything else, including the
     /// recorded fallback that also lands on `E_DB_LOCKED` (an I/O
     /// failure, a bug-shaped rusqlite error), surfaces on the first
     /// attempt without pausing or re-running anything.
@@ -824,28 +825,32 @@ pub(crate) fn rusqlite_error_is_busy_locked(error: &rusqlite::Error) -> bool {
 
 /// Whether an operation's own `AppError` came from SQLite's
 /// busy/locked class — the body's half of the retry detection. The
-/// operation classifies its statement failures through the shared
-/// [`sqlite_error_to_app_error`], which records the exact rusqlite
-/// category in `details.os_kind`; the busy kinds are matched by the
-/// same `Debug` names the classifier writes (derived from the enum,
-/// not spelled here, so rusqlite renaming a variant moves both sides
-/// together). Anything else an operation can return — its own
-/// `E_VALIDATION`, the fallback `E_DB_LOCKED` of an unclassifiable
-/// failure (`os_kind` `"SystemIoFailure"`, …) or a hand-built error
-/// with no details at all — is not busy and never retries.
+/// admission decision is the typed marker the shared classifier
+/// records ([`AppError::busy_locked_class`], T-631/D-534):
+/// [`sqlite_error_to_app_error`] is its only writer, setting it from
+/// the same typed [`rusqlite_error_is_busy_locked`] verdict the
+/// executor's own `BEGIN`/`COMMIT` edges check — so the marker and
+/// the raw-error path can never disagree about what is busy. The
+/// predicate this function replaced read the free-form
+/// `details.os_kind` label and matched it against the classifier's
+/// Debug spellings; any producer that hand-built an error carrying
+/// the `"DatabaseBusy"` label silently entered the cycle — the
+/// recorded defect, now pinned red by
+/// `a_foreign_busy_label_does_not_enter_the_retry_cycle`. The
+/// `DbLocked` conjunct keeps the marker honest: busy/locked is
+/// `E_DB_LOCKED` by the §10 registry, so a marked error with any
+/// other code is a producer bug and does not retry. Anything else an
+/// operation can return — its own `E_VALIDATION`, the fallback
+/// `E_DB_LOCKED` of an unclassifiable failure (`os_kind`
+/// `"SystemIoFailure"`, …) or a hand-built error with no details at
+/// all — is not busy and never retries.
 /// `pub(crate)` for the same reason as
 /// [`rusqlite_error_is_busy_locked`]: the body-path half is covered
 /// end to end by the acceptance tests, but its `DatabaseLocked`
 /// member and its negatives are not reachable through them, so the
 /// suite drives this discriminator directly too.
 pub(crate) fn app_error_is_busy_locked(error: &AppError) -> bool {
-    let busy_kind = format!("{:?}", SqliteCode::DatabaseBusy);
-    let locked_kind = format!("{:?}", SqliteCode::DatabaseLocked);
-    error
-        .details
-        .as_ref()
-        .and_then(|details| details.os_kind.as_deref())
-        .is_some_and(|kind| kind == busy_kind || kind == locked_kind)
+    error.busy_locked_class && error.code == ErrorCode::DbLocked
 }
 
 #[cfg(test)]
@@ -1185,6 +1190,13 @@ pub(crate) fn join_failure_to_app_error(error: tauri::Error) -> AppError {
 /// facts a §10 log line and UI-011's Details section are for. The
 /// unmapped classes land on the recorded fallback (see the module
 /// docs and DECISIONS.md D-037).
+///
+/// A busy/locked failure additionally carries the typed retry marker
+/// ([`AppError::busy_locked_class`], T-631/D-534): the classifier is
+/// the marker's only writer, and it derives the verdict from the same
+/// typed [`rusqlite_error_is_busy_locked`] match the executor's own
+/// `BEGIN`/`COMMIT` edges use — the marker, not the `os_kind` string,
+/// is what admits the body-path error into the retry cycle.
 pub(crate) fn sqlite_error_to_app_error(error: rusqlite::Error) -> AppError {
     let code = match &error {
         rusqlite::Error::SqliteFailure(sqlite_error, _) => match sqlite_error.code {
@@ -1202,6 +1214,10 @@ pub(crate) fn sqlite_error_to_app_error(error: rusqlite::Error) -> AppError {
         // the fallback keeps it on the wire with the reason attached.
         _ => ErrorCode::DbLocked,
     };
+    // The typed retry verdict rides the error beside the diagnostics:
+    // the admission decision must be a field only this classifier
+    // writes, never a string a producer could hand-write (D-534).
+    let busy_locked_class = rusqlite_error_is_busy_locked(&error);
     let (os_kind, os_message) = match &error {
         rusqlite::Error::SqliteFailure(sqlite_error, _) => (
             format!("{:?}", sqlite_error.code),
@@ -1213,6 +1229,7 @@ pub(crate) fn sqlite_error_to_app_error(error: rusqlite::Error) -> AppError {
         _ => ("RusqliteError".to_owned(), error.to_string()),
     };
     let mut app_error = AppError::new(code);
+    app_error.busy_locked_class = busy_locked_class;
     app_error.details = Some(ErrorDetails {
         os_code: None,
         os_kind: Some(os_kind),

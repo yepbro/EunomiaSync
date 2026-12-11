@@ -868,7 +868,10 @@ failure surfaces as the `E_DB_LOCKED` §7.10 wire value. Only
 SQLite's busy/locked class enters the cycle — the operation's own
 errors, constraint violations and the recorded fallback (which also
 lands on `E_DB_LOCKED`) surface on their first attempt, their
-`details.os_kind` keeping the producers separable — and each retry is
+`details.os_kind` keeping the producers separable on the wire and in
+the log — and each retry is admitted by the typed
+`AppError::busy_locked_class` marker the base classifier sets, never
+by the `os_kind` label (T-631/D-534); each retry is
 logged through the facade (`logging::db_busy_retry`, a numeric-only
 `warn`; the one thing the executor logs itself, because a retry is
 invisible to every other layer).
