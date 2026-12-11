@@ -219,17 +219,16 @@ describe('the save (PRJ-021: one patch, id-addressed)', () => {
     await flushPromises()
 
     expect(update).toHaveBeenCalledTimes(1)
-    expect(update).toHaveBeenCalledWith(
-      row.id,
-      'renamed-project',
-      row.label,
-      row.color as string,
-      '',
-      row.scheme,
-      row.baseName,
-      { enabled: row.extraLocalEnabled, position: row.extraLocalPosition },
-      { enabled: row.extraProjectEnabled, position: row.extraProjectPosition },
-    )
+    expect(update).toHaveBeenCalledWith(row.id, {
+      name: 'renamed-project',
+      label: row.label,
+      color: row.color,
+      description: '',
+      scheme: row.scheme,
+      base_name: row.baseName,
+      extra_local: { enabled: row.extraLocalEnabled, position: row.extraLocalPosition },
+      extra_project: { enabled: row.extraProjectEnabled, position: row.extraProjectPosition },
+    })
     expect(dialog.open).toBe(false)
     expect(dialog.result).toBe('save')
     // The mock world moved: the row carries the new name.
@@ -314,7 +313,7 @@ describe('Enter saves (PRJ-008; the acceptance)', () => {
     await flushPromises()
 
     expect(update).toHaveBeenCalledTimes(1)
-    expect(update.mock.calls[0]?.[1]).toBe('enter-saved')
+    expect(update.mock.calls[0]?.[1]?.name).toBe('enter-saved')
     expect(dialog.open).toBe(false)
     expect(dialog.result).toBe('save')
   })
@@ -384,7 +383,7 @@ describe('PRJ-008 field behaviors', () => {
     await flushPromises()
 
     expect(update).toHaveBeenCalledTimes(1)
-    expect(update.mock.calls[0]?.[3]).toBe('violet')
+    expect(update.mock.calls[0]?.[1]?.color).toBe('violet')
   })
 
   it('the derived names and the snippet follow the drafted base file name', async () => {
@@ -472,7 +471,7 @@ describe('the duplicate-name warning (§6.9: saved with a warning, D-201 point 2
     click(wrapper, 'button.btn-primary')
     await flushPromises()
     expect(update).toHaveBeenCalledTimes(1)
-    expect(update.mock.calls[0]?.[1]).toBe(second.name.toUpperCase())
+    expect(update.mock.calls[0]?.[1]?.name).toBe(second.name.toUpperCase())
     expect(dialog.open).toBe(false)
     expect(dialog.result).toBe('save')
   })
@@ -708,9 +707,15 @@ describe('the close contract (the T-149 result union)', () => {
     await flushPromises()
 
     expect(update).toHaveBeenCalledTimes(1)
-    expect(update.mock.calls[0]?.[5]).toBe('B')
-    expect(update.mock.calls[0]?.[7]).toEqual({ enabled: false, position: row.extraLocalPosition })
-    expect(update.mock.calls[0]?.[8]).toEqual({ enabled: true, position: 'start' })
+    expect(update.mock.calls[0]?.[1]?.scheme).toBe('B')
+    expect(update.mock.calls[0]?.[1]?.extra_local).toEqual({
+      enabled: false,
+      position: row.extraLocalPosition,
+    })
+    expect(update.mock.calls[0]?.[1]?.extra_project).toEqual({
+      enabled: true,
+      position: 'start',
+    })
     // The mock world moved with the patch.
     const saved = mockState().projects.find((candidate) => candidate.id === row.id)
     expect(saved?.scheme).toBe('B')
@@ -730,7 +735,7 @@ describe('the keyboard contract (PRJ-008 / the ARIA tabs pattern)', () => {
     await flushPromises()
 
     expect(update).toHaveBeenCalledTimes(1)
-    expect(update.mock.calls[0]?.[2]).toBe('NEWLB')
+    expect(update.mock.calls[0]?.[1]?.label).toBe('NEWLB')
     expect(dialog.open).toBe(false)
     expect(dialog.result).toBe('save')
   })

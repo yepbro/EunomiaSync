@@ -94,6 +94,46 @@ pub(crate) struct ExtraFilePatch {
     pub(crate) position: String,
 }
 
+/// The patch DTO of `project_update` (PRJ-008 + PRJ-012, §7.10): the
+/// whole editable-field surface as ONE `deny_unknown_fields` object —
+/// the `BackupsListQuery` house form (the audit's
+/// ten-positional-arguments note; D-551 reading 4). Field names are
+/// the wire contract (snake_case, the house convention of
+/// `DbBackupInfo`/`AppError` — struct fields cross verbatim; only the
+/// top-level command argument names tauri camelCases); unknown
+/// members are rejected (`deny_unknown_fields`, the
+/// `ExtraFilePatch`/`ActivityListQuery` rule): a typo'd member must
+/// fail loudly at the boundary, never silently fall back to
+/// "unchanged". Every member is optional — `null` (or absent) leaves
+/// the field unchanged, the patch semantics the store's
+/// [`ProjectUpdate`] serves; `project_id` stays the command's flat
+/// argument — the address, not a patch member (the id-addressed
+/// family's own shape).
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProjectUpdatePatch {
+    /// The new display name (§6.9), or `null` to keep the stored one.
+    pub(crate) name: Option<String>,
+    /// The new label (§6.9), or `null` to keep the stored one.
+    pub(crate) label: Option<String>,
+    /// The new palette color (§6.2, DB-040), or `null` to keep it.
+    pub(crate) color: Option<String>,
+    /// The new description (§6.9), or `null` to keep the stored one.
+    pub(crate) description: Option<String>,
+    /// The new scheme (§7.5's closed A/B/C, parsed by
+    /// [`parse_scheme`]), or `null` to keep the stored one.
+    pub(crate) scheme: Option<String>,
+    /// The new target file name (§6.9's "a value from the list",
+    /// parsed by [`parse_base_name`]), or `null` to keep the stored
+    /// one.
+    pub(crate) base_name: Option<String>,
+    /// The `AGENTS.local.md` hint option (§6.5), or `null` to keep it.
+    pub(crate) extra_local: Option<ExtraFilePatch>,
+    /// The `AGENTS.project.md` hint option (§6.5), or `null` to keep
+    /// it.
+    pub(crate) extra_project: Option<ExtraFilePatch>,
+}
+
 /// Updates the editable fields of the project with this id (PRJ-008:
 /// name, label, color, description; PRJ-012: the scheme, the file
 /// name and the two extra-file options) with §6.9 validation, in one
@@ -177,22 +217,30 @@ pub(crate) struct ExtraFilePatch {
 /// not mirrored to the file log).
 #[tauri::command]
 #[specta::specta]
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn project_update<R: Runtime>(
     app: AppHandle<R>,
     project_id: String,
-    name: Option<String>,
-    label: Option<String>,
-    color: Option<String>,
-    description: Option<String>,
-    scheme: Option<String>,
-    base_name: Option<String>,
-    extra_local: Option<ExtraFilePatch>,
-    extra_project: Option<ExtraFilePatch>,
+    patch: ProjectUpdatePatch,
 ) -> Result<(), AppError> {
-    project_update_impl(
-        app,
-        project_id,
+    project_update_impl(app, project_id, patch)
+        .await
+        .inspect_err(logging::project_update_failed)
+}
+
+/// The body of [`project_update`], split so the one logging edge
+/// covers every failure path (the `activity_list` shape) — including
+/// the SYS-005 refusal, which fires before anything else. The watch
+/// refresh's never-fatal degrade is NOT a failure path: it logs its
+/// own class and the answer stays `Ok`.
+async fn project_update_impl<R: Runtime>(
+    app: AppHandle<R>,
+    project_id: String,
+    patch: ProjectUpdatePatch,
+) -> Result<(), AppError> {
+    // The patch's members, destructured once: every validation below
+    // keeps its verbatim spelling and ordering over the same locals
+    // the flat arguments used to bind.
+    let ProjectUpdatePatch {
         name,
         label,
         color,
@@ -201,29 +249,7 @@ pub(crate) async fn project_update<R: Runtime>(
         base_name,
         extra_local,
         extra_project,
-    )
-    .await
-    .inspect_err(logging::project_update_failed)
-}
-
-/// The body of [`project_update`], split so the one logging edge
-/// covers every failure path (the `activity_list` shape) — including
-/// the SYS-005 refusal, which fires before anything else. The watch
-/// refresh's never-fatal degrade is NOT a failure path: it logs its
-/// own class and the answer stays `Ok`.
-#[allow(clippy::too_many_arguments)]
-async fn project_update_impl<R: Runtime>(
-    app: AppHandle<R>,
-    project_id: String,
-    name: Option<String>,
-    label: Option<String>,
-    color: Option<String>,
-    description: Option<String>,
-    scheme: Option<String>,
-    base_name: Option<String>,
-    extra_local: Option<ExtraFilePatch>,
-    extra_project: Option<ExtraFilePatch>,
-) -> Result<(), AppError> {
+    } = patch;
     // SYS-005 (§5.4): the mode gate runs before everything — while a
     // sync holds `sync_running`, the update is refused with
     // `E_SYNC_RUNNING` whatever the input is (see `reject_during_sync`).

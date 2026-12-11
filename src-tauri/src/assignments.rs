@@ -15,7 +15,10 @@
 //! by ALG-023). Bulk work is linear in the number of unique
 //! requested row/column pairs plus the active-variant scan (when no variant
 //! is supplied) and validated text length; each pair uses indexed store
-//! reads/writes.
+//! reads/writes. Each deduplicated list is capped at [`MAX_BULK_IDS`]
+//! before the database resolves (D-551 reading 3) — the instruction ×
+//! project product, and with it the one transaction on the one
+//! connection, is bounded.
 
 use std::collections::{HashMap, HashSet};
 
@@ -317,6 +320,17 @@ fn unique_ids(ids: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// The largest id list one `assignments_bulk` request may carry, per
+/// side, after the dedup — the house IPC-list bound (`MAX_PAGE_LIMIT`'s
+/// value; `commands.rs` is another task's frozen file, so the constant
+/// is restated here with the pairing recorded — the D-287
+/// restated-constants precedent, D-551 reading 3). The deduplicated
+/// instruction × project product is therefore bounded at 250,000
+/// pairs — a bounded transaction's worth of indexed statements —
+/// 2,500× the largest realistic UI product observed (the whole-column
+/// 100-pair oracle; round-1 review P2-2 corrected the multiple).
+const MAX_BULK_IDS: usize = 500;
+
 /// Enables/disables one project's assignment and optionally selects its
 /// variant. On an unassigned cell, `variant_id = null` selects the active
 /// main; on an already-enabled custom cell — replace or extend (MAIN-034)
@@ -499,6 +513,25 @@ async fn assignments_bulk_impl<R: Runtime>(
 ) -> Result<BulkAssignmentResult, AppError> {
     let instruction_ids = unique_ids(instruction_ids);
     let project_ids = unique_ids(project_ids);
+    // The IPC-product bound first (the `backups_list` boundary order:
+    // every request-shape refusal precedes the database resolve —
+    // D-551 reading 3). After the dedup each list is capped at
+    // [`MAX_BULK_IDS`], so the instruction × project product — two
+    // indexed statements per pair in ONE transaction on the ONE
+    // connection (D-037/D-535) — is bounded, and the
+    // `already_assigned` receipt's memory is O(bound), not O(request).
+    if instruction_ids.len() > MAX_BULK_IDS {
+        return Err(field_refusal(
+            "instruction_ids",
+            &format!("a bulk request carries at most {MAX_BULK_IDS} instruction ids"),
+        ));
+    }
+    if project_ids.len() > MAX_BULK_IDS {
+        return Err(field_refusal(
+            "project_ids",
+            &format!("a bulk request carries at most {MAX_BULK_IDS} project ids"),
+        ));
+    }
     if let Some(_) = &variant_id
         && (!enabled || instruction_ids.len() != 1)
     {

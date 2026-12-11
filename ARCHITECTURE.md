@@ -650,7 +650,8 @@ Rust commands are registered through `tauri-specta`:
    (`sync_phase3::production_write`); the refusals are the typed
    `E_VALIDATION` for an unknown id, `E_RESTORE_SOURCE_MISSING`
    naming the record's status for a copy gone from disk (the
-   terminal statuses, or an `ok` row whose file vanished), and the
+   terminal statuses, an `ok` row whose file vanished, an entry that
+   is not a regular file, or one the OS refuses to read), and the
    §9.5 write's own codes for a refused write or a byte mismatch
    (`E_VERIFY_FAILED`); a cancel answers `null`, the written path on
    success; nothing is journaled, no SYS-005 gate runs, and no row

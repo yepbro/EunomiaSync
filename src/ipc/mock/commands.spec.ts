@@ -38,6 +38,35 @@ const PROFILE: FixtureProfile = {
 
 const commands = mockCommands
 
+/**
+ * The `project_update` wire patch as one `ProjectUpdatePatch` object
+ * (D-551 reading 4): the eight members the flat arguments used to
+ * carry, with the file name and the two extra-file options under
+ * their snake_case wire names. The tests' positional shorthand — the
+ * payload each call sends is exactly the object the webview would.
+ */
+function patch(
+  name: string | null,
+  label: string | null,
+  color: string | null,
+  description: string | null,
+  scheme: string | null,
+  baseName: string | null,
+  extraLocal: { enabled: boolean; position: string } | null,
+  extraProject: { enabled: boolean; position: string } | null,
+) {
+  return {
+    name,
+    label,
+    color,
+    description,
+    scheme,
+    base_name: baseName,
+    extra_local: extraLocal,
+    extra_project: extraProject,
+  }
+}
+
 const readSource = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
 // T-505: the off-palette color refusal's wording exists in THREE
@@ -748,14 +777,16 @@ describe('projectGet (T-382)', () => {
 
     const result = await commands.projectUpdate(
       answer.id,
-      answer.name,
-      answer.label,
-      answer.color,
-      answer.description,
-      answer.scheme,
-      answer.base_name,
-      { enabled: answer.extra_local.enabled, position: answer.extra_local.position },
-      { enabled: answer.extra_project.enabled, position: answer.extra_project.position },
+      patch(
+        answer.name,
+        answer.label,
+        answer.color,
+        answer.description,
+        answer.scheme,
+        answer.base_name,
+        { enabled: answer.extra_local.enabled, position: answer.extra_local.position },
+        { enabled: answer.extra_project.enabled, position: answer.extra_project.position },
+      ),
     )
     expect(result).toBeNull()
     // The no-op's oracles: nothing journaled (the mock journals every
@@ -1770,14 +1801,7 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         row.id,
-        'x'.repeat(100),
-        'L'.repeat(6),
-        'teal',
-        'd'.repeat(1000),
-        null,
-        null,
-        null,
-        null,
+        patch('x'.repeat(100), 'L'.repeat(6), 'teal', 'd'.repeat(1000), null, null, null, null),
       ),
     ).resolves.toBeNull()
 
@@ -1823,7 +1847,10 @@ describe('projectUpdate', () => {
     ]
     for (const [field, name, label, color, description] of cases) {
       await expect(
-        commands.projectUpdate(row.id, name, label, color, description, null, null, null, null),
+        commands.projectUpdate(
+          row.id,
+          patch(name, label, color, description, null, null, null, null),
+        ),
       ).rejects.toMatchObject({
         code: 'E_VALIDATION',
         params: { field },
@@ -1842,7 +1869,10 @@ describe('projectUpdate', () => {
     const row = activeRow()
     const before = { ...row }
     const rejection = await commands
-      .projectUpdate(row.id, 'New Name', 'NEWL', 'teal', 'd'.repeat(1001), null, null, null, null)
+      .projectUpdate(
+        row.id,
+        patch('New Name', 'NEWL', 'teal', 'd'.repeat(1001), null, null, null, null),
+      )
       .then(
         () => undefined,
         (error: AppErrorWire) => error,
@@ -1861,14 +1891,7 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         'no-such-row',
-        'x'.repeat(101),
-        null,
-        'purple',
-        null,
-        null,
-        null,
-        null,
-        null,
+        patch('x'.repeat(101), null, 'purple', null, null, null, null, null),
       ),
     ).rejects.toMatchObject({
       code: 'E_VALIDATION',
@@ -1888,14 +1911,7 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         row.id,
-        'New Name',
-        'ABCDEFG',
-        null,
-        'd'.repeat(1001),
-        null,
-        null,
-        null,
-        null,
+        patch('New Name', 'ABCDEFG', null, 'd'.repeat(1001), null, null, null, null),
       ),
     ).rejects.toMatchObject({
       code: 'E_VALIDATION',
@@ -1910,7 +1926,7 @@ describe('projectUpdate', () => {
     // the mock asserts a string the backend actually sends.
     const row = activeRow()
     const rejection = await commands
-      .projectUpdate(row.id, null, 'a\u0007b', null, null, null, null, null, null)
+      .projectUpdate(row.id, patch(null, 'a\u0007b', null, null, null, null, null, null))
       .then(
         () => undefined,
         (error: AppErrorWire) => error,
@@ -1933,7 +1949,7 @@ describe('projectUpdate', () => {
     // pins.
     const row = activeRow()
     const rejection = await commands
-      .projectUpdate(row.id, null, null, 'purple', null, null, null, null, null)
+      .projectUpdate(row.id, patch(null, null, 'purple', null, null, null, null, null))
       .then(
         () => undefined,
         (error: AppErrorWire) => error,
@@ -1957,7 +1973,7 @@ describe('projectUpdate', () => {
     // core Display, wire reason, mock copy.
     const row = activeRow()
     const rejection = await commands
-      .projectUpdate(row.id, '   ', null, null, null, null, null, null, null)
+      .projectUpdate(row.id, patch('   ', null, null, null, null, null, null, null))
       .then(
         () => undefined,
         (error: AppErrorWire) => error,
@@ -1973,7 +1989,7 @@ describe('projectUpdate', () => {
     // visible — the length and control-character arms never fire).
     const row = activeRow()
     const rejection = await commands
-      .projectUpdate(row.id, null, ' ', null, null, null, null, null, null)
+      .projectUpdate(row.id, patch(null, ' ', null, null, null, null, null, null))
       .then(
         () => undefined,
         (error: AppErrorWire) => error,
@@ -1995,7 +2011,7 @@ describe('projectUpdate', () => {
     // so neither side can drift alone.
     const row = activeRow()
     const rejection = await commands
-      .projectUpdate(row.id, null, null, null, null, null, 'GEMINI.md', null, null)
+      .projectUpdate(row.id, patch(null, null, null, null, null, 'GEMINI.md', null, null))
       .then(
         () => undefined,
         (error: AppErrorWire) => error,
@@ -2017,7 +2033,7 @@ describe('projectUpdate', () => {
     // copy in this spec — so neither side can drift alone.
     const row = activeRow()
     const rejection = await commands
-      .projectUpdate(row.id, null, null, null, null, 'D', null, null, null)
+      .projectUpdate(row.id, patch(null, null, null, null, 'D', null, null, null))
       .then(
         () => undefined,
         (error: AppErrorWire) => error,
@@ -2039,14 +2055,7 @@ describe('projectUpdate', () => {
     const rejection = await commands
       .projectUpdate(
         row.id,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        { enabled: true, position: 'middle' },
-        null,
+        patch(null, null, null, null, null, null, { enabled: true, position: 'middle' }, null),
       )
       .then(
         () => undefined,
@@ -2068,7 +2077,7 @@ describe('projectUpdate', () => {
     const before = { ...row }
 
     await expect(
-      commands.projectUpdate(row.id, null, '\uFEFF', null, null, null, null, null, null),
+      commands.projectUpdate(row.id, patch(null, '\uFEFF', null, null, null, null, null, null)),
     ).resolves.toBeNull()
 
     const stored = mockState().projects.find((candidate) => candidate.id === row.id)
@@ -2081,7 +2090,7 @@ describe('projectUpdate', () => {
     const before = { ...row }
 
     await expect(
-      commands.projectUpdate(row.id, null, 'ONLY', null, null, null, null, null, null),
+      commands.projectUpdate(row.id, patch(null, 'ONLY', null, null, null, null, null, null)),
     ).resolves.toBeNull()
 
     const stored = mockState().projects.find((candidate) => candidate.id === row.id)
@@ -2102,14 +2111,7 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         row.id,
-        row.name,
-        row.label,
-        row.color,
-        row.description,
-        null,
-        null,
-        null,
-        null,
+        patch(row.name, row.label, row.color, row.description, null, null, null, null),
       ),
     ).resolves.toBeNull()
 
@@ -2126,7 +2128,7 @@ describe('projectUpdate', () => {
     const journalBefore = (await changedEntries()).length
 
     await expect(
-      commands.projectUpdate(row.id, null, null, null, null, null, null, null, null),
+      commands.projectUpdate(row.id, patch(null, null, null, null, null, null, null, null)),
     ).resolves.toBeNull()
 
     const stored = mockState().projects.find((candidate) => candidate.id === row.id)
@@ -2139,7 +2141,7 @@ describe('projectUpdate', () => {
     const before = { ...row }
 
     await expect(
-      commands.projectUpdate(row.id, '   ', null, null, null, null, null, null, null),
+      commands.projectUpdate(row.id, patch('   ', null, null, null, null, null, null, null)),
     ).rejects.toMatchObject({
       code: 'E_VALIDATION',
       params: { field: 'name' },
@@ -2159,7 +2161,7 @@ describe('projectUpdate', () => {
     const journalBefore = (await changedEntries()).length
 
     await expect(
-      commands.projectUpdate(row.id, null, null, null, '', null, null, null, null),
+      commands.projectUpdate(row.id, patch(null, null, null, '', null, null, null, null)),
     ).resolves.toBeNull()
 
     const stored = mockState().projects.find((candidate) => candidate.id === row.id)
@@ -2173,14 +2175,7 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         row.id,
-        null,
-        null,
-        null,
-        'kept text\0stripped byte',
-        null,
-        null,
-        null,
-        null,
+        patch(null, null, null, 'kept text\0stripped byte', null, null, null, null),
       ),
     ).resolves.toBeNull()
 
@@ -2199,7 +2194,10 @@ describe('projectUpdate', () => {
     const journalBefore = (await changedEntries()).length
 
     await expect(
-      commands.projectUpdate(second.id, first.name, null, null, null, null, null, null, null),
+      commands.projectUpdate(
+        second.id,
+        patch(first.name, null, null, null, null, null, null, null),
+      ),
     ).resolves.toBeNull()
 
     const stored = mockState().projects.find((candidate) => candidate.id === second?.id)
@@ -2213,7 +2211,10 @@ describe('projectUpdate', () => {
     const journalBefore = (await changedEntries()).length
 
     await expect(
-      commands.projectUpdate('no-such-row', 'New Name', null, null, null, null, null, null, null),
+      commands.projectUpdate(
+        'no-such-row',
+        patch('New Name', null, null, null, null, null, null, null),
+      ),
     ).rejects.toMatchObject({
       code: 'E_VALIDATION',
       message_key: 'errors.validation',
@@ -2227,7 +2228,7 @@ describe('projectUpdate', () => {
     // truncated with the suffix, never whole.
     const longId = 'x'.repeat(70)
     await expect(
-      commands.projectUpdate(longId, null, null, null, null, null, null, null, null),
+      commands.projectUpdate(longId, patch(null, null, null, null, null, null, null, null)),
     ).rejects.toMatchObject({
       code: 'E_VALIDATION',
       params: {
@@ -2244,14 +2245,7 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         archived?.id ?? '',
-        'New Name',
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
+        patch('New Name', null, null, null, null, null, null, null),
       ),
     ).rejects.toMatchObject({
       code: 'E_VALIDATION',
@@ -2278,14 +2272,16 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         row.id,
-        null,
-        null,
-        null,
-        null,
-        'B',
-        'CLAUDE.md',
-        { enabled: true, position: 'start' },
-        { enabled: false, position: 'end' },
+        patch(
+          null,
+          null,
+          null,
+          null,
+          'B',
+          'CLAUDE.md',
+          { enabled: true, position: 'start' },
+          { enabled: false, position: 'end' },
+        ),
       ),
     ).resolves.toBeNull()
 
@@ -2340,14 +2336,16 @@ describe('projectUpdate', () => {
       await expect(
         commands.projectUpdate(
           row.id,
-          null,
-          null,
-          null,
-          null,
-          field === 'scheme' ? scheme : null,
-          field === 'base_name' ? scheme : null,
-          field === 'extra_local' ? extraLocal : null,
-          asExtraProject ? { enabled: true, position: 'middle' } : null,
+          patch(
+            null,
+            null,
+            null,
+            null,
+            field === 'scheme' ? scheme : null,
+            field === 'base_name' ? scheme : null,
+            field === 'extra_local' ? extraLocal : null,
+            asExtraProject ? { enabled: true, position: 'middle' } : null,
+          ),
         ),
       ).rejects.toMatchObject({
         code: 'E_VALIDATION',
@@ -2360,21 +2358,26 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         row.id,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        { enabled: true, position: 'middle' },
-        { enabled: true, position: 'middle' },
+        patch(
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          { enabled: true, position: 'middle' },
+          { enabled: true, position: 'middle' },
+        ),
       ),
     ).rejects.toMatchObject({ params: { field: 'extra_local' } })
     // The bounded echo, pinned at the boundary (D-115's cap): an
     // over-long scheme literal echoes truncated with the suffix,
     // never whole.
     await expect(
-      commands.projectUpdate(row.id, null, null, null, null, 'A'.repeat(70), null, null, null),
+      commands.projectUpdate(
+        row.id,
+        patch(null, null, null, null, 'A'.repeat(70), null, null, null),
+      ),
     ).rejects.toMatchObject({
       code: 'E_VALIDATION',
       params: {
@@ -2394,30 +2397,28 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         'no-such-row',
-        'x'.repeat(101),
-        null,
-        null,
-        null,
-        'D',
-        null,
-        null,
-        null,
+        patch('x'.repeat(101), null, null, null, 'D', null, null, null),
       ),
     ).rejects.toMatchObject({ params: { field: 'name' } })
     await expect(
-      commands.projectUpdate('no-such-row', null, null, null, null, 'D', 'GEMINI.md', null, null),
+      commands.projectUpdate(
+        'no-such-row',
+        patch(null, null, null, null, 'D', 'GEMINI.md', null, null),
+      ),
     ).rejects.toMatchObject({ params: { field: 'scheme' } })
     await expect(
       commands.projectUpdate(
         'no-such-row',
-        null,
-        null,
-        null,
-        null,
-        null,
-        'GEMINI.md',
-        { enabled: true, position: 'middle' },
-        null,
+        patch(
+          null,
+          null,
+          null,
+          null,
+          null,
+          'GEMINI.md',
+          { enabled: true, position: 'middle' },
+          null,
+        ),
       ),
     ).rejects.toMatchObject({ params: { field: 'base_name' } })
   })
@@ -2437,17 +2438,19 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         row.id,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        {
-          enabled: true,
-          position: 'start',
-        },
-        null,
+        patch(
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          {
+            enabled: true,
+            position: 'start',
+          },
+          null,
+        ),
       ),
     ).resolves.toBeNull()
 
@@ -2471,14 +2474,16 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         row.id,
-        null,
-        null,
-        null,
-        null,
-        row.scheme,
-        row.baseName,
-        { enabled: row.extraLocalEnabled, position: row.extraLocalPosition },
-        { enabled: row.extraProjectEnabled, position: row.extraProjectPosition },
+        patch(
+          null,
+          null,
+          null,
+          null,
+          row.scheme,
+          row.baseName,
+          { enabled: row.extraLocalEnabled, position: row.extraLocalPosition },
+          { enabled: row.extraProjectEnabled, position: row.extraProjectPosition },
+        ),
       ),
     ).resolves.toBeNull()
 
@@ -2498,14 +2503,16 @@ describe('projectUpdate', () => {
     await expect(
       commands.projectUpdate(
         row.id,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        { enabled: row.extraLocalEnabled, position: 'start' },
-        null,
+        patch(
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          { enabled: row.extraLocalEnabled, position: 'start' },
+          null,
+        ),
       ),
     ).resolves.toBeNull()
 
@@ -2521,7 +2528,7 @@ describe('projectUpdate', () => {
     // an unknown id is the id's refusal, never a save.
     const journalBefore = (await changedEntries()).length
     await expect(
-      commands.projectUpdate('no-such-row', null, null, null, null, 'B', null, null, null),
+      commands.projectUpdate('no-such-row', patch(null, null, null, null, 'B', null, null, null)),
     ).rejects.toMatchObject({
       code: 'E_VALIDATION',
       params: {

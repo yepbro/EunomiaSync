@@ -733,7 +733,7 @@ export const commands = {
 	 *  journal entry itself (the D-051 mirror policy — info+user+ok is
 	 *  not mirrored to the file log).
 	 */
-	projectUpdate: (projectId: string, name: string | null, label: string | null, color: string | null, description: string | null, scheme: string | null, baseName: string | null, extraLocal: ExtraFilePatch | null, extraProject: ExtraFilePatch | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("project_update", { projectId, name, label, color, description, scheme, baseName, extraLocal, extraProject }, options),
+	projectUpdate: (projectId: string, patch: ProjectUpdatePatch_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("project_update", { projectId, patch }, options),
 	/**
 	 *  Lists the projects for the main window's columns and the "Archived
 	 *  projects" screen (§7.10 Projects module `projects_list`; §7.1; the
@@ -4137,6 +4137,117 @@ export type ProjectLabelEntry_Serialize = {
 	 *  the mode radio group.
 	 */
 	mode: LabelMode,
+};
+
+/**
+ *  The patch DTO of `project_update` (PRJ-008 + PRJ-012, §7.10): the
+ *  whole editable-field surface as ONE `deny_unknown_fields` object —
+ *  the `BackupsListQuery` house form (the audit's
+ *  ten-positional-arguments note; D-551 reading 4). Field names are
+ *  the wire contract (snake_case, the house convention of
+ *  `DbBackupInfo`/`AppError` — struct fields cross verbatim; only the
+ *  top-level command argument names tauri camelCases); unknown
+ *  members are rejected (`deny_unknown_fields`, the
+ *  `ExtraFilePatch`/`ActivityListQuery` rule): a typo'd member must
+ *  fail loudly at the boundary, never silently fall back to
+ *  "unchanged". Every member is optional — `null` (or absent) leaves
+ *  the field unchanged, the patch semantics the store's
+ *  [`ProjectUpdate`] serves; `project_id` stays the command's flat
+ *  argument — the address, not a patch member (the id-addressed
+ *  family's own shape).
+ */
+export type ProjectUpdatePatch = ProjectUpdatePatch_Serialize | ProjectUpdatePatch_Deserialize;
+
+/**
+ *  The patch DTO of `project_update` (PRJ-008 + PRJ-012, §7.10): the
+ *  whole editable-field surface as ONE `deny_unknown_fields` object —
+ *  the `BackupsListQuery` house form (the audit's
+ *  ten-positional-arguments note; D-551 reading 4). Field names are
+ *  the wire contract (snake_case, the house convention of
+ *  `DbBackupInfo`/`AppError` — struct fields cross verbatim; only the
+ *  top-level command argument names tauri camelCases); unknown
+ *  members are rejected (`deny_unknown_fields`, the
+ *  `ExtraFilePatch`/`ActivityListQuery` rule): a typo'd member must
+ *  fail loudly at the boundary, never silently fall back to
+ *  "unchanged". Every member is optional — `null` (or absent) leaves
+ *  the field unchanged, the patch semantics the store's
+ *  [`ProjectUpdate`] serves; `project_id` stays the command's flat
+ *  argument — the address, not a patch member (the id-addressed
+ *  family's own shape).
+ */
+export type ProjectUpdatePatch_Deserialize = {
+	/**  The new display name (§6.9), or `null` to keep the stored one. */
+	name?: string | null,
+	/**  The new label (§6.9), or `null` to keep the stored one. */
+	label?: string | null,
+	/**  The new palette color (§6.2, DB-040), or `null` to keep it. */
+	color?: string | null,
+	/**  The new description (§6.9), or `null` to keep the stored one. */
+	description?: string | null,
+	/**
+	 *  The new scheme (§7.5's closed A/B/C, parsed by
+	 *  [`parse_scheme`]), or `null` to keep the stored one.
+	 */
+	scheme?: string | null,
+	/**
+	 *  The new target file name (§6.9's "a value from the list",
+	 *  parsed by [`parse_base_name`]), or `null` to keep the stored
+	 *  one.
+	 */
+	base_name?: string | null,
+	/**  The `AGENTS.local.md` hint option (§6.5), or `null` to keep it. */
+	extra_local?: ExtraFilePatch | null,
+	/**
+	 *  The `AGENTS.project.md` hint option (§6.5), or `null` to keep
+	 *  it.
+	 */
+	extra_project?: ExtraFilePatch | null,
+};
+
+/**
+ *  The patch DTO of `project_update` (PRJ-008 + PRJ-012, §7.10): the
+ *  whole editable-field surface as ONE `deny_unknown_fields` object —
+ *  the `BackupsListQuery` house form (the audit's
+ *  ten-positional-arguments note; D-551 reading 4). Field names are
+ *  the wire contract (snake_case, the house convention of
+ *  `DbBackupInfo`/`AppError` — struct fields cross verbatim; only the
+ *  top-level command argument names tauri camelCases); unknown
+ *  members are rejected (`deny_unknown_fields`, the
+ *  `ExtraFilePatch`/`ActivityListQuery` rule): a typo'd member must
+ *  fail loudly at the boundary, never silently fall back to
+ *  "unchanged". Every member is optional — `null` (or absent) leaves
+ *  the field unchanged, the patch semantics the store's
+ *  [`ProjectUpdate`] serves; `project_id` stays the command's flat
+ *  argument — the address, not a patch member (the id-addressed
+ *  family's own shape).
+ */
+export type ProjectUpdatePatch_Serialize = {
+	/**  The new display name (§6.9), or `null` to keep the stored one. */
+	name: string | null,
+	/**  The new label (§6.9), or `null` to keep the stored one. */
+	label: string | null,
+	/**  The new palette color (§6.2, DB-040), or `null` to keep it. */
+	color: string | null,
+	/**  The new description (§6.9), or `null` to keep the stored one. */
+	description: string | null,
+	/**
+	 *  The new scheme (§7.5's closed A/B/C, parsed by
+	 *  [`parse_scheme`]), or `null` to keep the stored one.
+	 */
+	scheme: string | null,
+	/**
+	 *  The new target file name (§6.9's "a value from the list",
+	 *  parsed by [`parse_base_name`]), or `null` to keep the stored
+	 *  one.
+	 */
+	base_name: string | null,
+	/**  The `AGENTS.local.md` hint option (§6.5), or `null` to keep it. */
+	extra_local: ExtraFilePatch | null,
+	/**
+	 *  The `AGENTS.project.md` hint option (§6.5), or `null` to keep
+	 *  it.
+	 */
+	extra_project: ExtraFilePatch | null,
 };
 
 /**

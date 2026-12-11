@@ -4379,19 +4379,21 @@ fn the_project_get_prefill_feeds_project_update_as_a_no_op_patch() {
         "project_update",
         serde_json::json!({
             "projectId": id,
-            "name": answer.name,
-            "label": answer.label,
-            "color": answer.color,
-            "description": answer.description,
-            "scheme": answer.scheme,
-            "baseName": answer.base_name,
-            "extraLocal": {
-                "enabled": answer.extra_local.enabled,
-                "position": answer.extra_local.position,
-            },
-            "extraProject": {
-                "enabled": answer.extra_project.enabled,
-                "position": answer.extra_project.position,
+            "patch": {
+                "name": answer.name,
+                "label": answer.label,
+                "color": answer.color,
+                "description": answer.description,
+                "scheme": answer.scheme,
+                "base_name": answer.base_name,
+                "extra_local": {
+                    "enabled": answer.extra_local.enabled,
+                    "position": answer.extra_local.position,
+                },
+                "extra_project": {
+                    "enabled": answer.extra_project.enabled,
+                    "position": answer.extra_project.position,
+                },
             },
         }),
     )
@@ -7592,6 +7594,27 @@ fn a_focus_gain_triggers_the_recheck_and_other_window_events_do_not() {
     // Windows teardown rule: the app's managed `Db` closes first.
     drop(app);
     drop(temp);
+}
+
+#[test]
+fn the_recheck_reaction_carries_no_join_handle_in_production() {
+    // D-551 reading 5: `WindowEventReaction::Recheck` carried a join
+    // handle production never reads — test plumbing riding the
+    // production enum. The payload type is the join handle only under
+    // `cfg(test)`; the production build aliases it to the unit type.
+    // Pinned on the source: a test-world build of the enum cannot
+    // assert its own production shape (the D-034 source-pin
+    // rationale, the registered-triggers test's house).
+    let source = crate::config_tests::strip_comments(include_str!("availability.rs"));
+    assert!(
+        source.contains("#[cfg(not(test))]"),
+        "the `Recheck` payload must be cfg-gated: the production enum \
+         must not carry the IPC tests' join handle unconditionally"
+    );
+    assert!(
+        source.contains("type RecheckPass = ();"),
+        "the production `RecheckPass` alias must be the unit type"
+    );
 }
 
 #[test]

@@ -18,7 +18,7 @@ use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::sync_runs::{NewSyncRunProject, create_running};
 use tauri::Manager;
 
-use crate::backups::{BackupCopyPage, BackupCopyRecord};
+use crate::backups::{BackupCopyPage, BackupCopyRecord, EXPORT_CHUNK_BYTES};
 
 fn backups_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
     let temp = tempfile::tempdir().expect("temp directory creates");
@@ -76,6 +76,22 @@ fn save_app_without_db() -> tauri::App<tauri::test::MockRuntime> {
 /// command computed).
 const ABC_BYTES: &[u8] = b"abc";
 const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+/// A reader that records the largest buffer any `read` call asked for
+/// — the streaming verify's bounded-buffer instrument (D-551 reading
+/// 1): the read_to_end mutation hands a file-sized buffer on its
+/// first read, the chunk loop asks for the chunk, always.
+struct BufLenRecorder<R> {
+    inner: R,
+    max_buf: usize,
+}
+
+impl<R: std::io::Read> std::io::Read for BufLenRecorder<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.max_buf = self.max_buf.max(buf.len());
+        self.inner.read(buf)
+    }
+}
 
 /// Seeds one `ok` record whose copy file REALLY exists under the temp
 /// data root with exactly `ABC_BYTES` content, the record's
@@ -1425,6 +1441,305 @@ fn walkdir(root: &std::path::Path) -> Vec<std::path::PathBuf> {
         }
     }
     found
+}
+
+#[test]
+fn stream_sha256_consumes_bounded_buffers_and_matches_the_one_shot_digest() {
+    // D-551 reading 1: the export's verify pass must be O(chunk)
+    // memory — a copy's size is unbounded. Two oracles:
+    // (a) the buffer recording — the read_to_end mutation hands a
+    // file-sized buffer on its first read; the chunk loop asks for
+    // the chunk, always. The pin fails on any read past
+    // `EXPORT_CHUNK_BYTES`.
+    // (b) digest correctness over multi-chunk consumption — the
+    // streaming spec itself (a digest fed in parts equals the digest
+    // of the whole, the FIPS property), spelled as the one-shot
+    // update over the same fixture bytes, plus the FIPS 180-2 "abc"
+    // vector through the same seam as the absolute-literal oracle.
+    // The fixture is deterministic pseudo-random (a seeded xorshift)
+    // spanning three full chunks and a partial tail — the boundary
+    // shapes a skipped or duplicated chunk would corrupt.
+    let mut fixture = Vec::with_capacity(3 * EXPORT_CHUNK_BYTES + 17);
+    let mut state: u64 = 0x9E3779B97F4A7C15;
+    for _ in 0..(3 * EXPORT_CHUNK_BYTES + 17) {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        fixture.push((state >> 24) as u8);
+    }
+
+    let mut recorder = BufLenRecorder {
+        inner: &fixture[..],
+        max_buf: 0,
+    };
+    let streamed =
+        crate::backups::stream_sha256(&mut recorder).expect("the streaming digest computes");
+    let mut hasher = Sha256Hex::new();
+    hasher.update(&fixture);
+    assert_eq!(
+        streamed,
+        hasher.finalize_hex(),
+        "the chunked digest must equal the one-shot digest of the same bytes"
+    );
+    assert!(
+        recorder.max_buf <= EXPORT_CHUNK_BYTES,
+        "the pass must read in chunk-sized buffers, got {}",
+        recorder.max_buf
+    );
+    assert!(recorder.max_buf > 0, "the pass must read");
+
+    let mut vector_recorder = BufLenRecorder {
+        inner: ABC_BYTES,
+        max_buf: 0,
+    };
+    assert_eq!(
+        crate::backups::stream_sha256(&mut vector_recorder).expect("the vector digest computes"),
+        ABC_SHA256,
+        "the FIPS 180-2 'abc' vector through the streaming seam"
+    );
+}
+
+#[test]
+fn backup_save_refuses_a_copy_corrupted_after_the_verify() {
+    // D-551 reading 1: the write payload is verified against the
+    // record BEFORE the write. The streaming measure and the write's
+    // read are two passes over the file — not the same bytes — so the
+    // buffer is hashed against the record first: a copy corrupted
+    // between the passes refuses `E_VERIFY_FAILED` with nothing
+    // written. The dialog seam is the natural interleave point (in
+    // production the dialog IS the user think-time between the
+    // passes); the pin drives it with a picker that corrupts the copy
+    // at the consultation instant. The corruption is SAME-SIZE, so
+    // the second pass's size check passes and the DIGEST comparison —
+    // the arm the first pass's `stream_sha256` does not share — is
+    // what catches the swap (removing the pre-write re-verify lets
+    // the corrupt bytes land and reds this test).
+    let (temp, app, exports) = save_app();
+    let data_root = temp.path().to_path_buf();
+    std::fs::create_dir(&exports).expect("the exports folder creates");
+    let database = database_of(&app);
+    let seeded = tauri::async_runtime::block_on(database.run(move |tx| {
+        let project = seed_project(tx, 1)?;
+        let run = seed_run(tx, &project, 1)?;
+        seed_verifiable_copy(tx, &data_root, &project, "Project 1", &run)
+    }))
+    .expect("the seed transaction commits");
+    let (id, _backup_path, copy_path) = seeded;
+
+    let destination = exports.join("chosen-name.md");
+    let copy_for_picker = copy_path.clone();
+    let destination_for_picker = destination.clone();
+    let result = tauri::async_runtime::block_on(crate::backups::backup_save_with(
+        app.handle().clone(),
+        id,
+        move |_app: &tauri::AppHandle<tauri::test::MockRuntime>, _suggested: &str| {
+            // Same size as the seeded FIPS "abc" bytes: the digest
+            // arm of the write-time check is the one that fires.
+            std::fs::write(&copy_for_picker, b"xyz")
+                .expect("corrupting the copy at the dialog instant must work");
+            Ok(Some(destination_for_picker))
+        },
+    ));
+    let refusal = result.expect_err("a copy corrupted after the verify must refuse");
+
+    assert_eq!(refusal.code, crate::errors::ErrorCode::VerifyFailed);
+    assert!(
+        !destination.exists(),
+        "nothing was written to the chosen path"
+    );
+    assert!(
+        journal_of(&database).is_empty(),
+        "the refusal journals nothing"
+    );
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn backup_save_refuses_a_copy_deleted_after_the_verify() {
+    // The second pass's NotFound arm (round-1 P3-1): a copy deleted
+    // at the dialog instant — the between-passes vanish race the
+    // `source_read_refusal` family models — refuses
+    // `E_RESTORE_SOURCE_MISSING` with the record's stored status, the
+    // same envelope as the gone-before-the-measure case, and nothing
+    // is written.
+    let (temp, app, exports) = save_app();
+    let data_root = temp.path().to_path_buf();
+    std::fs::create_dir(&exports).expect("the exports folder creates");
+    let database = database_of(&app);
+    let seeded = tauri::async_runtime::block_on(database.run(move |tx| {
+        let project = seed_project(tx, 1)?;
+        let run = seed_run(tx, &project, 1)?;
+        seed_verifiable_copy(tx, &data_root, &project, "Project 1", &run)
+    }))
+    .expect("the seed transaction commits");
+    let (id, _backup_path, copy_path) = seeded;
+
+    let destination = exports.join("chosen-name.md");
+    let copy_for_picker = copy_path.clone();
+    let destination_for_picker = destination.clone();
+    let result = tauri::async_runtime::block_on(crate::backups::backup_save_with(
+        app.handle().clone(),
+        id,
+        move |_app: &tauri::AppHandle<tauri::test::MockRuntime>, _suggested: &str| {
+            std::fs::remove_file(&copy_for_picker)
+                .expect("deleting the copy at the dialog instant must work");
+            Ok(Some(destination_for_picker))
+        },
+    ));
+    let refusal = result.expect_err("a copy deleted after the verify must refuse");
+
+    assert_eq!(refusal.code, crate::errors::ErrorCode::RestoreSourceMissing);
+    assert_eq!(
+        refusal.params.get("status").map(String::as_str),
+        Some("ok"),
+        "the record keeps its stored status, and the refusal names it"
+    );
+    assert!(
+        !destination.exists(),
+        "nothing was written to the chosen path"
+    );
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+#[cfg(unix)]
+fn backup_save_refuses_a_fifo_swapped_in_after_the_verify() {
+    // Round-1 P2-1: BOTH of the export's opens pass the entry-kind
+    // gate. The measure gated the first; a special file swapped in at
+    // the dialog instant must be refused before the write payload's
+    // open — an open-for-read on an empty FIFO blocks (the D-131
+    // host-verified fact), so a gate regression must fail THIS test
+    // loudly instead of hanging the harness: the call runs on a
+    // worker thread and the assertion waits behind a bounded receive
+    // (the fs crate's own FIFO-gate test shape). The refusal is the
+    // source-missing family, the record keeps its stored status.
+    let (temp, app, _exports) = save_app();
+    let data_root = temp.path().to_path_buf();
+    let database = database_of(&app);
+    let seeded = tauri::async_runtime::block_on(database.run(move |tx| {
+        let project = seed_project(tx, 1)?;
+        let run = seed_run(tx, &project, 1)?;
+        seed_verifiable_copy(tx, &data_root, &project, "Project 1", &run)
+    }))
+    .expect("the seed transaction commits");
+    let (id, _backup_path, copy_path) = seeded;
+
+    let picker_copy = copy_path.clone();
+    let (settled, watchdog) = std::sync::mpsc::channel();
+    let worker_app = app.handle().clone();
+    let worker = std::thread::spawn(move || {
+        let result = tauri::async_runtime::block_on(crate::backups::backup_save_with(
+            worker_app,
+            id,
+            move |_app: &tauri::AppHandle<tauri::test::MockRuntime>, _suggested: &str| {
+                // The swap at the dialog instant: the measure has
+                // already streamed the regular file; the entry behind
+                // the stored path is a FIFO now.
+                std::fs::remove_file(&picker_copy).expect("removing the seeded copy must work");
+                let status = std::process::Command::new("mkfifo")
+                    .arg(&picker_copy)
+                    .status()
+                    .expect("running mkfifo must work");
+                assert!(status.success(), "mkfifo must create the fixture");
+                Ok(Some(std::env::temp_dir().join("never-t-642-swap.md")))
+            },
+        ));
+        settled.send(result).expect("the channel must be alive");
+    });
+    let refusal = match watchdog.recv_timeout(std::time::Duration::from_secs(60)) {
+        Ok(result) => result.expect_err("a swapped-in FIFO must be refused"),
+        Err(_) => panic!(
+            "the write payload's entry-kind gate regressed: the export did \
+             not settle within 60 s — the FIFO open is blocking the export"
+        ),
+    };
+
+    assert_eq!(refusal.code, crate::errors::ErrorCode::RestoreSourceMissing);
+    assert_eq!(
+        refusal.params.get("status").map(String::as_str),
+        Some("ok"),
+        "the record keeps its stored status, and the refusal names it"
+    );
+    // The worker finished its send; joining only reaps it.
+    worker.join().expect("the export worker must not panic");
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+#[cfg(unix)]
+fn backup_save_refuses_a_fifo_copy_instead_of_blocking() {
+    // D-551 reading 2: the measure's entry-kind gate runs BEFORE the
+    // open — an open-for-read on an empty FIFO blocks (the D-131
+    // host-verified fact the watch-pass audit filed), so a gate
+    // regression must fail THIS test loudly instead of hanging the
+    // harness: the call runs on a worker thread and the assertion
+    // waits behind a bounded receive (the fs crate's own
+    // FIFO-gate test shape). The refusal is the source-missing family
+    // (the copy cannot be read at all), the record keeps its stored
+    // status.
+    let (temp, app, _exports) = save_app();
+    let data_root = temp.path().to_path_buf();
+    let database = database_of(&app);
+    let seeded = tauri::async_runtime::block_on(database.run(move |tx| {
+        let project = seed_project(tx, 1)?;
+        let run = seed_run(tx, &project, 1)?;
+        seed_verifiable_copy(tx, &data_root, &project, "Project 1", &run)
+    }))
+    .expect("the seed transaction commits");
+    let (id, _backup_path, copy_path) = seeded;
+    // The copy file becomes the FIFO fixture: the record's row and
+    // the §5.5 layout path stay as seeded, the entry behind them does
+    // not.
+    std::fs::remove_file(&copy_path).expect("the seeded copy is replaced");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&copy_path)
+        .status()
+        .expect("running mkfifo must work");
+    assert!(status.success(), "mkfifo must create the fixture");
+
+    let picker_copy = copy_path.clone();
+    let (settled, watchdog) = std::sync::mpsc::channel();
+    let worker_app = app.handle().clone();
+    let worker = std::thread::spawn(move || {
+        let result = tauri::async_runtime::block_on(crate::backups::backup_save_with(
+            worker_app,
+            id,
+            move |_app: &tauri::AppHandle<tauri::test::MockRuntime>, _suggested: &str| {
+                let _ = &picker_copy;
+                Ok(Some(std::env::temp_dir().join("never-t-642.md")))
+            },
+        ));
+        settled.send(result).expect("the channel must be alive");
+    });
+    let refusal = match watchdog.recv_timeout(std::time::Duration::from_secs(60)) {
+        Ok(result) => result.expect_err("a FIFO copy must be refused"),
+        Err(_) => panic!(
+            "the entry-kind gate regressed: the export did not settle \
+             within 60 s — the FIFO open is blocking the export"
+        ),
+    };
+
+    assert_eq!(refusal.code, crate::errors::ErrorCode::RestoreSourceMissing);
+    assert_eq!(
+        refusal.params.get("status").map(String::as_str),
+        Some("ok"),
+        "the record keeps its stored status, and the refusal names it"
+    );
+    assert!(
+        refusal.params.contains_key("path"),
+        "the refused copy's path travels in params (SEC-008: paths may)"
+    );
+    // The worker finished its send; joining only reaps it.
+    worker.join().expect("the export worker must not panic");
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
 }
 
 #[test]

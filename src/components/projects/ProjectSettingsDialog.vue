@@ -36,8 +36,9 @@
 //   empty store warns nothing).
 //
 // - THE SAVE: `project_update` as ONE patch — the whole modal,
-//   id-addressed (D-201: flat optional args, all fields present; the
-//   extra-file options as their §6.5 enabled+position pairs). The
+//   id-addressed (D-201: the `ProjectUpdatePatch` DTO, all fields
+//   present; the extra-file options as their §6.5 enabled+position
+//   pairs). The
 //   buttons are type="button" DELIBERATELY: the save is async and the
 //   window must stay open until the command settles (and stay open on
 //   a validation block) — a method="dialog" submit would close it
@@ -260,17 +261,16 @@ async function save(): Promise<void> {
   saving.value = true
   try {
     try {
-      await ipc.commands.projectUpdate(
-        facts.value.id,
-        draft.name,
-        draft.label,
-        draft.color,
-        draft.description,
-        draft.scheme,
-        draft.baseFile,
-        { enabled: draft.extraLocal, position: draft.extraLocalPos },
-        { enabled: draft.extraProject, position: draft.extraProjectPos },
-      )
+      await ipc.commands.projectUpdate(facts.value.id, {
+        name: draft.name,
+        label: draft.label,
+        color: draft.color,
+        description: draft.description,
+        scheme: draft.scheme,
+        base_name: draft.baseFile,
+        extra_local: { enabled: draft.extraLocal, position: draft.extraLocalPos },
+        extra_project: { enabled: draft.extraProject, position: draft.extraProjectPos },
+      })
     } catch (caught: unknown) {
       saveError.value = asAppErrorWire(caught)
       return

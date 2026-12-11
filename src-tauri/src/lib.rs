@@ -642,10 +642,13 @@ pub fn run() {
         if let availability::WindowEventReaction::Recheck(_pass) =
             availability::on_window_event(window.app_handle(), event)
         {
-            // The pass's join handle is deliberately dropped here:
+            // The reaction value is deliberately dropped here:
             // production never waits on a focus-triggered recheck —
             // the task runs on (the handle detaches on drop, tokio's
-            // semantics); only the IPC tests await it.
+            // semantics). The `Recheck` payload carries the pass's
+            // join handle only under `cfg(test)` (the IPC tests'
+            // await seam); the production enum holds the unit type
+            // (D-551 reading 5).
         }
     });
 

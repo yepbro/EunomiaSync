@@ -434,6 +434,18 @@ pub(crate) fn spawn_recheck<R: Runtime>(app: AppHandle<R>) -> tauri::async_runti
     })
 }
 
+/// The [`WindowEventReaction::Recheck`] variant's payload: the
+/// spawned pass's join handle under `cfg(test)` — the IPC tests'
+/// deterministic await seam (see [`spawn_recheck`]) — and the unit
+/// type in production, so the production enum carries no test
+/// plumbing (the part-5 audit's minor note; D-551 reading 5).
+/// Production never reads the value: the task runs detached (tauri's
+/// handle detaches on drop, tokio's semantics).
+#[cfg(test)]
+type RecheckPass = tauri::async_runtime::JoinHandle<()>;
+#[cfg(not(test))]
+type RecheckPass = ();
+
 /// What [`on_window_event`] did with a window event — the observable
 /// seam for the trigger rule (the mock runtime delivers no real focus
 /// events, exactly like the single-instance handler's outcome: the
@@ -441,8 +453,9 @@ pub(crate) fn spawn_recheck<R: Runtime>(app: AppHandle<R>) -> tauri::async_runti
 #[derive(Debug)]
 pub(crate) enum WindowEventReaction {
     /// The event was the recheck trigger (`Focused(true)`); carries
-    /// the spawned pass's join handle (see [`spawn_recheck`]).
-    Recheck(tauri::async_runtime::JoinHandle<()>),
+    /// the spawned pass's join handle under `cfg(test)` (see
+    /// [`spawn_recheck`]) — the unit type in production.
+    Recheck(RecheckPass),
     /// The event does not recheck (anything but a focus gain — losing
     /// focus, resizes, theme changes, close requests, …).
     Ignored,
@@ -462,7 +475,20 @@ pub(crate) fn on_window_event<R: Runtime>(
     event: &WindowEvent,
 ) -> WindowEventReaction {
     match event {
-        WindowEvent::Focused(true) => WindowEventReaction::Recheck(spawn_recheck(app.clone())),
+        WindowEvent::Focused(true) => {
+            let pass = spawn_recheck(app.clone());
+            #[cfg(test)]
+            let reaction = WindowEventReaction::Recheck(pass);
+            #[cfg(not(test))]
+            let reaction = {
+                // Production never reads the handle: the task runs
+                // detached (the handle detaches on drop, tokio's
+                // semantics) — dropped here, at the spawn's own site.
+                drop(pass);
+                WindowEventReaction::Recheck(())
+            };
+            reaction
+        }
         _ => WindowEventReaction::Ignored,
     }
 }

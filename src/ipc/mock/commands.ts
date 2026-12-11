@@ -2325,17 +2325,24 @@ export const mockCommands: IpcCommands = {
    * directly — production serves no description on any read yet, so
    * the mock mirrors that gap honestly.
    */
-  async projectUpdate(
-    projectId,
-    name,
-    label,
-    color,
-    description,
-    scheme,
-    baseName,
-    extraLocal,
-    extraProject,
-  ) {
+  async projectUpdate(projectId, patch) {
+    // D-551 reading 4: the wire patch is ONE object — the real
+    // command's `ProjectUpdatePatch` DTO (members snake_case,
+    // `deny_unknown_fields` at the real boundary). The flat camelCase
+    // arguments are gone; the locals below keep the body verbatim.
+    // A member ABSENT from the object is the same "unchanged" as an
+    // explicit `null` (serde's Option rule), so the destructure
+    // defaults it.
+    const {
+      name = null,
+      label = null,
+      color = null,
+      description = null,
+      scheme = null,
+      base_name: baseName = null,
+      extra_local: extraLocal = null,
+      extra_project: extraProject = null,
+    } = patch
     const state = mockState()
     // §6.9 first, the table order the Rust command runs (D-201 point 6).
     let validatedName: string | undefined

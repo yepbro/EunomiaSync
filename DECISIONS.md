@@ -89067,3 +89067,159 @@ round-1 fixes are record/doc edits plus one added unit pin — no
 behavior change — so no existing pin could redden; their teeth are
 the new pin's mutation (M6), the reproducing numbers above, and
 this record (the D-537 docs-only precedent).
+
+### D-551 — T-642: the part-5 minor cluster lands — the `backup_save` export verifies by streaming, `assignments_bulk` bounds its deduplicated product, `project_update` takes a `deny_unknown_fields` patch DTO, and `WindowEventReaction::Recheck` carries no handle in production — 2026-12-11
+
+The task (audit 2026-12-10, part-5 minor notes): four small findings
+in `backups.rs`, `assignments.rs`, `project_update.rs` and
+`availability.rs`, each with a reading fork. The brief's line numbers
+were pre-T-594/T-619 drift; the sites were re-located by meaning.
+
+Readings (rule 1; each was open to more than one form):
+
+1. **The export's verify streams; the write keeps the fs crate's
+   bytes contract, re-verified.** The audit's complaint is the
+   O(file) buffer the export holds from the `std::fs::read` at
+   `backups.rs` across the whole flow — including the OS dialog, the
+   one step whose duration is the user's think time — for a copy
+   whose size is unbounded. The sync's backup path streams the same
+   primitive (`eunomia-fs`'s `hash_source`/`check_copy_matches`,
+   `crates/eunomia-fs/src/backup.rs:448` and `:558` — verified
+   against the installed sources: entry-kind gate, metadata size, a
+   64 KiB chunk loop into `Sha256Hex`), and the brief names that path as the form to copy.
+   The fs crate's own verify entries cannot serve the export:
+   `verify_backup_copy` is destructive by contract (`backup.rs:254`
+   — it REMOVES the copy on a mismatch; its doc bars paths whose
+   bytes must survive), and `check_copy_matches` (`backup.rs:558`)
+   is private. The chunk constant is `COPY_CHUNK_BYTES`
+   (`backup.rs:187`, 64 KiB). So `backups.rs` spells its
+   own streaming measure with the sync path's exact shape — kind
+   gate, metadata size, `[0u8; EXPORT_CHUNK_BYTES]` (64 KiB, the fs
+   crate's `COPY_CHUNK_BYTES` value restated module-private with the
+   twin note, the D-287 constants precedent) — memory O(chunk). The
+   verify-before-dialog order stays (pinned by
+   `backup_save_refuses_when_the_copy_is_not_the_records_bytes`).
+   The staged write keeps `write_target_file`'s `&[u8]` contract —
+   the §9.5 authority is the fs crate's atomic module, frozen this
+   window (ci-fix channel) — so the copy is read a second time for
+   the write payload, and the buffer is hashed against the record
+   BEFORE the write (BKP-010's oracle over the WRITTEN bytes: the two
+   reads are not the same bytes, and today's single buffer had the
+   invariant for free). A copy mutated between the two passes refuses
+   `E_VERIFY_FAILED` before anything is written; the dialog seam is
+   the natural interleave point and pins it. Net: the unbounded
+   buffer no longer spans the user interaction (the verify pass is
+   O(chunk) end to end); the write pass holds O(file) — that residue
+   is `write_target_file`'s own API shape, shared with every §9.5
+   caller, and the streaming write entry is a follow-up card, not
+   this task (frozen file).
+2. **The kind gate joins the measure.** The streaming form's own
+   first step is the entry-kind probe; `std::fs::read` on a FIFO
+   blocks the export thread forever, exactly the blocking shape the
+   audit filed for the watch pass. The stored copy's path is
+   app-owned storage (0700, grammar-validated), so the exposure is
+   narrow — but the gate is four lines, rides the named example, and
+   the FIFO watchdog pattern (worker thread + bounded receive, the
+   fs crate's own test) makes it falsifiable instead of
+   hang-on-regression.
+3. **`assignments_bulk` bounds the deduplicated lists, not the
+   transaction shape.** The audit's harm is the unbounded
+   instruction × project product: two indexed statements per pair in
+   ONE transaction on the ONE connection (D-037/D-535's
+   caller-transaction contract — one transaction is the atomicity
+   floor, and the rollback pin needs it). Chunking the product into
+   several transactions would break D-037 and the
+   `assignments_bulk_rolls_back_every_pair_when_a_later_insert_fails`
+   pin; chunking statements within one transaction changes nothing
+   observable. The honest bound is the request itself: after
+   `unique_ids`, each deduplicated list is capped at 500 ids — the
+   house IPC-list bound (the `MAX_PAGE_LIMIT` family, D-287's
+   restated-constants precedent; `commands.rs` is T-636's frozen
+   file, so the value is restated with the twin note) — refused as
+   the typed `E_VALIDATION` naming the field, before the database
+   resolves (the `backups_list` boundary order). The deduplicated
+   product is therefore bounded at 250,000 pairs (≈500k indexed
+   point statements, a bounded transaction; memory O(bound) — the
+   `already_assigned` vector included) — 2,500× the existing
+   100-pair whole-column oracle (round-1 review P2-2 corrected the
+   first cut's 100× arithmetic; the cap's criterion is the house
+   IPC-list bound, not the multiplier). The
+   oversize refusal is proven to precede the database by driving it
+   on the without-database app: `E_VALIDATION` there, `NoDatabase`
+   after any reordering — a falsifiable oracle, not an assumption.
+4. **`project_update` takes the patch as one `deny_unknown_fields`
+   DTO; the id stays flat.** The house form is `BackupsListQuery`:
+   the struct derives `Deserialize` + `Type`, fields snake_case (the
+   wire convention — struct fields cross verbatim; only the
+   top-level command argument names tauri camelCases), unknown
+   members rejected (a typo'd field must fail loudly, never default
+   — the `ExtraFilePatch`/`ActivityListQuery` rule). `project_id`
+   stays a flat argument: it is the address, not a patch member (the
+   id-addressed family's own shape — `project_archive`,
+   `assignment_set`), and the store's `ProjectUpdate` stays the
+   store's. The body destructures the patch in one `let`, so every
+   validation keeps its verbatim spelling and ordering; both
+   `allow(clippy::too_many_arguments)` drops. The wire changes
+   (`{ projectId, patch }` with the patch members snake_case where
+   the flat args were camelCase) — the bindings staleness test
+   forces the regeneration, and the frontend chain follows: the
+   dialog's `save()`, the mock's `projectUpdate(projectId, patch)`,
+   both test batteries, the component spec's positional-argument
+   assertions.
+5. **The `Recheck` handle rides `cfg(test)`, not deletion.** Deleting
+   the payload breaks the IPC test's deterministic await (no
+   completion signal exists — the in-flight slot proves nothing about
+   the pass having started, the startup test's own recorded reading);
+   polling would be a sleep. The alias form keeps every consumer
+   compiling: `type RecheckPass` is the join handle under
+   `cfg(test)` (the IPC tests' await seam) and the unit type in
+   production, so the production enum carries no test plumbing. The
+   spawn entry keeps its handle return — that posture (returned
+   handle, production drops it) is the recorded house shape for
+   spawned startup work. The production shape is pinned on the
+   source (the enum's test-world build cannot assert its own
+   production shape — the D-034 source-pin rationale): the stripped
+   `availability.rs` must carry the `#[cfg(not(test))]` unit alias.
+
+Forced zone deviations (rule 10): `lib.rs` gains a comment-only edit
+(the window-event arm's dropped-handle sentence states the old
+production shape — rule 11 after reading 5; nobody's frozen file, the
+wiring itself untouched, and the registered-trigger source pins stay
+green). `ipc_tests.rs` gains the availability section's source pin,
+and its `the_project_get_prefill_feeds_project_update_as_a_no_op_patch`
+body is reshaped for reading 4's wire change (the flat members move
+into the `patch` object, snake_case) — the availability module's test
+home per its own test-mod docs; no other line of the file changes.
+
+Follow-up cards reported to the orchestrator: (a) a streaming §9.5
+write entry in `eunomia-fs` (`write_target_file` over a reader) so
+the export — and the future restore — hold O(chunk) end to end;
+(b) expose the fs crate's non-destructive streaming verify
+(`check_copy_matches` today private, `verify_backup_copy` today
+destructive) so `backups.rs` stops carrying the conscious twin of the
+chunk loop.
+
+Round 1 (review model `opencode-go/deepseek-v4.1-flash`, report
+`/tmp/opencode/review-t-642-r1.md`) — no P0/P1; taken and fixed:
+P2-1 (the write payload's `std::fs::read` was ungated — a special
+file swapped in at the dialog instant still blocked or streamed; the
+gate is now a shared `gate_regular_copy` both opens pass, pinned by a
+new FIFO-swap-at-the-dialog watchdog test), P2-2 (reading 3's
+"100×" multiple was arithmetically wrong — 250,000 / 100 = 2,500×;
+the record and the constant's doc now say 2,500×, the cap itself
+stays: its criterion is the house IPC-list bound, not the
+multiplier), P3-1 (the corruption fixture was length-changing, so
+only the second pass's size arm fired — it is now same-size `b"xyz"`
+so the digest arm fires, and the second pass's NotFound arm gained
+its own delete-at-the-dialog test), P3-2 (the cap-after-dedup
+placement was unpinned — the dedupe test now sends 501 raw copies of
+one id that must succeed as one pair), P3-3/P3-6 (this record's
+`ipc_tests.rs` sentence and the fs-crate citations corrected — the
+record and doc fixes carry no behavior, so no unit pin can redden;
+their falsifiability rides this record, the D-537 docs-only
+precedent), P3-4/P3-5 (the `backup_save_with`/`export_one` function
+docs and the ARCHITECTURE.md refusal enumeration now state the
+two-pass shape). Also taken from the test audit's note (not a
+finding): a one-member patch object test pinning the absent-member =
+unchanged half of the DTO's Option semantics — the struct doc claims
+"null (or absent)", so the absent half is pinned too.

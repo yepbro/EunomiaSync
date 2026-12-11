@@ -610,6 +610,19 @@ fn assignments_bulk_deduplicates_input_ids_before_forming_the_product() {
         journal[0].details,
         Some(serde_json::json!({ "changed": 4 }))
     );
+
+    // The cap rides the DEDUPLICATED lists (D-551 reading 3, round-1
+    // P3-2): 501 raw copies of one id dedupe to one below
+    // `MAX_BULK_IDS` and must succeed as the one pair against a fresh
+    // project — a cap moved before the dedup would refuse this
+    // request and red the test.
+    let p3 = seed_project(&database, 3);
+    let dup_refs: Vec<&str> = std::iter::repeat_n(first.0.id.as_str(), 501).collect();
+    let dup = invoke_assignments_bulk(&webview, &dup_refs, &[&p3], true, None)
+        .expect("501 raw copies of one id dedupe below the cap");
+    assert_eq!(dup.changed, 1);
+    assert!(dup.already_assigned.is_empty());
+    assert_eq!(assignments_of(&database, &p3).len(), 1);
 }
 
 #[test]
@@ -695,6 +708,72 @@ fn assignments_bulk_returns_existing_variants_and_custom_cells_without_replacing
     assert_eq!(
         assignment_journal(&database)[0].details,
         Some(serde_json::json!({ "changed": 1 }))
+    );
+}
+
+#[test]
+fn assignments_bulk_refuses_an_oversized_list_before_the_database() {
+    // D-551 reading 3: the IPC-product bound. After the dedup each
+    // list is capped at `MAX_BULK_IDS` — the typed `E_VALIDATION`
+    // naming the field. The refusal is proven to precede the database
+    // resolution by driving it on the WITHOUT-database app: the
+    // answer there is the bound refusal, never `NoDatabase` — any
+    // reordering of the check past `managed_db` reds this test.
+    let app_without_db = assignments_app_without_db();
+    let webview_without_db = main_webview(&app_without_db);
+
+    let instructions: Vec<String> = (0..501).map(|n| format!("instruction-{n}")).collect();
+    let instruction_refs: Vec<&str> = instructions.iter().map(String::as_str).collect();
+    let error = invoke_assignments_bulk(
+        &webview_without_db,
+        &instruction_refs,
+        &["project-1"],
+        true,
+        None,
+    )
+    .expect_err("501 instruction ids must refuse");
+    assert_validation(error, "instruction_ids");
+
+    let projects: Vec<String> = (0..501).map(|n| format!("project-{n}")).collect();
+    let project_refs: Vec<&str> = projects.iter().map(String::as_str).collect();
+    let error = invoke_assignments_bulk(
+        &webview_without_db,
+        &["instruction-1"],
+        &project_refs,
+        true,
+        None,
+    )
+    .expect_err("501 project ids must refuse");
+    assert_validation(error, "project_ids");
+}
+
+#[test]
+fn assignments_bulk_serves_the_boundary_batch() {
+    // The cap's served side: exactly `MAX_BULK_IDS` instruction ids ×
+    // one project is the largest single-list batch the command
+    // accepts, and it lands whole (500 pairs, one journal entry) —
+    // the bound bounds, it does not narrow.
+    let (_temp, app) = assignments_app();
+    let database = database_of(&app);
+    let instructions: Vec<(LibraryItem, Variant)> =
+        (1..=500).map(|n| seed_instruction(&database, n)).collect();
+    let project = seed_project(&database, 1);
+    let instruction_ids: Vec<&str> = instructions
+        .iter()
+        .map(|(item, _)| item.id.as_str())
+        .collect();
+    let webview = main_webview(&app);
+
+    let result = invoke_assignments_bulk(&webview, &instruction_ids, &[&project], true, None)
+        .expect("the boundary batch of 500 pairs succeeds");
+    assert_eq!(result.changed, 500);
+    assert!(result.already_assigned.is_empty());
+    assert_eq!(assignments_of(&database, &project).len(), 500);
+    let journal = assignment_journal(&database);
+    assert_eq!(journal.len(), 1, "one entry for the whole batch");
+    assert_eq!(
+        journal[0].details,
+        Some(serde_json::json!({ "changed": 500 }))
     );
 }
 

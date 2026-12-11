@@ -128,14 +128,16 @@ fn invoke_project_update_patch(
             "project_update",
             serde_json::json!({
                 "projectId": project_id,
-                "name": name,
-                "label": label,
-                "color": color,
-                "description": description,
-                "scheme": scheme,
-                "baseName": base_name,
-                "extraLocal": extra_local,
-                "extraProject": extra_project,
+                "patch": {
+                    "name": name,
+                    "label": label,
+                    "color": color,
+                    "description": description,
+                    "scheme": scheme,
+                    "base_name": base_name,
+                    "extra_local": extra_local,
+                    "extra_project": extra_project,
+                },
             }),
         ),
     );
@@ -1393,6 +1395,98 @@ fn project_update_refuses_an_unknown_id_with_the_typed_envelope() {
         "{scheme_error}"
     );
     assert_eq!(changed_journal(&database), Vec::new());
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn project_update_refuses_an_unknown_patch_member() {
+    // D-551 reading 4: the patch DTO's `deny_unknown_fields` — a
+    // typo'd member must fail loudly at the boundary, never silently
+    // fall back to "unchanged" (the `ExtraFilePatch`/`BackupsListQuery`
+    // rule). The rejection is the invoke-level deserialization
+    // failure (the D-003 typed-IPC boundary's own behavior — the
+    // non-boolean `enabled` shape documented on `ExtraFilePatch`): the
+    // command body never runs, so nothing is saved or journaled.
+    let (temp, app) = project_update_app();
+    let database = database_of(&app);
+    let repo_path = temp.path().join("repo").display().to_string();
+    let project = seed_project(&database, AddedVia::Manual, &repo_path, "/repo-key");
+    let webview = main_webview(&app);
+
+    let response = tauri::test::get_ipc_response(
+        &webview,
+        invoke_request(
+            "project_update",
+            serde_json::json!({
+                "projectId": project.id,
+                "patch": {
+                    "name": "New Name",
+                    "typo_member": "x",
+                },
+            }),
+        ),
+    );
+    assert!(
+        response.is_err(),
+        "an unknown patch member must be refused, got: {response:?}"
+    );
+
+    assert_eq!(
+        stored_project(&database, &project.id),
+        project,
+        "nothing was saved"
+    );
+    assert_eq!(changed_journal(&database), Vec::new());
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn project_update_serves_a_partial_patch_object() {
+    // The DTO's Option semantics, the absent half (round-1 test
+    // audit's note): a member ABSENT from the patch object is the
+    // same "unchanged" as an explicit `null` (serde's Option rule —
+    // the struct doc's own claim), so a patch carrying one member
+    // touches only that member. The dialog always sends all eight;
+    // this is the wire's own contract for a leaner sender.
+    let (temp, app) = project_update_app();
+    let database = database_of(&app);
+    let repo_path = temp.path().join("repo").display().to_string();
+    let project = seed_project(&database, AddedVia::Manual, &repo_path, "/repo-key");
+    let webview = main_webview(&app);
+
+    let response = tauri::test::get_ipc_response(
+        &webview,
+        invoke_request(
+            "project_update",
+            serde_json::json!({
+                "projectId": project.id,
+                "patch": { "name": "Renamed Only" },
+            }),
+        ),
+    );
+    assert!(
+        response.is_ok(),
+        "a one-member patch must save, got: {response:?}"
+    );
+
+    let stored = stored_project(&database, &project.id);
+    assert_eq!(stored.name, "Renamed Only", "the sent member saved");
+    assert_eq!(stored.label, project.label, "the absent member unchanged");
+    assert_eq!(stored.color, project.color, "the absent member unchanged");
+    assert_eq!(
+        stored.description, project.description,
+        "the absent member unchanged"
+    );
+    assert_eq!(stored.scheme, project.scheme, "the absent member unchanged");
+    assert_eq!(
+        stored.base_name, project.base_name,
+        "the absent member unchanged"
+    );
+    assert_eq!(changed_journal(&database).len(), 1, "one save, one entry");
     // Windows teardown rule.
     drop(app);
     drop(temp);
