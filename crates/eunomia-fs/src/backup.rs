@@ -41,7 +41,8 @@
 //!
 //! 1. **Snapshot** — open the source once, take its size from the
 //!    open file's metadata, and stream its bytes through the
-//!    incremental SHA-256 of `eunomia-core::hash` ([`Sha256Hex`]; the
+//!    incremental SHA-256 of `eunomia-core::hash`
+//!    ([`Sha256Hex`](eunomia_core::hash::Sha256Hex); the
 //!    file-system layer hashes through core and never names the
 //!    `sha2` crate — §5.2's `fs` row lists `core`, D-017). The
 //!    snapshot's (size, digest) pair is the expected value for the
@@ -81,7 +82,8 @@
 //! [`BackupOutcome::Deduplicated`] tells the caller to point this
 //! file's record at the existing copy. The comparison is exact
 //! full-digest equality on the canonical lowercase spelling: both
-//! sides hash with the same core primitive (`Sha256Hex`), so equal
+//! sides hash with the same core primitive
+//! (`Sha256Hex`, `eunomia_core::hash`), so equal
 //! strings mean equal content; an uppercase, truncated or otherwise
 //! non-canonical value simply compares unequal and produces a fresh
 //! copy. Whether the existing copy is still on disk is the store's
@@ -171,19 +173,21 @@ use std::path::{Path, PathBuf};
 use eunomia_core::backup_name::{
     BACKUPS_LAYOUT_ROOT, BackupNameError, BackupTime, backup_os_path, backup_relative_path,
 };
-use eunomia_core::hash::Sha256Hex;
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
 
 #[cfg(any(test, feature = "fault-injection"))]
 use crate::fault_injection;
 #[cfg(unix)]
 use crate::perms::OwnerOnlyMode;
+use crate::{digest_reader, not_found_is_converged, os_code_of};
 
-/// The read/write chunk of the streaming loops: 64 KiB, large enough
-/// to keep syscall counts low for library-sized files, small enough
-/// that the fixed stack buffer stays modest. No whole file is ever
-/// loaded into memory: source hashing, copying and copy verification
-/// all move exactly one chunk at a time.
+/// The read/write chunk of the streaming copy loop: 64 KiB, large
+/// enough to keep syscall counts low for library-sized files, small
+/// enough that the fixed stack buffer stays modest. No whole file is
+/// ever loaded into memory: the copy moves exactly one chunk at a
+/// time. (The digest loops stream through the crate's shared
+/// [`crate::digest_reader`] and its own chunk constant — D-552
+/// reading 2.)
 const COPY_CHUNK_BYTES: usize = 64 * 1024;
 
 /// What [`backup_target_file`] decided for one target file.
@@ -458,21 +462,11 @@ fn hash_source(source: &Path) -> Result<(u64, String), BackupError> {
             source: err,
         })?
         .len();
-    let mut hasher = Sha256Hex::new();
-    let mut chunk = [0u8; COPY_CHUNK_BYTES];
-    loop {
-        let read = file
-            .read(&mut chunk)
-            .map_err(|err| BackupError::SourceFailed {
-                path: source.to_owned(),
-                source: err,
-            })?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&chunk[..read]);
-    }
-    Ok((expected_size, hasher.finalize_hex()))
+    let sha256_hex = digest_reader(&mut file).map_err(|err| BackupError::SourceFailed {
+        path: source.to_owned(),
+        source: err,
+    })?;
+    Ok((expected_size, sha256_hex))
 }
 
 /// Copies `source` to `copy_path` in one streaming pass and syncs the
@@ -568,18 +562,8 @@ fn check_copy_matches(
     if actual_size != expected_size {
         return Err(VerifyMismatch::Size { actual_size });
     }
-    let mut hasher = Sha256Hex::new();
-    let mut chunk = [0u8; COPY_CHUNK_BYTES];
-    loop {
-        let read = copy
-            .read(&mut chunk)
-            .map_err(|source| VerifyMismatch::Unreadable { source })?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&chunk[..read]);
-    }
-    let actual_sha256_hex = hasher.finalize_hex();
+    let actual_sha256_hex =
+        digest_reader(&mut copy).map_err(|source| VerifyMismatch::Unreadable { source })?;
     if actual_sha256_hex != expected_sha256_hex {
         return Err(VerifyMismatch::Digest {
             actual_size,
@@ -661,13 +645,11 @@ fn create_backups_root(backups_root: &Path) -> Result<(), BackupError> {
 
 /// Removes a failed copy. A copy that raced away (NotFound) is
 /// converged, not a failure; a refused removal is returned so the
-/// caller can retry (the run-level discarded sweep, BKP-005).
+/// caller can retry (the run-level discarded sweep, BKP-005). The
+/// classification is the crate's shared
+/// [`not_found_is_converged`](crate::not_found_is_converged).
 fn remove_copy(copy_path: &Path) -> Option<io::Error> {
-    match fs::remove_file(copy_path) {
-        Ok(()) => None,
-        Err(source) if source.kind() == io::ErrorKind::NotFound => None,
-        Err(source) => Some(source),
-    }
+    not_found_is_converged(fs::remove_file(copy_path))
 }
 
 /// What the BKP-010 check actually saw in the copy, when the copy did
@@ -803,10 +785,10 @@ impl BackupError {
         }
     }
 
-    /// The raw OS error code (`std::io::Error::raw_os_error`), the §10
-    /// log fact behind `E_BACKUP_FAILED`'s "OS code or error type".
+    /// The raw OS error code, the §10 log fact behind
+    /// `E_BACKUP_FAILED`'s "OS code or error type" (see `os_code_of`).
     pub fn os_code(&self) -> Option<i32> {
-        self.io_error().and_then(io::Error::raw_os_error)
+        os_code_of(self.io_error())
     }
 }
 

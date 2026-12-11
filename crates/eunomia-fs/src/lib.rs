@@ -67,3 +67,82 @@ pub mod temp_files;
 pub mod temp_repos;
 pub mod watcher;
 pub mod write_access;
+
+use std::io::{self, Read};
+
+use eunomia_core::hash::Sha256Hex;
+
+/// The read chunk of the crate's streaming digest loop: 64 KiB, the
+/// size every digest site used before the loop consolidated
+/// (D-552 reading 2).
+pub(crate) const DIGEST_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Streams `reader` through the incremental SHA-256 in
+/// [`DIGEST_CHUNK_BYTES`] chunks and returns the full lowercase-hex
+/// digest of the bytes actually read — the crate's one "read to EOF
+/// in fixed chunks → update → finalize" spelling (D-552 reading 1),
+/// so a chunk-handling bug breaks every digest site at once. I/O
+/// errors ride through unchanged, for the caller to classify.
+pub(crate) fn digest_reader(reader: &mut impl Read) -> io::Result<String> {
+    let mut hasher = Sha256Hex::new();
+    let mut chunk = [0u8; DIGEST_CHUNK_BYTES];
+    loop {
+        let read = reader.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&chunk[..read]);
+    }
+    Ok(hasher.finalize_hex())
+}
+
+/// The §10 OS-code fact behind the crate's error types: the raw OS
+/// error code of the carried I/O error, `None` where the failure is
+/// a plain fact. The one body the error types' inherent `os_code`
+/// methods delegate to (D-552 reading 3: the methods stay inherent —
+/// the app layer and the integration tests consume them without
+/// importing a trait).
+pub(crate) fn os_code_of(io_error: Option<&io::Error>) -> Option<i32> {
+    io_error.and_then(io::Error::raw_os_error)
+}
+
+/// The NotFound-tolerant removal verdict: a file that raced away
+/// (NotFound) is converged, not a failure; a refused removal is
+/// returned so the caller can carry or retry it. The one
+/// classification the removal sites delegate to (D-552 reading 5).
+pub(crate) fn not_found_is_converged(result: io::Result<()>) -> Option<io::Error> {
+    match result {
+        Ok(()) => None,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => None,
+        Err(source) => Some(source),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shared removal verdict's three outcomes (D-552 reading 5;
+    /// the round-1 review's P3-3: the NotFound tolerance was unpinned
+    /// through the whole consolidation). The pinned codes are
+    /// construction-stable facts: 2 is ENOENT / ERROR_FILE_NOT_FOUND
+    /// — NotFound on both platforms — and 13 rides through as the
+    /// refusal it was constructed with.
+    #[test]
+    fn not_found_is_converged_maps_each_removal_outcome() {
+        assert!(
+            not_found_is_converged(Ok(())).is_none(),
+            "a completed removal converges"
+        );
+        assert!(
+            not_found_is_converged(Err(io::Error::from_raw_os_error(2))).is_none(),
+            "a file that raced away is converged, not a failure"
+        );
+        let refused = not_found_is_converged(Err(io::Error::from_raw_os_error(13)));
+        assert_eq!(
+            refused.as_ref().and_then(io::Error::raw_os_error),
+            Some(13),
+            "a refused removal rides to the caller whole"
+        );
+    }
+}

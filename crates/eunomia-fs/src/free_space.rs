@@ -64,6 +64,8 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 
+use crate::os_code_of;
+
 /// The spec-fixed margin over the total size of the copies, in percent
 /// (spec 9.4: "the total size of the copies plus a 20% margin"). A named
 /// constant, not a setting: §9.4 fixes the number, and the module reads
@@ -272,12 +274,15 @@ pub fn free_bytes(path: &Path) -> Result<u64, FreeSpaceError> {
 }
 
 /// The path as a NUL-terminated UTF-16 buffer: the `LPCWSTR` shape every
-/// `*W` file-API entry point consumes. `encode_wide` yields the path's
-/// code units verbatim (no canonicalization here — that is `paths`'s
-/// job, DB-030); the appended `0` is the terminator the FFI contract
-/// reads. The buffer is a named local so its lifetime covers the call.
+/// `*W` file-API entry point consumes — this module's
+/// `GetDiskFreeSpaceExW` and the atomic module's `MoveFileExW` alike
+/// (the crate's one spelling, D-552 reading 6). `encode_wide` yields
+/// the path's code units verbatim (no canonicalization here — that
+/// is `paths`'s job, DB-030); the appended `0` is the terminator the
+/// FFI contract reads. The buffer is a named local so its lifetime
+/// covers the call.
 #[cfg(windows)]
-fn wide_path(path: &Path) -> Vec<u16> {
+pub(crate) fn wide_path(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt as _;
     let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
     wide.push(0);
@@ -348,11 +353,11 @@ impl FreeSpaceError {
         }
     }
 
-    /// The raw OS error code (`std::io::Error::raw_os_error`): §10
-    /// names it a first-class fact of every error log line. `None`
-    /// where no OS call failed.
+    /// The raw OS error code, the §10 log fact (see `os_code_of`);
+    /// `None` for the verdicts that are plain facts (the shortage
+    /// numbers) rather than OS failures.
     pub fn os_code(&self) -> Option<i32> {
-        self.io_error().and_then(io::Error::raw_os_error)
+        os_code_of(self.io_error())
     }
 }
 

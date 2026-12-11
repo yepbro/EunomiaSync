@@ -6903,7 +6903,10 @@ typed `BackupError` (hand-rolled, D-017/D-084 posture,
   fstat, taken once), copy, re-hash the copy. `std::fs::copy` is
   deliberately not used: it silently overwrites the destination and
   preserves the source's permission bits, neither of which the
-  backup semantics want.
+  backup semantics want. (Addendum, D-552 2026-12-11: hashing and
+  verification now stream through the crate's shared
+  `digest_reader`/`DIGEST_CHUNK_BYTES`; `COPY_CHUNK_BYTES` is the
+  copy loop's chunk only.)
 - DEDUP: `last_backup_sha256_hex: Option<&str>` is a PARAMETER — the
   store lookup belongs to the store tasks. Comparison is exact
   full-digest equality on the canonical lowercase spelling; both
@@ -88805,3 +88808,262 @@ entry's addendum — an md-only change; the code is exactly the
 bytes the full check chain ran green on after round 1's fixes:
 fmt 0, clippy 0, nextest 2 380 passed, doc-tests 0 failed, deny
 0, prettier 0, `cargo check -p eunomia-core` 0).
+
+### D-552 — T-618: the audit's P3-3/P3-4/P3-5 duplication clusters consolidated — one digest reader, one staging token-collision loop, one wide_path, one NotFound-tolerant removal classification, one os_code body — 2026-12-11
+
+Problem: the 2026-12-10 backend audit, part-2 P3-3 + P3-4 + P3-5.
+The "open, read in 64 KiB chunks, `hasher.update`, `finalize_hex`"
+loop is spelled four times (`backup.rs`'s `hash_source` and
+`check_copy_matches`, `atomic.rs`'s `read_back_digest` Unix and
+Windows arms) with two names (`COPY_CHUNK_BYTES`,
+`VERIFY_CHUNK_BYTES`) for the same 64 KiB buffer; the staging
+token-collision loop is ≈70 lines twice inside `atomic.rs` with the
+one create call as the only platform difference; `wide_path` exists
+twice (`atomic.rs`, `free_space.rs` — the twin declared deliberate
+"to keep this module self-contained"); the NotFound-tolerant
+removal classification is spelled three times (`backup.rs`
+`remove_copy`, `atomic.rs` `remove_staging` both arms); and ten
+error types hand-write an `os_code` method, eight with the
+identical body `self.io_error().and_then(io::Error::raw_os_error)`.
+The audit's line numbers drifted since `ddec770` (T-589's
+`gate_regular_source`, T-598, T-614, T-619, the CI-fix service
+commit): the sites below are located by sense, as the brief
+instructs.
+
+Readings, fixed before any code (rule 1):
+
+1. **The digest loop consolidates into `digest_reader` in
+   `eunomia-fs`, not `Sha256Hex::update_from` in core.** The brief
+   names both shapes. Core's hash type is documented pure — "The
+   type is pure (no I/O, no clock): it owns only the digest
+   arithmetic" (`eunomia-core/src/hash.rs:186-187`) — and
+   ARCHITECTURE.md's layering contract pins "core = pure logic, no
+   I/O" at the dependency level. A reader-consuming `update_from`
+   would move an I/O-shaped loop (the chunk buffer, the read-to-EOF
+   cycle) into the pure-logic crate and force that purity sentence's
+   rewrite (rule 11). The fs layer owns the streaming shape, core
+   owns the arithmetic — the split the audit itself observes
+   ("eunomia-fs streams a file through update in fixed-size chunks",
+   which the shared reader keeps doing verbatim). Placement: the
+   lib.rs crate root, `pub(crate)` — both consumers (`backup`,
+   `atomic`) reach it without cross-importing each other, and no new
+   module is declared (D-019's module list is the crate's public
+   contract; a crate-root helper adds none).
+2. **One digest chunk constant; the copy loop keeps its own.**
+   `DIGEST_CHUNK_BYTES` (lib.rs, `pub(crate)`) is the digest loop's
+   chunk inside `digest_reader` — the audit's "one chunk constant".
+   `COPY_CHUNK_BYTES` stays in `backup.rs` and now describes only
+   the copy loop's read/write chunk (the hashing and verification
+   sites no longer name it): the copy loop is a different consumer —
+   a read→write relay, not a digest — whose size may legitimately
+   diverge from the digest's, so aliasing it to the digest constant
+   would couple two concerns that only coincidentally share 64 KiB
+   today. `VERIFY_CHUNK_BYTES` is deleted; its only reader, the
+   multi-chunk re-read oracle in `atomic.rs`'s tests, builds the
+   same over-boundary input as `crate::DIGEST_CHUNK_BYTES + 7` —
+   the oracle's shape (chunk boundary + 7) is preserved exactly.
+3. **`os_code` consolidates into a `pub(crate)` free function, not
+   a private trait.** The brief offers the trait as the mechanism
+   (D-017 forbids thiserror; a hand-rolled trait would be the
+   alternative), but the arithmetic of this crate's API makes the
+   trait shape net-negative here. The ten `os_code` methods are
+   public API with consumers this task must not touch:
+   `sync_phase2.rs` (src-tauri) reads `BackupError::os_code()`, the
+   integration tests read `AtomicWriteError::os_code()` and
+   `SkipReason::os_code()` — trait methods need the trait in scope,
+   so deleting the inherent methods would force `use` lines into a
+   file outside this task's zone (`sync_phase2.rs`) and into every
+   in-crate test module that reaches `os_code` through
+   `use super::*` (73 call sites, all in test modules today). The
+   other half of the trait shape — the inherent `io_error` that
+   `os_code` reads — must likewise stay inherent: eight src-tauri
+   call sites consume it, six of them in frozen-zone files
+   (`sync_phase1.rs` ×3, `sync_phase3.rs`, `backups.rs`) and two in
+   `commands.rs`. A trait impl
+   delegating `io_error` to the inherent method (the only way to
+   keep both) adds four scaffolding lines per type while deleting
+   five — net ≈ 0, two spellings of `io_error` remain, and the
+   anti-over-abstraction rule rides against it. The single body
+   therefore moves to one `pub(crate) fn os_code_of` taking
+   `Option<&io::Error>` and returning `Option<i32>` in lib.rs, and
+   the eight identical inherent bodies become one-line delegates;
+   the public API is unchanged. The two non-identical methods stay hand-written:
+   `SkipReason::os_code` matches its own variants (the type has no
+   `io_error` at all), and `TmpSweepError::os_code` reads an
+   `io_error` returning `&io::Error` (its enum has one variant) —
+   each is already a one-body method, nothing to dedup.
+4. **The collision loop is one function taking the create call as a
+   closure; the platform facts stay behind `#[cfg]` (rule 3, D-548's
+   gate discipline).** `stage_with_token_budget` owns the budget
+   loop, the D-088 name builder, the spec-15.1 fault-injection
+   point, the AlreadyExists→next-token classification and the
+   exhaustion error — all platform-independent. The
+   `#[cfg(unix)]`/`#[cfg(windows)]` wrappers keep their names,
+   signatures and docs, and hand in one closure each:
+   `openat(parent, …, O_CREAT|O_EXCL|O_NOFOLLOW, 0o666)` (the
+   anchored-handle fact, with the create-mode comment) under Unix,
+   the pathname `OpenOptions…create_new` under Windows. Nothing
+   platform-shaped is ungated; `cargo check -p eunomia-fs` (the
+   D-548 E0425 detector) and the Windows cross-check gate the split.
+   The shared loop returns the staging name alongside the file and
+   the joined path (the Unix arm's `StagingRemoval` needs it); the
+   Windows wrapper drops the name and keeps its two-tuple signature
+   — its `StagingRemoval` carries only the path.
+5. **NotFound-tolerant removal is one classification helper over
+   `io::Result<()>`.** `not_found_is_converged` (lib.rs root,
+   `pub(crate)`) maps Ok/NotFound→`None`, other→`Some`; the three
+   reporting sites delegate (`backup.rs` `remove_copy`,
+   `atomic.rs` `remove_staging` both arms — the Unix arm feeds it
+   the `unlinkat` result, the pathname arms feed it
+   `fs::remove_file`). The audit's fourth listing,
+   `write_access.rs`'s probe cleanup, stays a deliberate `let _`
+   discard: it reports nothing by design (the step's verdict does
+   not depend on the probe file's removal), so "consolidating" it
+   would change its contract, not dedup it.
+6. **`wide_path` lives once, in `free_space.rs`, `pub(crate)`.**
+   free_space's copy is the more generally documented one (its doc
+   already speaks of "every `*W` file-API entry point");
+   `atomic.rs`'s twin and its "deliberate twin" comment are deleted.
+   The `MoveFileExW` site calls `crate::free_space::wide_path`
+   qualified, inside its `#[cfg(windows)]` function — no ungated
+   import, so a Unix production build never names a Windows-only
+   item (the D-548 detector class).
+7. **`VerifyFailed`/`VerifyMismatch` stay two name pairs, per the
+   brief ("×2 имени оставить").** The types are not twins:
+   `atomic::VerifyFailed` carries the expected digest and a mismatch
+   over the just-written target (Digest|Unreadable);
+   `backup::VerifyFailed` carries an expected size AND digest, adds
+   the Size mismatch variant, and carries the cleanup outcome of the
+   destructive removal. Consumers already qualify them
+   (`sync_phase3.rs`, `sync_phase2.rs`). Recorded here as
+   deliberate; no consolidation.
+
+Acceptance method: the audit's criterion is measured on the diff
+(`git diff --stat` against the base commit), production code; the
+behavioral oracles are the existing suites — no test added, deleted
+or loosened (the fault-injection and platform pins are exact-oracle
+consolidation witnesses: the multi-chunk digest oracle, the
+collision/refusal classifications, the OS-code pins, the
+null-terminated wide-buffer pin).
+
+Verification (all exit-code gated): `cargo fmt --all -- --check` 0;
+`cargo clippy --workspace --all-targets -- -D warnings` 0;
+`CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast --test-threads=4`
+0 — 2373 tests, 0 failed; `CARGO_BUILD_JOBS=2 cargo test --doc
+--workspace` 0; `cargo deny check` 0 (no new ignores); `pnpm run
+format:check` 0 (DECISIONS.md is in the diff); `cargo check
+--workspace` 0 and `cargo check -p eunomia-fs` 0 (the dev-dep-free
+E0425 detector, D-548's class — the shared loop names no platform,
+the Windows closures stay behind `#[cfg(windows)]`); `cargo check
+-p eunomia-fs --target x86_64-pc-windows-msvc` 0 (the collision
+loop's platform split compiles both arms).
+
+Line accounting, measured on the diff (`git diff --numstat`): the
+Rust diff is 188 added / 224 deleted — a net **−36** production
+lines, **224 lines removed** gross; the whole commit (DECISIONS.md
+included) is 399/224. Per file: atomic 84/150 (−66), backup 27/45
+(−18), lib +50 (the three helpers and their docs — counted once,
+here), paths 10/16 (−6), free_space 14/9 (+5 — the surviving
+wide_path's doc now names both consumers), write_access 3/4 (−1).
+Per-cluster, hunk-attributed inside atomic.rs (`git diff -U3`,
+verified by the round-1 review): the collision loop +63/−92 =
+**−29**, wide_path **−11**, the two digest arms **−18**, the
+deleted `VERIFY_CHUNK_BYTES` **−5**, the shared NotFound
+classification **−4** (backup's `remove_copy` adds −2 more);
+brace-counted function spans give the collision loop's semantic
+picture — the two old arms (148 lines incl. docs) became one
+70-line shared loop plus 35 lines of gated wrappers, about **−43**
+semantically, not the audit's implied −70, because the shared loop
+keeps the machinery (budget, name builder, injection point,
+classification, exhaustion) that both arms used to spell twice.
+The brief's "≥150" number was estimated from the audit's gross
+spans; the honest measured result is −36 net / 224 gross deleted —
+met only on the gross reading, an owner-ruling question recorded
+here and escalated through the executor's report (the round-1
+review's P2-2). One pin was ADDED by the round-1 review's P3-3 (the
+NotFound branch's unit test, see M6); no test was deleted or
+loosened, and the one pre-existing test-module edit is the
+`VERIFY_CHUNK_BYTES` → `crate::DIGEST_CHUNK_BYTES` retarget (same
+value, same oracle shape).
+
+Mutation record (each: apply, scoped run red, revert
+byte-identical):
+
+- **M1 — the digest chunk handling** (`hasher.update(&chunk[..read])`
+  → `[..read / 2]` in `digest_reader`):
+  `a_multichunk_write_streams_to_the_right_digest` failed, exit 100
+  — the multi-chunk re-read oracle (the Python-hashlib pin) catches
+  a chunk-accumulation bug in the one shared loop; green after the
+  revert.
+- **M2 — the collision classification** (the `AlreadyExists` guard
+  → `ErrorKind::Other` in `stage_with_token_budget`):
+  `a_token_collision_retries_with_a_fresh_name_and_keeps_the_
+foreign_file` failed, exit 100 — the retry-with-a-fresh-token pin
+  catches the loop treating a collision as fatal; green after the
+  revert. (The exhaustion pin survived under this mutation — with
+  the guard broken the first refusal lands in the generic arm and
+  produces the same typed shape it pins — so the retry pin is the
+  cluster's teeth.)
+- **M3 — the shared os_code body** (`os_code_of` → always `None`):
+  three fault-injection pins failed
+  (`an_entry_swapped_in_the_rename_verify_window_refuses_the_
+nofollow_verify_read`, `an_injected_replace_refusal_keeps_the_
+original_and_cleans_up`, `a_locked_replace_exhausts_into_file_
+locked`), exit 100; green after the revert.
+- **M4 — the wide-buffer terminator** (`wide.push(0)` dropped in
+  `wide_path`): compiles for `--target x86_64-pc-windows-msvc`
+  (tests included, exit 0) and the Linux suite does not run it —
+  the cluster's pin,
+  `wide_paths_are_null_terminated_utf16_units_of_the_verbatim_path`,
+  is `#[cfg(windows)]` (the free-space module's Windows-leg oracle,
+  CI failure 44698181717's own test), so the red is executable only
+  where `wide_path` compiles. Recorded honestly: the mutation was
+  applied and reverted byte-identical; the red is the Windows CI
+  leg's to demonstrate, by the test's direct call of the mutated
+  function against hand-computed unit literals.
+- **M5 — the NotFound-tolerant classification** (`Ok(())` →
+  `Some(refusal)` in `not_found_is_converged`): four fault-injection
+  pins failed (`the_nth_backup_copy_failure_hits_only_that_copy`,
+  `mid_write_enospc_is_injectable_as_disk_full`,
+  `a_locked_replace_exhausts_into_file_locked`,
+  `an_injected_replace_refusal_keeps_the_original_and_cleans_up`),
+  exit 100 — the `cleanup.is_none()` pins on real removals catch a
+  lying verdict; green after the revert.
+- **M6 — the NotFound arm itself** (`NotFound` → `Some(source)` in
+  `not_found_is_converged`), against the review-round-1 P3-3 pin the
+  fix added
+  (`tests::not_found_is_converged_maps_each_removal_outcome`):
+  exit 100 — the previously surviving mutation now reddens; green
+  after the revert. (The first mutation attempt also caught a defect
+  in the new pin itself: its original `assert_eq!(…, None)` form
+  needs `io::Error: PartialEq`, which does not exist — the compile
+  failure was the mutation's first output, the assertions were
+  rewritten to `is_none()`/code-preservation checks, and the rerun
+  reddened as intended.)
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict
+approve-with-fixes; report `/tmp/opencode/review-t-618-r1.md`,
+archived by the session): no P0/P1 — behavior preservation, rule 3
+gate discipline, the four-check test audit and the code docs all
+judged MET; the readings (digest_reader over update_from,
+os_code_of over the private trait, the chunk-constant fate,
+VerifyFailed/VerifyMismatch kept) judged sound, with the consumer
+facts independently verified by the reviewer. Taken — P2-1: the
+per-cluster accounting above now reproduces from the diff (hunk
+attribution; the collision cluster is −29 by hunks, ≈−43
+brace-counted, not the earlier −65/−70 claims). Taken — P3-1:
+reading 3's `io_error` count corrected (six frozen-zone sites, two
+in `commands.rs`). Taken — P3-2: the eight public `os_code` docs
+name the helper as a plain code span, no intra-doc link to a
+`pub(crate)` item. Taken — P3-3: the NotFound branch got its pin
+(lib.rs's tests module, M6). Taken — P3-4: D-091's chunk sentence
+carries a dated addendum. Owner escalation pending — P2-2: the
+"≥150" criterion is met on the gross reading (224 deleted) and not
+on the net (−36); the executor's report puts both numbers to the
+orchestrator for the owner's ruling — the task is not silently
+closed as passed. Informational — P3-5 (crate-root helper
+placement): recorded in reading 1, no change requested. The
+round-1 fixes are record/doc edits plus one added unit pin — no
+behavior change — so no existing pin could redden; their teeth are
+the new pin's mutation (M6), the reproducing numbers above, and
+this record (the D-537 docs-only precedent).

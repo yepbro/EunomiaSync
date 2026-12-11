@@ -276,7 +276,7 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use eunomia_core::hash::Sha256Hex;
@@ -285,6 +285,7 @@ use eunomia_core::hash::Sha256Hex;
 use crate::fault_injection;
 use crate::free_space::{FreeSpaceError, check_space, free_bytes};
 use crate::temp_files::{TmpNameError, tmp_file_name};
+use crate::{digest_reader, not_found_is_converged, os_code_of};
 
 /// How many distinct staging names one write may try before giving
 /// up: a `create_new` collision (same folder, same token — a retried
@@ -292,11 +293,6 @@ use crate::temp_files::{TmpNameError, tmp_file_name};
 /// bound the loop, and the last refusal is reported typed. D-088's
 /// ruling: a collision is an error and a retry, never corruption.
 const TOKEN_ATTEMPTS: usize = 3;
-
-/// The read chunk of the verification pass: 64 KiB, the same size
-/// `backup` streams with — the target is re-read in fixed chunks and
-/// never loaded whole into memory.
-const VERIFY_CHUNK_BYTES: usize = 64 * 1024;
 
 /// What a successful [`write_target_file`] proved about the file on
 /// disk: the target now holds exactly `size` bytes whose SHA-256 is
@@ -898,27 +894,26 @@ fn canonical_parent_chain_matches(folder: &Path) -> Result<(), io::Error> {
     }
 }
 
-/// Step 2's staging create (the Unix fd-relative arm): tries up to
-/// [`TOKEN_ATTEMPTS`] distinct tokens under the D-088 grammar, each
-/// opened with `openat` `O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY` under
-/// the anchored parent handle — the name is the only path the call
-/// carries, so a swap of the parent's pathname cannot redirect the
-/// create, and a symlink planted at the token's exact name is refused
-/// by the no-follow open rather than followed. An existing name under
-/// a candidate is a collision (a retried run racing that run's
-/// debris), answered with the next token, never a clobber. Any other
-/// refusal, or an exhausted budget, fails typed with nothing left
-/// behind. The joined path rides along as the LABEL (diagnostics and
-/// the error contract); the access mechanism is handle + name.
-#[cfg(unix)]
-fn create_staging_file(
-    parent: &File,
+/// Step 2's staging create, the shared token-collision loop (the
+/// audit's P3-4, D-552 reading 4): tries up to [`TOKEN_ATTEMPTS`]
+/// distinct tokens under the D-088 grammar, each created by the
+/// handed-in `create` call — an `AlreadyExists` refusal is a
+/// collision (a retried run racing that run's debris), answered with
+/// the next token, never a clobber; any other refusal, or an
+/// exhausted budget, fails typed with nothing left behind. The
+/// spec-15.1 temp-create fault-injection point fires per attempt,
+/// before the create call. The platform facts — which call creates,
+/// and what it is anchored to — live in the `#[cfg]`-gated wrappers
+/// that hand in the closure (rule 3: this loop names no platform).
+fn stage_with_token_budget<C>(
     folder: &Path,
     file_name: Option<&str>,
     target: &Path,
-) -> Result<(File, std::ffi::OsString, PathBuf), AtomicWriteError> {
-    use rustix::fs::{Mode, OFlags, openat};
-
+    mut create: C,
+) -> Result<(File, std::ffi::OsString, PathBuf), AtomicWriteError>
+where
+    C: FnMut(&str, &Path) -> io::Result<File>,
+{
     let Some(file_name) = file_name else {
         return Err(AtomicWriteError::WriteFailed(WriteFailed {
             step: WriteStep::TempCreate,
@@ -951,17 +946,8 @@ fn create_staging_file(
                 cleanup: None,
             }));
         }
-        // The create mode is std's own create-default (0o666 before
-        // the umask), so the fd-relative create lands the same rights
-        // the pathname create always did.
-        let attempt = openat(
-            parent,
-            name.as_str(),
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW,
-            Mode::from(0o666),
-        );
-        match attempt.map_err(io::Error::from) {
-            Ok(handle) => return Ok((File::from(handle), name.into(), path)),
+        match create(name.as_str(), &path) {
+            Ok(file) => return Ok((file, name.into(), path)),
             // Somebody holds this token's name — a collision, not a
             // conflict with the target: try the next token.
             Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
@@ -990,81 +976,62 @@ fn create_staging_file(
     }))
 }
 
+/// Step 2's staging create (the Unix fd-relative arm): each token's
+/// name is opened with `openat` `O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY`
+/// under the anchored parent handle — the name is the only path the
+/// call carries, so a swap of the parent's pathname cannot redirect
+/// the create, and a symlink planted at the token's exact name is
+/// refused by the no-follow open rather than followed. The joined
+/// path rides along as the LABEL (diagnostics and the error
+/// contract); the access mechanism is handle + name. The budget, the
+/// collision classification and the exhaustion are
+/// [`stage_with_token_budget`]'s, shared with the Windows arm.
+#[cfg(unix)]
+fn create_staging_file(
+    parent: &File,
+    folder: &Path,
+    file_name: Option<&str>,
+    target: &Path,
+) -> Result<(File, std::ffi::OsString, PathBuf), AtomicWriteError> {
+    use rustix::fs::{Mode, OFlags, openat};
+
+    stage_with_token_budget(folder, file_name, target, |name, _path| {
+        // The create mode is std's own create-default (0o666 before
+        // the umask), so the fd-relative create lands the same rights
+        // the pathname create always did.
+        openat(
+            parent,
+            name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW,
+            Mode::from(0o666),
+        )
+        .map(File::from)
+        .map_err(io::Error::from)
+    })
+}
+
 /// Step 2's staging create (the Windows arm): the plain pathname
 /// `create_new` — Win32 offers no dir-handle-relative open in the
 /// crate's feature set (the module docs' platform fact), so the
 /// anchored entry's Windows discipline is the guard pair around the
-/// pathname steps, not different steps.
+/// pathname steps, not different steps. The budget, the collision
+/// classification and the exhaustion are
+/// [`stage_with_token_budget`]'s, shared with the Unix arm; this
+/// arm keeps its two-tuple signature (the Windows `StagingRemoval`
+/// carries only the path).
 #[cfg(windows)]
 fn create_staging_file(
     folder: &Path,
     file_name: Option<&str>,
     target: &Path,
 ) -> Result<(File, PathBuf), AtomicWriteError> {
-    let Some(file_name) = file_name else {
-        return Err(AtomicWriteError::WriteFailed(WriteFailed {
-            step: WriteStep::TempCreate,
-            path: target.to_owned(),
-            source: io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the target path does not end in a file name",
-            ),
-            cleanup: None,
-        }));
-    };
-    let mut last_collision: Option<(PathBuf, io::Error)> = None;
-    for _ in 0..TOKEN_ATTEMPTS {
-        let token = next_token();
-        // The name is the sweep's grammar or nothing: the builder
-        // refuses anything a one-level sweep could not clean (and a
-        // refused name does not depend on the token, so the first
-        // attempt settles it).
-        let name = tmp_file_name(file_name, &token)
-            .map_err(|source| AtomicWriteError::NameFailed { source })?;
-        let path = folder.join(&name);
-        #[cfg(any(test, feature = "fault-injection"))]
-        if let Some(source) =
-            fault_injection::inject_atomic(fault_injection::AtomicStep::TempCreate, target)
-        {
-            return Err(AtomicWriteError::WriteFailed(WriteFailed {
-                step: WriteStep::TempCreate,
-                path,
-                source,
-                cleanup: None,
-            }));
-        }
-        match std::fs::OpenOptions::new()
+    stage_with_token_budget(folder, file_name, target, |_name, path| {
+        std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => return Ok((file, path)),
-            // Somebody holds this token's name — a collision, not a
-            // conflict with the target: try the next token.
-            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
-                last_collision = Some((path, source));
-            }
-            Err(source) => {
-                return Err(AtomicWriteError::WriteFailed(WriteFailed {
-                    step: WriteStep::TempCreate,
-                    path,
-                    source,
-                    cleanup: None,
-                }));
-            }
-        }
-    }
-    // The budget ran out over collisions: the last attempted name and
-    // its OS refusal are the facts. (The expect is an invariant, not
-    // an input check: the loop ran at least once, and only collisions
-    // reach this point.)
-    let (path, source) = last_collision.expect("an exhausted token budget has seen a collision");
-    Err(AtomicWriteError::WriteFailed(WriteFailed {
-        step: WriteStep::TempCreate,
-        path,
-        source,
-        cleanup: None,
-    }))
+            .open(path)
+    })
+    .map(|(file, _name, path)| (file, path))
 }
 
 /// Step 3: write every byte and `sync_all` — the bytes the later
@@ -1361,9 +1328,11 @@ pub(crate) fn perform_replace(staging_path: &Path, target: &Path) -> io::Result<
     };
 
     // The wide buffers must outlive the call (see the SAFETY
-    // comment): named locals, never temporaries in the call.
-    let old_w = wide_path(staging_path);
-    let new_w = wide_path(target);
+    // comment): named locals, never temporaries in the call. The
+    // buffer builder is the crate's one `wide_path`
+    // (`free_space`'s, D-552 reading 6).
+    let old_w = crate::free_space::wide_path(staging_path);
+    let new_w = crate::free_space::wide_path(target);
     // SAFETY: `MoveFileExW(lpExistingFileName: LPCWSTR,
     // lpNewFileName: LPCWSTR, dwFlags: DWORD) -> BOOL` — one call, no
     // retained state, no callbacks (`extern "system"` ABI,
@@ -1396,19 +1365,6 @@ pub(crate) fn perform_replace(staging_path: &Path, target: &Path) -> io::Result<
     } else {
         Err(io::Error::last_os_error())
     }
-}
-
-/// The path as a NUL-terminated UTF-16 buffer: the `LPCWSTR` shape
-/// `MoveFileExW` consumes. Verbatim code units plus the terminator;
-/// a named local so its lifetime covers the call (the free-space
-/// module's twin helper, local to keep this module self-contained).
-#[cfg(windows)]
-fn wide_path(path: &Path) -> Vec<u16> {
-    use std::os::windows::ffi::OsStrExt as _;
-
-    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-    wide.push(0);
-    wide
 }
 
 /// Step 5 (Unix): `fsync` the anchored parent HANDLE so the rename's
@@ -1460,16 +1416,7 @@ fn read_back_digest(
         )
         .map_err(io::Error::from)?,
     );
-    let mut hasher = Sha256Hex::new();
-    let mut chunk = [0u8; VERIFY_CHUNK_BYTES];
-    loop {
-        let read = file.read(&mut chunk)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&chunk[..read]);
-    }
-    Ok(hasher.finalize_hex())
+    digest_reader(&mut file)
 }
 
 /// Step 6's read side (the Windows arm): the plain pathname re-open —
@@ -1484,16 +1431,7 @@ fn read_back_digest(target: &Path) -> io::Result<String> {
         return Err(source);
     }
     let mut file = File::open(target)?;
-    let mut hasher = Sha256Hex::new();
-    let mut chunk = [0u8; VERIFY_CHUNK_BYTES];
-    loop {
-        let read = file.read(&mut chunk)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&chunk[..read]);
-    }
-    Ok(hasher.finalize_hex())
+    digest_reader(&mut file)
 }
 
 /// The SHA-256 of the bytes handed in — the §9.5 step-6 expected
@@ -1530,27 +1468,23 @@ struct StagingRemoval<'a> {
 /// returned so the caller carries it (the sweep will retry the
 /// leftover under the same grammar, T-F2). The Unix arm unlinks
 /// through the anchored handle — the cleanup cannot be redirected
-/// anywhere the write itself could not go.
+/// anywhere the write itself could not go — and both arms share the
+/// crate's [`not_found_is_converged`] classification.
 #[cfg(unix)]
 fn remove_staging(staging: StagingRemoval<'_>) -> Option<io::Error> {
     use rustix::fs::{AtFlags, unlinkat};
 
-    match unlinkat(staging.parent, staging.name, AtFlags::empty()).map_err(io::Error::from) {
-        Ok(()) => None,
-        Err(source) if source.kind() == io::ErrorKind::NotFound => None,
-        Err(source) => Some(source),
-    }
+    not_found_is_converged(
+        unlinkat(staging.parent, staging.name, AtFlags::empty()).map_err(io::Error::from),
+    )
 }
 
 /// Removes a failed run's staging file, the Windows arm (§9.5 step
-/// 7): the plain pathname removal.
+/// 7): the plain pathname removal, through the shared
+/// [`not_found_is_converged`] classification.
 #[cfg(windows)]
 fn remove_staging(staging: StagingRemoval<'_>) -> Option<io::Error> {
-    match std::fs::remove_file(staging.path) {
-        Ok(()) => None,
-        Err(source) if source.kind() == io::ErrorKind::NotFound => None,
-        Err(source) => Some(source),
-    }
+    not_found_is_converged(std::fs::remove_file(staging.path))
 }
 
 /// Fails the pipeline after a write-path step refused: removes the
@@ -1837,10 +1771,10 @@ impl AtomicWriteError {
         }
     }
 
-    /// The raw OS error code (`std::io::Error::raw_os_error`), the
-    /// §10 log fact. `None` where no OS call failed.
+    /// The raw OS error code, the §10 log fact (see `os_code_of`);
+    /// `None` where no OS call failed.
     pub fn os_code(&self) -> Option<i32> {
-        self.io_error().and_then(io::Error::raw_os_error)
+        os_code_of(self.io_error())
     }
 }
 
@@ -2096,7 +2030,7 @@ mod tests {
         // check and fails this write.
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let target = dir.path().join("AGENTS.md");
-        let contents: Vec<u8> = (0..VERIFY_CHUNK_BYTES + 7)
+        let contents: Vec<u8> = (0..crate::DIGEST_CHUNK_BYTES + 7)
             .map(|index| (index % 251) as u8)
             .collect();
 

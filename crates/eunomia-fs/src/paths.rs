@@ -151,6 +151,8 @@ use std::path::Path;
 use unicode_case_mapping::case_folded;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::os_code_of;
+
 /// Checks that a registered project's folder is available: it exists,
 /// is a directory, is readable, and contains a `.git` entry.
 ///
@@ -297,11 +299,9 @@ impl ProjectUnavailableError {
         }
     }
 
-    /// The raw OS error code (`std::io::Error::raw_os_error`): §10
-    /// names it a first-class fact of every error log line. `None`
-    /// where no OS call failed.
+    /// The raw OS error code, the §10 log fact (see `os_code_of`).
     pub fn os_code(&self) -> Option<i32> {
-        self.io_error().and_then(io::Error::raw_os_error)
+        os_code_of(self.io_error())
     }
 }
 
@@ -699,12 +699,10 @@ impl CanonicalizeError {
         }
     }
 
-    /// The raw OS error code (`std::io::Error::raw_os_error`) —
-    /// §10 names it a first-class fact of every error log line.
-    /// `None` where no OS call failed.
+    /// The raw OS error code, the §10 log fact (see `os_code_of`).
     #[must_use]
     pub fn os_code(&self) -> Option<i32> {
-        self.io_error().and_then(io::Error::raw_os_error)
+        os_code_of(self.io_error())
     }
 }
 
@@ -993,12 +991,10 @@ impl NotARepoError {
         }
     }
 
-    /// The raw OS error code (`std::io::Error::raw_os_error`) — §10
-    /// names it a first-class fact of every error log line. `None`
-    /// where no OS call failed.
+    /// The raw OS error code, the §10 log fact (see `os_code_of`).
     #[must_use]
     pub fn os_code(&self) -> Option<i32> {
-        self.io_error().and_then(io::Error::raw_os_error)
+        os_code_of(self.io_error())
     }
 }
 
@@ -1688,12 +1684,10 @@ impl TargetPathError {
         }
     }
 
-    /// The raw OS error code (`std::io::Error::raw_os_error`) — §10
-    /// names it a first-class fact of every error log line. `None`
-    /// where no OS call failed.
+    /// The raw OS error code, the §10 log fact (see `os_code_of`).
     #[must_use]
     pub fn os_code(&self) -> Option<i32> {
-        self.io_error().and_then(io::Error::raw_os_error)
+        os_code_of(self.io_error())
     }
 }
 

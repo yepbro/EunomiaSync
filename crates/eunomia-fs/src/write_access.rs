@@ -148,6 +148,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use crate::os_code_of;
 use crate::temp_files::tmp_file_name;
 
 /// How many staging names one folder probe tries before declaring the
@@ -476,12 +477,10 @@ impl WriteAccessError {
         }
     }
 
-    /// The raw OS error code (`std::io::Error::raw_os_error`) — §10
-    /// names it a first-class fact of every error log line. `None`
-    /// where no OS call failed.
+    /// The raw OS error code, the §10 log fact (see `os_code_of`).
     #[must_use]
     pub fn os_code(&self) -> Option<i32> {
-        self.io_error().and_then(io::Error::raw_os_error)
+        os_code_of(self.io_error())
     }
 }
 
