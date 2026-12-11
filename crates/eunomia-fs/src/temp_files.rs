@@ -7,11 +7,13 @@
 //! files in the target folder (older than one hour)" — the debris a
 //! killed process leaves behind (the T-F2 scenario: the original file is
 //! intact; on the next sync, the temp file is deleted). This module pins
-//! both halves of that convention in one place: [`tmp_file_name`] is the
-//! only way the writer (the future atomic-write module) spells a staging
-//! name, and [`is_app_tmp_file`] is the matcher the cleanup trusts —
-//! one grammar, so the writer can never produce debris the sweep would
-//! not recognize.
+//! the whole convention in one place: [`fresh_token`] draws the token,
+//! [`tmp_file_name`] is the only way the writer (`atomic`'s staging and
+//! `write_access`'s folder probe) spells a staging name, and
+//! [`is_app_tmp_file`] is the matcher the cleanup trusts — one grammar
+//! and one generator, so the writer can never produce debris the sweep
+//! would not recognize, and no second entropy source can drift from the
+//! grammar it must satisfy (D-530).
 //!
 //! # The name grammar (pinned)
 //!
@@ -40,6 +42,25 @@
 //! - `.tmp` is the suffix, and nothing may follow it.
 //!
 //! Everything else in the folder is foreign and is never touched.
+//!
+//! # The token generator (the grammar's one entropy source)
+//!
+//! The 8 characters are drawn by [`fresh_token`]: SHA-256 (core's
+//! [`Sha256Hex`]) over the wall clock's nanoseconds (the caller's
+//! salt, read through [`clock_nanos`]), the process id and ONE
+//! process-wide counter, sliced to the first [`TMP_TOKEN_LEN`]
+//! lowercase-hex characters. No `rand` dependency (D-017's
+//! allow-list): a staging name needs freshness, not unpredictability —
+//! `create_new` makes a collision an error and a retry, never
+//! corruption. The counter is THE grammar's single one: `atomic`'s
+//! writer and `write_access`'s probe both draw here (D-530 closes the
+//! two-generator split under one grammar that the CI 46865697564
+//! incident grew out of). A pre-epoch clock salts zero — still a
+//! grammar-valid token; distinct draws collide only at the 32-bit
+//! truncation, 2^-32 per pair, the grammar's own budget (D-088), and
+//! a hashed input stream has no compensating-delta class to elevate
+//! it (the property the retired XOR fold lacked — its frozen
+//! counterexamples live in `write_access`'s tests, D-416).
 //!
 //! # What the sweep deletes
 //!
@@ -108,7 +129,11 @@
 //! The matcher and the name builder are pure and tested against a
 //! near-miss battery (missing dot, extra suffix, wrong token length,
 //! non-hex and uppercase tokens, another target's staging name, extra
-//! prefix text) plus builder/matcher round trips. The sweep is tested
+//! prefix text) plus builder/matcher round trips. The generator is
+//! tested at the pure seam: the grammar over 200 draws, the counter's
+//! separation at a frozen salt, the salt's separation at frozen
+//! inputs, and a builder round trip for every drawn token. The sweep
+//! is tested
 //! over real temporary folders: stale deleted, fresh kept, foreign kept
 //! (with stale mtimes too), the exact one-hour boundary, multiple stale
 //! files, a missing folder, a subfolder not swept, a future mtime, and
@@ -123,6 +148,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+
+use eunomia_core::hash::Sha256Hex;
 
 /// The length of the random token in a staging-file name: the spec's
 /// "8 random characters" (9.5 step 2).
@@ -212,6 +239,68 @@ pub fn is_valid_tmp_token(token: &str) -> bool {
         && token
             .bytes()
             .all(|byte| TMP_TOKEN_ALPHABET.as_bytes().contains(&byte))
+}
+
+/// The callers' shared clock salt: nanoseconds since the Unix epoch,
+/// saturating at `u64::MAX` (uniqueness past year 2554 is the
+/// counter's job, not the salt's), zero before the epoch (a skewed
+/// clock still salts a valid token — see [`fresh_token`]).
+#[must_use = "the salt is fresh_token's non-counter input"]
+pub(crate) fn clock_nanos() -> u64 {
+    use std::time::UNIX_EPOCH;
+
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|passed| u64::try_from(passed.as_nanos()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+/// Draws one staging token: exactly [`TMP_TOKEN_LEN`] lowercase hex
+/// characters ([`TMP_TOKEN_ALPHABET`]) — the token half of the
+/// staging-name grammar, and the grammar's ONLY entropy source: the
+/// atomic writer and the write-access probe both draw here (D-530;
+/// the CI 46865697564 incident grew out of the two-generator split
+/// this function closes).
+///
+/// Uniqueness without a `rand` dependency (D-017's allow-list; a
+/// staging name needs freshness, not unpredictability — `create_new`
+/// makes a collision an error and a retry, never corruption): the
+/// digest input is `salt` (the wall clock's nanoseconds, read once
+/// through [`clock_nanos`]), the process id (separates concurrent app
+/// instances) and a process-wide counter (separates back-to-back
+/// calls within one tick), digested through core's SHA-256 and sliced
+/// to the alphabet's first characters. The counter is the crate's
+/// single one, `Relaxed` — its only job is handing out distinct
+/// values to racing callers. Distinct draws collide only at the
+/// 32-bit truncation — 2^-32 per pair, the grammar's own budget
+/// (D-088) — and a hashed input stream has no compensating-delta
+/// class to elevate it (the property the retired XOR fold lacked; its
+/// frozen counterexamples live in `write_access`'s tests, D-416).
+#[must_use = "a drawn token is a staging name's token half"]
+pub(crate) fn fresh_token(salt: u64) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let pid = u64::from(std::process::id());
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    token_from_parts(salt, pid, sequence)
+}
+
+/// The pure token seam — the digest body with every input handed in;
+/// [`fresh_token`] supplies the pid and the counter live. The retired
+/// `write_access` fold's posture (D-255/D-416): with the inputs
+/// explicit, a frozen-input pin can prove EACH limb is load-bearing —
+/// the counter's separation within a process and the salt's
+/// separation across restarts (pid reuse plus a counter starting
+/// over) are both pinned deterministically, no clock luck.
+fn token_from_parts(salt: u64, pid: u64, sequence: u64) -> String {
+    let mut hasher = Sha256Hex::new();
+    hasher.update(&salt.to_le_bytes());
+    hasher.update(&pid.to_le_bytes());
+    hasher.update(&sequence.to_le_bytes());
+    // Lowercase hex is one byte per character: the byte range at
+    // `TMP_TOKEN_LEN` is exactly the grammar's first characters.
+    hasher.finalize_hex()[..TMP_TOKEN_LEN].to_owned()
 }
 
 /// Whether a folder entry named `name` is an app staging file for the
@@ -663,6 +752,85 @@ mod tests {
         assert!(!is_valid_tmp_token("abcd12345"));
         assert!(!is_valid_tmp_token("ABCD1234"));
         assert!(!is_valid_tmp_token("abcd123g"));
+    }
+
+    // ---- the token generator -------------------------------------------
+
+    #[test]
+    fn a_fresh_token_is_eight_lowercase_hex_characters() {
+        // The grammar contract (the task's oracle: spec 9.5's "8 random
+        // characters" pinned to the D-088 alphabet): draws over varying
+        // salts and back-to-back same-salt draws all spell valid
+        // tokens — 200 draws pin the format, not the values. Truncating
+        // or upper-casing the digest slice reddens this test
+        // (mutation-verified, rule 4).
+        for salt in 0..100_u64 {
+            for token in [fresh_token(salt), fresh_token(salt)] {
+                assert_eq!(
+                    token.len(),
+                    TMP_TOKEN_LEN,
+                    "salt {salt} produced {token:?} of the wrong length"
+                );
+                assert!(
+                    is_valid_tmp_token(&token),
+                    "salt {salt} produced {token:?} outside the alphabet"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_tokens_with_the_same_salt_differ_by_the_counter() {
+        // The counter pin (the D-255/T-375 class closure at its new
+        // home — the grammar's single counter lives HERE since D-530):
+        // with the salt frozen, only the process-wide counter
+        // separates two draws. Removing the sequence term from the
+        // digest reddens this test deterministically (the inputs turn
+        // byte-identical; the mutation check, rule 4).
+        assert_ne!(fresh_token(42), fresh_token(42));
+    }
+
+    #[test]
+    fn the_salt_separates_tokens_at_frozen_inputs() {
+        // The salt pin, at the pure seam with frozen inputs (review
+        // round 1's P2-1 fix): the salt is the limb that separates
+        // draws ACROSS process restarts — pid reuse plus a counter
+        // starting over — so a digest that dropped it would fold a
+        // same-pid restart onto the previous run's token stream.
+        // A live pair cannot pin this limb (two draws differ in the
+        // counter too), which is exactly why the seam exists. Deleting
+        // the salt term from `token_from_parts` turns both pairs below
+        // byte-identical and reddens this test deterministically (the
+        // mutation check, rule 4).
+        assert_eq!(
+            token_from_parts(1, 4242, 7),
+            token_from_parts(1, 4242, 7),
+            "the seam must be pure: frozen inputs, frozen token"
+        );
+        assert_ne!(
+            token_from_parts(1, 4242, 7),
+            token_from_parts(2, 4242, 7),
+            "a salt step must move the token at frozen pid and counter"
+        );
+    }
+
+    #[test]
+    fn every_fresh_token_spells_a_sweepable_staging_name() {
+        // The grammar-owner acceptance: the generator's output is
+        // ALWAYS a token the builder accepts and the matcher recognizes
+        // for its own target — the writer can never produce debris the
+        // sweep would not match, by construction. A token that drifts
+        // from the grammar (wrong length or alphabet) reddens this
+        // round trip on the builder's refusal.
+        for salt in 0..50_u64 {
+            let token = fresh_token(salt);
+            let name = tmp_file_name("AGENTS.md", &token)
+                .expect("a fresh token must always build a staging name");
+            assert!(
+                is_app_tmp_file(&name, "AGENTS.md"),
+                "{name} must match its own target"
+            );
+        }
     }
 
     // ---- the name builder ---------------------------------------------

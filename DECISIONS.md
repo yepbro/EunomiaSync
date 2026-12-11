@@ -84938,3 +84938,185 @@ taken into the amended commit — `composite` dropped (recorded
 above); P3-1 (`playwright.config.ts` in no tsconfig project) and
 P3-3 (no persistent red oracle for the gate's own config) repeat
 round 1's follow-ups and stay reported, not fixed.
+
+### D-530 — T-599: the crate's staging tokens draw from one generator — `temp_files::fresh_token` owns the grammar's single counter, `atomic` and `write_access` draw through it, and the XOR fold survives only as the frozen CI-incident oracle — 2026-12-10
+
+Sources: the 2026-12-10 backend audit, part 2 finding P2-4 (`.opencode/
+review/2026-12-10-backend/part-2-fs.md`): one staging-name grammar
+(`temp_files.rs:129-135`), two entropy sources in one crate —
+`atomic.rs`'s SHA-256 mix over a `static SEQUENCE` and
+`write_access.rs`'s avalanche XOR fold over a second `static COUNTER`
+— with the divergence incident already on record (CI 46865697564,
+D-416). The brief's oracle: the collision/attempt tests of both
+modules stay green against the new generator.
+
+Readings chosen before implementation (rule 1):
+
+1. **The signature is the audit's exact shape: `fresh_token(salt:
+u64) -> String`, `pub(crate)`.** The salt is the caller's clock
+   reading (time is a parameter, the D-061 posture) — it keeps the
+   function's non-counter input explicit and testable; `clock_nanos()`
+   (`pub(crate)`, same module) is the callers' shared read: nanoseconds
+   since the epoch, saturating at `u64::MAX` (the counter is the
+   uniqueness job past year 2554), zero before the epoch. One spelling
+   of the conversion for both callers — a second copy is the
+   duplication this task closes. `pub(crate)` and not `pub`: the
+   generator is the grammar's internal plumbing (ARCHITECTURE.md puts
+   staging in this crate alone); `proj-pub-crate-internal`; the public
+   contract is and stays `tmp_file_name`/`is_app_tmp_file`.
+2. **The digest is `atomic::production_token`'s body moved whole**:
+   SHA-256 (`eunomia_core::hash::Sha256Hex`) over `salt` LE || pid LE ||
+   sequence LE, sliced to the first `TMP_TOKEN_LEN` lowercase-hex
+   characters — `finalize_hex` is lowercase hex, so the prefix slice is
+   alphabet-valid by construction. The counter is `static SEQUENCE:
+AtomicU64` declared in `fresh_token` (the `production_token` shape),
+   `Relaxed` (distinctness hand-out, no synchronization reading) — THE
+   one counter of the grammar. The audit's "keep `fold_token` only if
+   its frozen incident test is kept" is read as: the fold and its
+   counterexample pins stay as TEST-ONLY oracles (readings 5), nothing
+   in the production half folds.
+3. **The attempt axis is dropped from the generator — the brief's
+   signature has no attempt parameter.** `probe_token` keeps the
+   `Fn(usize) -> String` seam shape (`probe_folder`'s collision tests
+   drive it with deterministic tokens) but the production adapter
+   ignores the index: the shared monotone counter already puts every
+   draw on a distinct SHA-256 input stream within a process, and a
+   cryptographic digest has no compensating-delta class — the D-416
+   incident algebra (attempt step ^ sequence step ^ nanos delta = 0)
+   cannot re-form over hashed bytes. Folding the attempt into the salt
+   was weighed and rejected: it adds an axis the counter already covers
+   and re-introduces a structured neighbor relation (attempt k vs k+1
+   differ by exactly 1 in salt) that only the hash happens to diffuse.
+4. **Callers.** `atomic::next_token` keeps its fault-injection hook
+   (`fix_staging_tokens`/`next_fixed_token` — the collision fixtures'
+   seam) and then draws `fresh_token(clock_nanos())`;
+   `production_token` is deleted with its `static SEQUENCE`.
+   `write_access::probe_token` becomes the live adapter over the same
+   call. `TOKEN_ATTEMPTS` and `PROBE_ATTEMPTS` stay per-module (the
+   task's scope is the generator, not the retry bounds; unifying the
+   bounds is a separate finding's territory — reported as a follow-up).
+5. **The fold's afterlife: test-only oracles, pins intact.**
+   `avalanche` and `fold_token` move into `write_access`'s test module;
+   the D-416 pair (`fold_token_rejects_the_incident_s_compensating_delta`,
+   `fold_token_stays_distinct_across_ten_thousand_consecutive_draws`)
+   stays byte-for-byte as the frozen counterexample battery — the
+   replay oracle if a fold-shaped generator ever returns. The T-375
+   counter pin (`probe_token_counter_separates_identical_inputs`)
+   MIGRATES to the real seam: `fresh_token(42) != fresh_token(42)` in
+   `temp_files`'s tests — D-255's class closure now guards the counter
+   where it actually lives; leaving the pin on the retired test-only
+   fold would guard nothing (rule 11 applies to tests too). This is a
+   migration, not a deletion: the same class, same mutation story, new
+   home.
+6. **Docs re-truth in the same change (rule 11).** `temp_files`'s
+   module intro loses the stale "the writer (the future atomic-write
+   module)" forward reference (audit P2-3 item 3 — the sentence sits in
+   this task's owned file and touches this change) and gains a "# The
+   token generator" section; `atomic`'s "# The staging token" section
+   and `next_token`'s doc point at the shared generator;
+   `probe_token`'s and the 100-draw test's comments state the ignored
+   attempt and the retired fold's status.
+
+Solution (implemented exactly on those readings): `temp_files` gains
+`fresh_token(salt)` + `clock_nanos()` and the grammar's single
+counter, with the digest body extracted into the pure seam
+`token_from_parts(salt, pid, sequence)` (the retired fold's posture —
+frozen-input pins for each limb); `atomic::production_token` and
+`write_access`'s fold-based
+`probe_token` body are deleted; both call sites draw through
+`fresh_token`; the fold and `avalanche` live only under
+`#[cfg(test)]` with the D-416 pins untouched.
+
+Mutation battery (rule 4; each mutation applied to a copy of
+`temp_files.rs`, the solo pin run with nextest, the file restored
+byte-identically, `cmp`-verified):
+
+- the counter (sequence) limb removed from `token_from_parts`'s
+  digest — the same-salt pin
+  `fresh_tokens_with_the_same_salt_differ_by_the_counter` reddens
+  (the migrated D-255 class closure);
+- the salt limb removed from `token_from_parts`'s digest — the seam
+  pin `the_salt_separates_tokens_at_frozen_inputs` reddens (added by
+  review round 1's P2-1 fix: a live pair cannot pin the salt, two
+  draws differ in the counter too; the salt is the limb that
+  separates same-pid draws across process restarts);
+- the token truncated to `TMP_TOKEN_LEN - 1` — the grammar pin
+  `a_fresh_token_is_eight_lowercase_hex_characters` and the
+  builder round-trip
+  `every_fresh_token_spells_a_sweepable_staging_name` redden.
+
+Checks (this worktree, synchronous, `CARGO_BUILD_JOBS=2`, gates on
+the real exit status per D-041):
+
+- `cargo fmt --all -- --check` — exit 0;
+- `cargo clippy --workspace --all-targets -- -D warnings` — exit 0
+  (after converting the two in-test section intros from doc comments
+  to plain comments — `clippy::empty_line_after_doc_comments`);
+- `cargo nextest run --no-fail-fast --test-threads=4` — exit 0, 2325
+  passed workspace-wide; `eunomia-fs` 292 → 294 (three new temp_files
+  pins in, the migrated write_access pin out; the D-416 battery's two
+  frozen tests green unchanged against the retired fold);
+- `cargo test --doc --workspace` — exit 0 (D-195 chain, .rs in the
+  diff);
+- `cargo deny check` — exit 0, no new ignores;
+- `pnpm run format:check` — exit 0 (prettier re-indented the D-530
+  list continuations; no other file touched).
+
+Mutation battery results: the counter removal reddened
+`fresh_tokens_with_the_same_salt_differ_by_the_counter` (equal
+tokens, deterministic — no clock luck); the salt removal reddened
+`the_salt_separates_tokens_at_frozen_inputs` (byte-identical frozen
+pairs, exit 100 — both re-verified after the review round's seam
+extraction); the truncation reddened
+`a_fresh_token_is_eight_lowercase_hex_characters` and
+`every_fresh_token_spells_a_sweepable_staging_name` (nextest exit
+100, `InvalidToken` on the builder's refusal). All restores
+byte-identical (`cmp` exit 0) before the check chain ran.
+
+Review round 1 (model `opencode-go/deepseek-v4.1-flash`, report kept
+outside the repo at `/tmp/opencode/review-t-599-r1.md`; verdict
+APPROVE WITH FIXES — 0×P0, 0×P1, 1×P2, 3×P3; the reviewer re-ran the
+crate's nextest 294/294, clippy, fmt and prettier, diffed the moved
+fold byte-for-byte against the deleted production copy, and swept the
+repo for stale two-generator claims). All findings taken by amend:
+
+- _P2 (test audit, no-useless-tests: the migrated pin's second
+  assertion `assert_ne!(fresh_token(1), fresh_token(2))` was labelled
+  "the clock axis" but cannot pin it — two live draws differ in the
+  counter too, so deleting the salt limb kept it green; the salt
+  input was unguarded crate-wide) TAKEN_: the digest body is
+  extracted into the pure seam `token_from_parts(salt, pid,
+sequence)` and the new pin
+  `the_salt_separates_tokens_at_frozen_inputs` asserts frozen-input
+  determinism plus a salt step at frozen
+  pid and counter; the false live assertion is deleted. Salt-removal
+  mutation re-verified red on the seam pin (exit 100), counter
+  removal re-verified red on the same-salt pin after the extraction
+  (exit 100); restores `cmp`-verified.
+- _P3 (the moved fold's doc still said "the production caller owns
+  the clock and the counter", and the section comment promised the
+  battery "reddens if a fold-shaped generator ever returns" — it
+  cannot: the battery exercises the test-local copies) TAKEN_: the
+  doc says "the retired production caller owned"; the section comment
+  now states the frozen-replay status and names the guards that WOULD
+  redden on a production regression — `temp_files`' seam pins, which
+  every production draw passes.
+- _P3 (the check line's "293 + 3 new pins" contradicted the measured
+  counts) TAKEN_: corrected to `eunomia-fs` 292 → 294 (+3 −1).
+- _P3 (the module's "# Testing plan" did not mention the generator it
+  now owns) TAKEN_: one sentence added (the grammar battery, the
+  counter and salt seam pins, the round trip).
+- The reviewer's "verified and found correct" list recorded as the
+  round's confirmation: one generator/one counter (the crate's only
+  `AtomicU64`, exactly two production call sites), the digest and
+  clock conversion moved byte-for-byte, grammar valid by
+  construction, frozen zones untouched, no new deps/unsafe, D-530
+  numbering and readings accurate apart from the count line above.
+
+Post-fix chain re-run (the amended commit, all exit-code gated):
+`cargo fmt --all -- --check` 0; `cargo clippy --workspace
+--all-targets -- -D warnings` 0; `cargo nextest run --no-fail-fast
+--test-threads=4` exit 0, 2326 passed workspace-wide, `eunomia-fs`
+295 (the salt seam pin in; the false live assertion removed, its test
+kept for the counter class); `cargo test --doc --workspace` 0;
+`cargo deny check` 0; `pnpm run format:check` 0.

@@ -121,8 +121,10 @@
 //!
 //! The spec asks for "8 random characters"; the alphabet is pinned by
 //! D-088 (lowercase hex, `TMP_TOKEN_ALPHABET`). The entropy source is
-//! the wall clock's nanoseconds, the process id and a process-wide
-//! counter, digested through `eunomia-core::hash` — no `rand`
+//! `temp_files::fresh_token` — the grammar's single generator (D-530),
+//! shared with `write_access`'s probe: the wall clock's nanoseconds,
+//! the process id and one process-wide counter, digested through
+//! `eunomia-core::hash` — no `rand`
 //! dependency (D-017's allow-list; the token needs uniqueness, not
 //! unpredictability: `create_new` makes a collision an error under
 //! the next token, never corruption, and the sweep recognizes any
@@ -275,7 +277,7 @@ use eunomia_core::hash::Sha256Hex;
 #[cfg(any(test, feature = "fault-injection"))]
 use crate::fault_injection;
 use crate::free_space::{FreeSpaceError, check_space};
-use crate::temp_files::{TMP_TOKEN_LEN, TmpNameError, tmp_file_name};
+use crate::temp_files::{TmpNameError, tmp_file_name};
 
 /// How many distinct staging names one write may try before giving
 /// up: a `create_new` collision (same folder, same token — a retried
@@ -1072,9 +1074,10 @@ fn write_and_sync(mut staging_file: &File, contents: &[u8]) -> io::Result<()> {
 }
 
 /// The next staging token: 8 lowercase hex characters. Production
-/// digests the wall clock, the process id and a process-wide counter
-/// through core's SHA-256 (see the module docs for why no `rand`);
-/// tests may fix the sequence to pin exact names.
+/// draws through `temp_files::fresh_token` — the grammar's single
+/// generator and counter, shared with the write-access probe (D-530;
+/// see that module for the entropy story); tests may fix the sequence
+/// to pin exact names.
 fn next_token() -> String {
     #[cfg(any(test, feature = "fault-injection"))]
     {
@@ -1082,33 +1085,7 @@ fn next_token() -> String {
             return token;
         }
     }
-    production_token()
-}
-
-/// The production token source: uniqueness without a `rand`
-/// dependency — nanoseconds (monotonic enough across a process's
-/// life), the pid (separates concurrent app instances) and a
-/// process-wide counter (separates back-to-back calls within one
-/// nanosecond) digested into the D-088 alphabet.
-fn production_token() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|passed| u64::try_from(passed.as_nanos()).unwrap_or(u64::MAX))
-        .unwrap_or(0);
-    let pid = u64::from(std::process::id());
-    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-
-    let mut hasher = Sha256Hex::new();
-    hasher.update(&nanos.to_le_bytes());
-    hasher.update(&pid.to_le_bytes());
-    hasher.update(&sequence.to_le_bytes());
-    // Lowercase hex is one byte per character: the byte range at 8 is
-    // exactly the first 8 characters.
-    hasher.finalize_hex()[..TMP_TOKEN_LEN].to_owned()
+    crate::temp_files::fresh_token(crate::temp_files::clock_nanos())
 }
 
 /// Step 2's Unix mode copy: the replaced file keeps the rights of the

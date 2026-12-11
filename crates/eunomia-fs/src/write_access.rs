@@ -147,7 +147,6 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::temp_files::tmp_file_name;
 
@@ -378,83 +377,23 @@ enum CreationRefusal {
     Refused,
 }
 
-/// One splitmix64-style avalanche round (Steele, Lea & Flood's
-/// public-domain mixer, "Fast Splittable Pseudorandom Number
-/// Generators", OOPSLA 2014): golden-gamma add, xor-shift, odd
-/// multiply, xor-shift, odd multiply, xor-shift. A bijection on `u64`
-/// whose output flips about half its bits for any one-bit input
-/// change — the multiplicative diffusion [`fold_token`] folds its
-/// inputs through. Pure wrapping arithmetic: no unsafe, no
-/// dependency.
-fn avalanche(x: u64) -> u64 {
-    let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
-/// Folds one staging token from its inputs — a pure function so the
-/// tests can pin the per-process call counter's contribution with
-/// frozen inputs; the production caller owns the clock and the
-/// counter.
-///
-/// The fold is multiplicative, not the plain XOR mix it replaces: XOR
-/// terms over shared 32 bits let whole axes cancel — the attempt step
-/// 0→1 contributed `0x100` (rotate-left-8), the sequence step `0x1`
-/// (s even), and a nanos delta of exactly `0x101` (bits 0 and 8, a
-/// few hundred nanoseconds between two live draws) was the exact
-/// compensation: both calls folded to ONE token (CI 46865697564,
-/// `probe_token(0) == probe_token(1)`, "75861de8" twice). Here every
-/// input passes through its own [`avalanche`] first, so each axis's
-/// contribution to the state is full-width pseudorandom — a small,
-/// structured difference on one axis can no longer be cancelled by
-/// another (the incident's algebra is pinned as a frozen
-/// counterexample in the tests). Distinct draws can still collide at
-/// the truncation — 8 hex characters are 32 bits, a 2^-32 coincidence
-/// per pair, the same odds two independent random tokens carry (the
-/// grammar's own budget, D-088) — but no reachable input delta
-/// elevates it. The one exact class left is XOR's commutativity
-/// itself: the state depends only on the MULTISET of the five
-/// avalanched values, so a permutation of the axis values between two
-/// draws folds identically — unreachable within a process (the pid
-/// is fixed, the counter is monotone, and the nanos' high half stays
-/// zero until the 2550s) and answered by `create_new`'s retry across
-/// processes. `create_new` plus the bounded retry remains the real
-/// safety.
-fn fold_token(nanos: u128, pid: u32, attempt: usize, sequence: u64) -> String {
-    let state = avalanche(nanos as u64)
-        ^ avalanche((nanos >> 64) as u64)
-        ^ avalanche(u64::from(pid))
-        ^ avalanche(attempt as u64)
-        ^ avalanche(sequence);
-    format!("{:08x}", state >> 32)
-}
-
 /// One staging token for the folder probe: 8 lowercase hexadecimal
 /// characters — exactly the grammar [`tmp_file_name`] validates
-/// (D-088's alphabet). The token need not be cryptographic (a staging
-/// name is no secret); it must only be fresh, so the entropy is the
-/// clock folded with the process id (tests and sibling processes run
-/// concurrently), the attempt counter (a collision must not repeat
-/// the colliding name) and a per-process call counter: two callers in
-/// one process reading one clock tick differ in the counter, and
-/// [`fold_token`]'s avalanche turns that step into a full-width state
-/// difference — the draws collide only through the 8-hex grammar's
-/// own 32-bit truncation coincidence (2^-32 per pair, the same odds
-/// two independent random tokens carry; the scratch-directory
-/// helpers' D-195/T-375 class, mixed avalanche-style since CI
-/// 46865697564). A clock before the epoch folds ZERO — still a valid
-/// token, and `create_new` plus the bounded retry remains the real
-/// safety.
-fn probe_token(attempt: usize) -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
-    fold_token(now.as_nanos(), std::process::id(), attempt, sequence)
+/// (D-088's alphabet). The draw goes through
+/// [`crate::temp_files::fresh_token`], the grammar's single generator
+/// and counter (D-530): the clock salt, the pid and one process-wide
+/// counter digested through SHA-256 — no `rand` dependency, no second
+/// entropy source (the two-generator split under this one grammar is
+/// the CI 46865697564 divergence class the audit closed). The
+/// `attempt` index is the probe seam's shape ([`probe_folder`]'s
+/// collision fixtures drive it with deterministic tokens), not an
+/// entropy axis: the shared monotone counter already puts every draw
+/// on a distinct hash input within a process, and a hashed input
+/// stream has no compensating-delta class — the D-416 incident
+/// algebra cannot re-form (the fold's frozen counterexamples live in
+/// this module's tests as the retired generator's oracles).
+fn probe_token(_attempt: usize) -> String {
+    crate::temp_files::fresh_token(crate::temp_files::clock_nanos())
 }
 
 /// The degenerate-input refusal of [`check_write_access_with_tokens`]:
@@ -592,6 +531,72 @@ mod tests {
             .permissions();
         perms.set_readonly(true);
         fs::set_permissions(path, perms).expect("marking the fixture read-only must work");
+    }
+
+    // ---- the retired fold: the CI incident's frozen oracles ------------
+
+    // The retired staging-token fold (the avalanche XOR mix of
+    // T-375/D-255 and D-416), kept ONLY as a test-only oracle: the
+    // production generator is `temp_files::fresh_token` since D-530,
+    // and nothing in the production half folds anymore. These two
+    // functions survive so the CI 46865697564 counterexample battery
+    // below stays runnable — a frozen replay of the incident's
+    // algebra, the record of why the fold was retired. (It pins the
+    // test-local copies: a fold-shaped generator reintroduced into
+    // production would go green here — the guards that WOULD redden
+    // are `temp_files`' seam pins, which every production draw
+    // passes.)
+
+    /// One splitmix64-style avalanche round (Steele, Lea & Flood's
+    /// public-domain mixer, "Fast Splittable Pseudorandom Number
+    /// Generators", OOPSLA 2014): golden-gamma add, xor-shift, odd
+    /// multiply, xor-shift, odd multiply, xor-shift. A bijection on `u64`
+    /// whose output flips about half its bits for any one-bit input
+    /// change — the multiplicative diffusion [`fold_token`] folds its
+    /// inputs through. Pure wrapping arithmetic: no unsafe, no
+    /// dependency.
+    fn avalanche(x: u64) -> u64 {
+        let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Folds one staging token from its inputs — a pure function so
+    /// the tests can pin the per-process call counter's contribution
+    /// with frozen inputs; the retired production caller owned the
+    /// clock and the counter.
+    ///
+    /// The fold is multiplicative, not the plain XOR mix it replaces: XOR
+    /// terms over shared 32 bits let whole axes cancel — the attempt step
+    /// 0→1 contributed `0x100` (rotate-left-8), the sequence step `0x1`
+    /// (s even), and a nanos delta of exactly `0x101` (bits 0 and 8, a
+    /// few hundred nanoseconds between two live draws) was the exact
+    /// compensation: both calls folded to ONE token (CI 46865697564,
+    /// `probe_token(0) == probe_token(1)`, "75861de8" twice). Here every
+    /// input passes through its own [`avalanche`] first, so each axis's
+    /// contribution to the state is full-width pseudorandom — a small,
+    /// structured difference on one axis can no longer be cancelled by
+    /// another (the incident's algebra is pinned as a frozen
+    /// counterexample in the tests). Distinct draws can still collide at
+    /// the truncation — 8 hex characters are 32 bits, a 2^-32 coincidence
+    /// per pair, the same odds two independent random tokens carry (the
+    /// grammar's own budget, D-088) — but no reachable input delta
+    /// elevates it. The one exact class left is XOR's commutativity
+    /// itself: the state depends only on the MULTISET of the five
+    /// avalanched values, so a permutation of the axis values between two
+    /// draws folds identically — unreachable within a process (the pid
+    /// is fixed, the counter is monotone, and the nanos' high half stays
+    /// zero until the 2550s) and answered by `create_new`'s retry across
+    /// processes. `create_new` plus the bounded retry remains the real
+    /// safety.
+    fn fold_token(nanos: u128, pid: u32, attempt: usize, sequence: u64) -> String {
+        let state = avalanche(nanos as u64)
+            ^ avalanche((nanos >> 64) as u64)
+            ^ avalanche(u64::from(pid))
+            ^ avalanche(attempt as u64)
+            ^ avalanche(sequence);
+        format!("{:08x}", state >> 32)
     }
 
     /// The names of all entries directly in `folder` (files, folders,
@@ -1052,7 +1057,7 @@ mod tests {
     #[test]
     fn the_probe_token_is_eight_lowercase_hex_characters_every_time() {
         // The grammar contract of tmp_file_name (D-088): whatever the
-        // entropy folds, the token must stay valid — 100 draws over
+        // generator digests, the token must stay valid — 100 draws over
         // shifting time pin the format, not the values.
         for attempt in 0..100 {
             let token = probe_token(attempt);
@@ -1069,11 +1074,13 @@ mod tests {
             );
         }
         // Consecutive attempts differ (a collision must not repeat the
-        // colliding name): the avalanche mix leaves only the 8-hex
-        // grammar's own 2^-32 truncation coincidence between two draws.
-        // The deterministic class closure — no reachable input delta
-        // compensating another axis — is pinned at the fold seam below,
-        // on the CI incident's exact frozen inputs.
+        // colliding name): the shared SHA-256 generator leaves only the
+        // 8-hex grammar's own 2^-32 truncation coincidence between two
+        // draws. The counter that separates same-tick draws lives in
+        // `temp_files::fresh_token` and is pinned there
+        // (`fresh_tokens_with_the_same_salt_differ_by_the_counter`,
+        // D-530); the CI incident's frozen counterexamples stay below
+        // as the retired fold's oracles.
         assert_ne!(probe_token(0), probe_token(1));
     }
 
@@ -1161,19 +1168,16 @@ mod tests {
         );
     }
 
-    /// Pins the per-process call counter through the pure fold: with
-    /// frozen inputs only the counter distinguishes the tokens — removing
-    /// the sequence terms from the fold reddens this test
-    /// (mutation-verified; the scratch-directory helpers' D-195 class
-    /// closure, T-375).
-    #[test]
-    fn probe_token_counter_separates_identical_inputs() {
-        let base = fold_token(1_742_000_000_123_456_789, 4242, 0, 7);
-        assert_eq!(base, fold_token(1_742_000_000_123_456_789, 4242, 0, 7));
-        assert_ne!(base, fold_token(1_742_000_000_123_456_789, 4242, 0, 8));
-    }
+    // The counter-separation pin MOVED with the counter: since D-530
+    // the grammar's single counter lives in `temp_files::fresh_token`,
+    // and the D-255/T-375 class closure is pinned there
+    // (`fresh_tokens_with_the_same_salt_differ_by_the_counter`) — the
+    // production seam this module's tests can reach. The old
+    // `probe_token_counter_separates_identical_inputs` pin on the
+    // fold seam guarded nothing once the fold left production.
 
-    /// The CI 46865697564 incident, pinned on the pure seam: under the
+    /// The CI 46865697564 incident, pinned on the retired fold (the
+    /// test-only oracle above): under the
     /// old XOR fold, attempt 0→1 contributed `0x100` (rotate-left-8 of
     /// the step), the sequence step s→s+1 contributed `0x1` (s even),
     /// and a nanos delta of exactly `0x101` — bits 0 and 8, no carries
