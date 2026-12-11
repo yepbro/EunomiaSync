@@ -16,9 +16,11 @@
 //!   without a flip writes nothing and copies nothing.
 //! * A flipped pass backs up and rewrites every project, and the
 //!   written bytes match the REAL builders — `build_content`'s own
-//!   output for A/C (which transitively pins the harness's
-//!   three-line whole-file tail), the seed literal plus the built
-//!   managed text for B.
+//!   output for A/C (the harness writes through
+//!   `content_from_managed`, the very seam `build_content` delegates
+//!   its tail to since D-550, so the pin's discriminator is the
+//!   independently built body and reading lines), the seed literal
+//!   plus the built managed text for B.
 //! * SYS-009: a missing scheme-B target is skipped, not created.
 
 use std::fs;
@@ -233,8 +235,10 @@ fn a_flipped_pass_backs_up_and_rewrites_with_the_real_builders_bytes() -> Result
 
     // The independent oracle for A/C: the whole file rebuilt through
     // the real `build_content` over the independently built body and
-    // the settings' own extra lines (the D-130 pin pattern — never
-    // through the harness's whole-file tail).
+    // the settings' own extra lines (the D-130 pin pattern — the
+    // harness writes through `content_from_managed`, the seam
+    // `build_content` delegates its tail to, so the discriminating
+    // half is the independently derived body and reading lines).
     let snapshot = read_snapshot(fixture.connection())?;
     let marker = fixture.marker_line().to_owned();
     for (project, built_one) in snapshot.projects().iter().zip(&built) {

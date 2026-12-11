@@ -58,27 +58,33 @@
 //! refusal (the sweep included) do not run for it — and never stops
 //! the run: the loop takes the next project (the card's criterion 1).
 //!
-//! **The markerless write plan.** ALG-032 stamps the creation marker
-//! "once per run, at the start of the write phase", which preflight
-//! precedes — so the phase cannot know the marker line it would
-//! write, and deliberately does not guess one. What it builds
-//! instead is the markerless form of the write: schemes A and C take
-//! ALG-030's shape minus the marker line (`managed` + one blank
-//! line, or the empty string for an empty build — exactly
-//! [`contents_match`]'s `new_without_marker_line` contract); scheme B
-//! takes the ALG-031 splice minus the marker line (the preserved
-//! outside around the converted managed block), spelled by
-//! [`splice_without_marker`] — a deliberate byte-exact mirror of
-//! `eunomia_core::assembly_b::splice`'s private block builder, pinned
-//! against the real splice's own output the D-130 way (a mirror that
-//! cannot drift because the real builder is its oracle). The plan
-//! itself rides the outcome as a [`WritePlan`] — `WholeFile` (A/C)
-//! carries `managed` and phase 3 rebuilds the whole file around the
-//! run's marker; `Splice` (B) carries the read `content` and its
-//! parsed `span` alongside `managed`, so phase 3 splices between the
-//! markers WITHOUT re-reading the file (§9.4's reader is phase 1;
-//! TOCTOU between phases is §9.4's own design — SYS-008's watcher
-//! owns external edits, and the next sync converges). The variant IS
+//! **The markerless comparison basis.** ALG-032 stamps the creation
+//! marker "once per run, at the start of the write phase", which
+//! preflight precedes — so the phase cannot know the marker line it
+//! would write, and deliberately does not guess one. What it builds
+//! instead is the ALG-033 new side, through the core seams that own
+//! the shapes (D-550, the D-145 posture: no local spelling of a
+//! core builder remains in this module): schemes A and C take
+//! `eunomia_core::target_file::markerless_from_managed` of the built
+//! managed text; scheme B takes
+//! `eunomia_core::assembly_b::markerless_block` — the managed block
+//! the next splice writes between the markers, minus its marker
+//! line. Step 5 compares it against the matching existing side: the
+//! whole file for A/C, and for scheme B **the managed region only**
+//! (`span.managed_start..span.managed_end`) — everything outside
+//! the marker pair is the user's, and a marker-shaped line after
+//! the end marker must not outvote the real one in ALG-033's
+//! last-line drop (D-550's ruling; the whole-file comparison this
+//! module once spelled had exactly that defect and read such a
+//! project `ready` on every run, starving the BKP-010 dedup and
+//! disagreeing with the watcher). The write plan rides the outcome
+//! as a [`WritePlan`] — `WholeFile` (A/C) carries `managed` and
+//! phase 3 rebuilds the whole file around the run's marker;
+//! `Splice` (B) carries the read `content` and its parsed `span`
+//! alongside `managed`, so phase 3 splices between the markers
+//! WITHOUT re-reading the file (§9.4's reader is phase 1; TOCTOU
+//! between phases is §9.4's own design — SYS-008's watcher owns
+//! external edits, and the next sync converges). The variant IS
 //! the scheme for phase 3's purposes: A and C share the whole-file
 //! shape, so no third home for the scheme column is needed.
 //!
@@ -157,8 +163,10 @@ use std::time::SystemTime;
 
 use tauri::{AppHandle, Runtime};
 
+use eunomia_core::assembly_b::markerless_block;
 use eunomia_core::compare::contents_match;
 use eunomia_core::markers::{MarkerSpan, parse as parse_markers};
+use eunomia_core::target_file::markerless_from_managed;
 use eunomia_fs::free_space::{self, FreeSpaceError};
 use eunomia_fs::paths::{
     TargetPath, TargetPathError, check_project_available, resolve_target_path,
@@ -243,9 +251,13 @@ pub(crate) struct ReadyProject {
     /// The resolved target's file name (lossy text) — the staging
     /// grammar's and the step-7 sweep's key (D-088).
     pub(crate) resolved_name: String,
-    /// The markerless form of the bytes phase 3 will write: the
-    /// ALG-033 comparison basis this phase decided on (the write plan
-    /// plus the run's marker line reproduces it exactly).
+    /// The ALG-033 comparison basis this phase decided on — the
+    /// markerless new side step 5 compared: for A/C the whole file's
+    /// markerless form (`target_file::markerless_from_managed` of the
+    /// managed text), for scheme B the markerless managed block
+    /// (`assembly_b::markerless_block`), whose existing side is the
+    /// managed region (D-550). The write plan plus the run's marker
+    /// line writes exactly the bytes each side was derived from.
     pub(crate) markerless: String,
     /// The phase-3 write recipe (the scheme rides the variant:
     /// A and C share the whole-file shape, B splices).
@@ -643,7 +655,7 @@ fn preflight_one(
                 }
             };
             (
-                splice_without_marker(&content, &span, &project.managed),
+                markerless_block(&content, &span, &project.managed),
                 WritePlan::Splice {
                     managed: project.managed.clone(),
                     content,
@@ -653,20 +665,14 @@ fn preflight_one(
             )
         }
         settings::Scheme::A | settings::Scheme::C => {
-            // ALG-030's shape minus the marker line — the comparison
-            // basis compare.rs itself documents for the whole-file
-            // schemes (both schemes rebuild the same shape; their
+            // The A/C comparison basis through the core seam that owns
+            // the shape (D-550): the whole file's markerless form —
+            // the tail `content_from_managed` writes, minus its
+            // marker line (both schemes rebuild the same shape; their
             // target names already differ, and the scheme rides the
             // plan's variant, not this form).
-            let markerless = if project.managed.is_empty() {
-                String::new()
-            } else {
-                let mut form = project.managed.clone();
-                form.push_str("\n\n");
-                form
-            };
             (
-                markerless,
+                markerless_from_managed(&project.managed),
                 WritePlan::WholeFile {
                     managed: project.managed.clone(),
                 },
@@ -676,13 +682,23 @@ fn preflight_one(
     };
 
     // Step 5 — D-24/ALG-033: the marker line dropped from both sides,
-    // the timestamp never decides.
-    if skip_identical
-        && let Some(bytes) = existing.as_deref()
-        && contents_match(bytes, &markerless)
-    {
-        sweep_stale(&target, &project.project_id, now);
-        return PreflightVerdict::Unchanged;
+    // the timestamp never decides. Scheme B's existing side is the
+    // managed region only (D-550): everything outside the marker pair
+    // is the user's text — a marker-shaped line after the end marker
+    // must not outvote the real marker inside the block in the
+    // last-line drop, or the project would read `changed` forever.
+    // A/C compares the whole file: the app owns every byte of it.
+    if skip_identical && let Some(bytes) = existing.as_deref() {
+        let existing_side = match &plan {
+            WritePlan::Splice { content, span, .. } => {
+                &content.as_bytes()[span.managed_start..span.managed_end]
+            }
+            WritePlan::WholeFile { .. } => bytes,
+        };
+        if contents_match(existing_side, &markerless) {
+            sweep_stale(&target, &project.project_id, now);
+            return PreflightVerdict::Unchanged;
+        }
     }
 
     // Step 6 — D-25 on the ready path: an empty build over a file
@@ -805,82 +821,6 @@ fn skip_unavailable(message: &str) -> PreflightVerdict {
     skip_verdict(ErrorCode::ProjectUnavailable, message, None)
 }
 
-/// The scheme-B markerless splice (ALG-031 minus the marker line): the
-/// preserved outside around the managed block in the file's dominant
-/// line-break style — the marker-independent form of the very bytes
-/// phase 3 will write, and ALG-033's new-side input for the scheme.
-///
-/// A deliberate byte-exact mirror of `eunomia_core::assembly_b`'s
-/// private `build_block`/`dominant_terminator` pair (the D-130
-/// `managed_text` posture: core's seam is private, so this module
-/// carries its own spelling pinned against the real builder's output
-/// — see the unit tests). The style counts over the preserved outside
-/// only, CRLF only when strictly more frequent (ALG-031's "LF on a
-/// tie"); the managed text's lines rejoin in that style with one
-/// trailing break absorbed; an empty managed block leaves the markers
-/// adjacent.
-fn splice_without_marker(content: &str, span: &MarkerSpan, managed: &str) -> String {
-    let head = &content[..span.managed_start];
-    let tail = &content[span.managed_end..];
-    let terminator = dominant_terminator(head, tail);
-    let mut written = String::with_capacity(content.len() + managed.len());
-    written.push_str(head);
-    if !managed.is_empty() {
-        // `lines()` semantics absorb exactly one trailing break; the
-        // rejoin restores the inner ones in the file's style, and the
-        // two trailing terminators are ALG-030's managed-end break
-        // plus the blank line before the (here absent) marker.
-        let mut lines = managed.lines();
-        if let Some(first) = lines.next() {
-            written.push_str(first);
-            for line in lines {
-                written.push_str(terminator);
-                written.push_str(line);
-            }
-            written.push_str(terminator);
-            written.push_str(terminator);
-        }
-    }
-    written.push_str(tail);
-    written
-}
-
-/// The line-break style of a scheme-B file, counted over the splice's
-/// preserved outside (ALG-031; the `assembly_b` mirror): every
-/// `\r\n` once as CRLF, every bare `\n` once as LF, a lone `\r` is
-/// content; CRLF only when strictly ahead.
-fn dominant_terminator(head: &str, tail: &str) -> &'static str {
-    let (head_crlf, head_lf) = count_breaks(head.as_bytes());
-    let (tail_crlf, tail_lf) = count_breaks(tail.as_bytes());
-    if head_crlf + tail_crlf > head_lf + tail_lf {
-        "\r\n"
-    } else {
-        "\n"
-    }
-}
-
-/// Counts a text's line terminators (the `assembly_b::count_breaks`
-/// mirror): CRLF pairs once as CRLF, bare LFs once as LF.
-fn count_breaks(bytes: &[u8]) -> (usize, usize) {
-    let mut crlf = 0usize;
-    let mut lf = 0usize;
-    let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'\n' => {
-                lf += 1;
-                at += 1;
-            }
-            b'\r' if bytes.get(at + 1) == Some(&b'\n') => {
-                crlf += 1;
-                at += 2;
-            }
-            _ => at += 1,
-        }
-    }
-    (crlf, lf)
-}
-
 /// The class-only refusal for a project row phase 0 recorded that the
 /// projects table no longer backs (structurally unreachable through
 /// the FK; the reasoned-posture spelling as an error).
@@ -899,62 +839,12 @@ mod tests {
     //! behavior live in `sync_phase1_tests.rs`, which owns its mock
     //! app harness.
 
-    use eunomia_core::assembly_b::splice;
-    use eunomia_core::markers;
     use tempfile::TempDir;
 
     use super::*;
     use crate::ipc_tests::{WarnCapture, warn_capture_subscriber};
     use std::fs;
     use std::path::Path;
-
-    /// The D-130 pin, scheme-B edition: for every fixture, splicing
-    /// the real marker line and deleting that line's span must equal
-    /// the mirror byte for byte — the mirror cannot drift from
-    /// `assembly_b`'s private builder while this holds.
-    #[test]
-    fn the_markerless_mirror_is_byte_exact_against_the_real_splice() {
-        const MARKER: &str =
-            "<!-- Created by EunomiaSync 2026-11-17 14:03:22 Europe/Prague +01:00 -->";
-        for content in [
-            // LF file, text on both sides of the block.
-            "Intro.\n<!-- EUNOMIASYNC:BEGIN -->\nOld.\n<!-- EUNOMIASYNC:END -->\nTail.\n",
-            // CRLF-dominant outside: the block must follow the style.
-            "Intro.\r\n<!-- EUNOMIASYNC:BEGIN -->\r\nOld.\r\n<!-- EUNOMIASYNC:END -->\r\nTail.\r\n",
-            // A tie (one of each): LF wins (ALG-031).
-            "A\r\nB\n<!-- EUNOMIASYNC:BEGIN -->\nOld.\n<!-- EUNOMIASYNC:END -->\nC\n",
-            // BOM and blank lines around the markers survive.
-            "\u{feff}# H\n\n<!-- EUNOMIASYNC:BEGIN -->\nOld.\n<!-- EUNOMIASYNC:END -->\n\nBye.\n",
-            // Adjacent marker lines (an empty current block).
-            "Intro.\n<!-- EUNOMIASYNC:BEGIN -->\n<!-- EUNOMIASYNC:END -->\n",
-        ] {
-            for managed in ["New body.", "", "Line one.\nLine two.", "Trailing break.\n"] {
-                let span = markers::parse(content)
-                    .unwrap_or_else(|error| panic!("fixture must parse: {error}"));
-                let real = splice(content, &span, managed, MARKER);
-                // Delete the marker line's full span — the terminator
-                // after it is the style the splice itself chose,
-                // read back from the real output's own bytes.
-                let marker_at = real.rfind(MARKER).expect("the marker must be spliced in");
-                let after_marker = marker_at + MARKER.len();
-                let terminator_len = if real[after_marker..].starts_with("\r\n") {
-                    2
-                } else {
-                    1
-                };
-                let expected = format!(
-                    "{}{}",
-                    &real[..marker_at],
-                    &real[after_marker + terminator_len..]
-                );
-                assert_eq!(
-                    splice_without_marker(content, &span, managed),
-                    expected,
-                    "content={content:?} managed={managed:?}"
-                );
-            }
-        }
-    }
 
     /// The refusal tables' every arm, with synthetic errors: each
     /// typed fs verdict must reach its §10 code — the mapping's

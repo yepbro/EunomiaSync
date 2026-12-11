@@ -81,6 +81,14 @@
 //! break is absorbed, not doubled; further trailing blank lines are
 //! lines like any other and are kept.
 //!
+//! # The markerless twin (ALG-033's scheme-B side)
+//!
+//! [`markerless_block`] is the same block without its marker line —
+//! the comparison basis D-24/ALG-033 needs for scheme B, taken
+//! against the managed region the span fences (D-550). It shares
+//! this module's style count and lines-rejoin with [`splice`]'s own
+//! block builder, so the two forms cannot drift.
+//!
 //! # What does not belong here
 //!
 //! - **No extra-file reading lines.** Those are scheme A only
@@ -282,6 +290,22 @@ fn count_breaks(bytes: &[u8]) -> (usize, usize) {
 /// and stays. An empty managed text (no lines) yields the marker
 /// alone: "if `managed` is empty, the file has only the marker".
 fn build_block(managed: &str, marker_line: &str, style: Terminator) -> String {
+    let mut block = block_without_marker(managed, style);
+    block.push_str(marker_line);
+    // ALG-030's trailing break, carried into scheme B by ALG-031:
+    // keeps the end marker on its own line (D-062's precondition).
+    block.push_str(style.as_str());
+    block
+}
+
+/// The managed block minus its marker line — [`build_block`]'s own
+/// layout without the marker: the managed text's lines rejoined in
+/// the file's style, then the two terminators that end the managed
+/// text and ALG-030's empty line before the (absent) marker; an
+/// empty managed text leaves nothing. [`markerless_block`] is the
+/// public seam over this shape, and this is the piece of the splice
+/// a marker line never belongs to.
+fn block_without_marker(managed: &str, style: Terminator) -> String {
     let terminator = style.as_str();
     let mut block = String::new();
 
@@ -297,16 +321,70 @@ fn build_block(managed: &str, marker_line: &str, style: Terminator) -> String {
         block.push_str(terminator);
         block.push_str(terminator);
     }
-    block.push_str(marker_line);
-    // ALG-030's trailing break, carried into scheme B by ALG-031:
-    // keeps the end marker on its own line (D-062's precondition).
-    block.push_str(terminator);
     block
+}
+
+/// The scheme-B comparison basis: the managed block the splice would
+/// write between the marker lines, **minus its marker line** (spec
+/// §9.3, ALG-031 + ALG-033; D-550).
+///
+/// `content` and `span` are the parsed scheme-B file — the same
+/// inputs [`splice`] takes — because the block's line-break style is
+/// the file's dominant style, counted over the splice's preserved
+/// outside (`content[..span.managed_start]` and
+/// `content[span.managed_end..]`); the region the span fences is
+/// replaced, not read. `managed` is the new build's markerless
+/// managed text ([`managed_text`](crate::target_file::managed_text)
+/// output — for scheme B, the body alone).
+///
+/// This is ALG-033's new side for scheme B, compared against the
+/// managed region `content.as_bytes()[span.managed_start..
+/// span.managed_end]` as the existing side: the drop removes the
+/// block's own marker line (content and terminator together), and
+/// what is left is exactly this block. The head and the tail of the
+/// file — the user's text — are the same bytes on both sides of that
+/// comparison and never enter it, so a marker-shaped line after the
+/// end marker cannot outvote the real one inside the block (D-550's
+/// ruling; the whole-file comparison the sync and the watcher once
+/// spelled answered "changed" forever for exactly such files).
+///
+/// # Panics
+///
+/// Slices `content` at `span`'s offsets the way [`splice`] does: a
+/// span from [`markers::parse`](crate::markers::parse) over this
+/// same `content` is always safe, while a hand-built or mismatched
+/// span panics (or slices the wrong bytes) — [`splice`]'s own trust
+/// contract.
+///
+/// # Examples
+///
+/// ```
+/// use eunomia_core::assembly_b::markerless_block;
+/// use eunomia_core::markers;
+///
+/// let file = "Intro.\n<!-- EUNOMIASYNC:BEGIN -->\nOld.\n<!-- EUNOMIASYNC:END -->\n";
+/// let span = markers::parse(file).expect("one pair, in order");
+///
+/// // The block the splice would write, minus the marker line: the
+/// // managed text in the file's style plus the blank line before the
+/// // (absent) marker.
+/// assert_eq!(markerless_block(file, &span, "New body."), "New body.\n\n");
+/// // An empty managed text compares as nothing between the markers.
+/// assert_eq!(markerless_block(file, &span, ""), "");
+/// ```
+#[must_use]
+pub fn markerless_block(content: &str, span: &MarkerSpan, managed: &str) -> String {
+    // The style comes from the preserved outside only (module docs,
+    // D-24): the region between the offsets is replaced, and its
+    // breaks must not outvote the bytes that survive.
+    let style = dominant_terminator(&content[..span.managed_start], &content[span.managed_end..]);
+    block_without_marker(managed, style)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compare::contents_match;
     use crate::markers::{self, MarkersError};
 
     /// The ALG-032 / D-23 example marker, verbatim — the pipeline's
@@ -678,5 +756,72 @@ mod tests {
 
         let span = markers::parse(&output).expect("the written file re-parses");
         assert_eq!(span.managed(&output), format!("New body.\n\n{MARKER}\n"));
+    }
+
+    // ---- the markerless block: ALG-033's scheme-B new side (D-550) --
+    //
+    // Pinned against the spec's literal shapes — never against
+    // `splice`'s output (the two share `block_without_marker`, so an
+    // equality pin would mirror the implementation, rule 4, the
+    // D-145 discipline).
+
+    #[test]
+    fn the_markerless_block_is_the_managed_text_plus_the_blank_line() {
+        // The block the splice writes, minus the marker line: the
+        // managed text's lines in the file's dominant style, then the
+        // managed-end break and ALG-030's empty line before the
+        // (absent) marker. An LF file takes the LF shape.
+        let lf = "Intro.\n<!-- EUNOMIASYNC:BEGIN -->\nOld.\n<!-- EUNOMIASYNC:END -->\n";
+        let span = markers::parse(lf).expect("valid pair");
+        assert_eq!(markerless_block(lf, &span, "New body."), "New body.\n\n");
+        // A multi-line managed text rejoins in the style, and one
+        // trailing break it arrives with is absorbed, not doubled.
+        assert_eq!(
+            markerless_block(lf, &span, "Line one.\nLine two.\n"),
+            "Line one.\nLine two.\n\n"
+        );
+        // An empty managed text compares as nothing: "the file has
+        // only the marker", marker dropped.
+        assert_eq!(markerless_block(lf, &span, ""), "");
+    }
+
+    #[test]
+    fn the_markerless_block_follows_the_files_dominant_style() {
+        // CRLF strictly ahead outside: the block is CRLF. A tie takes
+        // LF (ALG-031's rule — the style is the splice's own choice,
+        // and the comparison basis must be the bytes the splice would
+        // actually write, or an app-written CRLF file would never
+        // read back as its own build).
+        let crlf = "Intro.\r\n<!-- EUNOMIASYNC:BEGIN -->\r\nOld.\r\n<!-- EUNOMIASYNC:END -->\r\n";
+        let span = markers::parse(crlf).expect("valid pair");
+        assert_eq!(
+            markerless_block(crlf, &span, "New body."),
+            "New body.\r\n\r\n"
+        );
+
+        let tie = "A\r\nB\r\n<!-- EUNOMIASYNC:BEGIN -->\nOld.\n<!-- EUNOMIASYNC:END -->\n";
+        let span = markers::parse(tie).expect("valid pair");
+        // The outside is a genuine tie — two CRLF (head) against two
+        // LF (the begin line's own, the end line's) — so this pins
+        // the tie arm at the seam itself: CRLF must win only when
+        // strictly ahead (a `>=` mutant reddens this assertion).
+        assert_eq!(markerless_block(tie, &span, "New body."), "New body.\n\n");
+    }
+
+    #[test]
+    fn the_markerless_block_against_a_region_is_the_alg033_match() {
+        // The composition the consumers run, end to end: an
+        // app-written file's managed region, dropped its own marker
+        // line by ALG-033, equals the markerless block of the same
+        // build — whatever marker text the file carries. The user
+        // tail sits after END and never reaches the comparison.
+        let old_stamp = "<!-- Created by EunomiaSync 2020-01-01 00:00:00 UTC +00:00 -->";
+        let file = format!(
+            "Intro.\n<!-- EUNOMIASYNC:BEGIN -->\nBody.\n\n{old_stamp}\n<!-- EUNOMIASYNC:END -->\nTail.\n"
+        );
+        let span = markers::parse(&file).expect("valid pair");
+        let block = markerless_block(&file, &span, "Body.");
+        let region = &file.as_bytes()[span.managed_start..span.managed_end];
+        assert!(contents_match(region, &block));
     }
 }

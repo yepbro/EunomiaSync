@@ -88526,3 +88526,282 @@ P3-6 informational (the D-547/D-548 numbering gap — parallel
 sessions, no action). All five accepted findings were verified
 against the code before the fix; the full check chain rerun green
 after them (fmt/clippy/nextest 2373/doc/deny/prettier all exit 0).
+
+### D-550 — T-595: the file-shape builders become core seams and the scheme-B comparison moves into the managed region — the readings taken before the code — 2026-12-11
+
+Problem: audit 2026-12-10, part-1 P2-1/P2-2 with part-5's addendum
+(REPORT §3.1 bullet 4, §4 proposal 1). The file-shape forms every
+build consumer needs — the whole A/C file over an already-built
+managed text, its markerless comparison basis, and the scheme-B
+splice minus the marker line — exist only as private code in core,
+so the app and bench crates mirror them by hand in seven places
+(`sync_phase1`'s three-function mirror of `assembly_b`'s private
+`build_block`/`dominant_terminator`/`count_breaks`,
+`sync_phase3`'s `whole_file` tail, `file_watch`'s both comparison
+sides derived a third way, `project_build_preview`'s hand-rolled
+per-project join, the bench's `whole_file` and `markerless_whole`):
+a change to the ALG-030 tail must be repeated everywhere, and the
+production write never calls `build_content`. On top of that, both
+scheme-B consumers of ALG-033 (`sync_phase1` step 5,
+`file_watch`'s `classify_target_file`) hand `contents_match` the
+WHOLE file although everything after `<!-- EUNOMIASYNC:END -->` is
+user text the sync never owns: a marker-shaped line in that tail
+wins the last-line drop against the real marker inside the managed
+block, the comparison can never be equal, and the project is
+forever "changed" — every sync rewrites it with a fresh marker
+stamp (so the source digest changes and BKP-010's dedup never
+fires: one backup copy and journal row per project per run for as
+long as the line remains), the watcher answers
+`ExternallyModified` forever, and the three services (dirty, sync,
+watch) permanently disagree. `markers.rs`'s module doc claimed the
+comparison already reads the `content[managed_start..managed_end]`
+slice — false before this task (rule 11).
+
+Readings recorded BEFORE any code (rule 1):
+
+- _The scheme-B comparison is region-scoped; `contents_match` is
+  not._ The ALG-033 drop rule (D-067, byte-exact span of the last
+  marker-shaped line of the input) stays EXACTLY as it is in core —
+  the fix is on the callers: phase 1 and the watch service pass the
+  managed region `content.as_bytes()[span.managed_start..
+span.managed_end]` as the existing side and the markerless form
+  of the block as the new side. The head and the tail of the file
+  are the same bytes on both sides of that comparison by ALG-031's
+  own preserve rule, so nothing is lost — and a marker-shaped line
+  in the user's text after END (or before BEGIN) can no longer
+  outvote the real marker. A marker-shaped line INSIDE the region
+  keeps D-067 reading 1's behavior (the last one goes; the app's
+  own marker is the region's last line in every app-written file).
+  The A/C comparison is unchanged (whole file vs `managed + "\n\n"`):
+  the app owns the whole file there, so any extra byte is a real
+  difference. `markers.rs`'s doc sentence becomes true and is
+  rewritten to state the ruling.
+- _The three seams (signatures fixed; the brief's
+  `splice_without_marker` name lands as `markerless_block`)._ Core
+  gains four public seams — the brief's three plus the A/C
+  markerless form two of the seven mirrors exist to spell:
+  1. `target_file::content_from_managed(managed: &str,
+marker_line: &str) -> String` — the whole A/C file over an
+     already-built managed text (ALG-030's tail: empty managed →
+     the marker line alone with its break; otherwise managed, one
+     blank line, the marker, one break). `build_content` delegates
+     its tail to it, so the tail exists once inside core. Asserts
+     the marker's single-line non-empty shape (the contract
+     `build_content` already enforced; the managed framing
+     discipline stays `build_content`'s body assert).
+  2. `target_file::markerless_from_managed(managed: &str) ->
+String` — the A/C comparison basis: `managed + "\n\n"`, the
+     empty string for an empty managed block (compare.rs's
+     documented `new_without_marker_line` contract, now a call
+     instead of a re-spelling). The brief did not name this seam,
+     but `file_watch`'s A/C side and the bench's
+     `markerless_whole` (two of the seven mirrors) ARE this form;
+     without the seam they would stay mirrors.
+  3. `assembly_b::markerless_block(content: &str, span:
+&MarkerSpan, managed: &str) -> String` — the scheme-B
+     comparison basis: the managed block the next sync would write
+     between the markers, minus its marker line, in the file's
+     dominant style — sharing the style count and the lines-rejoin
+     with `splice`'s own block builder (a private
+     `block_without_marker(managed, style)` both `build_block` and
+     the seam call). The brief/proposal named this signature
+     `splice_without_marker`; the reading fixed here: the whole-file
+     markerless splice that name describes (phase 1's old mirror
+     output) lost its last production consumer when the comparison
+     moved to the region — the `ReadyProject::markerless` field is
+     redefined to the comparison basis, so a whole-file form would
+     be dead public surface (part-1 P3-1's family) — and a function
+     named "splice" that returns neither head nor tail would lie
+     about its own output. The block form is what both consumers
+     compare; it takes `(content, span, managed)` exactly as the
+     brief spelled, because the style is counted over the span's
+     preserved outside.
+  4. `content_build::build_one(project: &SnapshotProject, body:
+String) -> BuiltProject` goes `pub` as-is — the per-project
+     build slice (body, reading lines, `managed_text`, target path,
+     DB-020 hash) that `project_build_preview` re-spelled by hand.
+- _Span boundary semantics (half-open, unchanged)._ The existing
+  side is the slice `content[span.managed_start..span.managed_end]`
+  exactly as `MarkerSpan` documents its fields: `managed_start` is
+  the first byte after the begin line's terminator, `managed_end`
+  is the end line's first byte — the begin marker line, the end
+  marker line and everything outside them are excluded; the
+  app-written block's trailing terminator is included, which is
+  what makes the dropped marker line (content plus terminator)
+  leave exactly `block_without_marker` behind.
+- _`ReadyProject::markerless` redefined, not deleted._ The field
+  becomes the ALG-033 new side per scheme (A/C:
+  `markerless_from_managed(managed)`; B: the markerless block) —
+  its doc already named "the ALG-033 comparison basis this phase
+  decided on", and its only reader is the phase-1 test pin (part-5
+  P3's "read by nothing outside tests" is unchanged; deleting the
+  field is that finding's card, not this one). The CRLF pin moves
+  from the whole-file form to the block form with it.
+- _The migration, mirror by mirror._ `sync_phase1`: the three
+  mirror functions are deleted, the B branch calls
+  `markerless_block`, the A/C branch calls
+  `markerless_from_managed`, step 5 slices the region for B, and
+  the D-130 mirror pin retires (the seam is pinned where it lives,
+  against spec literals — D-145's precedent). `sync_phase3`:
+  `whole_file` deleted, `final_bytes` calls `content_from_managed`,
+  its tail pin retires. `file_watch`: `markerless_overwrite_side`
+  and `scheme_b_side` are rewritten as the two core calls (the
+  probe marker dies with them — no side needs a marker line any
+  more), `classify_target_file` branches A/C (whole file) vs B
+  (region), the module doc's "spelled through the production
+  builders" paragraph names the seams. `project_build_preview`:
+  the hand join becomes one `build_one` call (the preview's text
+  and target path come out of the same build the sync runs; the
+  hash it also computes is D-064's seam, cheap and pure).
+  `benches/eunomia-load`: `whole_file` and `markerless_whole` are
+  deleted, the pass calls `content_from_managed` and
+  `markerless_from_managed`, and the lib's module doc drops its
+  "TWO ALG-030 spellings the pass does mirror" paragraph — the
+  compiler is the "no mirrors" oracle.
+- _BKP-010 needs no pipeline change._ The dedup rides the source
+  digest of the file phase 3 would copy; with the comparison fixed
+  a marker-shaped tail line no longer forces the rewrite, so the
+  file (and its digest) stays put and BKP-010 fires again —
+  part-5's three pipeline effects (backup row per run, `written`
+  verdict, three-service disagreement) all close on the core-side
+  fix alone.
+- _Rule 10 note (recorded deviation)._ The task brief grants this
+  task "the file-shape builders" (target_file/assembly_b/
+  content_build — the seams cannot live anywhere else: the brief's
+  own signature `content_from_managed` is `target_file`'s) while
+  t-614's zone list also names `target_file.rs` (its BLANK_LINE
+  interest). The overlap is real but disjoint: this task touches
+  only the tail/markerless seams and `build_content`'s delegation,
+  never the BLANK_LINE const or anything else in the file; the
+  merge order is the orchestrator's, and this entry is the rule-10
+  record of the crossing.
+
+Testing, red first: the M1/M2 regression oracle (the audit's own
+falsification) — a scheme-B file whose managed block holds the
+build and whose user tail after END holds a marker-shaped line —
+is pinned at both consumer levels: `file_watch`'s
+`classify_target_file` answers `Matches` (a property-shaped loop
+over bodies, marker-shaped tail lines and both break styles, plus
+the audit's literal shapes), and phase 1's preflight answers
+`unchanged` (the integration pin; the audit's exact
+M1-inside/M2-after-END fixture). Both ran red against the old
+whole-file comparison before the implementation (the recorded
+"old comparison → changed" outcome: the watcher answered
+`ExternallyModified`, preflight answered `ready` with a fresh
+rewrite — the exact failure mode the audit spelled), green after.
+The seams carry their own literal pins in core (ALG-030/ALG-031
+spec shapes, never equality with the functions that delegate to
+them — rule 4, D-145's discipline); the deleted mirrors' pins
+retire with them (`sync_phase1`'s D-130 splice-mirror pin,
+`sync_phase3`'s whole-file-tail pin; `file_watch`'s behavior tests
+stay — its fixtures were always independent literals, and the
+`markerless` field's CRLF pin moved to the block form with the
+field's redefinition).
+
+Mutation checks, all red-then-reverted: M-A reverting phase 1's
+scheme-B existing side to the whole file reddened the preflight
+M1/M2 pin (the ТЗ's own "вернуть whole-file-сравнение → тест
+красный"); M-B the same reversion in the watcher reddened both
+watcher M1/M2 pins; M-C dropping the tail's final line break in
+`content_from_managed` reddened its literal pin and the
+ends-with-one-break discipline pin; M-D making `markerless_block`
+ignore the file's dominant style reddened the CRLF pin.
+
+Checks: `cargo fmt --all -- --check` 0; `CARGO_BUILD_JOBS=2 cargo
+clippy --workspace --all-targets -- -D warnings` 0;
+`CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` exit 0 — 2 380 tests, 0 failed (488 of them
+eunomia-core's, including the new seams' pins);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0 (93 core
+doctests — the three new seams' included); `cargo deny check` 0;
+`pnpm run format:check` 0 (DECISIONS.md prettier-formatted);
+`cargo check -p eunomia-core` 0; `cargo check -p
+eunomia-load --all-targets` 0 — the bench crate compiles with no
+mirror left (the compiler oracle). ONE pre-existing failure in the
+new dev-dep-free gate: `CARGO_BUILD_JOBS=2 cargo check --workspace`
+fails with E0425 at `crates/eunomia-fs/src/atomic.rs:1902` —
+T-619's `FileLocked` Display references `LOCK_RETRY_PAUSES_MS`,
+which is `#[cfg(any(windows, test, feature = "fault-injection"))]`,
+so the prod-deps-only check cannot resolve it. Verified
+pre-existing at this task's base (3717667 — no eunomia-fs file is
+in this diff) and live on main as of 1fcaaee; the file is the
+ci-fix channel's frozen zone, so it is REPORTED, not fixed here —
+the incident class the gate was added for (CI 48872798520). Round-1
+review addendum: main has since advanced, and `d752f0a` ("ungate
+LOCK_RETRY_PAUSES_MS, platform-shape the sweep test (CI 48872798520)")
+— the ci-fix channel — closed exactly this failure; the gate passes
+on current main, and this branch inherits the fix at its merge.
+
+Merge note for the orchestrator: main moved past this branch's base
+(3717667) while the task ran (1fcaaee/T-614, d752f0a, c92ce71/T-636);
+T-614 removed `target_file`'s local `BLANK_LINE` const in favor of
+`crate::body::BLANK_LINE`, and this task's seams reference
+`BLANK_LINE` — a one-line trivial conflict at the merge (keep the
+import, keep the new fns), no semantic overlap (T-614's D-547
+records its own zone). No other file this task touches changed on
+main.
+
+Round-1 review addendum (D-550, same task; report
+`/tmp/opencode/review-t-595-r1.md`, deepseek-v4.1-flash — verdict
+APPROVE, no P0/P1/P2): findings processed here —
+
+- P3 (taken): the seam's "tie" fixture was not a tie (1 CRLF vs
+  3 LF — the LF-majority arm twice, so a `>=` mutant of
+  `dominant_terminator` stayed green at the seam); the fixture is
+  now a genuine 2:2 tie, pinning the tie arm at `markerless_block`
+  itself (verified by the `>=` mutation, below).
+- P3 (taken): `build_one`'s public doc still described the private
+  call site ("over its chunk's mini-snapshot") and the `expect`
+  posture its body does not contain (the expects live in the
+  callers); rewritten as the seam's own contract, with the body
+  precondition stated.
+- P3 (taken): `file_watch`'s test section label still said "the
+  assembled side" after the assembler-derived side died; relabelled
+  "the region comparison".
+- Informational (taken into D-550, above): the E0425's "still live
+  on main" sentence and the merge note were true when written and
+  stale by the review's clock — both updated (d752f0a closed the
+  E0425; main is at c92ce71).
+- Informational (reported, not taken): a `CHANGELOG.md` entry for
+  the user-visible fix — the project's observed practice since
+  T-233 adds none, so it is left to the owner's judgment.
+
+The round also re-verified both acceptance criteria against the
+code (the M1/M2 red/green logic walked through case by case; the
+no-mirrors grep over production code), audited the tests against
+AGENTS.local.md's four checks (no evasion: the deleted mirror pins
+retired with the mirrors, D-145's precedent, coverage retained by
+the phase-3 literal suite and `assembly_b`'s own; the updated field
+pin still asserts exact bytes), and confirmed the region
+comparison's behavior on app-written files, user-edited regions,
+in-region marker copies, CRLF, empty builds and the unchanged A/C
+path.
+
+Mutation check for the round's fixes: `dominant_terminator`'s `>`
+mutated to `>=` reddens the seam's tie pin (the fixture the fix
+corrected — the round's own falsifiability proof); the two doc
+fixes have no behavioral surface (rule 11 corrections — their
+oracle is the code text itself, quoted in the findings).
+
+Round-2 review addendum (D-550, same task; report
+`/tmp/opencode/review-t-595-r2.md`, hy4-flash — verdict APPROVE,
+no P0/P1/P2/P3): the round walked the M1/M2 logic through
+`contents_match`'s drop rule by hand at both consumer levels
+(old whole-file drop selects the tail stray → "changed" forever;
+new region vs `markerless_block` → "unchanged", the negative
+control still detecting a real block edit), grepped production
+code for leftover mirrors (none — the remaining ALG-030 tail
+spellings are test fixtures), confirmed the A/C path's bytes are
+identical through the new seams and the round-1 fixes landed as
+described (the tie fixture verified a genuine 2:2 count through
+the span semantics). One non-blocking observation, no action
+needed: `content_from_managed`'s doc states the managed framing
+discipline as an upstream assertion (true — `build_content`
+asserts the body) rather than a seam-local precondition; a stated
+precondition, not a false claim. No findings to process; the
+review phase ends here (two rounds, no third). The commit stands
+amended once per review round (the round-2 amendment is this
+entry's addendum — an md-only change; the code is exactly the
+bytes the full check chain ran green on after round 1's fixes:
+fmt 0, clippy 0, nextest 2 380 passed, doc-tests 0 failed, deny
+0, prettier 0, `cargo check -p eunomia-core` 0).

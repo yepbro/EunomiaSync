@@ -231,14 +231,17 @@ fn scope_chunk<'a>(
     Some((projects, mini))
 }
 
-/// One project's built content over its chunk's mini-snapshot — the
-/// per-project production slice every pass shares: the ALG-030 managed
-/// text, the §9.4 target path and the DB-020 hash. The `expect` is
-/// D-061's reasoned-panic posture: a `None` body names a broken
-/// invariant of the composition, never a silent default (an
-/// `unwrap_or_default` would mask a batching bug — the release suite
-/// caught exactly such a drop).
-fn build_one(project: &SnapshotProject, body: String) -> BuiltProject {
+/// One project's built content over a body the caller already built
+/// — the per-project production slice the passes and the build
+/// preview share (public since D-550/T-595): the ALG-030 managed
+/// text, the §9.4 target path and the DB-020 hash, composed from
+/// the same seams every pass uses. `body` must be this project's
+/// [`build_body`](crate::body::build_body) output over a snapshot
+/// that holds the project — the composition does not re-derive it;
+/// the reasoned `expect`s guarding that live in the callers
+/// (`chunk_projects`'s mini-snapshot hold, the preview's own
+/// project lookup).
+pub fn build_one(project: &SnapshotProject, body: String) -> BuiltProject {
     let settings = &project.settings;
     // D-064's seam: the assembled managed block, marker excluded,
     // scheme A's reading lines included. The argument order is

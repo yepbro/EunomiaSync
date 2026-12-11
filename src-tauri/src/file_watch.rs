@@ -120,14 +120,18 @@
 //!   snapshot scoped to the wanted subset — D-145's consolidation,
 //!   joined by this service in T-267);
 //!   the comparison is ALG-033 (`compare::contents_match`) against
-//!   the build's markerless new side — spelled through the
-//!   production builders (`target_file::build_content` minus its
-//!   marker tail for A/C; `assembly_b::assemble` of the current file
-//!   minus the inserted marker for B), so no hand-rolled mirror can
-//!   drift. A scheme-B file whose markers are gone or invalid, or
-//!   whose bytes are not UTF-8, can never match the build (the sync
-//!   will answer `E_MARKERS_INVALID` / `E_NOT_UTF8`) — externally
-//!   modified is the honest verdict.
+//!   the build's markerless new side — the core seams that own the
+//!   shapes (D-550): `target_file::markerless_from_managed` of the
+//!   built managed text for A/C, `assembly_b::markerless_block` for
+//!   B. Scheme B's existing side is the managed region only (the
+//!   slice the marker parser fenced): everything outside the pair is
+//!   the user's, so a marker-shaped line after the end marker never
+//!   reaches the comparison (D-550 — the whole-file comparison this
+//!   service once derived answered `externally modified` forever for
+//!   exactly such files). A scheme-B file whose markers are gone or
+//!   invalid, or whose bytes are not UTF-8, can never match the build
+//!   (the sync will answer `E_MARKERS_INVALID` / `E_NOT_UTF8`) —
+//!   externally modified is the honest verdict.
 //! - A **missing file** after a recorded sync (`last_synced_hash`
 //!   non-empty, DB-024/D-068) is *target deleted* (SYS-009). A
 //!   never-synced project with no file is not: OUT-005's sync creates
@@ -213,15 +217,15 @@ use specta::Type;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_specta::Event;
 
-use eunomia_core::assembly_b::assemble;
+use eunomia_core::assembly_b::markerless_block;
 use eunomia_core::assignment::Assignment;
 use eunomia_core::backup_name::target_file_name;
 use eunomia_core::compare::contents_match;
 use eunomia_core::extra_files::{ExtraFileLines, extra_file_lines};
-use eunomia_core::marker::{MarkerTime, creation_marker_line};
+use eunomia_core::markers::parse as parse_markers;
 use eunomia_core::project::Scheme;
 use eunomia_core::snapshot::{BuildSnapshot, SnapshotProject};
-use eunomia_core::target_file::build_content;
+use eunomia_core::target_file::{managed_text, markerless_from_managed};
 use eunomia_fs::paths::{TargetPathError, resolve_target_path};
 use eunomia_fs::watcher::{
     TargetWatcher, WatchBackend, WatchEvent, WatchRefusalKind, WatcherInitError,
@@ -712,27 +716,6 @@ impl TargetFileVerdict {
     }
 }
 
-/// The probe marker of the comparison sides: any single-line creation
-/// marker works — ALG-033 drops the last marker line from the
-/// existing file and the new side is the build minus its own marker,
-/// so the timestamp between the phrases never reaches the comparison.
-/// A fixed, real [`creation_marker_line`] output keeps the sides
-/// byte-realistic (what a sync would actually write).
-fn probe_marker_line() -> String {
-    creation_marker_line(
-        MarkerTime {
-            year: 2000,
-            month: 1,
-            day: 1,
-            hour: 0,
-            minute: 0,
-            second: 0,
-        },
-        None,
-        0,
-    )
-}
-
 /// Computes SYS-008's verdict for one project's target file. Pure: no
 /// I/O, no clock — the caller read the bytes.
 ///
@@ -740,6 +723,15 @@ fn probe_marker_line() -> String {
 /// lines; `disk` the target file's current bytes, [`None`] when the
 /// file does not exist; `ever_synced` whether a past sync recorded a
 /// build hash for the project (DB-024; `NULL`/empty ≡ never, D-068).
+///
+/// The comparison is ALG-033 against the build's markerless new side
+/// — the core seams that own the shapes (D-550), no probe marker and
+/// no local spelling: A/C compares the whole file (the app owns every
+/// byte of it) against `markerless_from_managed`; scheme B compares
+/// the managed region the marker parser fenced against
+/// `markerless_block`, so the user's text outside the pair never
+/// enters the verdict (a marker-shaped line after the end marker
+/// cannot outvote the real one inside the block — D-550's ruling).
 pub(crate) fn classify_target_file(
     scheme: Scheme,
     body: &str,
@@ -758,18 +750,13 @@ pub(crate) fn classify_target_file(
             TargetFileVerdict::Matches
         };
     };
-    let side = match scheme {
-        Scheme::A | Scheme::C => markerless_overwrite_side(scheme, body, lines),
-        Scheme::B => match scheme_b_side(bytes, body) {
-            Some(side) => side,
-            // Not UTF-8, or the marker pair is gone/invalid: the file
-            // can never equal the build (the sync will answer
-            // E_NOT_UTF8 / E_MARKERS_INVALID — SYS-009's B sentence
-            // for the deleted-file case is the same skip).
-            None => return TargetFileVerdict::ExternallyModified,
-        },
+    let matches = match scheme {
+        Scheme::A | Scheme::C => {
+            contents_match(bytes, &markerless_overwrite_side(scheme, body, lines))
+        }
+        Scheme::B => scheme_b_region_matches(bytes, body),
     };
-    if contents_match(bytes, &side) {
+    if matches {
         TargetFileVerdict::Matches
     } else {
         TargetFileVerdict::ExternallyModified
@@ -777,57 +764,36 @@ pub(crate) fn classify_target_file(
 }
 
 /// The ALG-033 new side for the full-overwrite schemes (A, C): the
-/// production builder's output minus the marker line it was handed —
-/// derived through [`build_content`] so no hand-rolled join can drift
-/// from ALG-030 (compare.rs pins the markerless form as `managed +
-/// "\n\n"`, or the empty string for an empty managed block, which is
-/// exactly this tail strip).
+/// core seam's markerless form of the built managed text — exactly
+/// the tail `build_content` writes, minus its marker line (D-550;
+/// the seam owns the shape, so no probe-marker derivation can drift
+/// from ALG-030).
 fn markerless_overwrite_side(scheme: Scheme, body: &str, lines: &ExtraFileLines) -> String {
-    let probe = probe_marker_line();
-    let full = build_content(scheme, body, lines, &probe);
-    // build_content's contract: the file is the managed block, an
-    // empty line, the marker line, one line break — so stripping that
-    // known tail is the markerless new side, whatever the managed
-    // block was (the empty-managed file is the marker line alone).
-    let without_break = full
-        .strip_suffix('\n')
-        .expect("build_content ends with exactly one line break");
-    without_break
-        .strip_suffix(probe.as_str())
-        .expect("build_content ends with the marker line it was given")
-        .to_owned()
+    markerless_from_managed(&managed_text(scheme, body, lines))
 }
 
-/// The ALG-033 new side for scheme B: what the next sync would leave
-/// on disk, minus its marker line — assembled from the CURRENT file
-/// text, because ALG-031 preserves everything outside the markers, so
-/// the outside is part of both sides (an edit outside the markers
-/// does NOT make a B project externally modified; the build follows
-/// the file). [`None`] when the side cannot be built: the bytes are
-/// not UTF-8, or the marker pair is missing/invalid.
-fn scheme_b_side(bytes: &[u8], body: &str) -> Option<String> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let probe = probe_marker_line();
-    let assembled = assemble(text, body, &probe).ok()?;
-    // The assembled string re-parses (assembly_b's own pinned
-    // property); its managed span brackets exactly the block the
-    // splice wrote: managed', the empty line, the probe marker, one
-    // break in the file's dominant style.
-    let span = eunomia_core::markers::parse(&assembled).ok()?;
-    let block = assembled.get(span.managed_start..span.managed_end)?;
-    let without_break = block
-        .strip_suffix("\r\n")
-        .or_else(|| block.strip_suffix('\n'))
-        .expect("the assembled block ends with one break after the marker");
-    let markerless_block = without_break
-        .strip_suffix(probe.as_str())
-        .expect("the break precedes the marker line the splice just inserted");
-    Some(format!(
-        "{}{}{}",
-        &assembled[..span.managed_start],
-        markerless_block,
-        &assembled[span.managed_end..]
-    ))
+/// The scheme-B comparison, region-scoped (D-550): the managed region
+/// the marker pair fences, dropped its own marker line by ALG-033,
+/// against the markerless managed block the next splice would write
+/// (`markerless_block`) — everything outside the pair is the user's
+/// (an edit there does NOT make a B project externally modified; the
+/// build follows the file), so it never enters the comparison. `false`
+/// when the sides cannot be built: the bytes are not UTF-8, or the
+/// marker pair is missing/invalid (the sync will answer
+/// `E_NOT_UTF8` / `E_MARKERS_INVALID` — SYS-009's B sentence for the
+/// deleted-file case is the same skip).
+fn scheme_b_region_matches(bytes: &[u8], body: &str) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let Ok(span) = parse_markers(text) else {
+        return false;
+    };
+    let block = markerless_block(text, &span, body);
+    contents_match(
+        &text.as_bytes()[span.managed_start..span.managed_end],
+        &block,
+    )
 }
 
 // ---- the build half ------------------------------------------------------
@@ -1874,11 +1840,12 @@ mod tests {
     use eunomia_core::library::{
         Instruction, InstructionState, ItemId, LibraryItem, Variant, VariantId,
     };
-    use eunomia_core::marker::MarkerTime;
+    use eunomia_core::marker::{MarkerTime, creation_marker_line};
     use eunomia_core::project::{
         BaseName, ExtraFile, ExtraFilePosition, ProjectId, ProjectWriteSettings,
     };
     use eunomia_core::snapshot::SnapshotProject;
+    use eunomia_core::target_file::build_content;
 
     // ---- the wire name and the debounce literal ------------------------
 
@@ -3780,7 +3747,7 @@ mod tests {
         );
     }
 
-    // ---- scheme B: the assembled side -----------------------------------
+    // ---- scheme B: the region comparison ------------------------------
 
     /// A scheme-B file exactly as a sync leaves it: outside text,
     /// markers, the managed block with the marker at its end.
@@ -3899,6 +3866,107 @@ mod tests {
             ),
             TargetFileVerdict::Matches,
             "the dominant-CRLF file the sync writes must match its own build"
+        );
+    }
+
+    #[test]
+    fn a_marker_shaped_line_after_the_end_marker_still_matches() {
+        // P2-1's regression oracle (D-550), the watcher half: the text
+        // after END is the user's forever — a marker-shaped line there
+        // must not outvote the real marker inside the managed block
+        // in ALG-033's last-marker-line drop. The comparison reads the
+        // managed region only, so the tail never reaches it.
+        // Property-shaped over the bodies, the tail's marker-shaped
+        // lines and both break styles — the fixtures are built from
+        // literals, never through the code under test.
+        let m1 = real_marker();
+        let m2_variants = [
+            real_marker(),
+            "<!-- Created by EunomiaSync 2031-01-02 03:04:05 UTC +00:00 -->".to_owned(),
+        ];
+        for body in ["Be brief.", "", "Line one.\nLine two."] {
+            for m2 in &m2_variants {
+                for (head, tail_break) in [("My notes.\n", "\n"), ("My notes.\r\n", "\r\n")] {
+                    let file = format!("{}{}\n", b_file(head, body, &m1), m2);
+                    let file = if tail_break == "\r\n" {
+                        file.replace('\n', "\r\n").replace("\r\r\n", "\r\n")
+                    } else {
+                        file
+                    };
+                    assert_eq!(
+                        classify_target_file(
+                            Scheme::B,
+                            body,
+                            &no_lines(),
+                            Some(file.as_bytes()),
+                            true
+                        ),
+                        TargetFileVerdict::Matches,
+                        "body={body:?} m2={m2:?} head={head:?}"
+                    );
+                }
+            }
+        }
+
+        // A marker-shaped line BEFORE the begin marker is outside the
+        // region the same way — it cannot outvote the real marker
+        // either (the old whole-file scan dropped the right line here
+        // by luck of position; the region makes it structural).
+        let stray_head = "<!-- Created by EunomiaSync 2031-01-02 03:04:05 UTC +00:00 -->";
+        let head_variant = format!(
+            "{}\n{}",
+            stray_head,
+            b_file("My notes.\n", "Be brief.", &m1)
+        );
+        assert_eq!(
+            classify_target_file(
+                Scheme::B,
+                "Be brief.",
+                &no_lines(),
+                Some(head_variant.as_bytes()),
+                true
+            ),
+            TargetFileVerdict::Matches
+        );
+    }
+
+    #[test]
+    fn a_marker_shaped_tail_does_not_mask_a_real_block_edit() {
+        // The fix's negative control: with the marker-shaped line in
+        // the tail, a REAL edit inside the managed block still
+        // reports externally modified — the region comparison lost
+        // the tail, not its own sensitivity.
+        let m1 = real_marker();
+        let m2 = "<!-- Created by EunomiaSync 2031-01-02 03:04:05 UTC +00:00 -->";
+        let file = format!("{}\n{}\n", b_file("My notes.\n", "Be brief.", &m1), m2);
+        let edited = file.replace("Be brief.", "Be very brief.");
+        assert_eq!(
+            classify_target_file(
+                Scheme::B,
+                "Be brief.",
+                &no_lines(),
+                Some(edited.as_bytes()),
+                true
+            ),
+            TargetFileVerdict::ExternallyModified
+        );
+    }
+
+    #[test]
+    fn the_audit_m1_m2_literal_shape_matches() {
+        // The audit's own falsification, verbatim: M1 the real marker
+        // inside the block, M2 a marker-shaped line in the user's
+        // tail — the managed block equals the build, so the verdict
+        // is Matches (the old whole-file comparison answered
+        // ExternallyModified here; that red outcome is what the
+        // region scoping exists to fix).
+        let existing = "<!-- EUNOMIASYNC:BEGIN -->\nB\n\n\
+                        <!-- Created by EunomiaSync 2026-11-17 14:03:22 Europe/Prague +01:00 -->\n\
+                        <!-- EUNOMIASYNC:END -->\n\
+                        <!-- Created by EunomiaSync 2031-01-02 03:04:05 UTC +00:00 -->\n";
+        assert_eq!(
+            classify_target_file(Scheme::B, "B", &no_lines(), Some(existing.as_bytes()), true),
+            TargetFileVerdict::Matches
         );
     }
 

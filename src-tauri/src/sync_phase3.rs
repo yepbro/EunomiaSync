@@ -26,18 +26,18 @@
 //! **The final bytes, per [`WritePlan`].** `WholeFile` (schemes A
 //! and C) is ALG-030's exact tail around the plan's managed text —
 //! `managed`, one empty line, the marker, one line break, or just the
-//! marker and its break when the build is empty — spelled by
-//! [`whole_file`], a deliberate mirror of `build_content`'s private
-//! tail (the D-130 posture: the real builder consumes body and
-//! reading lines, but the plan already owns the assembled managed
-//! text, so the mirror is pinned against the real builder's output in
-//! the unit tests). `Splice` (scheme B) calls the REAL
+//! marker and its break when the build is empty — through
+//! [`content_from_managed`](eunomia_core::target_file::content_from_managed),
+//! the core seam `build_content` itself delegates its tail to
+//! (D-550: the real builder consumes body and reading lines, but the
+//! plan already owns the assembled managed text — the seam takes
+//! exactly that). `Splice` (scheme B) calls the REAL
 //! [`assembly_b::splice`] with the plan's read `content`, parsed
 //! `span` and managed text: everything outside the marker pair
 //! survives byte for byte, the managed block joins in the file's
 //! dominant line-break style, and the marker rides inside the fence
-//! (ALG-031, OUT-016) — no mirror exists for this half because the
-//! real splice IS the operation.
+//! (ALG-031, OUT-016). No mirror remains in this module: every byte
+//! the phase writes comes out of a core builder.
 //!
 //! **One project at a time, each with its own commit** (§9.4 phase
 //! 3's own shape — the D-130/D-131/D-132 "read tx, blocking pass,
@@ -136,6 +136,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use eunomia_core::assembly_b::splice;
 use eunomia_core::marker_clock::MarkerClock;
+use eunomia_core::target_file::content_from_managed;
 use eunomia_fs::atomic::{AtomicWriteError, WrittenFile};
 use eunomia_store::projects;
 use eunomia_store::sync_runs::{list_projects, mark_project_failed, mark_project_written};
@@ -422,31 +423,18 @@ pub(crate) use eunomia_fs::atomic::write_target_file as production_write;
 pub(crate) use eunomia_fs::atomic::write_target_file_anchored as production_write_anchored;
 
 /// The final bytes of one write plan around the run's marker line:
-/// ALG-030's whole-file tail for schemes A and C, the REAL ALG-031
-/// splice for scheme B (the module docs' split — no mirror for the
-/// half the real builder owns).
+/// the real core builders both — `content_from_managed` (ALG-030's
+/// whole-file tail, the seam `build_content` itself delegates to)
+/// for schemes A and C, the REAL ALG-031 splice for scheme B
+/// (D-550: no mirror remains for either half).
 fn final_bytes(plan: &WritePlan, marker_line: &str) -> String {
     match plan {
-        WritePlan::WholeFile { managed } => whole_file(managed, marker_line),
+        WritePlan::WholeFile { managed } => content_from_managed(managed, marker_line),
         WritePlan::Splice {
             managed,
             content,
             span,
         } => splice(content, span, managed, marker_line),
-    }
-}
-
-/// ALG-030's whole-file form: `managed`, one empty line, the marker,
-/// one line break — or, when the build is empty, just the marker and
-/// its break. A deliberate mirror of `build_content`'s private tail
-/// (the D-130 posture): the plan already owns the assembled managed
-/// text, so only the tail is spelled here — pinned against the real
-/// builder's own output in the unit tests so the two cannot drift.
-fn whole_file(managed: &str, marker_line: &str) -> String {
-    if managed.is_empty() {
-        format!("{marker_line}\n")
-    } else {
-        format!("{managed}\n\n{marker_line}\n")
     }
 }
 
@@ -511,65 +499,16 @@ fn fingerprint_missing_refusal() -> AppError {
 
 #[cfg(test)]
 mod tests {
-    //! The pure halves — the ALG-030 tail mirror against the real
-    //! builder, the §10 code table, and the DB-002 stamp. The phase
-    //! behavior (the marker pin, the per-project loop, the verdict
-    //! rows, the stamps) lives in `sync_phase3_tests.rs`, which owns
-    //! its mock app harness.
-
-    use eunomia_core::extra_files::{ExtraFileLines, extra_file_lines};
-    use eunomia_core::project::{BaseName, ExtraFile, ExtraFilePosition, Scheme};
-    use eunomia_core::target_file::build_content;
+    //! The pure halves — the §10 code table and the DB-002 stamp. The
+    //! phase behavior (the marker pin, the per-project loop, the
+    //! verdict rows, the stamps) lives in `sync_phase3_tests.rs`,
+    //! which owns its mock app harness. The whole-file tail's own
+    //! mirror pin retired with the mirror (D-550, the D-145
+    //! precedent): `final_bytes` calls `content_from_managed` — the
+    //! seam `build_content` delegates its tail to — and the seam is
+    //! pinned where it lives, against the ALG-030 literals.
 
     use super::*;
-
-    /// The ALG-032 example marker (the suite-wide fixture shape).
-    const MARKER: &str = "<!-- Created by EunomiaSync 2026-11-17 14:03:22 Europe/Prague +01:00 -->";
-
-    /// The no-lines value of a project with both options disabled.
-    fn no_lines() -> ExtraFileLines {
-        extra_file_lines(
-            BaseName::AgentsMd,
-            ExtraFile {
-                enabled: false,
-                position: ExtraFilePosition::End,
-            },
-            ExtraFile {
-                enabled: false,
-                position: ExtraFilePosition::End,
-            },
-        )
-    }
-
-    /// The mirror's proof shape (the D-065/D-130 pin): for the same
-    /// managed text the real whole-file builder produces, the mirror
-    /// must produce byte for byte the same file — non-empty and empty
-    /// builds both, so the empty-build arm ("just the marker") is the
-    /// real builder's own output, not a second opinion.
-    #[test]
-    fn the_whole_file_tail_is_byte_exact_against_the_real_builder() {
-        for (scheme, body, lines) in [
-            (Scheme::A, "Be brief.", no_lines()),
-            (Scheme::A, "", no_lines()),
-            (Scheme::C, "Be brief.", no_lines()),
-            (Scheme::C, "", no_lines()),
-        ] {
-            let content = build_content(scheme, body, &lines, MARKER);
-            // The managed text is the real builder's own input half —
-            // read back from its output by dropping the tail, so the
-            // pin compares the mirror against the builder over the
-            // builder's own assembly, not a reimplementation of it.
-            let managed = content
-                .strip_suffix(&format!("\n\n{MARKER}\n"))
-                .or_else(|| content.strip_suffix(&format!("{MARKER}\n")))
-                .unwrap_or_else(|| panic!("the builder's tail must be present: {content:?}"));
-            assert_eq!(
-                whole_file(managed, MARKER),
-                content,
-                "scheme={scheme:?} body={body:?}"
-            );
-        }
-    }
 
     /// The §10 table, arm by arm, with synthetic errors: each typed
     /// atomic verdict must reach its §10 code — the oracle is §10's

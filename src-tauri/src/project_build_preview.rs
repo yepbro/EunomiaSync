@@ -74,10 +74,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use eunomia_core::backup_name::target_file_name;
 use eunomia_core::body::build_body;
-use eunomia_core::extra_files::extra_file_lines;
-use eunomia_core::target_file::managed_text;
+use eunomia_core::content_build::build_one;
 use eunomia_store::build_snapshot::read as read_build_snapshot;
 
 use crate::commands::{bounded_echo, managed_db, rejected_field};
@@ -166,36 +164,30 @@ async fn project_build_preview_impl<R: Runtime>(
                         "no active project has this id",
                     )
                 })?;
-            // The §9.2 body over the same snapshot. `None` means "not
-            // among the snapshot's projects" — the same list the lookup
-            // just answered — so it is unreachable by construction; the
-            // expect is D-061's reasoned-panic posture, never a silent
-            // default.
+            // The §9.2 body over the same snapshot, then the ONE
+            // per-project build slice every pass shares (D-550:
+            // `content_build::build_one`, public for exactly this) —
+            // the preview's text and target path come out of the same
+            // build the sync's phases run, with no second spelling of
+            // the `extra_file_lines` + `managed_text` +
+            // `target_file_name` join. The marker is ALG-032's
+            // per-run wall-clock line and deliberately does not exist
+            // here; the preview's `text` is the build's managed half.
+            // `None` from the body build means "not among the
+            // snapshot's projects" — the same list the lookup just
+            // answered — so it is unreachable by construction; the
+            // expect is D-061's reasoned-panic posture, never a
+            // silent default.
             let body = build_body(&snapshot, &project.id)
                 .expect("the project was found in the snapshot's own project list");
-            // The §9.3 assembly, D-064's markerless seam: the same
-            // `extra_file_lines` + `managed_text` pair `build_projects`
-            // spells per project (scheme A's reading lines around the
-            // body — the argument order is project-then-local, §7.5's tie
-            // order), minus everything the marker owns. The marker is
-            // ALG-032's per-run wall-clock line and deliberately does not
-            // exist here.
-            let settings = &project.settings;
-            let lines = extra_file_lines(
-                settings.base_name,
-                settings.extra_project,
-                settings.extra_local,
-            );
-            let text = managed_text(settings.scheme, &body, &lines);
+            let built = build_one(project, body);
             // The target path — the same §9.4 phase-1-step-2 join the
-            // sync's build spells (`content_build`'s per-project shape),
-            // through phase 0's single TEXT spelling of it.
-            let target_path = project
-                .root
-                .join(target_file_name(settings.scheme, settings.base_name));
+            // sync's build spells, through phase 0's single TEXT
+            // spelling of it.
+            let target_path = target_path_text(&built.target_path)?;
             Ok(BuildPreview {
-                target_path: target_path_text(&target_path)?,
-                text,
+                target_path,
+                text: built.managed,
             })
         })
         .await

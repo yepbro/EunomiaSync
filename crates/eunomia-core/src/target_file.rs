@@ -9,7 +9,15 @@
 //! is the body alone, `assembly_b`'s own rule). [`build_content`]
 //! is the whole file for the full-overwrite schemes: the same
 //! managed block plus the marker tail, refusing scheme B as a
-//! caller bug because ALG-031 builds no whole file.
+//! caller bug because ALG-031 builds no whole file. The tail and
+//! its markerless inverse exist as their own seams (D-550) for the
+//! callers that already hold the assembled managed text:
+//! [`content_from_managed`] builds the whole A/C file around it
+//! (and is `build_content`'s own tail, so the shape has one
+//! spelling), and [`markerless_from_managed`] is the A/C side of
+//! ALG-033's comparison — the `new_without_marker_line` contract
+//! `compare::contents_match` documents, as a call instead of a
+//! re-spelling.
 //!
 //! [`build_content`] is the last pure step of a build: it joins the
 //! three pieces earlier tasks own — the §9.2 body
@@ -213,10 +221,99 @@ pub fn build_content(
             "scheme B builds no whole file — ALG-031 splices the managed block into the existing marked file"
         ),
     };
+    content_from_managed(&managed, marker_line)
+}
+
+/// The whole target file of a full-overwrite scheme over an
+/// ALREADY-BUILT managed text (spec §9.3, ALG-030's tail; D-550).
+///
+/// This is [`build_content`]'s own tail, one spelling: the managed
+/// text, an empty line, the marker line, one line break — or, when
+/// the managed text is empty, the marker line alone with its one
+/// terminating line break ("the file has only the marker",
+/// ALG-030). The callers that already hold the assembled managed
+/// text (the sync's write phase, the load bench) build their whole
+/// file through this seam instead of re-spelling the tail; the A/C
+/// comparison basis is its markerless twin,
+/// [`markerless_from_managed`].
+///
+/// No input text is touched: only the tail's `\n` separators are
+/// added (D-22). The managed text arrives framed the way
+/// [`managed_text`] and
+/// [`build_body`](crate::body::build_body) leave it (no leading or
+/// trailing line break) — a trailing break would double the empty
+/// line; that discipline is asserted upstream (on the body, by
+/// [`build_content`]).
+///
+/// # Panics
+///
+/// Panics when `marker_line` is empty or contains a line break —
+/// the marker must be one non-empty line for the ALG-033 scanner to
+/// find later (the `# Panics` contract of [`build_content`], which
+/// delegates its tail here).
+///
+/// # Examples
+///
+/// ```
+/// use eunomia_core::target_file::content_from_managed;
+///
+/// const MARKER: &str = "<!-- Created by EunomiaSync 2026-11-17 14:03:22 Europe/Prague +01:00 -->";
+/// assert_eq!(
+///     content_from_managed("Be brief.", MARKER),
+///     "Be brief.\n\n<!-- Created by EunomiaSync 2026-11-17 14:03:22 Europe/Prague +01:00 -->\n",
+/// );
+/// // An empty managed text writes only the marker line.
+/// assert_eq!(
+///     content_from_managed("", MARKER),
+///     "<!-- Created by EunomiaSync 2026-11-17 14:03:22 Europe/Prague +01:00 -->\n",
+/// );
+/// ```
+#[must_use]
+pub fn content_from_managed(managed: &str, marker_line: &str) -> String {
+    assert!(!marker_line.is_empty(), "the marker line must not be empty");
+    assert!(
+        !marker_line.contains('\n') && !marker_line.contains('\r'),
+        "the marker line must be a single line"
+    );
     if managed.is_empty() {
         format!("{marker_line}\n")
     } else {
         format!("{managed}{BLANK_LINE}{marker_line}\n")
+    }
+}
+
+/// The full-overwrite schemes' comparison basis: the whole file
+/// [`content_from_managed`] builds, minus its marker line (spec
+/// §9.3, ALG-033's new side for schemes A and C; D-550).
+///
+/// For ALG-030's shape (the managed text, an empty line, the
+/// marker, one line break) the markerless form is the managed text
+/// plus one blank line; an empty managed text compares as the empty
+/// string ("the file has only the marker" — drop the marker and
+/// nothing is left). This is exactly what
+/// [`contents_match`](crate::compare::contents_match) documents as
+/// its `new_without_marker_line` contract for the whole-file
+/// schemes; the sync's preflight and the watch service call this
+/// seam instead of re-spelling it, and the load bench with them.
+/// Scheme B's new side is a different shape — the markerless
+/// managed block of `assembly_b::markerless_block`, compared
+/// against the managed region (D-550).
+///
+/// # Examples
+///
+/// ```
+/// use eunomia_core::target_file::markerless_from_managed;
+///
+/// assert_eq!(markerless_from_managed("Be brief."), "Be brief.\n\n");
+/// // The empty build compares as the empty string.
+/// assert_eq!(markerless_from_managed(""), "");
+/// ```
+#[must_use]
+pub fn markerless_from_managed(managed: &str) -> String {
+    if managed.is_empty() {
+        String::new()
+    } else {
+        format!("{managed}{BLANK_LINE}")
     }
 }
 
@@ -469,6 +566,46 @@ mod tests {
         );
         assert_eq!(managed_text(Scheme::C, "", &enabled), "");
         assert_eq!(managed_text(Scheme::B, "", &enabled), "");
+    }
+
+    // ---- the two ALG-030 tail seams (D-550) -------------------------
+    //
+    // Pinned against the spec's literal shapes, never against
+    // `build_content`'s output — the whole-file builder delegates its
+    // tail to `content_from_managed`, so an equality pin would mirror
+    // the implementation (rule 4, the D-145 discipline).
+
+    #[test]
+    fn content_from_managed_builds_the_alg_030_tail() {
+        // managed, one empty line, the marker, one line break — the
+        // non-empty and the empty build, D-22 discipline throughout.
+        assert_eq!(
+            content_from_managed("Be brief.", MARKER),
+            format!("Be brief.\n\n{MARKER}\n")
+        );
+        assert_eq!(content_from_managed("", MARKER), format!("{MARKER}\n"));
+        // Only the tail's separators are added: the managed text
+        // passes through verbatim, inner blank lines and trailing
+        // spaces included.
+        assert_eq!(
+            content_from_managed("Line one.\n\nLine two.  \nTail", MARKER),
+            format!("Line one.\n\nLine two.  \nTail\n\n{MARKER}\n")
+        );
+    }
+
+    #[test]
+    fn markerless_from_managed_is_the_tail_minus_the_marker_line() {
+        // The whole file `content_from_managed` builds, dropped its
+        // marker line: the managed text plus the blank line — the
+        // empty build as the empty string.
+        assert_eq!(markerless_from_managed("Be brief."), "Be brief.\n\n");
+        assert_eq!(markerless_from_managed(""), "");
+    }
+
+    #[test]
+    #[should_panic(expected = "the marker line must not be empty")]
+    fn content_from_managed_refuses_an_empty_marker_line() {
+        let _ = content_from_managed("Body.", "");
     }
 
     // ---- the empty body ------------------------------------------------

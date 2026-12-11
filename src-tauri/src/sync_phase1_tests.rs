@@ -830,10 +830,11 @@ fn scheme_b_refuses_non_utf8_and_broken_markers() {
 #[test]
 fn scheme_b_builds_the_splice_form_and_compares_by_alg033() {
     // The scheme-B happy path: one marker pair in order passes the
-    // gates, the markerless form is the ALG-031 splice minus the
-    // marker line (the outside preserved byte for byte, the managed
-    // converted to the file's style), and a file that already holds
-    // the build is `unchanged` while a different one stays `ready`.
+    // gates, the comparison basis is the markerless managed block
+    // (the managed text in the file's dominant style plus ALG-030's
+    // blank line — D-550, compared against the managed region), and
+    // a file that already holds the build is `unchanged` while a
+    // different one stays `ready`.
     let (_temp, app, repos) = phase1_app();
     let (same, same_repo) = seed_repo_project(
         &app,
@@ -872,17 +873,94 @@ fn scheme_b_builds_the_splice_form_and_compares_by_alg033() {
         panic!("the changed block must stay ready");
     };
     // The expected markerless form spelled from the spec's rules, not
-    // from the code: the outside preserved byte for byte, the managed
-    // text in the file's dominant style (CRLF — strictly more
-    // frequent), ALG-030's blank line before the absent marker.
-    assert_eq!(
-        ready.markerless,
-        "Intro.\r\n<!-- EUNOMIASYNC:BEGIN -->\r\nBe brief.\r\n\r\n<!-- EUNOMIASYNC:END -->\r\nTail.\r\n"
-    );
+    // from the code: the markerless managed block — the managed text
+    // in the file's dominant style (CRLF — strictly more frequent)
+    // plus ALG-030's blank line before the absent marker (D-550: the
+    // field is the ALG-033 new side, compared against the managed
+    // region).
+    assert_eq!(ready.markerless, "Be brief.\r\n\r\n");
     // The file survives byte for byte (preflight changes nothing).
     assert_eq!(
         fs::read(moved_repo.join("AGENTS.md")).expect("reading the target back must work"),
         crlf_file.as_bytes()
+    );
+}
+
+#[test]
+fn a_marker_shaped_line_after_the_end_marker_stays_unchanged() {
+    // P2-1's regression oracle (D-550), the preflight half: a
+    // marker-shaped line in the user's text after END must not make
+    // the project "changed" forever — phase 1 compares the managed
+    // region only, so the tail never reaches ALG-033 and the verdict
+    // is `unchanged` (the old whole-file comparison answered `ready`
+    // here and rewrote the file every run: the BKP-010 dedup starved,
+    // the watcher answered ExternallyModified, the services
+    // disagreed). The marker inside the block is an OLD stamp — the
+    // timestamp never decides.
+    let (_temp, app, repos) = phase1_app();
+    let (project, repo) = seed_repo_project(
+        &app,
+        &repos,
+        1,
+        eunomia_store::settings::Scheme::B,
+        BaseName::AgentsMd,
+    );
+    seed_assigned_instruction(&app, &project, "Be brief.");
+    let stray = "<!-- Created by EunomiaSync 2031-01-02 03:04:05 UTC +00:00 -->";
+    fs::write(
+        repo.join("AGENTS.md"),
+        old_sync_b_file("Be brief.", "Intro.\n", &format!("{stray}\n")),
+    )
+    .expect("writing the fixture must work");
+
+    let outcome = preflight_ok(&app, plenty);
+    assert_eq!(
+        verdict_of(&outcome, &project),
+        &PreflightVerdict::Unchanged,
+        "the user's marker-shaped tail line is not a difference from the build"
+    );
+
+    // The audit's literal M1/M2 shape, headless and tail-only: the
+    // block holds M1, the tail holds M2.
+    let (literal, literal_repo) = seed_repo_project(
+        &app,
+        &repos,
+        2,
+        eunomia_store::settings::Scheme::B,
+        BaseName::AgentsMd,
+    );
+    seed_assigned_instruction(&app, &literal, "B");
+    fs::write(
+        literal_repo.join("AGENTS.md"),
+        old_sync_b_file("B", "", &format!("{stray}\n")),
+    )
+    .expect("writing the fixture must work");
+    let outcome_b = preflight_ok(&app, plenty);
+    assert_eq!(
+        verdict_of(&outcome_b, &literal),
+        &PreflightVerdict::Unchanged,
+        "the audit's M1/M2 shape: the managed block equals the build"
+    );
+
+    // The negative control: a real edit inside the block with the
+    // stray line present still writes.
+    let (edited, edited_repo) = seed_repo_project(
+        &app,
+        &repos,
+        3,
+        eunomia_store::settings::Scheme::B,
+        BaseName::AgentsMd,
+    );
+    seed_assigned_instruction(&app, &edited, "Be brief.");
+    fs::write(
+        edited_repo.join("AGENTS.md"),
+        old_sync_b_file("Be very brief.", "Intro.\n", &format!("{stray}\n")),
+    )
+    .expect("writing the fixture must work");
+    let outcome_c = preflight_ok(&app, plenty);
+    assert!(
+        matches!(verdict_of(&outcome_c, &edited), PreflightVerdict::Ready(_)),
+        "the region comparison lost the tail, not its own sensitivity"
     );
 }
 

@@ -148,13 +148,14 @@
 //! no-flip second pass reads all-unchanged (D-24's acceptance through
 //! the composed pass), a flipped pass backs up and rewrites every
 //! project with the ALG-030/ALG-031 byte shapes, and a missing
-//! scheme-B target is skipped, not created (SYS-009). TWO ALG-030
-//! spellings the pass does mirror over an already-built managed
-//! text (production's own companions in `sync_phase3`/`sync_phase1`):
-//! the whole-file tail (`whole_file`: `managed`, a blank line, the
-//! marker — pinned against the real `build_content` builder's
-//! output) and the markerless comparison basis (`markerless_whole`,
-//! pinned behaviourally by the all-unchanged second pass).
+//! scheme-B target is skipped, not created (SYS-009). The two ALG-030
+//! spellings over an already-built managed text the pass once
+//! mirrored (`whole_file`, `markerless_whole`) are core seams since
+//! D-550 (T-595): the whole-file tail is
+//! `target_file::content_from_managed` and the A/C comparison basis
+//! is `target_file::markerless_from_managed` — the very functions
+//! `build_content` composes — so no mirrored spelling remains in
+//! this crate (the compiler is the no-mirrors oracle).
 //!
 //! The scan bench (`tests/scan_walk_pins.rs`) calls the walk engine
 //! itself; its pins guard the tree: the builder's arithmetic equals
@@ -197,6 +198,7 @@ use eunomia_core::marker::{MarkerTime, creation_marker_line};
 use eunomia_core::markers;
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
 use eunomia_core::snapshot::BuildSnapshot;
+use eunomia_core::target_file::{content_from_managed, markerless_from_managed};
 use eunomia_fs::atomic::{AtomicWriteError, write_target_file_anchored};
 use eunomia_fs::backup::{BackupError, BackupTarget, backup_target_file};
 use eunomia_fs::free_space::{FreeSpaceError, check_backup_space, free_bytes};
@@ -1060,9 +1062,9 @@ impl SyncFixture {
             // decide `unchanged` (step 5) against them.
             let (final_bytes, unchanged) = match meta.scheme {
                 Scheme::A | Scheme::C => {
-                    let final_text = whole_file(&project.managed, &self.marker_line);
+                    let final_text = content_from_managed(&project.managed, &self.marker_line);
                     let unchanged = existing.is_some_and(|bytes| {
-                        contents_match(&bytes, &markerless_whole(&project.managed))
+                        contents_match(&bytes, &markerless_from_managed(&project.managed))
                     });
                     (final_text.into_bytes(), unchanged)
                 }
@@ -1225,33 +1227,6 @@ impl SyncFixture {
     /// distribution and the target paths).
     pub fn metas(&self) -> &[ProjectMeta] {
         &self.metas
-    }
-}
-
-/// ALG-030's whole-file form over an ALREADY-BUILT managed text:
-/// `managed`, one empty line, the marker, one line break — or, when
-/// the build is empty, just the marker and its break. The same
-/// three-line mirror production's `sync_phase3` spells (its own docs
-/// call it `whole_file`, pinned there against the real builder); this
-/// copy is pinned the same way — against `build_content`'s output —
-/// by `tests/sync_pipeline_pins.rs`.
-fn whole_file(managed: &str, marker_line: &str) -> String {
-    if managed.is_empty() {
-        format!("{marker_line}\n")
-    } else {
-        format!("{managed}\n\n{marker_line}\n")
-    }
-}
-
-/// The A/C comparison basis: ALG-030's shape minus the marker line —
-/// `managed` plus its blank line, or the empty string for an empty
-/// build ([`contents_match`]'s documented example is the oracle; the
-/// pins exercise it through the unchanged path).
-fn markerless_whole(managed: &str) -> String {
-    if managed.is_empty() {
-        String::new()
-    } else {
-        format!("{managed}\n\n")
     }
 }
 

@@ -61,9 +61,16 @@
 //! line's span removed the same way** — the markerless form of the
 //! very bytes the sync would write. For the ALG-030 shape (`managed`,
 //! an empty line, the marker, one line break) that is
-//! `managed + "\n\n"`; when `managed` is empty, the empty string. The
-//! comparison does not scan the new side: the build knows where its
-//! marker line is, so re-finding it here would only invite drift.
+//! `managed + "\n\n"` — the shape
+//! `target_file::markerless_from_managed` owns; when `managed` is
+//! empty, the empty string. Scheme B's new side is the markerless
+//! managed block (`assembly_b::markerless_block`), and its existing
+//! side is the managed region the caller slices out of the parsed
+//! file (D-550): the outside of the marker pair is the user's, so it
+//! never enters the comparison — while for the full-overwrite
+//! schemes the caller hands over the whole file, which the app owns.
+//! The comparison does not scan the new side: the build knows where
+//! its marker line is, so re-finding it here would only invite drift.
 //!
 //! `existing` is the bytes of a file that **exists**. A missing
 //! target is §8's write case, not a comparison (OUT-005: a missing

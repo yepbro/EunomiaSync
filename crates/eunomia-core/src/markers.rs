@@ -80,9 +80,15 @@
 //! terminator (ALG-030's trailing break, which ALG-031 carries into
 //! scheme B), or the end marker would glue to the block's last line
 //! and the next [`parse`] would reject the file this write produced.
-//! ALG-033's build-hash comparison reads the same
-//! `content[managed_start..managed_end]` slice. Line numbers are
-//! 1-based, as editors and diagnostics show them.
+//! ALG-033's D-24 comparison reads the same
+//! `content[managed_start..managed_end]` slice as its existing side
+//! for scheme B (D-550: the sync's preflight and the watch service
+//! pass exactly that region to `compare::contents_match`, against
+//! `assembly_b::markerless_block` as the new side, so the user's
+//! text after the end marker — marker-shaped line or not — never
+//! reaches the comparison; the DB-020 build hash, by contrast, is
+//! file-independent and hashes the markerless managed text). Line
+//! numbers are 1-based, as editors and diagnostics show them.
 
 use thiserror::Error;
 
