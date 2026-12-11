@@ -87576,3 +87576,117 @@ Review round 1 (2026-12-11, `opencode-go/deepseek-v4.1-flash`,
   the platform qualifier (pre-created owner-only on Unix; the
   profile's inherited rights on Windows).
 - **Rejected: none.**
+
+### D-546 — CI 48849961284: the hide restamp oracle gets its tick wait — the one strict-`>` stamp oracle in the store suites that had no millisecond guard (a T-081 omission exposed by T-623's single-transaction tests) now waits one real tick of `values::now_utc` instead — 2026-12-11
+
+Problem: CI run 48849961284 (push ddec770..e9bbee0, 2026-12-11) failed
+its only substantive leg, test-matrix (macos-15), on
+`hiding_keeps_variants_assignments_and_position_and_is_idempotent`
+at tests/library.rs:1561 — `hidden.updated_at.as_str() >
+hidden.created_at.as_str()` ("the state change restamps"), 61/62
+green. The leg's attempts 1 and 2 were infrastructure cancels (the
+ci-rerun healer's own class; attempts rerun by the healer per its
+cap); attempt 3 ran the tests and reddened. The same test was green
+on every macos-15 leg back to its birth (c44e3b1, T-081, 2026-11-20;
+run 47990959018 of 2026-12-08 the last before the batch).
+
+Diagnosis, from the code and the batch diff (not from the panic):
+
+- Every stored stamp is written through `values::now_utc`
+  (src/values.rs:52) — there is no SQL-side time source (no strftime
+  DEFAULT; all writers bind Rust-side values, verified by grep). The
+  format is jiff `%.3f`, which TRUNCATES to milliseconds (D-035): two
+  instants inside one millisecond render as the same string, and
+  DB-002 strings compare as instants (values.rs docs), so a strict `>`
+  between a seed stamp and a restamp a fraction of a millisecond later
+  compares equal strings.
+- `create_item` stamps `created_at` and `updated_at` from one
+  `now_utc()` call (src/library.rs:1079, `?5, ?5`), and `hide_item`
+  restamps both `hidden_at` and `updated_at` from one later call
+  (src/library.rs:1352). The oracle is sound ONLY when the two calls
+  land in different milliseconds.
+- What changed in the batch: 73ce723 (T-623, D-535) wrapped this
+  test's whole seed sequence in `joined_transaction`. Before, the
+  statements ran in autocommit under DB-001's `journal_mode=WAL` +
+  `synchronous=FULL` (src/storage.rs:475/484) — every write committed
+  with its own fsync, a multi-millisecond span that always crossed a
+  millisecond boundary (three weeks of green macos-15 legs). Inside
+  one transaction the fsyncs vanish and the span collapses to pure
+  CPU time. Measured on this Linux box (Ryzen 5 3550H, debug):
+  seed-to-hide 1.77-9.5 ms over 30 runs, zero same-millisecond
+  collisions — locally green, matching the orchestrator's 2361/2361.
+  The macos-15 arm64 runner outruns that chip per core; there the
+  span fits inside the creation stamp's millisecond and the oracle
+  reddens with no code defect.
+- The suite's own convention proves the test is the deviation, not
+  the rule: every OTHER restamp oracle — strict `>` or
+  stamp-difference `assert_ne!` — waits out the millisecond first,
+  `thread::sleep(Duration::from_millis(2))` at
+  tests/library.rs:929/1124/1281/1461/1720/2305 (numbers as of this
+  commit), tests/projects.rs:667/744/907/965, tests/settings.rs:370
+  (comment: "`thread::sleep` sleeps at least the requested duration,
+  so the millisecond-resolution DB-002 stamp necessarily differs"),
+  src-tauri/src/project_relink_tests.rs:462. T-081 guarded the six
+  sibling sites in this file and missed the hide site.
+
+Solution (readings weighed): the deterministic-tick reading, not a
+blind sleep and not a loosened oracle. `wait_for_db002_tick(stamp)`
+(tests/library.rs, next to the fixtures) polls `values::now_utc`
+itself — the exact source every stamp is written through — until its
+reading is strictly past `stamp`, bounded by a 100 ms deadline that
+turns a frozen clock into a clear panic. It waits exactly the one
+tick the oracle needs (a healthy exit is well under the 2 ms the
+sibling sleeps pay), keeps the strict `>` (no weakening), and the
+failing test now calls it between the seed sequence and `hide_item`.
+A sleep-based guard would also have been deterministic in effect
+("sleeps at least"), but it pays a fixed cost without verifying the
+tick happened; polling the source pins the precondition itself.
+Prod code untouched (resolution changes are a separate owner
+decision, not this incident's fix).
+
+Falsifiability: mutation M1 — `hide_item`'s UPDATE dropping
+`updated_at = ?1` (temporarily, then restored) reddens exactly the
+restamp assert (nextest exit 100, panic "the state change restamps")
+with the tick wait in place; restored, the test is green.
+
+Follow-up (card, not this commit — the t-594 window owns these
+files, so this diff stays the one test's oracle plus its helper):
+twelve sibling sites still pay the 2 ms sleep for the same guarantee
+(the six library.rs and four projects.rs sleeping sites,
+settings.rs:370, project_relink_tests.rs:462). Migrating them is not
+a straight call-site swap: each tests/*.rs file is its own binary,
+so the helper needs a shared harness module or deliberate
+duplication, and the app-layer sites need an app-layer helper. The
+same same-millisecond class also exists UNGUARDED at the app layer —
+the restamp `assert_ne!` oracles at
+src-tauri/src/library_tests.rs:1336/1421/1496 (behind the IPC round
+trip, so a collision is improbable but not excluded) and the
+no-op `assert_eq!` mirror at src-tauri/src/ipc_tests.rs:4406, which
+cannot see a same-millisecond restamp at all — the card should
+inventory the whole class, not just the sleeping sites. The
+stamp-resolution question (DB-002 staying
+millisecond-truncating) is an owner decision; nothing here changes
+it.
+
+Review round 1 (deepseek-v4.1-flash, approve-with-fixes — no
+P0/P1/P2, eight P3; the code change itself was judged correct and
+needing nothing). All eight accepted:
+
+- P3-1: the follow-up said "ten sibling sites" where its own list
+  names twelve — now twelve.
+- P3-2: settings.rs:370 guards an `assert_ne!`, not a strict `>` —
+  the diagnosis bullet now covers both oracle shapes.
+- P3-3: "T-081 guarded five sibling sites" was an off-by-one; blame
+  puts all six library.rs sleeps in c44e3b1 — now six.
+- P3-4: the helper now `debug_assert!`s the DB-002 shape of its
+  argument (`is_db002_shape`): `<=` is instant-ordered only for that
+  shape, and a shapeless stamp would otherwise spin to the
+  misleading deadline panic. Demonstrated red by passing a shapeless
+  literal (immediate panic at the assert, nextest exit 100).
+- P3-5: `spin_loop()` hint inside the wait loop.
+- P3-6: the follow-up now says the migration needs a shared harness
+  module (per-binary test files), not a call-site sweep.
+- P3-7 (verified before accepting): the app-layer unguarded sites
+  inventoried above.
+- P3-8: the frozen-zone sentence now names what it means (the t-594
+  window owns these files; the diff keeps to the one oracle).
