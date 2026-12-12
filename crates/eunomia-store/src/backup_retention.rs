@@ -115,8 +115,11 @@
 //! destructive operation does not trust a stored cell blindly: the
 //! joined target must be relative, must start at the `backups`
 //! root, must refuse `..` components (mid-path `.` cannot appear —
-//! `Path::components` normalizes it away), and the name must be a
-//! `.bak` file. A cell that fails any rule — corruption, a
+//! `Path::components` normalizes it away), the name must be a
+//! `.bak` file, and the cell must fit the layout's own length
+//! budget (D-553: every machine-written component is bounded, so a
+//! longer cell is tampering — refused before the filesystem is
+//! asked). A cell that fails any rule — corruption, a
 //! hand-edited database — is reported as [`PruneFailure::Path`]
 //! and NEVER deleted: the strict-name discipline of `storage`'s
 //! daily-copy retention, applied to deletion. The guard judges the
@@ -173,6 +176,18 @@ use crate::storage::{StorageError, assert_joins_caller_transaction, retry_transi
 /// The backup file suffix of the §5.5 layout (`<file>.<UTC>.<hash8>
 /// .bak`) — the deletion guard's name half.
 const BACKUP_SUFFIX: &str = ".bak";
+
+/// The longest `backup_path` cell the deletion guard accepts
+/// (D-553's round-1 P1-2). Every legitimate §5.5 layout component is
+/// machine-written and bounded — a 36-char UUIDv7 id, a name-slug
+/// over a ≤100-code-point project name, one of the static target
+/// file names, the 24-digit UTC stamp, the 8-hex digest — and the
+/// whole layout string stays under ~250 bytes; 512 doubles that
+/// headroom while staying three orders of magnitude under the log
+/// rotation's threat shape (megabytes). A longer cell is refused
+/// with [`PathRejected::TooLong`]: never deleted, reported
+/// class-only.
+const MAX_LAYOUT_CELL_BYTES: usize = 512;
 
 /// Applies the backup retention limit (BKP-003/BKP-006): for every
 /// `(project_id, source_path)` pair, the newest `keep` records with
@@ -333,6 +348,15 @@ fn resolve_prune_target(data_dir: &Path, backup_path: &str) -> Result<PathBuf, P
     if !backup_path.ends_with(BACKUP_SUFFIX) {
         return Err(PathRejected::NotABackupName);
     }
+    // The length rule (D-553's round-1 P1-2): the guard judges the
+    // CELL, and a cell longer than any machine-written layout string
+    // is tampering — refusing it here keeps the guard-ACCEPTED path
+    // (whose cell the report may print as a real path) bounded, so a
+    // megabyte "name" cannot ride the removal-failure report into
+    // the log whole.
+    if backup_path.len() > MAX_LAYOUT_CELL_BYTES {
+        return Err(PathRejected::TooLong);
+    }
     let relative = Path::new(backup_path);
     let mut components = relative.components();
     match components.next() {
@@ -433,8 +457,13 @@ pub struct RetentionOutcome {
 pub struct RetentionFailure {
     /// The `backup_records` id.
     pub record_id: String,
-    /// The stored `backup_path` cell, verbatim — the §5.5 relative
-    /// layout string, for the caller's log line.
+    /// The stored `backup_path` cell, verbatim. For a removal
+    /// refusal this is the §5.5 relative layout path (the deletion
+    /// guard ACCEPTED it — a real path, which rule 8 allows into
+    /// diagnostics); for a guard refusal the cell is arbitrary
+    /// database text and never renders (D-553: the class and the
+    /// record id are the whole payload, the D-358 posture — deleted,
+    /// not truncated).
     pub backup_path: String,
     /// Why the prune did not happen.
     pub reason: PruneFailure,
@@ -442,11 +471,21 @@ pub struct RetentionFailure {
 
 impl fmt::Display for RetentionFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "backup record {} ({}): {}",
-            self.record_id, self.backup_path, self.reason
-        )
+        match &self.reason {
+            // The guard accepted the cell: it IS the §5.5 layout
+            // path — a real path, which rule 8 allows.
+            PruneFailure::RemoveFailed(_) => write!(
+                f,
+                "backup record {} ({}): the copy could not be removed",
+                self.record_id, self.backup_path
+            ),
+            // The guard REFUSED the cell: it is not a path, it is
+            // arbitrary database text — the record id and the
+            // refusal class are the whole line.
+            PruneFailure::Path(_) => {
+                write!(f, "backup record {}: {}", self.record_id, self.reason)
+            }
+        }
     }
 }
 
@@ -462,6 +501,28 @@ pub enum PruneFailure {
     /// guard: the file was never touched, and the record keeps its
     /// `ok` status until a human looks at the cell.
     Path(PathRejected),
+}
+
+impl PruneFailure {
+    /// The class-only kind literal of this refusal — the payload the
+    /// caller's typed log line carries (D-553). A compile-time
+    /// literal by construction: no record data is composed into it,
+    /// so a refused cell (arbitrary database text) cannot ride the
+    /// kind (rule 8).
+    #[must_use]
+    pub fn log_kind(&self) -> &'static str {
+        match self {
+            PruneFailure::RemoveFailed(_) => "remove-failed",
+            PruneFailure::Path(PathRejected::Empty) => "path-refused-empty",
+            PruneFailure::Path(PathRejected::Absolute) => "path-refused-absolute",
+            PruneFailure::Path(PathRejected::NotUnderBackupsRoot) => {
+                "path-refused-not-under-backups-root"
+            }
+            PruneFailure::Path(PathRejected::Escape) => "path-refused-escape",
+            PruneFailure::Path(PathRejected::NotABackupName) => "path-refused-not-a-backup-name",
+            PruneFailure::Path(PathRejected::TooLong) => "path-refused-too-long",
+        }
+    }
 }
 
 impl fmt::Display for PruneFailure {
@@ -496,6 +557,18 @@ pub enum PathRejected {
     Escape,
     /// The name is not a `.bak` backup file name.
     NotABackupName,
+    /// The cell is longer than any legitimate §5.5 layout string
+    /// (every component is machine-written and bounded: a UUIDv7 id,
+    /// a name-slug over a ≤100-code-point project name, one of the
+    /// static target file names, the 24-digit UTC stamp, the 8-hex
+    /// digest — together far under the bound). A longer cell is
+    /// tampering or corruption, and it is also the one shape that
+    /// would otherwise ride the guard-ACCEPTED path into
+    /// diagnostics whole (D-553's round-1 P1-2: the guard judges
+    /// shape, and a megabyte "name" passes every shape rule) — so
+    /// the length rule closes the audit's rotation scenario for
+    /// accepted cells too.
+    TooLong,
 }
 
 impl fmt::Display for PathRejected {
@@ -519,6 +592,12 @@ impl fmt::Display for PathRejected {
             }
             PathRejected::NotABackupName => {
                 write!(f, "the stored backup path does not name a .bak copy")
+            }
+            PathRejected::TooLong => {
+                write!(
+                    f,
+                    "the stored backup path is longer than any layout the app writes"
+                )
             }
         }
     }
@@ -635,8 +714,55 @@ mod tests {
         }
     }
 
-    /// The failure report's `Display` carries the record, the stored
-    /// cell and the reason — the caller's log line verbatim.
+    /// D-553's round-1 P1-2, red-first: a cell LONGER than any
+    /// machine-written layout string is tampering, and without the
+    /// length rule it passed every shape gate (relative, `backups`
+    /// root, no `..`, `.bak` name, plain pieces) — a megabyte "name"
+    /// that `remove_file` would refuse with `ENAMETOOLONG`, landing
+    /// the whole cell in the removal-failure report. The guard now
+    /// refuses it before the filesystem is asked.
+    #[test]
+    fn an_overlong_cell_is_refused_before_the_filesystem_is_asked() {
+        let data_dir = Path::new("/data");
+        let overlong = format!("backups/p__s/{}.bak", "a".repeat(1_000_000));
+        let reason = resolve_prune_target(data_dir, &overlong)
+            .err()
+            .unwrap_or_else(|| panic!("the overlong cell must be refused"));
+        assert_eq!(reason, PathRejected::TooLong);
+        // The boundary: a cell at the stated bound still passes (the
+        // bound exists to keep the accepted path bounded, not to
+        // refuse real layout strings); one byte past it refuses.
+        let at_bound = format!(
+            "backups/p__s/{}.bak",
+            "a".repeat(512 - "backups/p__s/.bak".len())
+        );
+        assert!(
+            resolve_prune_target(data_dir, &at_bound).is_ok(),
+            "a cell at the bound stays accepted"
+        );
+        let past = format!(
+            "backups/p__s/{}.bak",
+            "a".repeat(512 - "backups/p__s/.bak".len() + 1)
+        );
+        let reason =
+            resolve_prune_target(data_dir, &past).expect_err("one byte past the bound refuses");
+        assert_eq!(reason, PathRejected::TooLong);
+        // The refusal reports class-only like every guard arm.
+        let failure = RetentionFailure {
+            record_id: "rec-long".to_owned(),
+            backup_path: overlong,
+            reason: PruneFailure::Path(PathRejected::TooLong),
+        };
+        let rendered = failure.to_string();
+        assert!(
+            rendered.contains("rec-long") && !rendered.contains("aaaa"),
+            "the overlong cell stays out of the rendered line: {rendered}"
+        );
+    }
+
+    /// The failure report's `Display` carries the record, and for a
+    /// removal refusal the cell too — there it IS the §5.5 layout
+    /// path (the deletion guard accepted it), which rule 8 allows.
     #[test]
     fn failure_display_carries_the_facts() {
         let failure = RetentionFailure {
@@ -650,17 +776,74 @@ mod tests {
         assert_eq!(
             failure.to_string(),
             "backup record rec-1 (backups/p__s/x.bak): \
-             the copy could not be removed: locked (injected)"
+             the copy could not be removed"
+        );
+    }
+
+    /// The D-553 class-only rule, pinned red-first: a `backup_path`
+    /// cell the deletion guard REFUSED is not a path — it is arbitrary
+    /// database text ("corruption, a hand-edited database", the module
+    /// docs) — so the `Display` carries the record id and the refusal
+    /// class only, never the cell. A multi-megabyte cell with control
+    /// characters must leave no trace in the rendered line (the
+    /// D-358 posture: DELETED, not truncated — a half-echo would
+    /// re-open the leak at every future `Display` site).
+    #[test]
+    fn a_refused_cell_renders_class_and_record_id_only() {
+        // Multi-megabyte, control characters, the audit's exact shape.
+        let hostile = format!(
+            "{}{}",
+            "\u{7}\u{0}injected\u{1b}",
+            "\u{2603}".repeat(1_100_000)
         );
         let failure = RetentionFailure {
-            record_id: "rec-2".to_owned(),
-            backup_path: "../escaped.bak".to_owned(),
+            record_id: "rec-hostile".to_owned(),
+            backup_path: hostile.clone(),
             reason: PruneFailure::Path(PathRejected::Escape),
         };
-        assert_eq!(
-            failure.to_string(),
-            "backup record rec-2 (../escaped.bak): \
-             the stored backup path walks out of the backups tree"
+        let rendered = failure.to_string();
+        assert!(
+            rendered.contains("rec-hostile") && rendered.contains("backups tree"),
+            "the rendered line carries the record id and the class: {rendered}"
         );
+        assert!(
+            !rendered.contains('\u{7}') && !rendered.contains('\u{1b}'),
+            "no control character of the refused cell reaches the line"
+        );
+        assert!(
+            !rendered.contains('\u{2603}'),
+            "none of the refused cell's body reaches the line (D-358: \
+             deleted, not truncated)"
+        );
+        assert!(
+            rendered.len() < 200,
+            "the line stays class-only short, got {} bytes",
+            rendered.len()
+        );
+        // The same reading for every guard-refusal class: the cell is
+        // never the payload, whatever rule refused it.
+        for reason in [
+            PathRejected::Empty,
+            PathRejected::Absolute,
+            PathRejected::NotUnderBackupsRoot,
+            PathRejected::Escape,
+            PathRejected::NotABackupName,
+            PathRejected::TooLong,
+        ] {
+            let failure = RetentionFailure {
+                record_id: "rec-2".to_owned(),
+                backup_path: hostile.clone(),
+                reason: PruneFailure::Path(reason),
+            };
+            let rendered = failure.to_string();
+            assert!(
+                rendered.starts_with("backup record rec-2: "),
+                "the guard-refused line names the record, then the class: {rendered}"
+            );
+            assert!(
+                !rendered.contains('\u{2603}'),
+                "the cell stays out of every refused arm"
+            );
+        }
     }
 }

@@ -174,27 +174,35 @@ use eunomia_fs::paths::{
 use eunomia_fs::temp_files::remove_stale_tmp_files;
 use eunomia_fs::write_access::{WriteAccessError, check_write_access};
 use eunomia_store::settings::SettingKey;
-use eunomia_store::sync_runs::{abort_run, mark_project_skipped, mark_project_unchanged};
+use eunomia_store::sync_runs::{
+    AbortDetails, VerdictMessage, abort_run, mark_project_skipped, mark_project_unchanged,
+};
 use eunomia_store::{projects, settings};
 
-use crate::commands::{managed_db, projects_store_to_app_error, settings_cell_to_app_error};
+use crate::commands::{
+    managed_db, projects_store_to_app_error, registry_code, settings_cell_to_app_error,
+};
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::logging;
 use crate::sync_phase0::{Phase0Outcome, PreparedProject};
 
 /// The phase's product for one project: what §9.4 phase 1 decided and
-/// everything phases 2–3 need to act on it.
-#[derive(Debug, Clone, PartialEq)]
+/// everything phases 2–3 need to act on it. Not `Clone` — the verdict
+/// owns its [`VerdictMessage`], whose `io::Error` facts are not
+/// cloneable, and no consumer clones a verdict (the row writes render
+/// their lines).
+#[derive(Debug, PartialEq)]
 pub(crate) enum PreflightVerdict {
     /// §9.4 phase 1 refused the project: the §10 code of the refusal
-    /// and a short, class-only message for the run's row.
+    /// and the closed message vocabulary for the run's row.
     Skipped {
         /// The §10 code (stored as its `"E_*"` literal).
         code: ErrorCode,
-        /// The refusal's Display text (paths and OS codes only, never
-        /// file content — SEC-008).
-        message: String,
+        /// The refusal's message — the store's closed
+        /// [`VerdictMessage`] vocabulary (D-553: class, path and OS
+        /// facts only, never file content, and never a free string).
+        message: VerdictMessage,
         /// The structured OS facts behind the refusal, when an OS
         /// call produced it (`io_error()` → `from_io_error`): §10
         /// names the OS code a first-class fact of every error log
@@ -428,11 +436,9 @@ where
     let skipped_rows = verdicts
         .iter()
         .filter_map(|(project_id, verdict)| match verdict {
-            PreflightVerdict::Skipped { code, message, .. } => Some((
-                project_id.clone(),
-                code.as_str().to_owned(),
-                message.clone(),
-            )),
+            PreflightVerdict::Skipped { code, message, .. } => {
+                Some((project_id.clone(), registry_code(*code), message.render()))
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -491,15 +497,16 @@ where
         // before the verdict transaction, never derived from `now`.
         let numbers = format!("free {free} bytes, required {required} bytes");
         let finished_at = abort_clock();
-        let abort_details = numbers.clone();
         let abort_run_id = phase0.run.id.clone();
+        let abort_code = registry_code(ErrorCode::DiskFull);
+        let abort_details = AbortDetails::FreeSpace { free, required };
         database
             .run_with_mirror(move |transaction, mirror| {
                 abort_run(
                     transaction,
                     &abort_run_id,
                     &finished_at,
-                    ErrorCode::DiskFull.as_str(),
+                    Some(&abort_code),
                     &abort_details,
                 )
                 .map_err(sync_runs_to_app_error)?;
@@ -573,23 +580,35 @@ fn preflight_one(
     // static ASCII literals, so both are UTF-8 by construction; a
     // miss is the class-only broken-invariant refusal).
     let Some(root) = project.target_path.parent() else {
-        return skip_unavailable("the built target path has no project root");
+        return skip_unavailable(VerdictMessage::BuiltTargetNoRoot);
     };
     let Some(file_name) = project
         .target_path
         .file_name()
         .and_then(|name| name.to_str())
     else {
-        return skip_unavailable("the built target path has no UTF-8 file name");
+        return skip_unavailable(VerdictMessage::BuiltTargetNoUtf8Name);
     };
 
-    // Step 1 — availability (D-084/D-09).
+    // Step 1 — availability (D-084/D-09). The mapping consumes the
+    // typed verdict — its io::Error fields move into the message, and
+    // the OS details derive from the message's own accessor.
     if let Err(error) = check_project_available(root) {
-        return skip_verdict(
-            ErrorCode::ProjectUnavailable,
-            &error.to_string(),
-            error.io_error(),
-        );
+        let message = match error {
+            eunomia_fs::paths::ProjectUnavailableError::Missing { source } => {
+                VerdictMessage::FolderMissing { source }
+            }
+            eunomia_fs::paths::ProjectUnavailableError::NotADirectory => {
+                VerdictMessage::FolderNotADirectory
+            }
+            eunomia_fs::paths::ProjectUnavailableError::NotReadable { source } => {
+                VerdictMessage::FolderNotReadable { source }
+            }
+            eunomia_fs::paths::ProjectUnavailableError::NoGitEntry => {
+                VerdictMessage::FolderNoGitEntry
+            }
+        };
+        return skip_verdict(ErrorCode::ProjectUnavailable, message);
     }
 
     // Step 2 — the resolved target path (D-092): symlink chains,
@@ -601,12 +620,12 @@ fn preflight_one(
     // containment check and the read).
     let target = match resolve_target_path(root, file_name) {
         Ok(target) => target,
-        Err(error) => return skip_target_refusal(&error),
+        Err(error) => return skip_target_refusal(error),
     };
 
     // Step 3 — write rights (D-094): the resolved path is the input.
     if let Err(error) = check_write_access(target.path()) {
-        return skip_access_refusal(&error);
+        return skip_access_refusal(error);
     }
 
     // Step 4 — read the existing file and build the write plan.
@@ -623,8 +642,10 @@ fn preflight_one(
         // read-only-flagged and skips at step 3); the arm is the
         // total-function posture for ACL-shaped refusals.
         Err(source) => {
-            let message = format!("the existing target cannot be read: {source}");
-            return skip_verdict(ErrorCode::ProjectUnavailable, &message, Some(&source));
+            return skip_verdict(
+                ErrorCode::ProjectUnavailable,
+                VerdictMessage::ExistingTargetNotReadable { source },
+            );
         }
     };
 
@@ -637,11 +658,7 @@ fn preflight_one(
                 Some(bytes) => match std::str::from_utf8(bytes) {
                     Ok(text) => text.to_owned(),
                     Err(_) => {
-                        return skip_verdict(
-                            ErrorCode::NotUtf8,
-                            "the scheme-B file is not valid UTF-8",
-                            None,
-                        );
+                        return skip_verdict(ErrorCode::NotUtf8, VerdictMessage::SchemeNotUtf8);
                     }
                 },
                 // SYS-009: a deleted scheme-B target skips as usual —
@@ -651,7 +668,10 @@ fn preflight_one(
             let span = match parse_markers(&content) {
                 Ok(span) => span,
                 Err(error) => {
-                    return skip_verdict(ErrorCode::MarkersInvalid, &error.to_string(), None);
+                    return skip_verdict(
+                        ErrorCode::MarkersInvalid,
+                        VerdictMessage::MarkersInvalid(error),
+                    );
                 }
             };
             (
@@ -750,20 +770,18 @@ fn sweep_stale(target: &TargetPath, project_id: &str, now: SystemTime) {
     }
 }
 
-/// Shapes a skip from its three §10 facts: the code, the class-only
-/// message (the row's `error_message`), and the structured OS
-/// details when an OS call produced the refusal (§10's first-class
-/// log facts, read by T-118's log line off the outcome — the store
-/// row has no column for them).
-fn skip_verdict(
-    code: ErrorCode,
-    message: &str,
-    io_error: Option<&std::io::Error>,
-) -> PreflightVerdict {
+/// Shapes a skip from its two §10 facts: the code and the closed
+/// message vocabulary (the row's `error_message`). The structured OS
+/// details derive from the message's OWN [`VerdictMessage::io_error`]
+/// — the same OS refusal the rendering interpolates (§10's
+/// first-class log facts, read by T-118's log line off the outcome —
+/// the store row has no column for them).
+fn skip_verdict(code: ErrorCode, message: VerdictMessage) -> PreflightVerdict {
+    let details = message.io_error().map(ErrorDetails::from_io_error);
     PreflightVerdict::Skipped {
         code,
-        message: message.to_owned(),
-        details: io_error.map(ErrorDetails::from_io_error),
+        message,
+        details,
     }
 }
 
@@ -777,9 +795,14 @@ fn skip_verdict(
 /// names "wrong entry kind" — and its wire message is the D-131
 /// class-only literal, spelled here at the layer that owns wire
 /// messages rather than interpolating the fs `Display` (which carries
-/// the path).
-fn skip_target_refusal(error: &TargetPathError) -> PreflightVerdict {
-    let code = match error {
+/// the path). The message is the closed [`VerdictMessage`]
+/// vocabulary: the typed verdict's own facts (path, OS error), never
+/// a composed string.
+fn skip_target_refusal(error: TargetPathError) -> PreflightVerdict {
+    // The mapping consumes the typed verdict — its io::Error fields
+    // move into the message, and the OS details derive from the
+    // message's own accessor.
+    let code = match &error {
         TargetPathError::BrokenLink { .. } => ErrorCode::TargetBrokenLink,
         TargetPathError::OutsideRoot { .. } => ErrorCode::TargetOutsideRoot,
         TargetPathError::IsDir { .. } => ErrorCode::TargetIsDir,
@@ -788,37 +811,57 @@ fn skip_target_refusal(error: &TargetPathError) -> PreflightVerdict {
         }
     };
     let message = match error {
-        // The D-131 class-only literal, spelled at the layer that
-        // owns wire messages instead of interpolating the fs
-        // `Display` (which carries the path).
-        TargetPathError::NotRegularFile { .. } => {
-            "the target entry is not a regular file".to_owned()
+        TargetPathError::BrokenLink { path, source } => {
+            VerdictMessage::TargetBrokenLink { path, source }
         }
-        _ => error.to_string(),
+        TargetPathError::OutsideRoot { root, path } => {
+            VerdictMessage::TargetOutsideRoot { path, root }
+        }
+        TargetPathError::IsDir { path } => VerdictMessage::TargetIsDirectory { path },
+        // The D-131 class-only literal: the path the fs `Display`
+        // would carry stays out of the wire message for this one
+        // verdict (the entry was probed and answered; the row's
+        // `target_path` already names it).
+        TargetPathError::NotRegularFile { .. } => VerdictMessage::TargetNotRegularFile,
+        TargetPathError::NotReadable { path, source } => {
+            VerdictMessage::TargetNotReadable { path, source }
+        }
     };
-    skip_verdict(code, &message, error.io_error())
+    skip_verdict(code, message)
 }
 
 /// Step 3's refusal table (D-094): both rights verdicts are the §10
 /// `E_NO_WRITE_ACCESS` fact; a probe failure ("could not check") is
 /// not a rights verdict, and files under `E_PROJECT_UNAVAILABLE`'s
 /// read-rights situation — most probe failures are a vanished or
-/// dropped folder, which is that row's own list.
-fn skip_access_refusal(error: &WriteAccessError) -> PreflightVerdict {
-    let code = match error {
-        WriteAccessError::FolderNotWritable { .. } | WriteAccessError::FileReadOnly { .. } => {
-            ErrorCode::NoWriteAccess
-        }
-        WriteAccessError::ProbeFailed { .. } => ErrorCode::ProjectUnavailable,
+/// dropped folder, which is that row's own list. The message is the
+/// closed vocabulary's typed twin of each `Display`.
+fn skip_access_refusal(error: WriteAccessError) -> PreflightVerdict {
+    // The mapping consumes the typed verdict — its io::Error fields
+    // move into the message, and the OS details derive from the
+    // message's own accessor.
+    let (code, message) = match error {
+        WriteAccessError::FolderNotWritable { path, source } => (
+            ErrorCode::NoWriteAccess,
+            VerdictMessage::FolderNotWritable { path, source },
+        ),
+        WriteAccessError::FileReadOnly { path } => (
+            ErrorCode::NoWriteAccess,
+            VerdictMessage::TargetFileReadOnly { path },
+        ),
+        WriteAccessError::ProbeFailed { path, source } => (
+            ErrorCode::ProjectUnavailable,
+            VerdictMessage::WriteProbeFailed { path, source },
+        ),
     };
-    skip_verdict(code, &error.to_string(), error.io_error())
+    skip_verdict(code, message)
 }
 
 /// Step 1's shape for the built-path broken invariants: the §10 row
 /// whose situation ("folder moved or deleted") is nearest to a target
 /// path that cannot even be asked about, with the class-only message.
-fn skip_unavailable(message: &str) -> PreflightVerdict {
-    skip_verdict(ErrorCode::ProjectUnavailable, message, None)
+fn skip_unavailable(message: VerdictMessage) -> PreflightVerdict {
+    skip_verdict(ErrorCode::ProjectUnavailable, message)
 }
 
 /// The class-only refusal for a project row phase 0 recorded that the
@@ -891,10 +934,14 @@ mod tests {
                 ErrorCode::ProjectUnavailable,
             ),
         ] {
-            let PreflightVerdict::Skipped { code, .. } = skip_target_refusal(&error) else {
-                panic!("a step-2 refusal must skip: {error:?}");
+            // The refusal's debug shape, captured before the call
+            // consumes the error (its io::Error fields move into the
+            // verdict's message).
+            let shape = format!("{error:?}");
+            let PreflightVerdict::Skipped { code, .. } = skip_target_refusal(error) else {
+                panic!("a step-2 refusal must skip: {shape}");
             };
-            assert_eq!(code, expected, "error={error:?}");
+            assert_eq!(code, expected, "error={shape}");
         }
 
         for (error, expected) in [
@@ -921,10 +968,14 @@ mod tests {
                 ErrorCode::ProjectUnavailable,
             ),
         ] {
-            let PreflightVerdict::Skipped { code, .. } = skip_access_refusal(&error) else {
-                panic!("a step-3 refusal must skip: {error:?}");
+            // The refusal's debug shape, captured before the call
+            // consumes the error (its io::Error fields move into the
+            // verdict's message).
+            let shape = format!("{error:?}");
+            let PreflightVerdict::Skipped { code, .. } = skip_access_refusal(error) else {
+                panic!("a step-3 refusal must skip: {shape}");
             };
-            assert_eq!(code, expected, "error={error:?}");
+            assert_eq!(code, expected, "error={shape}");
         }
     }
 

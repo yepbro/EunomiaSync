@@ -168,9 +168,11 @@ use eunomia_store::action_log::{
 use eunomia_store::backup_records::{
     BackupRecordStatus, CheckedCopy, NewBackupRecord, insert as insert_record, last_checked,
 };
-use eunomia_store::sync_runs::{abort_run, reset_projects_not_started};
+use eunomia_store::sync_runs::{AbortDetails, abort_run, reset_projects_not_started};
 
-use crate::commands::{activity_log_to_app_error, managed_db, projects_store_to_app_error};
+use crate::commands::{
+    activity_log_to_app_error, managed_db, projects_store_to_app_error, registry_code,
+};
 use crate::db::{backup_records_to_app_error, join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::sync_phase1::{Phase1Outcome, PreflightVerdict};
@@ -530,12 +532,23 @@ where
                 })
                 .count();
             let run_id = phase1.run_id.clone();
-            let mut abort_details = format!("project {}: {error}", failed.project_id);
-            if refused > 0 {
-                abort_details.push_str(&format!(
-                    "; {refused} copy(ies) of this run could not be deleted"
-                ));
-            }
+            // The typed abort payload (D-553): the failing project's
+            // machine id, the copy refusal's class (the §10 "error
+            // type" table below), and the count of this run's copies
+            // the sweep could not delete — class-only facts for the
+            // row's details cell, so an operator reading an aborted
+            // run understands the `ok` records inside it.
+            let abort_details = AbortDetails::BackupFailed {
+                project_id: failed.project_id.to_string(),
+                class: error_kind(&error),
+                // The §10 "path" fact of the abort (D-132's "the
+                // error's paths"): the failing copy's source path,
+                // frozen in the outcome — the one path-fact the old
+                // free-text details carried that the summary row
+                // keeps (the round-1 P3-1 fix).
+                source_path: failed.source.display().to_string(),
+                refused_copies: refused,
+            };
             // The abort's own instant (T-325), read ONCE here: after
             // the sweep, right before the verdict transaction — the
             // moment the row goes terminal. Never the backup instant
@@ -574,7 +587,7 @@ where
                         transaction,
                         &run_id,
                         &finished_at,
-                        ErrorCode::BackupFailed.as_str(),
+                        Some(&registry_code(ErrorCode::BackupFailed)),
                         &abort_details,
                     )
                     .map_err(sync_runs_to_app_error)?;

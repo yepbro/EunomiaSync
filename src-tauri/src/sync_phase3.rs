@@ -139,15 +139,20 @@ use eunomia_core::marker_clock::MarkerClock;
 use eunomia_core::target_file::content_from_managed;
 use eunomia_fs::atomic::{AtomicWriteError, WrittenFile};
 use eunomia_store::projects;
-use eunomia_store::sync_runs::{list_projects, mark_project_failed, mark_project_written};
+use eunomia_store::sync_runs::{
+    VerdictMessage, list_projects, mark_project_failed, mark_project_written,
+};
 
-use crate::commands::{managed_db, projects_store_to_app_error};
+use crate::commands::{managed_db, projects_store_to_app_error, registry_code};
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::sync_phase1::{Phase1Outcome, PreflightVerdict, WritePlan};
 
-/// The phase's product for one written or failed project.
-#[derive(Debug, Clone, PartialEq)]
+/// The phase's product for one written or failed project. Not
+/// `Clone` — the failed arm owns its [`VerdictMessage`], whose
+/// `io::Error` facts are not cloneable, and no consumer clones an
+/// outcome.
+#[derive(Debug, PartialEq)]
 pub(crate) enum WriteOutcome {
     /// §9.4 phase 3 step 2: the file on disk holds the final bytes
     /// and passed §9.5 step 6's re-read; the row is `written` and
@@ -168,9 +173,11 @@ pub(crate) enum WriteOutcome {
         /// The §10 code of the refusal (stored as its `"E_*"`
         /// literal).
         code: ErrorCode,
-        /// The refusal's Display text (paths, steps and OS codes
-        /// only, never file content — SEC-008).
-        message: String,
+        /// The refusal's message — the store's closed
+        /// [`VerdictMessage`] vocabulary (D-553: class, path, step
+        /// and OS facts only, never file content, and never a free
+        /// string).
+        message: VerdictMessage,
         /// The structured OS facts behind the refusal, when an OS
         /// call produced it (`io_error()` → `from_io_error`) — §10's
         /// first-class log facts, read by T-118's log line off the
@@ -334,7 +341,7 @@ where
         let written = write_handle
             .await
             .map_err(join_failure_to_app_error)?
-            .map_err(|error| failure_of(&error));
+            .map_err(failure_of);
 
         match written {
             Ok(file) => {
@@ -375,8 +382,8 @@ where
                 // (OUT-020) — neither is this arm's to touch.
                 let tx_run_id = phase1.run_id.clone();
                 let tx_project_id = project_id.to_owned();
-                let tx_code = failure.code.as_str().to_owned();
-                let tx_message = failure.message.clone();
+                let tx_code = registry_code(failure.code);
+                let tx_message = failure.message.render();
                 database
                     .run(move |transaction| {
                         mark_project_failed(
@@ -457,23 +464,90 @@ pub(crate) fn write_code(error: &AtomicWriteError) -> ErrorCode {
     }
 }
 
-/// One refused write's row payload: the code, the class-only Display
-/// message (paths, steps, OS facts — SEC-008), and the structured OS
-/// details for the outcome's log consumer.
+/// One refused write's row payload: the code, the closed message
+/// vocabulary (paths, steps, OS facts — SEC-008), and the structured
+/// OS details for the outcome's log consumer.
 struct WriteFailure {
     code: ErrorCode,
-    message: String,
+    message: VerdictMessage,
     details: Option<ErrorDetails>,
 }
 
 /// Shapes a typed atomic refusal into its row payload (the
-/// [`PreflightVerdict::Skipped`] three-fact shape, spelled for the
-/// write phase).
-fn failure_of(error: &AtomicWriteError) -> WriteFailure {
+/// [`PreflightVerdict::Skipped`] two-fact shape, spelled for the
+/// write phase). The message maps the fs verdict's own facts into
+/// the closed store vocabulary — the class, the path, the OS error,
+/// the numbers — never the fs `Display` string (D-553). The mapping
+/// CONSUMES the error (its io::Error fields move into the message);
+/// the code and the OS details are read off the borrow first, and
+/// the details re-derive from the message's own accessor.
+fn failure_of(error: AtomicWriteError) -> WriteFailure {
+    let details = error.io_error().map(ErrorDetails::from_io_error);
+    let code = write_code(&error);
+    let message = match error {
+        AtomicWriteError::NameFailed { source } => VerdictMessage::StagingNameRefused {
+            class: match source {
+                eunomia_fs::temp_files::TmpNameError::EmptyTargetName => {
+                    "the target file name must not be empty"
+                }
+                eunomia_fs::temp_files::TmpNameError::InvalidTargetName => {
+                    "the target file name must be a single file name, without path separators"
+                }
+                eunomia_fs::temp_files::TmpNameError::InvalidToken => {
+                    // The mirror of `TmpNameError::InvalidToken`'s own
+                    // Display (the round-1 P2-1 fix: the number is
+                    // `TMP_TOKEN_LEN`, 8); the compat pin in
+                    // `sync_phase3_tests.rs` holds the two together.
+                    "the tmp token must be exactly 8 lowercase hexadecimal characters"
+                }
+            },
+        },
+        AtomicWriteError::DiskFull(failed) => VerdictMessage::NoSpace {
+            path: failed.path.display().to_string(),
+            free: failed.free,
+            required: failed.required,
+            source: failed.source,
+            cleanup: failed.cleanup,
+        },
+        AtomicWriteError::WriteFailed(failed) => VerdictMessage::WriteStepFailed {
+            step: match failed.step {
+                eunomia_fs::atomic::WriteStep::Anchor => {
+                    "anchoring the write to the target's folder"
+                }
+                eunomia_fs::atomic::WriteStep::TempCreate => "creating the staging file",
+                eunomia_fs::atomic::WriteStep::ModeCopy => "copying the file mode",
+                eunomia_fs::atomic::WriteStep::WriteSync => "writing the staging file",
+                eunomia_fs::atomic::WriteStep::Replace => "replacing the target",
+                eunomia_fs::atomic::WriteStep::DirSync => "syncing the folder",
+            },
+            path: failed.path.display().to_string(),
+            source: failed.source,
+            cleanup: failed.cleanup,
+        },
+        AtomicWriteError::FileLocked(failed) => VerdictMessage::TargetLocked {
+            path: failed.path.display().to_string(),
+            source: failed.source,
+            cleanup: failed.cleanup,
+        },
+        AtomicWriteError::VerifyFailed(failed) => VerdictMessage::VerifyFailed {
+            path: failed.path.display().to_string(),
+            expected_sha256_hex: failed.expected_sha256_hex,
+            actual_sha256_hex: match &failed.mismatch {
+                eunomia_fs::atomic::VerifyMismatch::Digest { actual_sha256_hex } => {
+                    Some(actual_sha256_hex.clone())
+                }
+                eunomia_fs::atomic::VerifyMismatch::Unreadable { .. } => None,
+            },
+            source: match failed.mismatch {
+                eunomia_fs::atomic::VerifyMismatch::Digest { .. } => None,
+                eunomia_fs::atomic::VerifyMismatch::Unreadable { source } => Some(source),
+            },
+        },
+    };
     WriteFailure {
-        code: write_code(error),
-        message: error.to_string(),
-        details: error.io_error().map(ErrorDetails::from_io_error),
+        code,
+        message,
+        details,
     }
 }
 
@@ -602,5 +676,63 @@ mod tests {
         assert_eq!(details.os_code, None);
         assert_eq!(details.os_kind.as_deref(), Some("Phase3FingerprintMissing"));
         assert!(details.os_message.is_some());
+    }
+
+    /// The round-1 P2-1 compat pin: the `StagingNameRefused` class
+    /// literals are a MIRROR of `eunomia_fs`'s own `TmpNameError`
+    /// wordings (the store's enum cannot call the fs `Display` — the
+    /// layering rule — so the mirror is spelled here and this pin
+    /// holds the two together: an fs wording change reddens it before
+    /// the store's mirror rots silently).
+    #[test]
+    fn the_staging_name_class_literals_mirror_the_fs_wordings() {
+        for source in [
+            eunomia_fs::temp_files::TmpNameError::EmptyTargetName,
+            eunomia_fs::temp_files::TmpNameError::InvalidTargetName,
+            eunomia_fs::temp_files::TmpNameError::InvalidToken,
+        ] {
+            // The fs wording, captured before the mapping consumes
+            // the error.
+            let fs_wording = source.to_string();
+            let failure = failure_of(AtomicWriteError::NameFailed { source });
+            let VerdictMessage::StagingNameRefused { class } = &failure.message else {
+                panic!("a name refusal maps to the staging-name class");
+            };
+            assert_eq!(
+                class, &fs_wording,
+                "the mirrored class IS the fs wording (the number in the \
+                 token sentence is TMP_TOKEN_LEN)"
+            );
+            // And the prefix the store's rendering adds.
+            assert_eq!(
+                failure.message.to_string(),
+                format!("the staging name was refused: {fs_wording}")
+            );
+        }
+    }
+
+    /// The round-1 P2-2 pin: the write-failure message keeps the
+    /// cleanup fact the fs `Display` carries — a refused staging-file
+    /// removal rides the same arm's suffix, so the row's
+    /// `error_message` loses nothing against the old free-text
+    /// spelling.
+    #[test]
+    fn the_write_failure_message_carries_the_cleanup_suffix() {
+        let io = || std::io::Error::from_raw_os_error(5);
+        let failure = failure_of(AtomicWriteError::WriteFailed(
+            eunomia_fs::atomic::WriteFailed {
+                step: eunomia_fs::atomic::WriteStep::Replace,
+                path: std::path::PathBuf::from("/r/AGENTS.md"),
+                source: io(),
+                cleanup: Some(io()),
+            },
+        ));
+        let message = failure.message.to_string();
+        assert!(
+            message
+                .starts_with("the atomic write failed while replacing the target /r/AGENTS.md: ")
+                && message.contains("; the staging file could not be removed: "),
+            "the suffix rides the arm: {message}"
+        );
     }
 }

@@ -88,12 +88,17 @@
 //! here keep the wiring from silently unwiring.
 //!
 //! The logging security posture (§5.3, SEC-008) is pinned the same way,
-//! with two text scans over the workspace sources. First, every tracing
+//! with three text scans over the workspace sources. First, every tracing
 //! event of the app is constructed in `logging.rs` alone — the event
 //! macros and `#[instrument]` (whose auto-captured fields would happily
 //! serialize a `content: String` argument into the log) may not appear
 //! anywhere else, so a future task cannot interpolate instruction text
-//! into a message without consciously editing the pin. Second, Tauri's
+//! into a message without consciously editing the pin. Second, no
+//! `logging.rs` facade signature takes a free-text `&str`/`String`
+//! payload parameter outside the sanctioned, reason-recorded list
+//! (D-553): the sync edges' payloads are closed enums and typed codes,
+//! and the pin's parser sees async, generic and lifetime-annotated
+//! spellings (its fixture test holds that up). Third, Tauri's
 //! `app_log_dir()` stays out of the codebase (live code, comments
 //! stripped): the log path must be derived from the data directory
 //! (§5.5), not from the OS-specific default that macOS points at
@@ -510,6 +515,308 @@ fn tracing_events_are_constructed_only_in_the_logging_module() {
             );
         }
     }
+}
+
+/// The free-text parameter types the facade pin refuses (D-553): a
+/// `&str`/`String` parameter is a channel any caller can pour a
+/// runtime-composed string into — the audit's exact finding
+/// (`sync_run_degraded(&[String])`, `sync_project_refused(&str)`),
+/// and the route the refused `backup_records.backup_path` cell took
+/// into the file log. Typed parameters (enums, newtypes, `&Path`,
+/// numbers) cannot carry composed text by construction.
+const FREE_TEXT_PARAM_TYPES: [&str; 7] = [
+    "&str",
+    "&String",
+    "String",
+    "Vec<String>",
+    "&[String]",
+    "Option<&str>",
+    "Option<String>",
+];
+
+/// The (function, parameter) pairs the facade pin sanctions, each
+/// with its recorded reason — the pin trips on any free-text
+/// parameter NOT on this list, and on a list entry that no longer
+/// matches a live signature (a removed sanction must be deleted
+/// here, so the list cannot rot).
+const SANCTIONED_FREE_TEXT_PARAMS: [(&str, &str); 4] = [
+    // D-028: the config loader's own diagnostic text — the one
+    // recorded exception to "no file content in logs".
+    ("config_load_warning", "message"),
+    // An OS class label read off `ErrorDetails` (an `io::ErrorKind`
+    // debug name or a store classifier label) — class-only text,
+    // never user or stored content.
+    ("sync_project_refused", "os_kind"),
+    // A machine-generated project id (D-541's reading 1: rule 8 does
+    // not keep ids off the line).
+    ("sync_tmp_sweep_listing_failed", "project"),
+    // The same machine id on the per-file twin.
+    ("sync_tmp_sweep_files_refused", "project"),
+];
+
+/// Extracts every `pub(crate) [async] [const] [unsafe] fn name<…>(…)`
+/// parameter list from comment-stripped Rust source: the position
+/// after `pub(crate) ` (qualifier words `async`/`const`/`unsafe` are
+/// skipped — an async facade edge is exactly as load-bearing as a
+/// sync one, the round-1 P2-3 fix), the name, an optional balanced
+/// generic list (skipped so its own parens cannot abort the parameter
+/// scan), and then the balanced closing paren of the parameter list.
+/// The whole file is scanned — test-support helpers obey the same
+/// rule (the macro-ban pin's conservative posture).
+fn crate_function_params(source: &str) -> Vec<(String, Vec<(String, String)>)> {
+    const VISIBILITY: &str = "pub(crate) ";
+    let mut out = Vec::new();
+    let mut rest = source;
+    while let Some(position) = rest.find(VISIBILITY) {
+        let after = &rest[position + VISIBILITY.len()..];
+        rest = after;
+        // Skip the qualifier words between the visibility and `fn`.
+        let mut qualifiers = after.trim_start();
+        loop {
+            let without = qualifiers
+                .strip_prefix("async ")
+                .or_else(|| qualifiers.strip_prefix("const "))
+                .or_else(|| qualifiers.strip_prefix("unsafe "));
+            match without {
+                Some(next) => qualifiers = next,
+                None => break,
+            }
+        }
+        let Some(fn_tail) = qualifiers.strip_prefix("fn ") else {
+            continue;
+        };
+        let name: String = fn_tail
+            .chars()
+            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+            .collect();
+        if name.is_empty() {
+            continue;
+        }
+        // An optional generic list before the parameters: skip a
+        // balanced `<…>` group so a generic's own parens (`F:
+        // Fn(&str)`) cannot be mistaken for the parameter list. The
+        // `->` of a function-pointer type contains a `>` that is not
+        // a closing angle — skipped as a unit.
+        let mut body = fn_tail[name.len()..].trim_start();
+        if body.starts_with('<') {
+            let bytes = body.as_bytes();
+            let mut depth: i32 = 0;
+            let mut close = 0;
+            while close < bytes.len() {
+                match bytes[close] {
+                    b'<' => depth += 1,
+                    b'>' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close += 1;
+                            break;
+                        }
+                    }
+                    b'-' if close + 1 < bytes.len() && bytes[close + 1] == b'>' => {
+                        close += 1;
+                    }
+                    _ => {}
+                }
+                close += 1;
+            }
+            body = body[close.min(body.len())..].trim_start();
+        }
+        let Some(open) = body.find('(') else {
+            continue;
+        };
+        let bytes = body.as_bytes();
+        let mut depth: i32 = 1;
+        let mut close = open + 1;
+        while close < bytes.len() && depth > 0 {
+            match bytes[close] {
+                b'(' => depth += 1,
+                b')' => depth -= 1,
+                _ => {}
+            }
+            close += 1;
+        }
+        let params_text = &body[open + 1..(close - 1).max(open + 1)];
+        // Top-level commas only: nested `(`/`[` groups stay in one
+        // parameter (a generic with an inner comma degrades into
+        // fragments the colon filter below skips — conservative, it
+        // can only under-match).
+        let mut params: Vec<(String, String)> = Vec::new();
+        let mut current = String::new();
+        let mut inner = 0;
+        for ch in params_text.chars() {
+            match ch {
+                '(' | '[' => {
+                    inner += 1;
+                    current.push(ch);
+                }
+                ')' | ']' => {
+                    inner -= 1;
+                    current.push(ch);
+                }
+                ',' if inner == 0 => {
+                    if let Some(pair) = name_type_pair(&current) {
+                        params.push(pair);
+                    }
+                    current.clear();
+                }
+                _ => current.push(ch),
+            }
+        }
+        if let Some(pair) = name_type_pair(&current) {
+            params.push(pair);
+        }
+        out.push((name, params));
+    }
+    out
+}
+
+/// Splits one parameter fragment into its name and type; `self` (no
+/// colon) and stray fragments (a split generic) answer `None`.
+fn name_type_pair(fragment: &str) -> Option<(String, String)> {
+    let fragment = fragment.trim();
+    let colon = fragment.find(':')?;
+    let name = fragment[..colon].trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some((
+        name.to_owned(),
+        normalize_param_type(&fragment[colon + 1..]),
+    ))
+}
+
+/// Normalizes a parameter's type for the free-text comparison: drops
+/// lifetime tokens and all whitespace, so `&'a str` and `& str` both
+/// compare as `&str` (the round-1 P2-3 fix — the natural borrowed
+/// spelling, lifetime-annotated, must not slip past the ban), while
+/// `Cow<'_, str>` collapses to `Cow<,str>` and stays outside the
+/// banned spellings (a recorded residual: the ban lists the common
+/// text types, the way the macro-ban pin lists the common macros —
+/// a novel string-ish type is review-visible drift, not silent).
+fn normalize_param_type(type_text: &str) -> String {
+    let mut out = String::with_capacity(type_text.len());
+    let mut chars = type_text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\'' {
+            // A lifetime: skip its identifier.
+            while let Some(&next) = chars.peek() {
+                if next.is_alphanumeric() || next == '_' {
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+        } else if !ch.is_whitespace() {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+#[test]
+fn logging_facade_signatures_carry_no_free_text_payloads() {
+    // The D-553 structural pin beside the macro ban: the facade may
+    // only take typed parameters — a `&str`/`String` payload
+    // parameter is the free-text channel the 2026-12-10 audit found
+    // (`sync_run_degraded`'s report strings, `sync_project_refused`'s
+    // message), the exact route a refused database cell took into
+    // `logs/`. The scan is over comment-stripped source, so doc
+    // prose explaining a signature cannot trip it, while any live
+    // free-text parameter does. Falsifiable in both directions: a
+    // new free-text parameter reddens the first assert; deleting a
+    // sanctioned parameter without pruning the list reddens the
+    // second.
+    let files = workspace_rust_sources();
+    let logging = files
+        .iter()
+        .find(|file| file.ends_with("src-tauri/src/logging.rs"))
+        .expect("the source walker must list the logging module");
+    let text = std::fs::read_to_string(logging).expect("logging.rs must be readable");
+    let stripped = strip_comments(&text);
+
+    let mut sanctioned_seen = [false; SANCTIONED_FREE_TEXT_PARAMS.len()];
+    for (function, params) in crate_function_params(&stripped) {
+        for (param, param_type) in params {
+            if !FREE_TEXT_PARAM_TYPES.contains(&param_type.as_str()) {
+                continue;
+            }
+            let index =
+                SANCTIONED_FREE_TEXT_PARAMS
+                    .iter()
+                    .position(|(sanctioned_fn, sanctioned_param)| {
+                        *sanctioned_fn == function && *sanctioned_param == param
+                    });
+            assert!(
+                index.is_some(),
+                "`logging::{function}({param}: {param_type})` is a free-text \
+                 payload parameter: the facade takes typed parameters only \
+                 (SEC-008 — paths, codes, IDs, closed enums; see the module \
+                 docs and D-553). Either type the payload or add the \
+                 (function, parameter) pair to the sanctioned list WITH a \
+                 recorded reason",
+            );
+            sanctioned_seen[index.expect("checked above")] = true;
+        }
+    }
+    for (seen, (function, param)) in sanctioned_seen.iter().zip(SANCTIONED_FREE_TEXT_PARAMS) {
+        assert!(
+            seen,
+            "the sanctioned entry `logging::{function}({param})` matches no \
+             live free-text parameter — the signature changed; prune the \
+             list or re-point the sanction",
+        );
+    }
+}
+
+#[test]
+fn the_facade_pin_parser_sees_every_signature_spelling() {
+    // The round-1 P2-3 fix, red-first on the old parser: synthetic
+    // signatures over the spellings a future facade edge could take —
+    // an `async fn` (the old needle `pub(crate) fn ` never matched
+    // it), a generic whose own parens sit before the parameter list
+    // (the old scan closed on `Fn(` and lost the parameters), a
+    // lifetime-annotated `&'a str` (the old exact-string comparison
+    // passed it), and a multi-line parameter list. Each must reach
+    // the parser with its parameters intact.
+    let source = "\
+pub(crate) async fn edge_a(message: &str) {}
+pub(crate) fn edge_b<F: Fn(&str) -> bool>(f: F, note: &'a str) {}
+pub(crate) const unsafe fn edge_c(
+    payload: Option<&'static str>,
+) {}
+pub(crate) fn edge_d(typed: &Path, count: usize) {}
+";
+    let functions = crate_function_params(source)
+        .into_iter()
+        .collect::<std::collections::BTreeMap<_, Vec<(String, String)>>>();
+    assert_eq!(
+        functions["edge_a"],
+        vec![("message".to_owned(), "&str".to_owned())],
+        "an async edge's &str parameter is seen and banned"
+    );
+    assert_eq!(
+        functions["edge_b"],
+        vec![
+            ("f".to_owned(), "F".to_owned()),
+            ("note".to_owned(), "&str".to_owned()),
+        ],
+        "a generic's own parens do not hide the parameter list, and the \
+         lifetime-annotated spelling normalizes to &str"
+    );
+    assert_eq!(
+        functions["edge_c"],
+        vec![("payload".to_owned(), "Option<&str>".to_owned())],
+        "qualifiers and multi-line signatures parse; &'static str \
+         normalizes into the banned Option<&str>"
+    );
+    assert_eq!(
+        functions["edge_d"],
+        vec![
+            ("typed".to_owned(), "&Path".to_owned()),
+            ("count".to_owned(), "usize".to_owned()),
+        ],
+        "the plain spelling is unchanged"
+    );
 }
 
 #[test]

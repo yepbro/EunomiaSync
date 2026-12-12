@@ -55,12 +55,278 @@ use eunomia_store::projects::{AddedVia, NewProject};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::storage::{open_db, run_migrations};
 use eunomia_store::sync_runs::{
-    NewSyncRunProject, SyncRunProjectStatus, SyncRunStatus, SyncRunsError, abort_run,
-    create_running, finish_run, get, last_attempt, last_success_finished_at, list_projects,
-    mark_interrupted_runs, mark_project_failed, mark_project_skipped, mark_project_unchanged,
-    mark_project_written, reset_projects_not_started,
+    AbortDetails, NewSyncRunProject, SyncRunProjectStatus, SyncRunStatus, SyncRunsError,
+    VerdictMessage, abort_run, create_running, finish_run, get, last_attempt,
+    last_success_finished_at, list_projects, mark_interrupted_runs, mark_project_failed,
+    mark_project_skipped, mark_project_unchanged, mark_project_written, reset_projects_not_started,
 };
 use rusqlite::{Connection, Transaction};
+
+/// The typed §10 code the writers' tests drive — the validating
+/// newtype every registry-shaped literal constructs through.
+fn registry_code(code: &str) -> action_log::FailureCode {
+    action_log::FailureCode::new(code).expect("the test code is registry-shaped")
+}
+
+/// A class-only skip fixture (the availability family's plainest
+/// member) for the writer tests: the message is the closed
+/// vocabulary's RENDERED line, never a free string — the only form
+/// the writers accept.
+fn folder_gone() -> eunomia_store::sync_runs::VerdictLine {
+    VerdictMessage::FolderMissing {
+        source: std::io::Error::from_raw_os_error(2),
+    }
+    .render()
+}
+
+/// A class-only abort-details fixture (the free-space tail).
+fn free_space(free: u64, required: u64) -> AbortDetails {
+    AbortDetails::FreeSpace { free, required }
+}
+
+/// Every verdict/abort arm renders a class-only line (D-553): the
+/// pinned phrases are literal oracles — a variant that starts
+/// interpolating anything but its paths, numbers, OS failures or
+/// digests reddens its row (the D-358 pin posture, applied to the
+/// new vocabulary).
+#[test]
+fn the_diagnostic_vocabularies_render_class_only_lines() {
+    let io = || std::io::Error::from_raw_os_error(13);
+    for (message, expected) in [
+        (
+            VerdictMessage::FolderMissing { source: io() },
+            "project folder does not exist: ",
+        ),
+        (
+            VerdictMessage::FolderNotADirectory,
+            "project path is not a directory",
+        ),
+        (
+            VerdictMessage::FolderNotReadable { source: io() },
+            "project folder cannot be read: ",
+        ),
+        (
+            VerdictMessage::FolderNoGitEntry,
+            "project folder contains no .git entry",
+        ),
+        (
+            VerdictMessage::BuiltTargetNoRoot,
+            "the built target path has no project root",
+        ),
+        (
+            VerdictMessage::BuiltTargetNoUtf8Name,
+            "the built target path has no UTF-8 file name",
+        ),
+        (
+            VerdictMessage::TargetBrokenLink {
+                path: "/r/l".to_owned(),
+                source: io(),
+            },
+            "target path /r/l does not resolve to a real file: ",
+        ),
+        (
+            VerdictMessage::TargetOutsideRoot {
+                path: "/elsewhere/x.md".to_owned(),
+                root: "/r".to_owned(),
+            },
+            "target path /elsewhere/x.md resolves outside the project root /r",
+        ),
+        (
+            VerdictMessage::TargetIsDirectory {
+                path: "/r/AGENTS.md".to_owned(),
+            },
+            "target path /r/AGENTS.md is a directory",
+        ),
+        (
+            VerdictMessage::TargetNotRegularFile,
+            "the target entry is not a regular file",
+        ),
+        (
+            VerdictMessage::TargetNotReadable {
+                path: "/r/AGENTS.md".to_owned(),
+                source: io(),
+            },
+            "target path /r/AGENTS.md cannot be inspected: ",
+        ),
+        (
+            VerdictMessage::FolderNotWritable {
+                path: "/r/AGENTS.md".to_owned(),
+                source: io(),
+            },
+            "no write rights to the folder of target /r/AGENTS.md: ",
+        ),
+        (
+            VerdictMessage::TargetFileReadOnly {
+                path: "/r/AGENTS.md".to_owned(),
+            },
+            "target file /r/AGENTS.md is marked read-only",
+        ),
+        (
+            VerdictMessage::WriteProbeFailed {
+                path: "/r/AGENTS.md".to_owned(),
+                source: io(),
+            },
+            "write-access probe failed for target /r/AGENTS.md: ",
+        ),
+        (
+            VerdictMessage::ExistingTargetNotReadable { source: io() },
+            "the existing target cannot be read: ",
+        ),
+        (
+            VerdictMessage::SchemeNotUtf8,
+            "the scheme-B file is not valid UTF-8",
+        ),
+        (
+            VerdictMessage::MarkersInvalid(eunomia_core::markers::MarkersError::NoMarkers),
+            "no EUNOMIASYNC marker line in the file",
+        ),
+        (
+            VerdictMessage::StagingNameRefused {
+                class: "the target file name must not be empty",
+            },
+            "the staging name was refused: the target file name must not be empty",
+        ),
+        (
+            VerdictMessage::NoSpace {
+                path: "/r/AGENTS.md".to_owned(),
+                free: Some(119),
+                required: 120,
+                source: None,
+                cleanup: None,
+            },
+            "not enough space on the volume of /r/AGENTS.md: 119 bytes available, 120 required",
+        ),
+        (
+            VerdictMessage::NoSpace {
+                path: "/r/AGENTS.md".to_owned(),
+                free: None,
+                required: 120,
+                source: Some(io()),
+                cleanup: None,
+            },
+            "no space left while writing /r/AGENTS.md: ",
+        ),
+        // The round-1 P2-2 fix: the cleanup suffix rides the same
+        // arms the fs Display carries it on, so the row's message
+        // loses nothing.
+        (
+            VerdictMessage::NoSpace {
+                path: "/r/AGENTS.md".to_owned(),
+                free: None,
+                required: 120,
+                source: Some(io()),
+                cleanup: Some(io()),
+            },
+            "; the staging file could not be removed: ",
+        ),
+        (
+            VerdictMessage::WriteStepFailed {
+                step: "replacing the target",
+                path: "/r/AGENTS.md".to_owned(),
+                source: io(),
+                cleanup: None,
+            },
+            "the atomic write failed while replacing the target /r/AGENTS.md: ",
+        ),
+        (
+            VerdictMessage::WriteStepFailed {
+                step: "replacing the target",
+                path: "/r/AGENTS.md".to_owned(),
+                source: io(),
+                cleanup: Some(io()),
+            },
+            "; the staging file could not be removed: ",
+        ),
+        (
+            VerdictMessage::TargetLocked {
+                path: "/r/AGENTS.md".to_owned(),
+                source: io(),
+                cleanup: None,
+            },
+            "the file is locked by another process, 3 retries failed: ",
+        ),
+        (
+            VerdictMessage::TargetLocked {
+                path: "/r/AGENTS.md".to_owned(),
+                source: io(),
+                cleanup: Some(io()),
+            },
+            "; the staging file could not be removed: ",
+        ),
+        (
+            VerdictMessage::VerifyFailed {
+                path: "/r/AGENTS.md".to_owned(),
+                expected_sha256_hex: "e".repeat(64),
+                actual_sha256_hex: Some("a".repeat(64)),
+                source: None,
+            },
+            "the written file /r/AGENTS.md failed the check: sha256 ",
+        ),
+        (
+            VerdictMessage::VerifyFailed {
+                path: "/r/AGENTS.md".to_owned(),
+                expected_sha256_hex: "e".repeat(64),
+                actual_sha256_hex: None,
+                source: Some(io()),
+            },
+            "the file could not be read back: ",
+        ),
+    ] {
+        let rendered = message.to_string();
+        assert!(
+            rendered.contains(expected),
+            "the {message:?} rendering pins its class-only line, got: {rendered}"
+        );
+    }
+    for (details, expected) in [
+        (
+            AbortDetails::FreeSpace {
+                free: 119,
+                required: 120,
+            },
+            "free 119 bytes, required 120 bytes",
+        ),
+        (
+            AbortDetails::BackupFailed {
+                project_id: "0193f1a0".to_owned(),
+                class: "CopyFailed",
+                source_path: "/repo/AGENTS.md".to_owned(),
+                refused_copies: 0,
+            },
+            "project 0193f1a0: the backup failed (CopyFailed) for /repo/AGENTS.md",
+        ),
+        (
+            AbortDetails::BackupFailed {
+                project_id: "0193f1a0".to_owned(),
+                class: "CopyFailed",
+                source_path: "/repo/AGENTS.md".to_owned(),
+                refused_copies: 2,
+            },
+            "; 2 copy(ies) of this run could not be deleted",
+        ),
+        (
+            AbortDetails::EmptyBuildConfirmation { count: 3 },
+            "awaiting the empty-build confirmation for 3 project(s) (D-25)",
+        ),
+        (
+            AbortDetails::CancelledByUser,
+            "cancelled by the user before the backups",
+        ),
+        (
+            AbortDetails::PipelineStop {
+                stage: "the finish",
+                code: registry_code("E_DB_LOCKED"),
+            },
+            "the run stopped at the finish: E_DB_LOCKED",
+        ),
+    ] {
+        let rendered = details.to_string();
+        assert!(
+            rendered.contains(expected),
+            "the {details:?} rendering pins its class-only line, got: {rendered}"
+        );
+    }
+}
 
 /// A temporary database directory removed when the guard is dropped —
 /// the same teardown every sibling suite does explicitly, made
@@ -420,15 +686,22 @@ fn mark_project_skipped_writes_the_code_and_keeps_the_fingerprint() {
         &conn,
         &run.id,
         &project,
-        "E_PROJECT_UNAVAILABLE",
-        "folder is gone",
+        &registry_code("E_PROJECT_UNAVAILABLE"),
+        &folder_gone(),
     )
     .expect("marking the skip should work");
 
     let rows = list_projects(&conn, &run.id).expect("reading the rows should work");
     assert_eq!(rows[0].status, SyncRunProjectStatus::Skipped);
     assert_eq!(rows[0].error_code.as_deref(), Some("E_PROJECT_UNAVAILABLE"));
-    assert_eq!(rows[0].error_message.as_deref(), Some("folder is gone"));
+    assert!(
+        rows[0]
+            .error_message
+            .as_deref()
+            .is_some_and(|message| message.starts_with("project folder does not exist")),
+        "the row's message is the closed vocabulary's class-only line: {:?}",
+        rows[0].error_message
+    );
     assert_eq!(
         rows[0].target_path.as_deref(),
         Some("/repos/repo-1/AGENTS.md")
@@ -513,17 +786,28 @@ fn mark_project_failed_writes_the_code_and_message() {
         &conn,
         &run.id,
         &project,
-        "E_VERIFY_FAILED",
-        "the written file failed the check",
+        &registry_code("E_VERIFY_FAILED"),
+        &VerdictMessage::VerifyFailed {
+            path: "/repos/repo-1/AGENTS.md".to_owned(),
+            expected_sha256_hex: "e".repeat(64),
+            actual_sha256_hex: None,
+            source: Some(std::io::Error::from_raw_os_error(5)),
+        }
+        .render(),
     )
     .expect("marking the failure should work");
 
     let rows = list_projects(&conn, &run.id).expect("reading the rows should work");
     assert_eq!(rows[0].status, SyncRunProjectStatus::Failed);
     assert_eq!(rows[0].error_code.as_deref(), Some("E_VERIFY_FAILED"));
-    assert_eq!(
-        rows[0].error_message.as_deref(),
-        Some("the written file failed the check")
+    assert!(
+        rows[0]
+            .error_message
+            .as_deref()
+            .is_some_and(|message| message
+                .starts_with("the written file /repos/repo-1/AGENTS.md failed the check")),
+        "the row's message is the closed vocabulary's class-only line: {:?}",
+        rows[0].error_message
     );
     assert_eq!(rows[0].build_hash, Some("1".repeat(64)));
 }
@@ -545,8 +829,8 @@ fn abort_run_finishes_the_run_without_touching_counters_or_rows() {
         &conn,
         &run.id,
         &project,
-        "E_PROJECT_UNAVAILABLE",
-        "folder is gone",
+        &registry_code("E_PROJECT_UNAVAILABLE"),
+        &folder_gone(),
     )
     .expect("the pre-abort verdict should work");
     const FINISHED_AT: &str = "2026-11-21T12:05:00.000Z";
@@ -555,8 +839,8 @@ fn abort_run_finishes_the_run_without_touching_counters_or_rows() {
         &conn,
         &run.id,
         FINISHED_AT,
-        "E_DISK_FULL",
-        "free 119 bytes, required 120 bytes",
+        Some(&registry_code("E_DISK_FULL")),
+        &free_space(119, 120),
     )
     .expect("aborting the run should work");
 
@@ -598,11 +882,29 @@ fn updates_addressing_no_row_or_a_settled_row_are_the_typed_refusal() {
 
     // Unknown ids.
     for outcome in [
-        mark_project_skipped(&conn, &run.id, "no-such-project", "E_NOT_UTF8", "m"),
+        mark_project_skipped(
+            &conn,
+            &run.id,
+            "no-such-project",
+            &registry_code("E_NOT_UTF8"),
+            &folder_gone(),
+        ),
         mark_project_unchanged(&conn, &run.id, "no-such-project"),
         mark_project_written(&conn, &run.id, "no-such-project"),
-        mark_project_failed(&conn, &run.id, "no-such-project", "E_WRITE_FAILED", "m"),
-        abort_run(&conn, "no-such-run", STARTED_AT, "E_DISK_FULL", "d"),
+        mark_project_failed(
+            &conn,
+            &run.id,
+            "no-such-project",
+            &registry_code("E_WRITE_FAILED"),
+            &folder_gone(),
+        ),
+        abort_run(
+            &conn,
+            "no-such-run",
+            STARTED_AT,
+            Some(&registry_code("E_DISK_FULL")),
+            &free_space(0, 1),
+        ),
     ] {
         assert!(
             matches!(outcome, Err(SyncRunsError::Sql(_))),
@@ -617,13 +919,19 @@ fn updates_addressing_no_row_or_a_settled_row_are_the_typed_refusal() {
         &conn,
         &run.id,
         &project,
-        "E_PROJECT_UNAVAILABLE",
-        "folder is gone",
+        &registry_code("E_PROJECT_UNAVAILABLE"),
+        &folder_gone(),
     )
     .expect("the first skip should work");
     assert!(
         matches!(
-            mark_project_skipped(&conn, &run.id, &project, "E_NOT_UTF8", "rewrite attempt"),
+            mark_project_skipped(
+                &conn,
+                &run.id,
+                &project,
+                &registry_code("E_NOT_UTF8"),
+                &folder_gone()
+            ),
             Err(SyncRunsError::Sql(_))
         ),
         "a second skip must refuse, not rewrite the code"
@@ -648,8 +956,8 @@ fn updates_addressing_no_row_or_a_settled_row_are_the_typed_refusal() {
                 &conn,
                 &run.id,
                 &project,
-                "E_WRITE_FAILED",
-                "rewrite attempt"
+                &registry_code("E_WRITE_FAILED"),
+                &folder_gone()
             ),
             Err(SyncRunsError::Sql(_))
         ),
@@ -661,16 +969,22 @@ fn updates_addressing_no_row_or_a_settled_row_are_the_typed_refusal() {
 
     // A finished run: the abort landed once, and a re-abort refuses
     // instead of overwriting the finish stamp.
-    abort_run(&conn, &run.id, STARTED_AT, "E_DISK_FULL", "free 0 bytes")
-        .expect("the first abort should work");
+    abort_run(
+        &conn,
+        &run.id,
+        STARTED_AT,
+        Some(&registry_code("E_DISK_FULL")),
+        &free_space(0, 1),
+    )
+    .expect("the first abort should work");
     assert!(
         matches!(
             abort_run(
                 &conn,
                 &run.id,
                 STARTED_AT,
-                "E_BACKUP_FAILED",
-                "rewrite attempt"
+                Some(&registry_code("E_BACKUP_FAILED")),
+                &free_space(0, 1)
             ),
             Err(SyncRunsError::Sql(_))
         ),
@@ -684,8 +998,14 @@ fn updates_addressing_no_row_or_a_settled_row_are_the_typed_refusal() {
     // The untouched run: an abort of a `running` run still works.
     let other = create_running(&conn, STARTED_AT, &[run_project(&project, 1)])
         .expect("the second run should create");
-    abort_run(&conn, &other.id, STARTED_AT, "E_DISK_FULL", "free 0 bytes")
-        .expect("aborting a running run should work");
+    abort_run(
+        &conn,
+        &other.id,
+        STARTED_AT,
+        Some(&registry_code("E_DISK_FULL")),
+        &free_space(0, 1),
+    )
+    .expect("aborting a running run should work");
 }
 
 #[test]
@@ -774,8 +1094,8 @@ fn reset_projects_not_started_returns_every_verdict_except_skipped() {
         &conn,
         &run.id,
         &skipped,
-        "E_PROJECT_UNAVAILABLE",
-        "folder is gone",
+        &registry_code("E_PROJECT_UNAVAILABLE"),
+        &folder_gone(),
     )
     .expect("the skip verdict should work");
     mark_project_unchanged(&conn, &run.id, &unchanged).expect("the unchanged verdict should work");
@@ -794,7 +1114,14 @@ fn reset_projects_not_started_returns_every_verdict_except_skipped() {
     // `skipped` survives verbatim — refusal and all.
     assert_eq!(rows[0].status, SyncRunProjectStatus::Skipped);
     assert_eq!(rows[0].error_code.as_deref(), Some("E_PROJECT_UNAVAILABLE"));
-    assert_eq!(rows[0].error_message.as_deref(), Some("folder is gone"));
+    assert!(
+        rows[0]
+            .error_message
+            .as_deref()
+            .is_some_and(|message| message.starts_with("project folder does not exist")),
+        "the skipped row keeps its class-only message: {:?}",
+        rows[0].error_message
+    );
     // The reset rows: back to `not_started`, error columns cleared,
     // fingerprint intact (the row still names what phase 0 built).
     for row in &rows[1..3] {
@@ -932,8 +1259,8 @@ fn finish_run_counts_partial_and_failed_by_the_spec_rule() {
         &conn,
         &partial.id,
         &skipped,
-        "E_PROJECT_UNAVAILABLE",
-        "folder is gone",
+        &registry_code("E_PROJECT_UNAVAILABLE"),
+        &folder_gone(),
     )
     .expect("the skip verdict should work");
     mark_project_written(&conn, &partial.id, &written).expect("the write verdict should work");
@@ -941,8 +1268,13 @@ fn finish_run_counts_partial_and_failed_by_the_spec_rule() {
         &conn,
         &partial.id,
         &failed,
-        "E_FILE_LOCKED",
-        "held by another process",
+        &registry_code("E_FILE_LOCKED"),
+        &VerdictMessage::TargetLocked {
+            path: "/r/AGENTS.md".to_owned(),
+            source: std::io::Error::from_raw_os_error(32),
+            cleanup: None,
+        }
+        .render(),
     )
     .expect("the failure verdict should work");
     let finished =
@@ -971,16 +1303,22 @@ fn finish_run_counts_partial_and_failed_by_the_spec_rule() {
         &conn,
         &failed_run.id,
         &skipped,
-        "E_PROJECT_UNAVAILABLE",
-        "folder is gone",
+        &registry_code("E_PROJECT_UNAVAILABLE"),
+        &folder_gone(),
     )
     .expect("the skip verdict should work");
     mark_project_failed(
         &conn,
         &failed_run.id,
         &other_skipped,
-        "E_WRITE_FAILED",
-        "the write refused",
+        &registry_code("E_WRITE_FAILED"),
+        &VerdictMessage::WriteStepFailed {
+            step: "replacing the target",
+            path: "/r/AGENTS.md".to_owned(),
+            source: std::io::Error::from_raw_os_error(5),
+            cleanup: None,
+        }
+        .render(),
     )
     .expect("the failure verdict should work");
     let finished = finish_run(&conn, &failed_run.id, FINISHED_AT)
@@ -1014,8 +1352,8 @@ fn finish_run_counts_partial_and_failed_by_the_spec_rule() {
         &conn,
         &later_partial.id,
         &skipped,
-        "E_PROJECT_UNAVAILABLE",
-        "folder is gone",
+        &registry_code("E_PROJECT_UNAVAILABLE"),
+        &folder_gone(),
     )
     .expect("the skip verdict should work");
     finish_run(&conn, &later_partial.id, FINISHED_AT)
@@ -1098,8 +1436,14 @@ fn finish_run_refuses_an_unsettled_row_and_a_finished_run() {
     assert_eq!(row.finished_at, None);
 
     // Settle the row and finish once — then every re-finish refuses.
-    mark_project_failed(&conn, &run.id, &unsettled, "E_WRITE_FAILED", "late refusal")
-        .expect("the late failure verdict should work");
+    mark_project_failed(
+        &conn,
+        &run.id,
+        &unsettled,
+        &registry_code("E_WRITE_FAILED"),
+        &folder_gone(),
+    )
+    .expect("the late failure verdict should work");
     finish_run(&conn, &run.id, FINISHED_AT).expect("finishing the run should work");
     for outcome in [
         finish_run(&conn, &run.id, FINISHED_AT),
@@ -1117,8 +1461,8 @@ fn finish_run_refuses_an_unsettled_row_and_a_finished_run() {
         &conn,
         &aborted.id,
         FINISHED_AT,
-        "E_DISK_FULL",
-        "free 0 bytes",
+        Some(&registry_code("E_DISK_FULL")),
+        &free_space(0, 1),
     )
     .expect("the abort should work");
     assert!(
@@ -1262,8 +1606,8 @@ fn last_attempt_answers_the_newest_terminal_row_not_a_live_one() {
         &conn,
         &second_tie.id,
         "2026-11-21T12:11:00.000Z",
-        "E_DISK_FULL",
-        "free 0 bytes",
+        Some(&registry_code("E_DISK_FULL")),
+        &free_space(0, 1),
     )
     .expect("aborting the second tie should work");
 
@@ -1307,8 +1651,8 @@ fn mark_interrupted_runs_sweeps_every_running_row_and_no_terminal_one() {
         &conn,
         &aborted.id,
         "2026-11-21T12:01:00.000Z",
-        "E_DISK_FULL",
-        "free 0 bytes",
+        Some(&registry_code("E_DISK_FULL")),
+        &free_space(0, 1),
     )
     .expect("aborting the run should work");
     const RECOVERED_AT: &str = "2026-11-22T08:00:00.000Z";

@@ -148,7 +148,7 @@ use eunomia_store::library_versions::{
 use eunomia_store::projects::{ListScope, ProjectState, ProjectsError};
 use eunomia_store::settings::{SettingKey, SettingValue, SettingsError};
 use eunomia_store::storage::StorageError;
-use eunomia_store::sync_runs::abort_run;
+use eunomia_store::sync_runs::{AbortDetails, abort_run};
 
 /// Serializes the two destructive recovery commands against each
 /// other: both end in the shared session tail, which publishes the
@@ -1694,7 +1694,7 @@ pub(crate) async fn sync_run_with<R: Runtime>(
         {
             logging::sync_project_refused(
                 false,
-                code.as_str(),
+                *code,
                 details.as_ref().and_then(|facts| facts.os_code),
                 details.as_ref().and_then(|facts| facts.os_kind.as_deref()),
                 message,
@@ -1718,19 +1718,19 @@ pub(crate) async fn sync_run_with<R: Runtime>(
     // lie about the app's state until the next restart.
     let confirmation = phase1.needs_confirmation();
     if !confirmation.is_empty() && confirm_empty != Some(true) {
+        let stop_details = AbortDetails::EmptyBuildConfirmation {
+            count: confirmation.len(),
+        };
         stop_run(
             &app,
             &run_id,
-            "",
-            &format!(
-                "awaiting the empty-build confirmation for {} project(s) (D-25)",
-                confirmation.len()
-            ),
+            None,
+            &stop_details,
             crate::sync_phase2::db002_stamp((seams.abort_clock)()),
             UserStop::ConfirmationGate,
         )
         .await?;
-        logging::sync_run_aborted("awaiting the empty-build confirmation");
+        logging::sync_run_aborted(&stop_details);
         return Ok(SyncRunOutcome::NeedsConfirmation {
             projects: confirmation.iter().map(|id| (*id).to_owned()).collect(),
         });
@@ -1746,16 +1746,17 @@ pub(crate) async fn sync_run_with<R: Runtime>(
     // — S10's own backup-failure flow was T-124's error abort; this
     // is its user-shaped twin.
     if cancel.is_cancelled() {
+        let stop_details = AbortDetails::CancelledByUser;
         stop_run(
             &app,
             &run_id,
-            "",
-            "cancelled by the user before the backups",
+            None,
+            &stop_details,
             crate::sync_phase2::db002_stamp((seams.abort_clock)()),
             UserStop::CancelPoint,
         )
         .await?;
-        logging::sync_run_aborted("cancelled by the user before the backups");
+        logging::sync_run_aborted(&stop_details);
         let summary = summary_of(&app, &run_id).await?;
         return Ok(SyncRunOutcome::Completed { summary });
     }
@@ -1871,7 +1872,7 @@ pub(crate) async fn sync_run_with<R: Runtime>(
         {
             logging::sync_project_refused(
                 true,
-                code.as_str(),
+                *code,
                 details.as_ref().and_then(|facts| facts.os_code),
                 details.as_ref().and_then(|facts| facts.os_kind.as_deref()),
                 message,
@@ -1946,7 +1947,7 @@ pub(crate) async fn sync_run_with<R: Runtime>(
         logging::sync_run_degraded(
             &phase4.retention.failures,
             &phase4.journal.failures,
-            phase4.dirty.failure.as_deref(),
+            phase4.dirty.failure,
         );
     }
 
@@ -1986,20 +1987,16 @@ pub(crate) async fn sync_run_with<R: Runtime>(
 pub(crate) async fn pipeline_refusal<R: Runtime>(
     app: &AppHandle<R>,
     run_id: &str,
-    stage: &str,
+    stage: &'static str,
     error: AppError,
 ) -> AppError {
-    let code = error.code.as_str();
+    let code = registry_code(error.code);
     let os_code = error.details.as_ref().and_then(|facts| facts.os_code);
-    match stop_run_if_running(
-        app,
-        run_id,
-        code,
-        &format!("the run stopped at {stage}: {code}"),
-        os_code,
-    )
-    .await
-    {
+    let stage = AbortDetails::PipelineStop {
+        stage,
+        code: code.clone(),
+    };
+    match stop_run_if_running(app, run_id, Some(&code), &stage, os_code).await {
         Ok(_) => error,
         Err(abort_error) => {
             // The best-effort half: the row stays `running` — the
@@ -2007,7 +2004,7 @@ pub(crate) async fn pipeline_refusal<R: Runtime>(
             // reach the log (the command edge logs the original; this
             // line names the abort that could not land, its own edge
             // because the run did NOT finish — the round-2 P2 fix).
-            logging::sync_run_abort_refused(abort_error.code.as_str());
+            logging::sync_run_abort_refused(abort_error.code);
             error
         }
     }
@@ -2093,18 +2090,18 @@ enum UserStop {
 async fn stop_run<R: Runtime>(
     app: &AppHandle<R>,
     run_id: &str,
-    code: &str,
-    details: &str,
+    code: Option<&eunomia_store::action_log::FailureCode>,
+    details: &AbortDetails,
     finished_at: String,
     stop: UserStop,
 ) -> Result<(), AppError> {
     let run_id = run_id.to_owned();
-    let code = code.to_owned();
-    let details = details.to_owned();
+    let code = code.cloned();
+    let details = details.clone();
     let journal_cancel = stop == UserStop::CancelPoint;
     managed_db(app)?
         .run_with_mirror(move |tx, mirror| {
-            abort_run(tx, &run_id, &finished_at, &code, &details)
+            abort_run(tx, &run_id, &finished_at, code.as_ref(), &details)
                 .map_err(db::sync_runs_to_app_error)?;
             // The cancel point's journal claim (T-337/D-234): the
             // run's bracket gains its closing half inside the stop's
@@ -2153,13 +2150,13 @@ async fn stop_run<R: Runtime>(
 async fn stop_run_if_running<R: Runtime>(
     app: &AppHandle<R>,
     run_id: &str,
-    code: &str,
-    details: &str,
+    code: Option<&eunomia_store::action_log::FailureCode>,
+    details: &AbortDetails,
     os_code: Option<i32>,
 ) -> Result<bool, AppError> {
     let run_id = run_id.to_owned();
-    let code = code.to_owned();
-    let details = details.to_owned();
+    let code = code.cloned();
+    let details = details.clone();
     let finished_at = eunomia_store::values::now_utc();
     managed_db(app)?
         .run_with_mirror(move |tx, mirror| {
@@ -2169,7 +2166,7 @@ async fn stop_run_if_running<R: Runtime>(
             if !running {
                 return Ok(false);
             }
-            abort_run(tx, &run_id, &finished_at, &code, &details)
+            abort_run(tx, &run_id, &finished_at, code.as_ref(), &details)
                 .map_err(db::sync_runs_to_app_error)?;
             // The error abort's journal claim (T-124/D-223): inside
             // the abort's own transaction, after the row it
@@ -2193,13 +2190,17 @@ async fn stop_run_if_running<R: Runtime>(
                 id: run_id.as_str(),
             });
             entry.sync_run_id = Some(run_id.as_str());
-            entry.details = eunomia_store::action_log::FailureCode::new(code.as_str())
-                .ok()
-                .map(|failure_code| eunomia_store::action_log::Details::Failure {
-                    code: failure_code,
-                    path: None,
-                    os_code,
-                });
+            // The typed code IS the validated form now (D-553) — the
+            // degraded `.ok()` posture the wrapper's and phase 4's
+            // entries document stays for shape parity, but the code
+            // this closure holds already passed the registry gate.
+            entry.details =
+                code.clone()
+                    .map(|failure_code| eunomia_store::action_log::Details::Failure {
+                        code: failure_code,
+                        path: None,
+                        os_code,
+                    });
             journal_and_record(tx, &entry, mirror).map_err(activity_log_to_app_error)?;
             Ok(true)
         })
@@ -2210,7 +2211,8 @@ async fn stop_run_if_running<R: Runtime>(
 /// the RUN row's `error_code` cell spells "no code" TWO ways — `NULL`
 /// ([`finish_run`]'s verdicts, the startup `interrupted` sweep) and
 /// the empty literal `""` (the two user-shaped stops, whose store
-/// writer takes `&str`; no §10 code names a user decision). The first
+/// writer writes its typed no-code input as the empty literal,
+/// D-553; no §10 code names a user decision). The first
 /// reader of the cell — the `sync_last_result` command (§7.10, T-121,
 /// `sync_reads.rs`) — collapses both spellings to "no code" through
 /// this seam, and every later reader reuses it instead of
@@ -2419,12 +2421,69 @@ fn validated_activity_query(query: ActivityListQuery) -> Result<ActivityQuery, A
 /// SEC-003 check (`session_paths::rejected_ui_path`) builds its
 /// rejection through this one builder — a single copy of the wire
 /// shape (the `managed_db` reuse pattern).
+///
+/// The `field`, `value` and `reason` params are CLAMPED here (D-553):
+/// the builder is the one place every rejection echo flows through, so
+/// the bound lives with it — a §6.9-violating value is unbounded by
+/// definition (a multi-megabyte id, path or settings value), and it
+/// must ride neither the wire envelope nor the §10 log line (the
+/// 5 × 10 MB rotation bound is a bound on file count, not line
+/// size). The cap is [`PARAM_ECHO_CODE_POINTS`] — larger than
+/// D-115's 64-code-point name echo (paths and ids keep their
+/// diagnostic value), small enough that no caller input can rotate
+/// the log; sites that pre-bound with [`bounded_echo`] (≤ 64 code
+/// points plus its marker) are far under the cap and unchanged. The
+/// `field` clamp is defense in depth for the same reason (the
+/// round-1 P1-1 fix: every current site passes a literal, and a
+/// future one passing caller text stays bounded).
 pub(crate) fn rejected_field(field: &str, value: &str, reason: &str) -> AppError {
     let mut error = AppError::new(ErrorCode::Validation);
-    error.params.insert("field".to_owned(), field.to_owned());
-    error.params.insert("value".to_owned(), value.to_owned());
-    error.params.insert("reason".to_owned(), reason.to_owned());
     error
+        .params
+        .insert("field".to_owned(), bounded_param(field));
+    error
+        .params
+        .insert("value".to_owned(), bounded_param(value));
+    error
+        .params
+        .insert("reason".to_owned(), bounded_param(reason));
+    error
+}
+
+/// The D-553 builder-level clamp cap: the payload bound
+/// [`rejected_field`] and [`rejected_setting`] apply to their `value`
+/// and `reason` params. 1024 code points — large enough that every
+/// real path, id and reason rides whole, small enough that a hostile
+/// multi-megabyte echo cannot become a megabyte-scale log line.
+const PARAM_ECHO_CODE_POINTS: usize = 1024;
+
+/// The D-553 builder-level clamp, D-115's device at the builder's own
+/// larger cap: the first 1024 code points plus the count of the rest.
+/// Applied inside the two `E_VALIDATION` builders so every call site
+/// inherits the bound without each spelling its own.
+fn bounded_param(value: &str) -> String {
+    let total = value.chars().count();
+    if total <= PARAM_ECHO_CODE_POINTS {
+        value.to_owned()
+    } else {
+        let bounded: String = value.chars().take(PARAM_ECHO_CODE_POINTS).collect();
+        format!(
+            "{bounded} (+{} more code points)",
+            total - PARAM_ECHO_CODE_POINTS
+        )
+    }
+}
+
+/// Converts an [`ErrorCode`] into the store's validating §10
+/// newtype (D-553) — the typed code the sync-run writers take. Every
+/// `ErrorCode` literal is registry-shaped (pinned by the errors
+/// suite: each of the twenty-one literals round-trips through the
+/// `E_*` shape), so the `expect` is the reasoned-posture conversion,
+/// never a runtime risk — the same justification the journal sites'
+/// `FailureCode::new` comments carry.
+pub(crate) fn registry_code(code: ErrorCode) -> eunomia_store::action_log::FailureCode {
+    eunomia_store::action_log::FailureCode::new(code.as_str())
+        .expect("every ErrorCode literal is registry-shaped (the errors suite pin)")
 }
 
 /// The one journaling entry point (T-391, the T-324 round-1 review's
@@ -2797,11 +2856,21 @@ fn validated_settings_changes(
 /// field/value/reason shape, with the key as the failed "field" (for a
 /// settings change the "where" of UI-011 *is* the setting key; the
 /// value is the caller's own input echoed back, never stored data).
+/// The `key`, `value` and `reason` params are CLAMPED here (D-553, the
+/// [`rejected_field`] discipline): a hostile `settings_set` payload
+/// is the audit's exact rotation scenario — a multi-megabyte value
+/// (or key: the audit's own words "key and value raw", the round-1
+/// P1-1 fix) that used to echo whole into the envelope and the log
+/// line.
 fn rejected_setting(key: &str, value: &str, reason: &str) -> AppError {
     let mut error = AppError::new(ErrorCode::Validation);
-    error.params.insert("key".to_owned(), key.to_owned());
-    error.params.insert("value".to_owned(), value.to_owned());
-    error.params.insert("reason".to_owned(), reason.to_owned());
+    error.params.insert("key".to_owned(), bounded_param(key));
+    error
+        .params
+        .insert("value".to_owned(), bounded_param(value));
+    error
+        .params
+        .insert("reason".to_owned(), bounded_param(reason));
     error
 }
 
@@ -2824,9 +2893,15 @@ pub(crate) fn settings_write_to_app_error(error: StorageError) -> AppError {
         StorageError::Settings { key, source } => {
             let mut app_error = AppError::new(ErrorCode::Validation);
             app_error.params.insert("key".to_owned(), key);
+            // Clamped (D-553): the store's `Display` embeds the
+            // rejected member (bounded by D-531's caps) and the
+            // Shape arm's unknown-field listing (the caller's own
+            // JSON field names, unbounded) — the builder's cap keeps
+            // the class-only residual bounded while the Member-family
+            // cleanup stays a follow-up.
             app_error
                 .params
-                .insert("reason".to_owned(), source.to_string());
+                .insert("reason".to_owned(), bounded_param(&source.to_string()));
             app_error
         }
         StorageError::Sql(source) => db::sqlite_error_to_app_error(source),
@@ -7929,6 +8004,117 @@ mod tests {
         let echoed = bounded_echo(&long);
         assert!(echoed.starts_with(&"x".repeat(64)));
         assert!(echoed.ends_with("(+236 more code points)"), "got: {echoed}");
+    }
+
+    /// The D-553 clamp cap: the builder-level bound the two
+    /// `E_VALIDATION` builders apply — larger than D-115's 64-code-
+    /// point name echo (paths and ids keep their diagnostic value),
+    /// small enough that a megabyte-scale caller echo cannot become a
+    /// megabyte-scale log line (the 5 × 10 MB rotation bound is a
+    /// bound on file count, not line size).
+    const PARAM_ECHO_CODE_POINTS: usize = 1024;
+
+    #[test]
+    fn rejected_field_clamps_the_value_and_reason_echoes() {
+        // The single-builder clamp (D-553): every `rejected_field`
+        // site — the ten-plus the audit found unbounded (variant ids,
+        // scan paths, session paths, activity filters) — routes its
+        // echo through here, so the builder itself owns the bound.
+        // A short value rides whole; a long one carries its first
+        // 1024 code points and the count of the rest.
+        let short = rejected_field("id", "short", "no row with this id");
+        assert_eq!(short.params.get("value").map(String::as_str), Some("short"));
+        assert_eq!(
+            short.params.get("reason").map(String::as_str),
+            Some("no row with this id")
+        );
+
+        let long_value = "v".repeat(PARAM_ECHO_CODE_POINTS + 5000);
+        let long_reason = "r".repeat(PARAM_ECHO_CODE_POINTS + 5000);
+        let refused = rejected_field("path", &long_value, &long_reason);
+        let value = refused.params.get("value").expect("the value echoes");
+        assert!(
+            value.starts_with(&"v".repeat(PARAM_ECHO_CODE_POINTS)),
+            "the echo keeps the cap's head"
+        );
+        assert!(
+            value.ends_with("(+5000 more code points)"),
+            "the echo names what was cut, got: {}…",
+            &value[..80]
+        );
+        let reason = refused.params.get("reason").expect("the reason echoes");
+        assert!(
+            reason.ends_with("(+5000 more code points)"),
+            "the reason is bounded by the same cap, got: {}…",
+            &reason[..80]
+        );
+    }
+
+    #[test]
+    fn rejected_setting_clamps_the_value_and_reason_echoes() {
+        // The settings-family twin of the same builder discipline: a
+        // multi-megabyte `settings_set` value (the audit's rotation
+        // scenario) echoes bounded, never whole.
+        let long_value = "v".repeat(PARAM_ECHO_CODE_POINTS + 9000);
+        let long_reason = "r".repeat(PARAM_ECHO_CODE_POINTS + 9000);
+        let refused = rejected_setting("ui.language", &long_value, &long_reason);
+        let value = refused.params.get("value").expect("the value echoes");
+        assert!(
+            value.ends_with("(+9000 more code points)"),
+            "the value echo is bounded, got: {}…",
+            &value[..80]
+        );
+        let reason = refused.params.get("reason").expect("the reason echoes");
+        assert!(
+            reason.ends_with("(+9000 more code points)"),
+            "the reason echo is bounded, got: {}…",
+            &reason[..80]
+        );
+    }
+
+    #[test]
+    fn rejected_setting_clamps_the_key_echo() {
+        // The round-1 P1-1 fix, red-first: the audit's site list said
+        // "key and value raw" — an UNKNOWN key is the caller's own
+        // unbounded text, and it echoed whole into `params.key` (and
+        // from there into the `settings_set_failed` log line).
+        let long_key = "k".repeat(PARAM_ECHO_CODE_POINTS + 4000);
+        let refused = rejected_setting(&long_key, "1", "unknown setting key (spec 6.5)");
+        let key = refused.params.get("key").expect("the key echoes");
+        assert!(
+            key.ends_with("(+4000 more code points)"),
+            "the key echo is bounded, got: {}…",
+            &key[..80]
+        );
+        // A valid key rides whole (the clamp is a bound, not a cut).
+        let valid = rejected_setting("ui.language", "\"en\"", "unknown setting key (spec 6.5)");
+        assert_eq!(
+            valid.params.get("key").map(String::as_str),
+            Some("ui.language")
+        );
+    }
+
+    #[test]
+    fn the_clamp_counts_code_points_not_bytes() {
+        // The round-1 P3-5 fix: the cap's semantics are code points
+        // (D-115's device) — a byte-based regression
+        // (`value.len()`/`bytes().take()`) would pass the ASCII cases
+        // above while mangling multi-byte input near the cap. The
+        // snowman is 3 UTF-8 bytes per code point, so the two counts
+        // disagree by 3× exactly here.
+        let multi_byte = "\u{2603}".repeat(PARAM_ECHO_CODE_POINTS + 300);
+        let refused = rejected_field("path", &multi_byte, "must exist");
+        let value = refused.params.get("value").expect("the value echoes");
+        let head_code_points = value.chars().take_while(|ch| *ch != ' ').count();
+        assert_eq!(
+            head_code_points, PARAM_ECHO_CODE_POINTS,
+            "the echo's head is exactly the cap in CODE POINTS, got {head_code_points}"
+        );
+        assert!(
+            value.ends_with("(+300 more code points)"),
+            "the marker counts code points, got: {}…",
+            &value[value.len().saturating_sub(80)..]
+        );
     }
 
     // -------------------------------------------------------------------

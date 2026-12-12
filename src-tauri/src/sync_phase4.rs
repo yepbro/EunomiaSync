@@ -155,7 +155,8 @@ use eunomia_store::sync_runs::{SyncRun, SyncRunProjectStatus, finish_run};
 use crate::commands::{managed_db, projects_store_to_app_error};
 use crate::db::sync_runs_to_app_error;
 use crate::dirty_recalc::ProjectDirtyChange;
-use crate::errors::{AppError, d037_fallback};
+use crate::errors::{AppError, ErrorCode, d037_fallback};
+use crate::logging::{JournalLine, RetentionLine};
 use crate::sync_phase1::{Phase1Outcome, PreflightVerdict};
 use crate::sync_phase3::{Phase3Outcome, WriteOutcome};
 
@@ -188,27 +189,33 @@ pub(crate) struct Phase4Outcome {
 
 /// The retention sweep's never-fatal report (BKP-003/§7.7; D-122's
 /// report-not-raise posture, extended to the service's own
-/// refusals).
+/// refusals). The failure lines are TYPED (D-553):
+/// [`logging::RetentionLine`] carries the refusal class, the record
+/// id and — only where the deletion guard accepted the cell — the
+/// §5.5 path; a refused cell (arbitrary database text, the D-358
+/// posture) has no route into the report or the warn line it feeds.
 #[derive(Debug, Default)]
 pub(crate) struct RetentionReport {
     /// Records marked `pruned` by this run (their files removed now
     /// or already gone — converged).
     pub(crate) pruned: u64,
     /// Why the sweep did not fully apply: per-record filesystem
-    /// refusals (the service's own reports, Display strings) and the
-    /// class-only lines for a refused settings read or a refused
-    /// mark. The next run retries everything still `ok`.
-    pub(crate) failures: Vec<String>,
+    /// refusals (the service's own reports, typed) and the two
+    /// run-level refusals (the sweep itself, the keep read). The
+    /// next run retries everything still `ok`.
+    pub(crate) failures: Vec<RetentionLine>,
 }
 
-/// The run journal's never-fatal report (§7.7).
+/// The run journal's never-fatal report (§7.7). TYPED lines (D-553):
+/// which entry shape refused and under which §10 code — the
+/// class-only facts of the swallow.
 #[derive(Debug, Default)]
 pub(crate) struct JournalReport {
     /// How many entries (per-project plus the run summary) landed.
     pub(crate) written: u32,
-    /// A class-only line per refused insert: the Activity window
+    /// One typed line per refused insert: the Activity window
     /// misses the entry, the run keeps its verdict.
-    pub(crate) failures: Vec<String>,
+    pub(crate) failures: Vec<JournalLine>,
 }
 
 /// The after-commit dirty seam's outcome (§9.4 phase 4 step 5's send
@@ -223,10 +230,11 @@ pub(crate) struct DirtyReport {
     /// are the consumers.
     #[allow(dead_code)] // the event carried the payload; consumers are future cards
     pub(crate) changes: Vec<ProjectDirtyChange>,
-    /// The class-only reason the seam refused, when it did: the
-    /// at-least-once contract (D-121) leaves the recalculation to
+    /// The §10 code of the refusal the seam answered, when it
+    /// refused (D-553: the typed class, never a composed string):
+    /// the at-least-once contract (D-121) leaves the recalculation to
     /// the next trigger.
-    pub(crate) failure: Option<String>,
+    pub(crate) failure: Option<ErrorCode>,
 }
 
 /// Runs §9.4 phase 4 end to end over phase 1's and phase 3's
@@ -382,26 +390,39 @@ where
             // this seam as a variant to match. A refused read (a
             // corrupt cell, a SQL failure) is swallowed into the
             // failure line below — REPORTED, never raised (the module
-            // docs' ruling), and class-only (SEC-008): the sentence is
-            // fixed, the stored value never travels.
+            // docs' ruling), and class-only (SEC-008): the typed line
+            // carries the class, never the stored value.
             let keep = settings::get_int(tx, SettingKey::BackupRetention).ok();
             match keep {
-                Some(keep) => match backup_retention::apply(tx, &data_dir, keep) {
-                    Ok(outcome) => {
-                        retention.pruned = outcome.pruned;
-                        retention
-                            .failures
-                            .extend(outcome.failures.iter().map(|failure| failure.to_string()));
+                Some(keep) => {
+                    match backup_retention::apply(tx, &data_dir, keep) {
+                        Ok(outcome) => {
+                            retention.pruned = outcome.pruned;
+                            // The typed log line (D-553): the refusal's
+                            // class, the record id, and the §5.5 path only
+                            // where the deletion guard ACCEPTED the cell —
+                            // a guard-refused cell is arbitrary database
+                            // text and carries no path (the D-358 posture:
+                            // deleted, not truncated).
+                            retention
+                                .failures
+                                .extend(outcome.failures.iter().map(|failure| {
+                                    RetentionLine::Record {
+                                        kind: failure.reason.log_kind(),
+                                        record_id: failure.record_id.clone(),
+                                        path: match &failure.reason {
+                                            backup_retention::PruneFailure::RemoveFailed(_) => {
+                                                Some(failure.backup_path.clone())
+                                            }
+                                            backup_retention::PruneFailure::Path(_) => None,
+                                        },
+                                    }
+                                }));
+                        }
+                        Err(_) => retention.failures.push(RetentionLine::SweepRefused),
                     }
-                    Err(error) => retention.failures.push(format!(
-                        "the retention sweep refused and was skipped: {error}"
-                    )),
-                },
-                None => retention.failures.push(
-                    "the backup.retention setting could not be read; the limit was not \
-                     applied this run"
-                        .to_owned(),
-                ),
+                }
+                None => retention.failures.push(RetentionLine::KeepUnreadable),
             }
             // The round-1 P2-1 containment: a swallowed store error
             // of SQLite's FATAL classes (I/O, full disk, out of
@@ -455,9 +476,13 @@ where
                         // it, D-051's rule on the file-log half).
                     }
                     Err(error) => {
-                        journal.failures.push(format!(
-                            "the project result of a run row was not journaled: {error}"
-                        ));
+                        // The typed line (D-553): WHICH entry shape
+                        // refused and the classified §10 code — the
+                        // class-only facts of the swallow, never the
+                        // error's composed `Display`.
+                        journal.failures.push(JournalLine::ProjectResult {
+                            code: crate::commands::activity_log_to_app_error(error).code,
+                        });
                         // The P2-1 liveness probe, spelled for this
                         // swallow point: a fatal-class insert failure
                         // rolled the transaction back — refuse now,
@@ -482,9 +507,11 @@ where
                     // whether the line lands).
                 }
                 Err(error) => {
-                    journal
-                        .failures
-                        .push(format!("the run summary was not journaled: {error}"));
+                    // The typed line (D-553): the summary's own shape
+                    // and the classified §10 code.
+                    journal.failures.push(JournalLine::RunSummary {
+                        code: crate::commands::activity_log_to_app_error(error).code,
+                    });
                     transaction_alive(tx)?;
                 }
             }
@@ -505,12 +532,9 @@ where
         },
         Err(error) => DirtyReport {
             changes: Vec::new(),
-            // Class-only (SEC-008): the §10 code literal, no
-            // interpolated params.
-            failure: Some(format!(
-                "the after-sync recalculation refused: {}",
-                error.code.as_str()
-            )),
+            // Class-only (SEC-008, D-553 typed): the §10 code, the
+            // class-only fact — never a composed string.
+            failure: Some(error.code),
         },
     };
 

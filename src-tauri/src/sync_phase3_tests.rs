@@ -763,12 +763,12 @@ fn a_failed_write_marks_the_row_and_the_run_continues() {
     };
     assert_eq!(*code, ErrorCode::WriteFailed);
     assert!(
-        message.contains(
+        message.to_string().contains(
             first_resolved
                 .to_str()
                 .expect("the canonical path is UTF-8")
         ),
-        "the class-only message carries the path and OS facts: {message}"
+        "the class-only message carries the path and OS facts: {message:?}"
     );
     let details = details.as_ref().expect("an OS refusal carries details");
     assert_eq!(
@@ -886,8 +886,8 @@ fn a_root_swapped_between_phases_fails_the_write_and_the_external_file_untouched
     };
     assert_eq!(*code, ErrorCode::WriteFailed);
     assert!(
-        message.contains("anchoring the write"),
-        "the typed Display names the anchor step: {message}"
+        message.to_string().contains("anchoring the write"),
+        "the typed Display names the anchor step: {message:?}"
     );
     let details = details
         .as_ref()

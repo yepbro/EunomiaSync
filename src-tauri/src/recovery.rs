@@ -207,7 +207,14 @@ impl RecoveryError {
         match self {
             RecoveryError::InvalidBackupName { name, reason } => {
                 let mut error = AppError::new(ErrorCode::Validation);
-                error.params.insert("name".to_owned(), name.clone());
+                // D-115's bounded echo (D-553): the name is CALLER
+                // input, unbounded by definition, and it rides the
+                // params the `*_failed` edges write to the log — the
+                // echo is capped at 64 code points with the truncation
+                // named, never the whole string.
+                error
+                    .params
+                    .insert("name".to_owned(), crate::commands::bounded_echo(name));
                 error
                     .params
                     .insert("reason".to_owned(), reason.as_str().to_owned());

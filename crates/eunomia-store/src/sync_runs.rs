@@ -78,6 +78,7 @@
 //! one owner per policy.
 
 use std::fmt;
+use std::io;
 
 use rusqlite::Connection;
 
@@ -324,6 +325,504 @@ impl PartialEq for SyncRunsError {
 impl From<rusqlite::Error> for SyncRunsError {
     fn from(err: rusqlite::Error) -> Self {
         SyncRunsError::Sql(err)
+    }
+}
+
+// ---- The diagnostic vocabularies (D-553) ---------------------------------------
+//
+// The sync-run writers used to take `error_code`/`error_message`/
+// `details` as `&str` — three free TEXT channels into stored
+// diagnostics whose class-only safety ("never file content") rested
+// on a doc sentence at every producer. The journal's SEC-008
+// guarantee is structural instead (the validating
+// [`crate::action_log::FailureCode`] newtype plus the closed
+// [`crate::action_log::Details`] enum), and these two enums give the
+// sync-run rows the same structure: no variant accepts free
+// diagnostic text (the `String` fields are contractually real paths,
+// machine ids and digests — the vocabulary's whole surface).
+
+/// The message half of a per-project sync verdict (§9.4 phases 1 and
+/// 3): the closed vocabulary [`mark_project_skipped`] and
+/// [`mark_project_failed`] store in `error_message`.
+///
+/// No variant accepts free DIAGNOSTIC text: every field is a
+/// compile-time class literal, a real path, an OS failure, a count,
+/// or a digest — the `String` fields are contractually the fs
+/// layer's own paths and machine ids, never composed prose — and
+/// [`fmt::Display`] renders the class-only line the row keeps and
+/// the app layer's §10 log
+/// line carries. The app layer converts its typed filesystem/core
+/// verdicts into this vocabulary (phase 1's skip table, phase 3's
+/// write-failure table); the mirroring of the fs crate's own
+/// sentence shapes is the price of the layering rule (the store
+/// cannot depend on `eunomia-fs`), accepted once here so the channel
+/// itself is closed. Not `Clone` — `io::Error` is not, and the
+/// producers move their verdicts into the writer call.
+#[derive(Debug)]
+pub enum VerdictMessage {
+    // ---- §9.4 phase 1 step 1: the availability gate ----
+    /// The project folder does not exist (moved, deleted, unmounted).
+    FolderMissing {
+        /// The OS refusal behind the missing folder.
+        source: io::Error,
+    },
+    /// The registered path exists but is not a directory.
+    FolderNotADirectory,
+    /// The folder cannot be inspected or read.
+    FolderNotReadable {
+        /// The OS refusal behind the unreadable folder.
+        source: io::Error,
+    },
+    /// The folder is readable but has no `.git` entry.
+    FolderNoGitEntry,
+    // ---- the built target path's invariants ----
+    /// The built target path has no project root.
+    BuiltTargetNoRoot,
+    /// The built target path's file name is not UTF-8.
+    BuiltTargetNoUtf8Name,
+    // ---- §9.4 phase 1 step 2: the resolved-target gate ----
+    /// The target path does not resolve to a real file (broken link).
+    TargetBrokenLink {
+        /// The resolved target's path.
+        path: String,
+        /// The OS refusal behind the broken resolution.
+        source: io::Error,
+    },
+    /// The resolved target lands outside the project root.
+    TargetOutsideRoot {
+        /// The resolved target's path.
+        path: String,
+        /// The project root it left.
+        root: String,
+    },
+    /// The target path is a directory.
+    TargetIsDirectory {
+        /// The target's path.
+        path: String,
+    },
+    /// The target entry is not a regular file (the D-131 class-only
+    /// literal — a FIFO, socket or device node, T-589/D-532).
+    TargetNotRegularFile,
+    /// The target path cannot be inspected.
+    TargetNotReadable {
+        /// The target's path.
+        path: String,
+        /// The OS refusal behind the inspection.
+        source: io::Error,
+    },
+    // ---- §9.4 phase 1 step 3: the write-rights gate ----
+    /// The folder of the target is not writable.
+    FolderNotWritable {
+        /// The target's path.
+        path: String,
+        /// The OS refusal behind the rights verdict.
+        source: io::Error,
+    },
+    /// The target file is marked read-only.
+    TargetFileReadOnly {
+        /// The target's path.
+        path: String,
+    },
+    /// The write-access probe could not answer.
+    WriteProbeFailed {
+        /// The target's path.
+        path: String,
+        /// The OS refusal behind the probe.
+        source: io::Error,
+    },
+    // ---- §9.4 phase 1 step 4: the read gate ----
+    /// The existing target exists but cannot be read.
+    ExistingTargetNotReadable {
+        /// The OS refusal behind the read.
+        source: io::Error,
+    },
+    /// The scheme-B file is not valid UTF-8.
+    SchemeNotUtf8,
+    /// The scheme-B marker pair is invalid (core's own verdict —
+    /// class and line numbers, never file content).
+    MarkersInvalid(
+        /// The marker parse's typed refusal.
+        eunomia_core::markers::MarkersError,
+    ),
+    // ---- §9.4 phase 3: the atomic write ----
+    /// The staging name was refused (the fs crate's class-only
+    /// refusal, re-spelled as a compile-time literal).
+    StagingNameRefused {
+        /// The refusal's class line.
+        class: &'static str,
+    },
+    /// No space on the project volume: the pre-write check's
+    /// shortage verdict, or the OS refusing a write-path step.
+    NoSpace {
+        /// The target the write demanded space for.
+        path: String,
+        /// The free bytes the pre-write source reported, when it
+        /// could answer.
+        free: Option<u64>,
+        /// The byte count the write demanded.
+        required: u64,
+        /// The OS no-space refusal when the verdict came from the
+        /// write path.
+        source: Option<io::Error>,
+        /// The staging-file removal outcome (`None` = removed or
+        /// nothing existed; `Some` = the staging file is still on
+        /// disk and the sweep's retry owns it) — the fact the fs
+        /// `Display`'s own suffix carries, kept so the row's message
+        /// loses nothing (D-553's round-1 P2-2).
+        cleanup: Option<io::Error>,
+    },
+    /// A §9.5 pipeline step refused.
+    WriteStepFailed {
+        /// The step's class line ("replacing the target", …).
+        step: &'static str,
+        /// The path the failed step was operating on.
+        path: String,
+        /// The OS refusal behind the step.
+        source: io::Error,
+        /// The staging-file removal outcome, identical in meaning to
+        /// [`VerdictMessage::NoSpace`]'s.
+        cleanup: Option<io::Error>,
+    },
+    /// The replace stayed locked through the §9.5 retries (Windows).
+    TargetLocked {
+        /// The locked target's path.
+        path: String,
+        /// The last OS refusal.
+        source: io::Error,
+        /// The staging-file removal outcome, identical in meaning to
+        /// [`VerdictMessage::NoSpace`]'s.
+        cleanup: Option<io::Error>,
+    },
+    /// The post-write re-read check failed.
+    VerifyFailed {
+        /// The re-read target's path.
+        path: String,
+        /// The expected digest (the SHA-256 of the bytes handed in).
+        expected_sha256_hex: String,
+        /// The digest the re-read actually measured, when the file
+        /// could be read.
+        actual_sha256_hex: Option<String>,
+        /// The OS refusal when the file could not be read back at
+        /// all.
+        source: Option<io::Error>,
+    },
+}
+
+impl fmt::Display for VerdictMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            VerdictMessage::FolderMissing { source } => {
+                write!(f, "project folder does not exist: {source}")
+            }
+            VerdictMessage::FolderNotADirectory => {
+                write!(f, "project path is not a directory")
+            }
+            VerdictMessage::FolderNotReadable { source } => {
+                write!(f, "project folder cannot be read: {source}")
+            }
+            VerdictMessage::FolderNoGitEntry => {
+                write!(f, "project folder contains no .git entry")
+            }
+            VerdictMessage::BuiltTargetNoRoot => {
+                write!(f, "the built target path has no project root")
+            }
+            VerdictMessage::BuiltTargetNoUtf8Name => {
+                write!(f, "the built target path has no UTF-8 file name")
+            }
+            VerdictMessage::TargetBrokenLink { path, source } => {
+                write!(
+                    f,
+                    "target path {path} does not resolve to a real file: {source}"
+                )
+            }
+            VerdictMessage::TargetOutsideRoot { path, root } => {
+                write!(
+                    f,
+                    "target path {path} resolves outside the project root {root}"
+                )
+            }
+            VerdictMessage::TargetIsDirectory { path } => {
+                write!(f, "target path {path} is a directory")
+            }
+            VerdictMessage::TargetNotRegularFile => {
+                write!(f, "the target entry is not a regular file")
+            }
+            VerdictMessage::TargetNotReadable { path, source } => {
+                write!(f, "target path {path} cannot be inspected: {source}")
+            }
+            VerdictMessage::FolderNotWritable { path, source } => {
+                write!(
+                    f,
+                    "no write rights to the folder of target {path}: {source}"
+                )
+            }
+            VerdictMessage::TargetFileReadOnly { path } => {
+                write!(f, "target file {path} is marked read-only")
+            }
+            VerdictMessage::WriteProbeFailed { path, source } => {
+                write!(f, "write-access probe failed for target {path}: {source}")
+            }
+            VerdictMessage::ExistingTargetNotReadable { source } => {
+                write!(f, "the existing target cannot be read: {source}")
+            }
+            VerdictMessage::SchemeNotUtf8 => {
+                write!(f, "the scheme-B file is not valid UTF-8")
+            }
+            VerdictMessage::MarkersInvalid(source) => write!(f, "{source}"),
+            VerdictMessage::StagingNameRefused { class } => {
+                write!(f, "the staging name was refused: {class}")
+            }
+            VerdictMessage::NoSpace {
+                path,
+                free,
+                required,
+                source,
+                cleanup,
+            } => {
+                match (free, source) {
+                    (Some(free), None) => write!(
+                        f,
+                        "not enough space on the volume of {path}: {free} bytes \
+                         available, {required} required"
+                    ),
+                    (_, Some(source)) => {
+                        write!(f, "no space left while writing {path}: {source}")
+                    }
+                    (None, None) => {
+                        write!(f, "no space left for {path}: {required} bytes required")
+                    }
+                }?;
+                // The fs Display's own suffix, kept so the row's
+                // message loses nothing (D-553's round-1 P2-2).
+                if let Some(cleanup) = cleanup {
+                    write!(f, "; the staging file could not be removed: {cleanup}")?;
+                }
+                Ok(())
+            }
+            VerdictMessage::WriteStepFailed {
+                step,
+                path,
+                source,
+                cleanup,
+            } => {
+                write!(f, "the atomic write failed while {step} {path}: {source}")?;
+                if let Some(cleanup) = cleanup {
+                    write!(f, "; the staging file could not be removed: {cleanup}")?;
+                }
+                Ok(())
+            }
+            // The count is the spec row's own literal ("3 retries
+            // failed", §10's E_FILE_LOCKED situation) — the schedule
+            // it counts is eunomia-fs's pin, spelled here once.
+            VerdictMessage::TargetLocked {
+                path,
+                source,
+                cleanup,
+            } => {
+                write!(
+                    f,
+                    "the atomic write failed while replacing the target {path}: \
+                     the file is locked by another process, 3 retries failed: \
+                     {source}"
+                )?;
+                if let Some(cleanup) = cleanup {
+                    write!(f, "; the staging file could not be removed: {cleanup}")?;
+                }
+                Ok(())
+            }
+            VerdictMessage::VerifyFailed {
+                path,
+                expected_sha256_hex,
+                actual_sha256_hex,
+                source,
+            } => {
+                write!(f, "the written file {path} failed the check")?;
+                match (actual_sha256_hex, source) {
+                    (Some(actual), _) => {
+                        write!(f, ": sha256 {expected_sha256_hex} expected, {actual} found")
+                    }
+                    (None, Some(source)) => {
+                        write!(f, ": the file could not be read back: {source}")
+                    }
+                    (None, None) => write!(f, ": the file could not be read back"),
+                }
+            }
+        }
+    }
+}
+
+/// The rendered class-only line of a [`VerdictMessage`] — the ONLY
+/// form the sync-run writers accept for the `error_message` cell.
+///
+/// Constructible exclusively through [`VerdictMessage::render`]: the
+/// field is private and no other path mints one, so a free-formatted
+/// string (a `Display` of stored or caller text) has no route into
+/// the cell — the structural SEC-008 the journal's
+/// [`crate::action_log::FailureCode`] newtype gives the code column.
+/// `Clone` on purpose: the rendering is a fixed fact of the closed
+/// vocabulary, and the app layer's `'static` write closures carry
+/// their verdicts' lines by value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerdictLine(String);
+
+impl VerdictMessage {
+    /// The I/O error behind this verdict, when an OS call produced it
+    /// — the §10 OS facts for the app layer's `details` half (the
+    /// same error the rendering interpolates; the app's
+    /// `ErrorDetails::from_io_error` consumes exactly this shape, the
+    /// store's twin of the fs accessors the old free-string pipeline
+    /// read).
+    #[must_use]
+    pub fn io_error(&self) -> Option<&io::Error> {
+        match self {
+            VerdictMessage::FolderMissing { source }
+            | VerdictMessage::FolderNotReadable { source }
+            | VerdictMessage::TargetBrokenLink { source, .. }
+            | VerdictMessage::TargetNotReadable { source, .. }
+            | VerdictMessage::FolderNotWritable { source, .. }
+            | VerdictMessage::WriteProbeFailed { source, .. }
+            | VerdictMessage::ExistingTargetNotReadable { source }
+            | VerdictMessage::WriteStepFailed { source, .. }
+            | VerdictMessage::TargetLocked { source, .. } => Some(source),
+            VerdictMessage::NoSpace { source, .. } => source.as_ref(),
+            VerdictMessage::VerifyFailed { source, .. } => source.as_ref(),
+            VerdictMessage::FolderNotADirectory
+            | VerdictMessage::FolderNoGitEntry
+            | VerdictMessage::BuiltTargetNoRoot
+            | VerdictMessage::BuiltTargetNoUtf8Name
+            | VerdictMessage::TargetOutsideRoot { .. }
+            | VerdictMessage::TargetIsDirectory { .. }
+            | VerdictMessage::TargetNotRegularFile
+            | VerdictMessage::TargetFileReadOnly { .. }
+            | VerdictMessage::SchemeNotUtf8
+            | VerdictMessage::MarkersInvalid(_)
+            | VerdictMessage::StagingNameRefused { .. } => None,
+        }
+    }
+
+    /// Renders this verdict's class-only line into the storable,
+    /// wire-shaped form the writers take.
+    #[must_use]
+    pub fn render(&self) -> VerdictLine {
+        VerdictLine(self.to_string())
+    }
+}
+
+impl VerdictLine {
+    /// The rendered line, for storage.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Equality by the rendered line: two verdicts are the same refusal
+/// when their class-only renderings match — the io errors' own
+/// Display text is part of the rendering, so this is the equality the
+/// tests' `assert_eq!` over verdicts always meant.
+impl PartialEq for VerdictMessage {
+    fn eq(&self, other: &Self) -> bool {
+        self.render() == other.render()
+    }
+}
+
+impl fmt::Display for VerdictLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The details half of a run-level abort (§9.4 phases 1/2, the user
+/// stops, the failed-phase wrapper): the closed vocabulary
+/// [`abort_run`] stores in `details` — the same structural SEC-008
+/// [`VerdictMessage`] gives the per-project rows, spelled for the
+/// run row's own facts.
+#[derive(Debug, Clone)]
+pub enum AbortDetails {
+    /// §9.4 phase 1's free-space tail (`E_DISK_FULL`): the numbers
+    /// are the whole fact.
+    FreeSpace {
+        /// The free byte count the probe reported.
+        free: u64,
+        /// The byte count the backups demanded.
+        required: u64,
+    },
+    /// §9.4 phase 2's backup abort (`E_BACKUP_FAILED`): the failing
+    /// project's machine id, the copy refusal's class, the source
+    /// path the failing copy was made from (D-132's "the error's
+    /// paths" — a real path, the one fact the old free-text details
+    /// carried that the summary row keeps), and how many of this
+    /// run's copies could not be deleted.
+    BackupFailed {
+        /// The failing project's id (a machine identity — rule 8
+        /// does not keep it off diagnostics).
+        project_id: String,
+        /// The copy refusal's class (`NameFailed`, `CopyFailed`, …).
+        class: &'static str,
+        /// The failing copy's source path (the §10 "path" fact of
+        /// the abort, from the outcome's own frozen facts).
+        source_path: String,
+        /// How many of this run's copies the abort sweep could not
+        /// delete (the `ok`-record explanation inside an aborted
+        /// run).
+        refused_copies: usize,
+    },
+    /// The D-25 empty-build gate: the run stopped to ask.
+    EmptyBuildConfirmation {
+        /// How many projects the confirmation list holds.
+        count: usize,
+    },
+    /// §9.4 phase 2 step 3's cancel point: the user asked for this.
+    CancelledByUser,
+    /// The failed-phase wrapper's stop: which stage the run died at,
+    /// and under which §10 code.
+    PipelineStop {
+        /// The pipeline stage that failed (a compile-time literal).
+        stage: &'static str,
+        /// The original error's §10 code.
+        code: crate::action_log::FailureCode,
+    },
+}
+
+impl fmt::Display for AbortDetails {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AbortDetails::FreeSpace { free, required } => {
+                write!(f, "free {free} bytes, required {required} bytes")
+            }
+            AbortDetails::BackupFailed {
+                project_id,
+                class,
+                source_path,
+                refused_copies,
+            } => {
+                write!(
+                    f,
+                    "project {project_id}: the backup failed ({class}) for {source_path}"
+                )?;
+                if *refused_copies > 0 {
+                    write!(
+                        f,
+                        "; {refused_copies} copy(ies) of this run could not be \
+                         deleted"
+                    )?;
+                }
+                Ok(())
+            }
+            AbortDetails::EmptyBuildConfirmation { count } => {
+                write!(
+                    f,
+                    "awaiting the empty-build confirmation for {count} \
+                     project(s) (D-25)"
+                )
+            }
+            AbortDetails::CancelledByUser => {
+                write!(f, "cancelled by the user before the backups")
+            }
+            AbortDetails::PipelineStop { stage, code } => {
+                write!(f, "the run stopped at {stage}: {code}")
+            }
+        }
     }
 }
 
@@ -601,6 +1100,13 @@ pub fn create_running(
 /// short, class-only message for the summary row (the row's
 /// `target_path`/`build_hash` fingerprint stays untouched — the skip
 /// explains a build that already happened, it does not erase it).
+/// The code and the message are TYPED (D-553): the store's validating
+/// [`FailureCode`](crate::action_log::FailureCode) newtype and the
+/// [`VerdictLine`] rendering, whose ONLY constructor is the closed
+/// [`VerdictMessage`] vocabulary's [`render`](VerdictMessage::render) —
+/// the structural SEC-008 the journal already has, so a free-formatted
+/// string (the audit's "a future producer passes a formatted OS/IO
+/// error carrying file content") has no route into the cells.
 ///
 /// The UPDATE is scoped to the row's `not_started` source state: the
 /// transitions are a state machine's edges, and a caller driving one
@@ -626,14 +1132,14 @@ pub fn mark_project_skipped(
     conn: &Connection,
     run_id: &str,
     project_id: &str,
-    error_code: &str,
-    error_message: &str,
+    code: &crate::action_log::FailureCode,
+    message: &VerdictLine,
 ) -> Result<(), SyncRunsError> {
     let changed = conn.execute(
         "UPDATE sync_run_projects \
          SET status = 'skipped', error_code = ?3, error_message = ?4 \
          WHERE sync_run_id = ?1 AND project_id = ?2 AND status = 'not_started'",
-        rusqlite::params![run_id, project_id, error_code, error_message],
+        rusqlite::params![run_id, project_id, code.as_str(), message.as_str()],
     )?;
     row_was_there(changed)
 }
@@ -671,7 +1177,13 @@ pub fn mark_project_unchanged(
 /// Phase 1's run-level abort (§9.4's tail rule: the `E_DISK_FULL`
 /// free-space shortage): the run row goes `running → aborted` with
 /// the caller's finish timestamp, the §10 code, and a short
-/// class-only details line. The per-status counters stay at whatever
+/// class-only details line. The code and the details are TYPED
+/// (D-553): the store's validating [`FailureCode`](
+/// crate::action_log::FailureCode) newtype (an abort no §10 code
+/// backs — the user stops — passes `None`, which the writer stores
+/// as the recorded `""` no-code spelling, the reading pinned at the
+/// app layer's `run_error_code_or_none`, D-138) and the closed
+/// [`AbortDetails`] vocabulary. The per-status counters stay at whatever
 /// they were — they are phase 4's to fill (§9.4 phase 4; the module
 /// docs' ownership rule), and an aborted run's summary derives from
 /// the per-project rows, each of which keeps the verdict its own
@@ -703,14 +1215,23 @@ pub fn abort_run(
     conn: &Connection,
     run_id: &str,
     finished_at: &str,
-    error_code: &str,
-    details: &str,
+    code: Option<&crate::action_log::FailureCode>,
+    details: &AbortDetails,
 ) -> Result<(), SyncRunsError> {
     let changed = conn.execute(
         "UPDATE sync_runs \
          SET status = 'aborted', finished_at = ?2, error_code = ?3, details = ?4 \
          WHERE id = ?1 AND status = 'running'",
-        rusqlite::params![run_id, finished_at, error_code, details],
+        // D-138's no-code spelling: the column has no NULL input a
+        // user-shaped stop could offer, so `None` writes the empty
+        // literal the first run reader's reading is pinned at.
+        rusqlite::params![
+            run_id,
+            finished_at,
+            code.map(crate::action_log::FailureCode::as_str)
+                .unwrap_or(""),
+            details.to_string()
+        ],
     )?;
     if changed == 0 {
         return Err(SyncRunsError::Sql(rusqlite::Error::QueryReturnedNoRows));
@@ -814,12 +1335,17 @@ pub fn mark_project_written(
 /// (the atomic pipeline's four: `E_WRITE_FAILED`, `E_VERIFY_FAILED`,
 /// `E_FILE_LOCKED`, the write-time `E_DISK_FULL`) and a short,
 /// class-only message for the summary row — paths and OS codes only,
-/// never file content (SEC-008). The row's `target_path`/`build_hash`
-/// fingerprint stays untouched (the failure explains a build that
-/// happened, it does not erase it), and the project's backup copy and
-/// `last_synced_*` cells are deliberately not this function's to
-/// touch: §9.4's "the backup stays" and OUT-020's "a failed project
-/// keeps its previous sync state".
+/// never file content (SEC-008). Both arrive TYPED (D-553): the
+/// validating [`FailureCode`](crate::action_log::FailureCode) newtype
+/// and the [`VerdictLine`] rendering (whose only constructor is the
+/// closed [`VerdictMessage`] vocabulary's render), so the class-only
+/// claim is the type system's, not a doc sentence's. The row's
+/// `target_path`/`build_hash` fingerprint stays untouched (the
+/// failure explains a build that happened, it does not erase it), and
+/// the project's backup copy and `last_synced_*` cells are
+/// deliberately not this function's to touch: §9.4's "the backup
+/// stays" and OUT-020's "a failed project keeps its previous sync
+/// state".
 ///
 /// Scoped to the `not_started` source state like
 /// [`mark_project_skipped`] — the same wrong-state refusal.
@@ -838,14 +1364,14 @@ pub fn mark_project_failed(
     conn: &Connection,
     run_id: &str,
     project_id: &str,
-    error_code: &str,
-    error_message: &str,
+    code: &crate::action_log::FailureCode,
+    message: &VerdictLine,
 ) -> Result<(), SyncRunsError> {
     let changed = conn.execute(
         "UPDATE sync_run_projects \
          SET status = 'failed', error_code = ?3, error_message = ?4 \
          WHERE sync_run_id = ?1 AND project_id = ?2 AND status = 'not_started'",
-        rusqlite::params![run_id, project_id, error_code, error_message],
+        rusqlite::params![run_id, project_id, code.as_str(), message.as_str()],
     )?;
     row_was_there(changed)
 }

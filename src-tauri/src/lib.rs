@@ -1412,7 +1412,7 @@ pub(crate) fn start_database_session<R: Runtime>(app: &AppHandle<R>, mut databas
     match database.mark_interrupted_runs(&eunomia_store::values::now_utc()) {
         Ok(0) => {}
         Ok(count) => logging::sync_runs_interrupted(count),
-        Err(error) => logging::sync_runs_interrupt_failed(error.code.as_str()),
+        Err(error) => logging::sync_runs_interrupt_failed(error.code),
     }
     database.set_commit_hook(dirty_recalc::commit_hook(app.clone()));
     match database.ensure_daily_backup(jiff::Timestamp::now()) {

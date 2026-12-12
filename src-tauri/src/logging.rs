@@ -203,7 +203,8 @@ use tracing::Subscriber;
 use tracing_appender::non_blocking::WorkerGuard;
 
 use crate::config::LogLevel;
-use crate::errors::AppError;
+use crate::errors::{AppError, ErrorCode};
+use eunomia_store::sync_runs::{AbortDetails, VerdictMessage};
 
 /// The log file name before the date stamp (spec §5.5:
 /// `logs/eunomiasync.<date>.log`). The suffix is [`LOG_FILE_SUFFIX`];
@@ -835,9 +836,11 @@ fn tracing_level(level: LogLevel) -> tracing::Level {
 // ---- SEC-008 event facade ---------------------------------------------------
 //
 // Everything below constructs the crate's tracing events. Signatures are
-// the SEC-008 vocabulary: paths, codes, IDs — no parameter can carry
-// instruction text or file content (see the module docs and the
-// `config_tests.rs` macros pin).
+// the SEC-008 vocabulary: paths, codes, IDs, closed enums — no parameter
+// can carry instruction text or file content (see the module docs, the
+// `config_tests.rs` macro-ban pin, and D-553's signature pin beside it:
+// no free-text `&str`/`String` parameter may enter a facade signature
+// outside the sanctioned, reason-recorded list).
 
 /// The startup completed: the data directory, layout, config and log are
 /// in place. Paths are allowed in logs (SEC-008); the effective level is
@@ -2101,7 +2104,11 @@ pub(crate) fn library_get_failed(error: &AppError) {
 }
 
 /// The `sync_run` command failed (T-118, §9.4, §10's every-error rule):
-/// the `projects_list_failed` shape over the Sync target. The reachable
+/// the `projects_list_failed` shape over the Sync target, with ONE
+/// recorded carve-out (D-553, the D-132/D-190 reconciliation): the
+/// `E_BACKUP_FAILED` envelope keeps its project NAME on the wire (the
+/// spec's one demand for exactly that message) but out of THIS line —
+/// see the code's own comment. The reachable
 /// §10 answers are the `E_SYNC_RUNNING` SYS-004 refusal of a second
 /// start (§9.4 phase 0 step 1), the honest no-database answer (the
 /// corrupt recovery state's `NoDatabase` fallback, or a
@@ -2118,6 +2125,27 @@ pub(crate) fn library_get_failed(error: &AppError) {
 /// phase 4 (D-051) and carried by [`sync_project_refused`] — a line
 /// here would double the §7.7 record.
 pub(crate) fn sync_run_failed(error: &AppError) {
+    // The D-132/D-190 reconciliation (D-553): the `E_BACKUP_FAILED`
+    // envelope is the ONE wire answer the spec demands carry the
+    // project NAME (UI-011's "Where" row interpolates exactly it),
+    // and D-190 makes that name stored user text — so the file-log
+    // view of exactly that code keeps the code, the OS facts and the
+    // source path (a real path, the log vocabulary SEC-008 permits)
+    // and omits the `params` map (whose `project` member carries the
+    // name) and the composed `os_message` (which embeds the name and
+    // the slug-bearing §5.5 folder path). Every other code's envelope
+    // logs its full payload unchanged.
+    if error.code == ErrorCode::BackupFailed {
+        tracing::error!(
+            target: "eunomia::sync",
+            code = error.code.as_str(),
+            path = ?error.params.get("path"),
+            os_code = ?error.details.as_ref().and_then(|details| details.os_code),
+            os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
+            "running a sync failed"
+        );
+        return;
+    }
     tracing::error!(
         target: "eunomia::sync",
         code = error.code.as_str(),
@@ -2138,10 +2166,10 @@ pub(crate) fn sync_run_failed(error: &AppError) {
 /// (`sync_run_failed`'s line, the same call) names the cause that
 /// stopped the run, this one names the abort that could not land —
 /// two facts, two lines, neither pretending the run finished.
-pub(crate) fn sync_run_abort_refused(code: &str) {
+pub(crate) fn sync_run_abort_refused(code: ErrorCode) {
     tracing::error!(
         target: "eunomia::sync",
-        code,
+        code = code.as_str(),
         "writing the failed run's aborted row was refused; the run row stays running"
     );
 }
@@ -2150,19 +2178,22 @@ pub(crate) fn sync_run_abort_refused(code: &str) {
 /// gate's answer (`NeedsConfirmation` — the UI re-calls with
 /// `confirm_empty=true` or declines) and the cancel point's (§9.4's
 /// "declining cancels the whole run"; after phase 2 no stop exists).
-/// `info` + the fixed class-only `reason`: the stop is a decision, not
-/// a failure, and the run row's `aborted` details cell carries the same
-/// sentence. The §7.7 journal's own half (T-337/D-234): the CANCEL
+/// `info` + the typed [`AbortDetails`] the stop also wrote into the
+/// row (D-553: the reason is the closed abort vocabulary — a
+/// class-only line, never a composed string, so the facade parameter
+/// is the store's enum): the stop is a decision, not a failure, and
+/// the run row's `aborted` details cell carries the same sentence.
+/// The §7.7 journal's own half (T-337/D-234): the CANCEL
 /// point's stop transaction journals a `sync.run_cancelled` entry
 /// (info/user/skipped — the unmirrored shape, so this line stays the
 /// file log's only record of the stop, carrying the reason the entry
 /// cannot); the D-25 gate's stop still journals nothing (the decline
 /// rides no code path — the gate row is the queryable truth, D-223
 /// reading 5, D-217).
-pub(crate) fn sync_run_aborted(reason: &str) {
+pub(crate) fn sync_run_aborted(reason: &AbortDetails) {
     tracing::info!(
         target: "eunomia::sync",
-        reason,
+        reason = %reason,
         "the sync run was stopped before the backups"
     );
 }
@@ -2315,10 +2346,10 @@ pub(crate) fn sync_runs_interrupted(count: usize) {
 /// D-054 startup-housekeeping degrade), and the next restart retries
 /// the idempotent sweep. The `code` is the store failure's §10
 /// literal — the class-only fact, never the error's params.
-pub(crate) fn sync_runs_interrupt_failed(code: &str) {
+pub(crate) fn sync_runs_interrupt_failed(code: ErrorCode) {
     tracing::error!(
         target: "eunomia::sync",
-        code,
+        code = code.as_str(),
         "marking interrupted the runs left running by a dead process was refused; \
          the rows stay running and the next restart retries"
     );
@@ -2326,51 +2357,116 @@ pub(crate) fn sync_runs_interrupt_failed(code: &str) {
 
 /// One per-project refusal of a finished run (T-118, §10's every-error
 /// rule: "every error is written to the log with its code, project,
-/// path, and OS code"): the §10 code travels as the code literal, the
+/// path, and OS code"): the §10 code travels as the typed
+/// [`ErrorCode`](crate::errors::ErrorCode), the
 /// OS facts ride `details` when an OS call produced the refusal (the
 /// row has no column for them — D-131's round-1 P3-5 and D-133 added
 /// them to the outcomes FOR this line), and the message is the
-/// refusal's own class-only Display (paths and codes, never file
-/// content — SEC-008 holds at the producers). `failed` picks the
+/// store's closed [`VerdictMessage`] vocabulary (D-553: the enum's
+/// class-only `Display` — paths and codes, never file content — so
+/// the parameter is typed, never a free `&str` a producer could pour
+/// composed text into). `failed` picks the
 /// level: a skip is the deliberate warn of a project the run walked
 /// past, a failure the error of a write that refused. The §7.7 journal
 /// entries are phase 4's (D-051); this is the file log's half.
 pub(crate) fn sync_project_refused(
     failed: bool,
-    code: &str,
+    code: ErrorCode,
     os_code: Option<i32>,
     os_kind: Option<&str>,
-    message: &str,
+    message: &VerdictMessage,
 ) {
     // `tracing::event!` takes its level as a macro-time constant, so
     // the two levels are two spelled events over the one payload.
     if failed {
         tracing::error!(
             target: "eunomia::sync",
-            code,
+            code = code.as_str(),
             os_code = ?os_code,
             os_kind = ?os_kind,
-            message,
+            message = %message,
             "a project's write of the run was refused"
         );
     } else {
         tracing::warn!(
             target: "eunomia::sync",
-            code,
+            code = code.as_str(),
             os_code = ?os_code,
             os_kind = ?os_kind,
-            message,
+            message = %message,
             "a project of the run was skipped"
         );
     }
+}
+
+/// One retention failure of a finished run's housekeeping (D-553, the
+/// typed payload of [`sync_run_degraded`]'s retention member): the
+/// class of the refusal, the `backup_records` row it is about, and
+/// the §5.5 path — present ONLY when the deletion guard accepted the
+/// cell (a real path; a guard-refused cell is arbitrary database
+/// text and carries none, the D-358 posture). The two run-level
+/// members spell the sweep's own refusals, which no record backs.
+///
+/// The fields' production reader is the `?retention` field of the
+/// [`sync_run_degraded`] event (derived `Debug` — which the
+/// dead-code lint deliberately ignores, hence the allow): the
+/// class-only rendering IS the payload.
+#[derive(Debug)]
+#[allow(dead_code)] // read through the event's Debug rendering; tested today
+pub(crate) enum RetentionLine {
+    /// One record the sweep could not prune: the refusal class, the
+    /// row id, and the §5.5 path when the deletion guard accepted
+    /// the cell.
+    Record {
+        /// The refusal's class-only kind literal.
+        kind: &'static str,
+        /// The `backup_records` id.
+        record_id: String,
+        /// The record's §5.5 relative layout path — only for
+        /// guard-accepted cells.
+        path: Option<String>,
+    },
+    /// The retention sweep itself was refused and skipped (a SQL
+    /// class): no record is implicated.
+    SweepRefused,
+    /// The `backup.retention` keep limit could not be read, so the
+    /// sweep did not run.
+    KeepUnreadable,
+}
+
+/// One journal insert refusal of a finished run's housekeeping
+/// (D-553): which entry shape refused, and under which §10 code —
+/// the class-only facts of the swallow phase 4 reports. The code
+/// field's production reader is the `?journal` field of the
+/// [`sync_run_degraded`] event (derived `Debug` — which the
+/// dead-code lint deliberately ignores, hence the allow).
+#[derive(Debug)]
+#[allow(dead_code)] // read through the event's Debug rendering; tested today
+pub(crate) enum JournalLine {
+    /// A per-project `sync.project_result` entry could not be
+    /// journaled.
+    ProjectResult {
+        /// The refused insert's classified §10 code.
+        code: ErrorCode,
+    },
+    /// The run's `sync.run_finished` summary entry could not be
+    /// journaled.
+    RunSummary {
+        /// The refused insert's classified §10 code.
+        code: ErrorCode,
+    },
 }
 
 /// The never-fatal aftermath of a finished run (T-118, D-134's
 /// follow-up: "T-118's log lines consume RetentionReport/
 /// JournalReport/DirtyReport"): the retention sweep's, the journal's
 /// and the after-commit dirty pass's reported refusals, counted and
-/// carried as their own class-only lines (the reports are Display
-/// strings the services built; SEC-008 holds at their producers).
+/// carried as TYPED payloads (D-553: [`RetentionLine`] and
+/// [`JournalLine`] for the two report members, the §10
+/// [`ErrorCode`](crate::errors::ErrorCode) for the dirty refusal —
+/// the free `&[String]`/`&str` parameters this edge used to take
+/// were the route a refused `backup_records.backup_path` cell took
+/// into the file log; the closed types cannot carry composed text).
 /// `warn`: the verdict is committed, the summary was served, and the
 /// next trigger retries everything that refused (D-122/D-121's
 /// at-least-once). The watcher's after-sync refresh is NOT a member
@@ -2378,12 +2474,16 @@ pub(crate) fn sync_project_refused(
 /// watch pass is the service's own §10 line
 /// ([`file_watch_pass_failed`], D-155) — the retired `watch` member
 /// answered for an await that no longer exists.
-pub(crate) fn sync_run_degraded(retention: &[String], journal: &[String], dirty: Option<&str>) {
+pub(crate) fn sync_run_degraded(
+    retention: &[RetentionLine],
+    journal: &[JournalLine],
+    dirty: Option<ErrorCode>,
+) {
     tracing::warn!(
         target: "eunomia::sync",
         retention_failures = retention.len(),
         journal_failures = journal.len(),
-        dirty_failure = dirty,
+        dirty_failure = ?dirty.map(ErrorCode::as_str),
         retention_lines = ?retention,
         journal_lines = ?journal,
         "the finished sync's housekeeping reported failures; the verdict stands"
@@ -4529,7 +4629,7 @@ mod tests {
 
         tracing::subscriber::with_default(subscriber, || {
             sync_runs_interrupted(2);
-            sync_runs_interrupt_failed("E_DB_LOCKED");
+            sync_runs_interrupt_failed(crate::errors::ErrorCode::DbLocked);
         });
         drop(guard);
 
@@ -5814,6 +5914,71 @@ mod tests {
                 && log
                     .contains("os_message=Some(\"a stored state cell is outside its vocabulary\")"),
             "the corrupt-cell line carries the corrupt-cell diagnostic, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn the_backup_failed_envelope_logs_class_only_never_the_name() {
+        // D-553 (the D-132/D-190 reconciliation, red-first): the
+        // `E_BACKUP_FAILED` envelope is the ONE wire answer the spec
+        // demands carry the project NAME (UI-011, D-132's recorded
+        // exception), and D-190 makes that same name stored user
+        // text — so the file-log view of exactly that code keeps the
+        // code, the OS facts and the source path (a real path, the
+        // log vocabulary SEC-008 permits) and omits the `project`
+        // param and the composed `os_message` (which embeds the name
+        // and the slug-bearing §5.5 folder path). Every other code's
+        // envelope logs unchanged.
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+
+        // The envelope `backup_failed_envelope` builds, verbatim in
+        // shape: the name on the wire params, the composed line in
+        // the collapsed-details message.
+        let name = "Sensitive Project Name";
+        let composed = format!(
+            "project {name}: backing up /repo/AGENTS.md into \
+             /data/backups/0193__sensitive-project-name failed: the copy \
+             could not be made. Fix the cause and run the sync again."
+        );
+        let mut envelope = AppError::new(crate::errors::ErrorCode::BackupFailed);
+        envelope
+            .params
+            .insert("project".to_owned(), name.to_owned());
+        envelope
+            .params
+            .insert("path".to_owned(), "/repo/AGENTS.md".to_owned());
+        envelope.details = Some(crate::errors::ErrorDetails {
+            os_code: Some(13),
+            os_kind: Some("CopyFailed".to_owned()),
+            os_message: Some(composed),
+        });
+
+        tracing::subscriber::with_default(subscriber, || {
+            sync_run_failed(&envelope);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains("code=\"E_BACKUP_FAILED\"")
+                && log.contains("os_code=Some(13)")
+                && log.contains("os_kind=Some(\"CopyFailed\")")
+                && log.contains("/repo/AGENTS.md"),
+            "the line keeps the code, the OS facts and the real source \
+             path, got: {log}"
+        );
+        assert!(
+            !log.contains(name),
+            "the project NAME (stored user text, D-190) stays off the log \
+             line while riding the wire envelope (D-132), got: {log}"
+        );
+        assert!(
+            !log.contains("sensitive-project-name") && !log.contains("Fix the cause"),
+            "neither the slug-bearing folder path nor the composed \
+             os_message reaches the log, got: {log}"
         );
         drop(temp);
     }

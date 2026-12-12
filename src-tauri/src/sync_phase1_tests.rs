@@ -1451,7 +1451,10 @@ fn a_non_regular_target_entry_skips_instead_of_blocking_the_phase() {
         );
     };
     assert_eq!(*code, ErrorCode::ProjectUnavailable);
-    assert_eq!(message, "the target entry is not a regular file");
+    assert_eq!(
+        message.to_string(),
+        "the target entry is not a regular file"
+    );
     assert!(matches!(
         verdict_of(&outcome, &healthy),
         PreflightVerdict::Ready(_)

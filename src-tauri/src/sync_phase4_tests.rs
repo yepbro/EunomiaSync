@@ -862,6 +862,124 @@ fn a_retention_refusal_is_reported_and_never_changes_the_verdict() {
     assert_eq!(run_row_of(&app, &run_id).status, SyncRunStatus::Success);
 }
 
+#[test]
+fn a_hostile_backup_path_cell_reports_class_and_record_id_only() {
+    // D-553's acceptance criterion, red-first: a `backup_path` cell
+    // the deletion guard refuses is not a path — it is arbitrary
+    // database text ("corruption, a hand-edited database", the store
+    // module's own words) — so neither the report the finish carries
+    // nor the `sync_run_degraded` warn line may carry any of it: the
+    // class and the record id are the whole payload (the D-358
+    // posture applied to the store's retention report). The cell is
+    // planted by direct SQL: the writers' own path discipline is
+    // exactly what tampering bypasses.
+    let (temp, app, repos) = phase4_app();
+    let (project_id, repo) = seed_repo_project(&app, &repos, 1);
+    seed_assigned_instruction(&app, &project_id, "Be backed up.");
+    fs::write(repo.join("AGENTS.md"), old_sync_file("Old text."))
+        .expect("pre-writing the target must work");
+
+    let (run_id, phase1) = chain_through_phase3(&app, temp.path());
+    // The pair's real copy: phase 2 wrote it this run; its
+    // `source_path` keys the pair the hostile record must join.
+    let source_path = {
+        let database = database_of(&app);
+        let run_id = run_id.clone();
+        tauri::async_runtime::block_on(database.run(move |tx| {
+            let source = tx
+                .query_row(
+                    "SELECT source_path FROM backup_records WHERE sync_run_id = ?1 LIMIT 1",
+                    [&run_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .map_err(crate::db::sqlite_error_to_app_error)?;
+            Ok::<_, AppError>(source)
+        }))
+        .expect("reading the real copy's source path must work")
+    };
+
+    // The hostile cell: multi-megabyte, control characters — the
+    // audit's exact scenario (a megabyte-scale or control-bearing
+    // cell rotating the whole log away). The sentinel spellings make
+    // any leak of it assertable.
+    let hostile = format!("h0sti1e\u{1}ce11\u{7}{}", "\u{2603}".repeat(1_000_000));
+    {
+        let database = database_of(&app);
+        let project_id = project_id.clone();
+        let source_path = source_path.clone();
+        let hostile = hostile.clone();
+        tauri::async_runtime::block_on(database.run(move |tx| {
+            tx.execute(
+                "INSERT INTO backup_records (id, project_id, sync_run_id, source_path, \
+                 backup_path, size_bytes, sha256, status, created_at) \
+                 VALUES ('rec-hostile', ?1, NULL, ?2, ?3, 0, 'hostile-digest', 'ok', \
+                 '2026-11-19T07:00:00.000Z')",
+                rusqlite::params![project_id, source_path, hostile],
+            )
+            .map_err(crate::db::sqlite_error_to_app_error)?;
+            Ok::<_, AppError>(())
+        }))
+        .expect("planting the hostile record must work");
+    }
+    set_retention(&app, 1);
+
+    let (outcome, _dirty_calls, _seam_saw) =
+        run_phase4_counting(&app, &phase1, &run_id, temp.path(), first_finish_instant());
+
+    // The refusal is reported exactly once, and the verdict stands —
+    // the same posture as the removal refusal above.
+    assert_eq!(outcome.retention.pruned, 0, "nothing left the disk");
+    assert_eq!(
+        outcome.retention.failures.len(),
+        1,
+        "the refused cell is reported, exactly once"
+    );
+    assert_eq!(outcome.run.status, SyncRunStatus::Success);
+    assert_eq!(run_row_of(&app, &run_id).status, SyncRunStatus::Success);
+
+    // The payload discipline, on both surfaces that carry the report:
+    // the typed report (whatever its element type is) and the warn
+    // line the command emits from it. The call is spelled exactly as
+    // `sync_run_with` spells it, so the composition under test is
+    // the production one.
+    let report_text = format!("{:?}", outcome.retention.failures);
+    let report_head: String = report_text.chars().take(200).collect();
+    assert!(
+        !report_text.contains("h0sti1e") && !report_text.contains('\u{2603}'),
+        "the report carries none of the refused cell (D-358: deleted, \
+         not truncated), got: {report_head}"
+    );
+    assert!(
+        report_text.contains("rec-hostile"),
+        "the report names the record it refused, got: {report_head}"
+    );
+    let capture = crate::ipc_tests::WarnCapture::new();
+    let subscriber = crate::ipc_tests::warn_capture_subscriber(&capture);
+    tracing::subscriber::with_default(subscriber, || {
+        // The dirty member is not this test's subject; the retention
+        // report is — the call spells the production argument list.
+        crate::logging::sync_run_degraded(
+            &outcome.retention.failures,
+            &outcome.journal.failures,
+            None,
+        );
+    });
+    let log = capture.text();
+    let log_head: String = log.chars().take(200).collect();
+    assert!(
+        log.contains("rec-hostile") && log.contains("path-refused"),
+        "the log line names the record and the refusal class: {log}"
+    );
+    assert!(
+        !log.contains("h0sti1e")
+            && !log.contains('\u{2603}')
+            && !log.contains('\u{1}')
+            && !log.contains('\u{7}'),
+        "none of the refused cell reaches the log line (the audit's \
+         rotation scenario), got: {log_head}"
+    );
+}
+
 // ---- the partial and failed verdicts ------------------------------------
 
 #[test]
@@ -1539,8 +1657,14 @@ fn a_second_finish_of_one_run_refuses_before_any_stamp_or_prune() {
                 tx,
                 &aborted_id,
                 "2026-11-21T12:00:00.000Z",
-                "E_DISK_FULL",
-                "free 0 bytes, required 1 byte",
+                Some(
+                    &eunomia_store::action_log::FailureCode::new("E_DISK_FULL")
+                        .expect("the test code is registry-shaped"),
+                ),
+                &eunomia_store::sync_runs::AbortDetails::FreeSpace {
+                    free: 0,
+                    required: 1,
+                },
             )
             .map_err(sync_runs_app_error_for_tests)
         }))
@@ -1614,8 +1738,11 @@ fn an_unreadable_retention_setting_is_swallowed_into_the_report() {
     assert_eq!(outcome.retention.pruned, 0);
     assert_eq!(outcome.retention.failures.len(), 1);
     assert!(
-        outcome.retention.failures[0].contains("backup.retention"),
-        "the report names the setting, class-only: {:?}",
+        matches!(
+            outcome.retention.failures[0],
+            crate::logging::RetentionLine::KeepUnreadable
+        ),
+        "the report names the unread keep limit, class-only: {:?}",
         outcome.retention.failures[0]
     );
     assert_eq!(run_row_of(&app, &run_id).status, SyncRunStatus::Success);

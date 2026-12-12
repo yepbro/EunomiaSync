@@ -1409,7 +1409,13 @@ each member manifest).
 SEC-008 is enforced structurally: every tracing event of the app is
 constructed in `logging.rs` from typed parameters (paths, operation
 codes, numeric IDs) — the event macros and `#[instrument]` are banned
-everywhere else by a `config_tests.rs` text pin, and the facade's
+everywhere else by a `config_tests.rs` text pin, no facade signature
+outside the sanctioned, reason-recorded list takes a free-text
+`&str`/`String` payload parameter (a second pin beside the macro ban,
+D-553: the sync edges take closed enums — the store's
+`VerdictMessage`/`AbortDetails` and the facade's
+`RetentionLine`/`JournalLine` — and the §10 codes travel as
+`ErrorCode`), and the facade's
 `file_event` primitive has no parameter that could carry instruction
 text or file content. The primitive is a tested, still-unused facet
 (`#[allow(dead_code)]`, the keep ruling D-163): the sync and backup

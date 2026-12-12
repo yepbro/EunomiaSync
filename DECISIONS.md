@@ -89400,3 +89400,306 @@ ever refactored away, `forbid` should extend to those crate roots;
 would turn a silent future deletion red — its home file is a frozen
 zone of the parallel tasks, so it rides a follow-up rather than this
 commit.
+
+### D-553 — T-601: the rule-8 family closed structurally — the retention report goes class-only, the logging facade and the sync-run writers take typed payloads, the E_VALIDATION builders clamp their echoes, and the E_BACKUP_FAILED name stays wire-only — the readings taken before the code — 2026-12-11
+
+Problem: the 2026-12-10 backend audit's rule-8/SEC-008 family
+(REPORT.md §3.2: part-3 P2, part-4 P2 ×2, part-5 P2, part-3 P3), five
+manifestations of user/stored text reaching diagnostics through free
+channels:
+
+1. `RetentionFailure` (backup_retention.rs) carried the refused
+   `backup_path` cell verbatim and its `Display` printed it — the
+   exact class D-358 removed from core's `BackupNameError` ("DELETED,
+   not truncated"; D-122's "the record id, the stored cell and a typed
+   reason" predated that ruling). The consumer chain
+   `sync_phase4` → `logging::sync_run_degraded` wrote the line into
+   the file log on every run holding such a row: a tampered cell of
+   any length and any control characters landed in
+   `logs/eunomiasync.<date>.log`.
+2. The facade accepted free text: `sync_run_degraded(retention:
+&[String], journal: &[String], dirty: Option<&str>)` and
+   `sync_project_refused(.., message: &str)` — channels whose safety
+   rested on producer discipline, the route manifestation 1 leaked
+   through; §10 code parameters were `&str` beside them.
+3. `rejected_field`/`rejected_setting` did not clamp their `value`
+   echo (10+ unbounded call sites: variant ids, scan paths, activity
+   filters, settings values, `recovery`'s `InvalidBackupName` name) —
+   a multi-megabyte caller echo became a multi-megabyte log line, and
+   five such lines rotate the whole 5 × 10 MB retention away.
+4. The `E_BACKUP_FAILED` envelope reached `logging::sync_run_failed`
+   whole: `params.project` (the project NAME — stored user text,
+   D-190) and the composed `os_message` (which embeds the name and
+   the slug-bearing §5.5 folder path) both landed in the log, while
+   D-132 records the name-on-the-wire ruling as the spec's ONE
+   demand for exactly that message — the file log was never part of
+   that split.
+5. `sync_runs::mark_project_skipped`/`abort_run`/
+   `mark_project_failed` took `error_code`/`error_message`/`details`
+   as unvalidated `&str` — three free TEXT channels into stored
+   diagnostics (the journal's SEC-008 is structural: the validating
+   `FailureCode` newtype and the closed `Details` enum).
+
+Readings recorded before code (rule 1):
+
+- _Typed facade payloads: per-report closed types, not one general
+  `LinePayload`._ `logging::RetentionLine` (enum: `Record { kind:
+&'static str, record_id, path: Option<String> }` / `SweepRefused`
+  / `KeepUnreadable`) for the retention member — the ТЗ's
+  `{kind, record_id, path}` shape with the two run-level refusals as
+  its memberless arms; `JournalLine` (`ProjectResult { code }` /
+  `RunSummary { code }`) for the journal member; `Option<ErrorCode>`
+  for the dirty refusal. One shared enum would grow a variant per
+  report and blur which facts belong where; the three members carry
+  different vocabularies. `path` is `Some` ONLY where the deletion
+  guard accepted the cell (the `RemoveFailed` arm — there it is the
+  real §5.5 layout path, which rule 8 allows); a guard-refused cell
+  carries `None` (it is arbitrary database text, not a path).
+- _The clamp: inside the two builders, 1024 code points._ Both
+  `rejected_field` and `rejected_setting` (the settings-family twin
+  of the same builder discipline) clamp `value` AND `reason` with
+  D-115's marker style at a larger cap: real paths, ids and reasons
+  ride whole, and no caller input can rotate the log. D-189's
+  drop-the-value-echo posture was declined — the wire shape is
+  D-132-protected (UI-011 interpolates `value`); the bound is the
+  fix, the echo stays. Sites that pre-bound with `bounded_echo`
+  (≤ 64 code points plus marker) sit far under the cap and are
+  unchanged. `recovery`'s `InvalidBackupName` name echo (not a
+  `rejected_field` site) takes D-115's own `bounded_echo` at the
+  site. `settings_write_to_app_error`'s `reason` (the store
+  `Display` — the `Shape` arm's unknown-field listing is the one
+  live unbounded interpolation) rides the same clamp; the
+  Member-family `Display`s stay the recorded follow-up.
+- _`error_code` reuses the journal's newtype._ The store writers take
+  `&action_log::FailureCode` (the validating type already exists);
+  `abort_run` takes `Option<&FailureCode>` because the two
+  user-shaped stops carry no §10 code — `None` writes D-138's `""`
+  no-code cell spelling, the reading `run_error_code_or_none` pins.
+  The app layer converts through `commands::registry_code`
+  (an `expect` justified by the errors suite's registry-shape pin,
+  the same posture the journal sites' `FailureCode::new` comments
+  carry).
+- _The closed message enum, spelled for ownership._ `VerdictMessage`
+  (per-project, phases 1/3) and `AbortDetails` (run-level) live in
+  `sync_runs.rs` — the store cannot depend on `eunomia-fs`, so the
+  variants carry the rule-8-legal FACTS (classes as `&'static str`,
+  real paths, `io::Error`, numbers, digests, core's `MarkersError`)
+  and their `Display`s re-spell the fs sentences — the accepted
+  price of the layering rule, paid once. `io::Error` is not `Clone`
+  and the `Db::run` closures are `FnMut + 'static`, so the writers
+  take `&VerdictLine` — a render-once newtype whose ONLY constructor
+  is `VerdictMessage::render()` (the field is private): free text
+  has no route into the cell, and the line travels the closures.
+  `AbortDetails` owns no `io::Error` and stays `Clone`. The `Display`
+  renderings preserve the pinned phrases (`the target entry is not
+a regular file` — D-131's literal; `3 retries failed` — the spec
+  row's own count; `cancelled by the user before the backups`;
+  `replacing the target`), so the wire texts, the row texts and the
+  log texts survive byte-stable where tests pin them.
+- _The latent store `Member` family: follow-up, not this task._ The
+  audit's seven enums with `Member { column, found }` arms
+  (`action_log`, `backup_records`, `library`, `library_versions`,
+  `projects`, `settings` — `Member`/`Shape`/`FailureCode`/
+  `TsCell`/duplicate-title arms) are today latent: no production
+  path renders those `Display`s (every src-tauri mapper re-spells
+  the class, the read paths use class-only diagnostics —
+  `settings_corrupt_diagnostic` et al.). The inventory is this
+  entry's follow-up list below; the one LIVE interpolation
+  (`SettingsError`'s `Shape` unknown-field listing into the settings
+  write path's `reason`) is bounded by the clamp above.
+- _The E_BACKUP_FAILED split._ `sync_run_failed` keeps exactly that
+  code's log view class-only: the code, the OS facts and
+  `params.path` (a real source path) log; `params` (whose `project`
+  member is the name) and the composed `os_message` do not. Every
+  other code's envelope logs unchanged; the wire answer is
+  untouched (D-132).
+- _The structural pin._ A second text pin beside the macro ban
+  (`config_tests.rs`): no `pub(crate) fn` parameter of `logging.rs`
+  may take a free-text type (`&str`, `&String`, `String`,
+  `Vec<String>`, `&[String]`, `Option<&str>`, `Option<String>`)
+  outside a sanctioned, reason-recorded list — `config_load_warning`
+  (D-028), `sync_project_refused`'s `os_kind` (an OS class label
+  read off `ErrorDetails`), and the two stale-tmp sweep `project`
+  ids (machine ids, D-541). Falsifiable both directions: a new
+  free-text parameter reddens the first assert; deleting a
+  sanctioned parameter without pruning the list reddens the second.
+
+Solution: the store's `sync_runs.rs` gains the two closed
+vocabularies and their `io_error()` accessor (the OS facts read off
+the verdict's own errors — the same derivation the old fs-accessor
+path performed), the three writers take the typed code/line/details,
+and `backup_retention.rs`'s `RetentionFailure::Display` becomes
+class-only (the cell prints only in the `RemoveFailed` arm, where
+the guard accepted it — a real path) with `PruneFailure::log_kind()`
+supplying the `&'static str` class. The app layer follows:
+`logging.rs` re-signs the five sync edges (`sync_run_degraded`,
+`sync_project_refused`, `sync_run_aborted`, `sync_run_abort_refused`,
+`sync_runs_interrupt_failed`) to typed payloads and adds the
+`E_BACKUP_FAILED` arm to `sync_run_failed`; `sync_phase1` maps its
+typed fs/core verdicts into the vocabulary (the skip tables now
+CONSUME their errors — the `io::Error` fields move into the message,
+and the OS details derive from `message.io_error()`);
+`sync_phase3`'s `failure_of` does the same for the atomic pipeline;
+`sync_phase4`'s three reports carry `RetentionLine`/`JournalLine`/
+`Option<ErrorCode>`; `commands.rs` adds `registry_code` and
+`bounded_param`, clamps the two builders, and passes
+`AbortDetails` through the stop family; `sync_phase2`'s backup abort
+builds `AbortDetails::BackupFailed` (project id, copy class,
+refused-copy count); `recovery.rs` bounds the rejected name echo.
+`PreflightVerdict`/`WriteOutcome` lose `Clone` (the verdicts own
+their `io::Error`s; no consumer clones them) and `VerdictMessage`
+gets `PartialEq` by rendered line. No wire SHAPE changed: the
+`AppError` params, `error_message`/`details` cells and
+`sync_last_result` keep their types, and the renderings preserve
+every pinned phrase (the D-131 literal, the locked-file retry count,
+the cancel line, the §10-code table, the staging-name wordings —
+round 1's compat pin holds the mirror — and the write-failure
+cleanup suffix, round 1's P2-2 fix, which the round-1 first spelling
+had dropped). One recorded text delta: the aborted run's `details`
+cell for `E_BACKUP_FAILED` is re-spelled class-only — project id +
+copy class + the failing copy's source path + the refused-copy
+count (D-132's "the error's paths" kept) — where the old free-text
+line embedded the whole `BackupError` `Display` (paths, strerror and
+the §5.5 folder). Where the dropped facts survive: the WIRE envelope
+alone (the composed `os_message` and `params`); the journal entry
+keeps exactly its pre-change §10 triple — code, the failing copy's
+source path, the OS code (`Details::Failure` has no free-text
+member) — and the row's details cell is the class-only summary
+(round 2's P3-1 correction of this entry's first spelling).
+`bindings.ts` needs no regeneration.
+
+Tests (rule 4, red-first — all five were driven red on the pre-change
+code): the store's `a_refused_cell_renders_class_and_record_id_only`
+(a multi-megabyte control-character cell: no byte of it in the
+`Display`, every guard-refused class arm checked); the phase-4
+`a_hostile_backup_path_cell_reports_class_and_record_id_only` (a
+hostile cell planted by direct SQL — the audit's own scenario —
+through the real phase-4 retention and the real
+`sync_run_degraded` warn line: class + record id only, on both the
+typed report and the captured log text); `rejected_field_clamps…`/
+`rejected_setting_clamps…` (1024-code-point cap, marker named);
+`logging_facade_signatures_carry_no_free_text_payloads` (the pin,
+both directions); `the_backup_failed_envelope_logs_class_only…`
+(the name, the slug folder and the composed line stay off the log
+while the code, OS facts and source path stay on it); plus the
+vocabulary pin `the_diagnostic_vocabularies_render_class_only_lines`
+(every arm's rendering pinned to its class-only literal). The
+existing suites stay green without text changes — the pinned phrases
+survived by design.
+
+Mutation checks: removing the clamp reddens the clamp tests (the
+round-1 extensions cover the `key` echo and the code-point
+semantics); reverting `RetentionFailure::Display` to print the cell
+reddens the STORE hostile-cell test (the phase-4 test never calls
+the `Display` — its mutations are separate: putting the cell into
+`RetentionLine::Record`'s fields, or restoring the `&[String]`
+report, reddens it); re-adding any `&str`/`&[String]` payload to a
+facade signature reddens the pin (and deleting a sanctioned
+parameter without pruning the list reddens it too — the parser
+itself has fixture tests for the async/generic/lifetime spellings);
+reverting the `E_BACKUP_FAILED` arm reddens the no-name pin;
+dropping the guard's length rule reddens the overlong-cell test;
+feeding a free
+string into `mark_project_skipped` no longer compiles (the
+`VerdictLine` newtype has no public constructor — the structural
+closure itself).
+
+Follow-ups (the board; the orchestrator cards them):
+
+- The store's seven `Member`-family enums (part-3 P2's latent half):
+  drop `found` from `Member`, make `FailureCode`/`TsCell`/`Shape`
+  class-only or unit arms — one vocabulary task, the D-358 posture
+  applied to the store now that the precedent is complete (the one
+  live `Shape` listing is clamped, not removed).
+- The remaining 60 facade edges still log `params = ?error.params`
+  wholesale (the audit's part-4 defense-in-depth suggestion: a
+  bounded view) — out of this task's scope, unrecorded residual.
+- `StagingNameRefused`'s class literals mirror `eunomia_fs`'s
+  `TmpNameError` wording, and `TargetLocked` spells the spec row's
+  "3" — the store-side mirrors the layering rule accepts (recorded
+  above); a future fs wording change must re-point the two matches.
+
+The task's scope note (rule 10): the store writer signature change
+forced edits in `sync_phase1.rs`/`sync_phase3.rs` (message
+construction) and one token in `lib.rs` (`sync_runs_interrupt_failed`
+takes `ErrorCode` now) — files unowned in this window (t-618 owns
+`eunomia-fs/{backup,atomic,free_space,hash}.rs`, t-642 owns
+`src-tauri/{backups,assignments,project_update,availability}.rs`;
+neither list contains them), and the `rejected_field` clamp covers
+the frozen zones' call sites WITHOUT editing their files — the
+builder is the single place the bound lives.
+
+Round-1 review addendum (D-553, same task; report
+`/tmp/opencode/review-t-601-r1.md`, deepseek-v4.1-flash — CHANGES
+REQUESTED: 2×P1, 3×P2, 5×P3; all verified against the code and
+taken): findings fixed here —
+
+- P1-1 (taken): `rejected_setting`'s `key` param echoed whole — the
+  audit's own "key and value raw" site. Both builders now clamp
+  every param (`field` too, defense in depth), and the clamp tests
+  gained the over-cap `key` case (red first: the pre-fix echo was
+  whole) and the multi-byte code-point case (P3-5).
+- P1-2 (taken): a guard-ACCEPTED oversized cell rode
+  `RemoveFailed`'s real-path arm into the log whole (a megabyte
+  "name" passes every shape rule and `remove_file` answers
+  `ENAMETOOLONG`, not `NotFound`). The deletion guard gained
+  `PathRejected::TooLong` — cells past 512 bytes (twice the longest
+  machine-written layout string) are refused before the filesystem
+  is asked, reported class-only like every guard arm; the
+  guard-accepted path is bounded by construction now. Red-first:
+  `an_overlong_cell_is_refused_before_the_filesystem_is_asked`, with
+  the boundary pinned both sides of the cap.
+- P2-1 (taken): the mirrored staging-token sentence said "12" where
+  `TMP_TOKEN_LEN` is 8 — the mirror now spells the fs wording and
+  `the_staging_name_class_literals_mirror_the_fs_wordings` holds the
+  two together (an fs wording change reddens the compat pin before
+  the store's mirror rots).
+- P2-2 (taken): the write-failure message had dropped the fs
+  `Display`'s "; the staging file could not be removed" suffix — a
+  wire `error_message` loss. `NoSpace`/`WriteStepFailed`/
+  `TargetLocked` carry `cleanup: Option<io::Error>` and render the
+  same suffix; the vocabulary pin and a phase-3 pin hold it.
+- P2-3 (taken): the signature pin's parser under-matched —
+  `pub(crate) async fn` edges were invisible, `&'a str` passed the
+  exact-string ban, and a parenthesised generic aborted the scan.
+  The parser skips qualifier words and the generic list (with the
+  `->` of function-pointer types handled), and normalizes lifetimes
+  and whitespace out of the compared type; the fixture test
+  `the_facade_pin_parser_sees_every_signature_spelling` pins every
+  spelling (red on the old parser). The residual is recorded in the
+  normalizer's doc: novel string-ish types (`Cow<str>`, aliases)
+  stay outside the ban the way the macro pin lists the common
+  macros — review-visible drift, not silent passage.
+- P3-1 (taken): the aborted run's `details` cell for
+  `E_BACKUP_FAILED` now carries the failing copy's source path (the
+  §10 "path" fact D-132's row ruling names) beside the id, class and
+  count; the delta from the old free-text line (the strerror and the
+  folder path survive on the wire envelope ONLY — round 2 corrected
+  the first spelling of this addendum, which also named the journal
+  entry: `Details::Failure` carries code/path/os_code and no
+  free-text member) is recorded in the solution text above.
+- P3-2/P3-3/P3-4 (taken): the mutation-claim sentence corrected
+  (above); the vocabulary's contract comment states what it actually
+  enforces (no free DIAGNOSTIC text — the `String` fields are
+  contractually paths, ids and digests); `config_tests.rs`'s module
+  doc counts three text scans and names the third.
+
+Declined: none — every finding was verified valid against the code.
+
+Round-2 review addendum (D-553, same task; report
+`/tmp/opencode/review-t-601-r2.md`, hy4-flash — CHANGES REQUESTED on
+a single documentation-only P3; all nine round-1 fixes verified
+landed, no new rule-8 leak found): the finding — this entry claimed
+the dropped `E_BACKUP_FAILED` facts (strerror, §5.5 folder path)
+survive "on the wire envelope and in the journal entry", but the
+phase-2 abort journal entry carries only `Details::Failure { code,
+path: source_path, os_code }` (the closed enum has no free-text
+member, and its path is the source path, not the folder) — was
+verified against the code and taken: both spellings above now state
+the true split (wire envelope alone; the journal entry keeps its
+pre-change §10 triple; the row is the class-only summary). A pure
+rule-11 correction: its oracle is the code text itself, quoted in
+the finding. The review phase ends here (two rounds, no third);
+the commit stands amended once more (md-only since round 1 — the
+code bytes are exactly the ones the full check chain ran green on
+after round 1's fixes).
