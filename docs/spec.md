@@ -384,11 +384,11 @@ All keys are in the `settings` table (values in JSON). Default values are listed
 | `backup.retention`                      | integer            | 10                                                                   | 1–200                    |
 | `sync.skip_identical`                   | boolean            | true                                                                 |                          |
 | `scan.max_depth`                        | integer            | 6                                                                    | 1–20                     |
-| `scan.exclude_names`                    | list of strings    | `node_modules`, `vendor`, `.git`, `dist`, `build`, `target`, `.venv` |                          |
+| `scan.exclude_names`                    | list of strings    | `node_modules`, `vendor`, `.git`, `dist`, `build`, `target`, `.venv` | ≤ 1,000 × ≤ 256 chars    |
 | `history.max_revisions`                 | integer            | 200                                                                  | 10–1000                  |
 | `log.max_entries`, `log.max_days`       | integers           | 10000, 180                                                           | 1000–100000, 7–3650      |
-| `ui.language`                           | string             | `en`                                                                 |                          |
-| `ui.tree_collapse`                      | list of strings    | empty                                                                |                          |
+| `ui.language`                           | string             | `en`                                                                 | ≤ 64 chars; one of: `en` |
+| `ui.tree_collapse`                      | list of strings    | empty                                                                | ≤ 1,000 × ≤ 256 chars    |
 | `update.check_on_start`                 | boolean            | true                                                                 |                          |
 
 Changing `default.*` does not affect existing projects (DEF-005). `ui.tree_collapse` holds the identity tokens of the collapsed section headings — UI-004's collapse state, saved between launches through the settings store; the tokens are the serving layer's own identity vocabulary, stale tokens (renamed or deleted headings) are inert, and the list never migrates (T-430/D-394).
