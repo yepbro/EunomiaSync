@@ -17,6 +17,15 @@
 //! | Color     | a value from the palette                         | none — `color TEXT NOT NULL` only              | the [`Color`]                             |
 //! | File name | a value from the list                            | `base_name IN ('AGENTS.md','CLAUDE.md')`       | the [`BaseName`]                          |
 //!
+//! The three upper bounds the table states are this module's
+//! `NAME_LIMIT`, `LABEL_LIMIT` and `DESCRIPTION_LIMIT` constants —
+//! what the validators compare against and what the error messages
+//! interpolate (the label bound is the TOTAL length, spaces
+//! included). Doc text cannot interpolate them, so the numbers above
+//! are quotation: update each of them together with its constant,
+//! and the tests pin the rendered messages.
+//! (The SQL column is the §6.2 CHECK's own spelling, verbatim.)
+//!
 //! The counting unit everywhere is the Unicode scalar value
 //! (`str::chars().count()` — code points), the same unit SQLite's
 //! `length()` uses on TEXT: not bytes (`"é"` is one, not two) and
@@ -225,6 +234,22 @@ use thiserror::Error;
 
 use crate::project::{BaseName, Color, ExtraFilePosition, Scheme};
 
+/// The length limit of a project name (§6.9: "1–100 characters after
+/// trimming spaces"; the §6.2 `projects.name` CHECK
+/// `length(trim(name)) BETWEEN 1 AND 100`).
+const NAME_LIMIT: usize = 100;
+
+/// The total-length limit of a project label, spaces included (§6.9:
+/// "1–6 visible characters, case is kept"; the §6.2 `projects.label`
+/// CHECK `length(label) BETWEEN 1 AND 6`) — the same bound
+/// [`default_label`] clips its derivation to.
+const LABEL_LIMIT: usize = 6;
+
+/// The length limit of a project description, measured after the
+/// silent NUL strip (§6.9: "up to 1000 characters"; the §6.2
+/// `projects.description` CHECK `length(description) <= 1000`).
+const DESCRIPTION_LIMIT: usize = 1000;
+
 /// A project field that failed its §6.9 rule: which field, and what
 /// is wrong with it.
 ///
@@ -259,8 +284,13 @@ pub enum ProjectFieldError {
     #[error("project name is empty after trimming")]
     NameEmpty,
     /// The name is longer than 100 characters after trimming; the
-    /// length is the trimmed, code-point count.
-    #[error("project name is {length} characters after trimming; the limit is 100")]
+    /// length is the trimmed, code-point count. The limit in the
+    /// message is the `NAME_LIMIT` constant, not a second spelling
+    /// (D-571).
+    #[error(
+        "project name is {length} characters after trimming; the limit is {}",
+        NAME_LIMIT
+    )]
     NameTooLong {
         /// The trimmed length that exceeded the limit.
         length: usize,
@@ -283,8 +313,10 @@ pub enum ProjectFieldError {
     #[error("project label has no visible characters")]
     LabelEmpty,
     /// The label is longer than 6 characters in total, spaces
-    /// included — the same bound the schema CHECK measures.
-    #[error("project label is {length} characters; the limit is 6")]
+    /// included — the same bound the schema CHECK measures. The
+    /// limit in the message is the `LABEL_LIMIT` constant, not a
+    /// second spelling (D-571).
+    #[error("project label is {length} characters; the limit is {}", LABEL_LIMIT)]
     LabelTooLong {
         /// The total length that exceeded the limit.
         length: usize,
@@ -300,8 +332,12 @@ pub enum ProjectFieldError {
     },
     /// The description is longer than 1000 characters after the
     /// silent NUL strip — the measured value is the one that would be
-    /// stored.
-    #[error("project description is {length} characters; the limit is 1000")]
+    /// stored. The limit in the message is the `DESCRIPTION_LIMIT`
+    /// constant, not a second spelling (D-571).
+    #[error(
+        "project description is {length} characters; the limit is {}",
+        DESCRIPTION_LIMIT
+    )]
     DescriptionTooLong {
         /// The post-strip length that exceeded the limit — the stored
         /// truth, not the typed one.
@@ -354,7 +390,7 @@ pub fn validate_name(name: &str) -> Result<String, ProjectFieldError> {
     let length = trimmed.chars().count();
     if length == 0 {
         Err(ProjectFieldError::NameEmpty)
-    } else if length > 100 {
+    } else if length > NAME_LIMIT {
         Err(ProjectFieldError::NameTooLong { length })
     } else if let Some(index) = trimmed.chars().position(|character| character == '\0') {
         Err(ProjectFieldError::NameNul { index })
@@ -389,7 +425,7 @@ pub fn validate_name(name: &str) -> Result<String, ProjectFieldError> {
 /// ```
 pub fn validate_label(label: &str) -> Result<&str, ProjectFieldError> {
     let length = label.chars().count();
-    if length > 6 {
+    if length > LABEL_LIMIT {
         Err(ProjectFieldError::LabelTooLong { length })
     } else if !label.chars().any(is_visible) {
         Err(ProjectFieldError::LabelEmpty)
@@ -438,7 +474,7 @@ pub fn default_label(name: &str) -> String {
     name.trim()
         .chars()
         .flat_map(char::to_uppercase)
-        .take(6)
+        .take(LABEL_LIMIT)
         .collect()
 }
 
@@ -495,7 +531,7 @@ pub fn validate_description(description: &str) -> Result<String, ProjectFieldErr
     // comes back byte-for-byte.
     let sanitized = description.replace('\0', "");
     let length = sanitized.chars().count();
-    if length > 1000 {
+    if length > DESCRIPTION_LIMIT {
         Err(ProjectFieldError::DescriptionTooLong { length })
     } else {
         Ok(sanitized)

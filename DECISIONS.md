@@ -92037,3 +92037,144 @@ section's measure; P3-5 — "the shipped sections stay frozen" is
 reworded to the policy form "any released section stays frozen".
 The md-only discipline waives the second round (AGENTS.local.md,
 owner ruling 2026-11-22), so the review phase ends here.
+
+### D-571 — T-665: the project field limits become constants — the audit's P2-1 follow-up closes the message-versus-doc drift D-547 deferred — 2026-12-12
+
+Problem: the follow-up card D-547 reading 4 deferred (round-1
+review's P2-1, T-614's commit `1fcaaee`). `project_validators.rs`
+carried no limit constants: the §6.9 bounds `100`/`6`/`1000` were
+spelled in the three `#[error]` texts, in the validators' length
+comparisons, in `default_label`'s derivation slice, and in the module
+doc table — the duplication the 2026-12-10 audit named, untouchable
+in T-614 (the file was outside that brief's zone list; D-547 reading
+4 recorded the deferral).
+
+Readings, fixed before any code (rule 1):
+
+1. **`NAME_LIMIT`/`LABEL_LIMIT`/`DESCRIPTION_LIMIT`, private
+   `const usize`, at the module body's top** — after the `use`
+   block, before the error enum: the `library_validators.rs`
+   placement D-547 landed. The names are the bare field names: the
+   module IS the project-field namespace and the constants are
+   module-private, the same shape as
+   `TITLE_LIMIT`/`VARIANT_NAME_LIMIT`. Private, not
+   `pub`/`pub(crate)`: the only consumers are this file's three
+   messages and the comparisons (grep-verified — no other Rust site
+   imports or re-spells them; the frontend's TS validators re-spell
+   all three in the modal's client surface, a different language
+   outside this task's zone — see the out-of-scope note below), and
+   a caller-less public item is the audit's P3-1 smell
+   (D-547 reading 1). Widening to `pub` is a one-word change when a
+   real importer appears (e.g. the PRJ-008 modal's `0 / 1000`
+   counter, T-279's post-strip caveat).
+2. **`default_label`'s slice bound joins the constants.** Its
+   `.take(6)` clips the derivation to the label maximum — the same
+   number §6.9 stores and DB-042 derives from — so leaving the
+   literal would keep a second spelling of `LABEL_LIMIT` alive in
+   the very file the task de-duplicates. Teeth: the derivation pins
+   (`straße` → `STRASS`, `default_label(&"a".repeat(100))` →
+   `AAAAAA`, the `validate_label(default_label(…))` round trips and
+   the doc examples) all redden if the constant stops meaning six.
+3. **The doc table keeps its numbers; the constants are named in a
+   note directly under the table.** Doc text cannot interpolate, and
+   the table transcribes external truth verbatim — the §6.9 rows and
+   the §6.2 CHECK SQL (`0001_init.sql`, the `projects` columns) —
+   which is quotation, not a second spelling of the enforced value.
+   The note ties the three bounds to the constants so an updater
+   edits the constant and the table together; the prose's §6.9/§6.2
+   quotations and the doc examples' rendered strings stay untouched
+   for the same reason (D-547's verification: rendered literals
+   survive in doc examples deliberately). The three TooLong variant
+   docs get the T-614 sentence ("The limit in the message is the …
+   constant, not a second spelling (D-571)"), the pattern the
+   library variants carry since `1fcaaee`.
+4. **No new tests: the existing oracles are the teeth, per the
+   brief.** The message texts do not change — the number's source
+   does — so `…_errors_say_what_is_wrong` and
+   `every_variant_displays_its_class_only_line` stay byte-identical
+   and green; they deliberately never name the constants (D-547's
+   posture), and the mutation record below proves they bite.
+
+Acceptance method (the brief's grep, run with every hit categorized
+across production code, docs and tests; the seven-run check chain
+exit-gated; mutation runs M1-M2: apply, scoped run red, revert
+byte-identical).
+
+The acceptance grep, actually run (`grep -nE '\b100\b|\b1000\b'` on
+the committed file): 58 hits total. Outside comment lines — exactly
+two, both constant definitions (`:239` `const NAME_LIMIT: usize =
+100;`, `:250` `const DESCRIPTION_LIMIT: usize = 1000;`); every other
+non-comment hit sits at or below `:680`, inside the `#[cfg(test)]`
+module that opens at `:664` — the untouched oracles (the boundary
+`.repeat(…)` inputs and the pinned rendered messages "the limit is
+100"/"the limit is 1000", which deliberately never name the
+constants). The remaining 39 hits are comment lines: the doc table's
+§6.9/§6.2 transcription (the brief's allowed SQL-doc CHECK plus the
+spec rows it quotes), the prose's verbatim quotations, and the doc
+examples' rendered strings — the D-547 posture, unchanged. The `6`
+bound is outside the brief's grep pattern by construction; its
+literal now survives only at the `LABEL_LIMIT` definition.
+
+Mutation record (each run: apply, scoped run red, revert
+byte-identical):
+
+- **M1 — wrong constant interpolated** (`LABEL_LIMIT` in the name
+  message): `name_errors_say_what_is_wrong` and
+  `every_variant_displays_its_class_only_line` failed on the
+  exact-string asserts, exit 100 (the filter's other three library
+  tests stayed green); green after the byte-identical revert. The
+  realistic drift shape — someone re-points a message at the wrong
+  bound — is caught by the oracles that never name the constants.
+- **M2 — the constant's value changed** (`LABEL_LIMIT` 6 → 7): seven
+  failures across BOTH constant-fed halves — the label boundary and
+  message pins (`label_boundaries_total_and_visible`) and the
+  `default_label` derivation pins
+  (`default_label_takes_the_first_up_to_six_characters_upper_cased`,
+  `default_label_upper_cases_before_the_slice_the_unicode_pin`, the
+  round-trip and composition tests) — exit 100; green after the
+  byte-identical revert. Reading 2's join has teeth: the slice
+  bound, the comparison and the message all move with the constant,
+  and every pin that says "six" reddens.
+
+Checks: the brief's chain plus `cargo check --workspace`, all
+exit-code gated, green on the committed tree — `cargo fmt --all
+--check`; `cargo clippy --workspace --all-targets -- -D warnings`;
+`cargo nextest run --no-fail-fast --test-threads=4` (2432 passed —
+the validators' exact-string Display oracles among them, the message
+texts byte-identical per the brief's pin); `cargo test --doc
+--workspace` (94 core doc-tests — the table, the constants' and the
+derivation's examples among them); `cargo deny check` (no new
+ignores — no dependency, no manifest change); `pnpm run
+format:check`; `cargo check --workspace`.
+
+Out of scope (the card's exclusions stand): the library validators'
+limits are D-547's, closed by T-614; the §6.2 schema CHECK literals
+stay SQL text — the migration file is the database's own spelling.
+The frontend re-spells all three bounds in PRODUCTION —
+`src/components/projects/settings-facts.ts`, the modal's live
+validators (`> 100`/`> 6`/`> 1000`, review round 1's P3-1 record
+correction: an earlier draft of this paragraph said "comment and
+test fixtures only") — plus the `ProjectSettingsDialog.vue` doc
+comment; a TS surface cannot import a Rust `const`, so reading 1's
+private visibility stands (no Rust consumer exists), and the
+frontend files are outside this task's zone and stay.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, verdict
+"approve", P0/P1 — none, 1×P2, 2×P3; report
+`/tmp/opencode/review-t-665-r1.md`): the reviewer independently
+re-ran the acceptance grep (all categories confirmed), proved the
+test module byte-identical to the parent, and verified the
+constants against the schema CHECK and the spec. All three findings
+folded into this amended commit, the chain re-run:
+
+- P2-1 (taken): the module note linked the three PRIVATE constants
+  from public docs — three new `rustdoc::private_intra_doc_links`
+  warnings in `cargo doc` (the defect T-613 round 1 classified as
+  P2). Fixed to plain backticks, the sample's own spelling.
+- P3-1 (taken): the frontend-surface sentence above corrected —
+  `settings-facts.ts` is production code re-spelling the bounds,
+  not "comment and test fixtures"; the same record-accuracy class
+  as D-547's round-1 P3-2.
+- P3-2 (taken, optional): the note's label wording disambiguated —
+  the bounds are UPPER bounds and the label bound counts the TOTAL
+  length, spaces included.
