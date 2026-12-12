@@ -88040,6 +88040,16 @@ Follow-up for the board: "palette copies (data_sets.rs PALETTE,
 frontend palette) — consolidate or bless" — an owner ruling, low
 value, fixture-only surface.
 
+Addendum (2026-12-12, T-664): the follow-up above is accepted — the
+owner's ruling is to bless, and `data_sets.rs`'s `PALETTE` stays a
+local fixture copy permanently. The twelve palette string literals
+are fixture input by design (D-109's placement — the fill rides the
+repositories' create methods, not raw SQL), and the provenance of
+such copies is recorded (D-042/D-093/D-097/D-105); consolidation
+would couple fixture tooling to the domain vocabulary and change
+nothing observable (the analysis above), so the open question is
+closed. The frontend palette is out of scope and untouched.
+
 ### D-547 — T-614: the audit's P3-9/P3-8 small clusters consolidated — one BLANK_LINE, one scheme-C project-file spelling, one `{field, problem}` validator mapping, interpolated limits, and the §5.5 `backups` root published to all four crates — 2026-12-11
 
 Problem: the 2026-12-10 backend audit, part-1 P3-9 + P3-8.
