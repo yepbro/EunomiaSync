@@ -106,6 +106,16 @@
 //! step-4 failure path classifies it — no new plumbing beyond that
 //! one call site.
 //!
+//! The same schedule also serves the crates that REMOVE files
+//! outside this pipeline: [`retry_transient_holds`] is the public
+//! run-once-then-retry-the-Windows-holds entry the store's
+//! backup-copy plumbing and the app's discarded-copy sweep call —
+//! the ladder's one spelling, the store's and phase 2's mirror
+//! matches retired by D-562/T-596. Its loop arm is Windows-only (a
+//! cross-crate entry must answer per platform exactly what the
+//! shipped binary answers), so the Unix arm is the single attempt
+//! every other platform's production runs.
+//!
 //! # The pre-write space check
 //!
 //! §10's `E_DISK_FULL` row names the project volume during the write,
@@ -1803,7 +1813,10 @@ fn is_lock_refusal(source: &io::Error) -> bool {
 /// with a lock code, again after each pause of
 /// [`LOCK_RETRY_PAUSES_MS`] — one initial attempt plus at most three
 /// retries. `pause` is the sleep seam: production sleeps the calling
-/// thread, tests record the duration (the mock clock).
+/// thread, tests record the duration (the mock clock). The attempt's
+/// success value rides the loop unchanged (the write pipeline's `T`
+/// is `()`; the shared removal helper's is the operation's own —
+/// T-596/D-562 generalized it).
 ///
 /// A refusal that is not a lock code ends the loop immediately as
 /// [`ReplaceRefusal::Os`] — including one that arrives after lock
@@ -1812,14 +1825,14 @@ fn is_lock_refusal(source: &io::Error) -> bool {
 /// [`ReplaceRefusal::Locked`] with the last OS refusal; a success at
 /// any attempt returns at once and waits no further.
 #[cfg(any(windows, test, feature = "fault-injection"))]
-fn replace_with_lock_retries(
-    mut attempt: impl FnMut() -> io::Result<()>,
+fn replace_with_lock_retries<T>(
+    mut attempt: impl FnMut() -> io::Result<T>,
     mut pause: impl FnMut(std::time::Duration),
-) -> Result<(), ReplaceRefusal> {
+) -> Result<T, ReplaceRefusal> {
     let mut outcome = attempt();
     for pause_ms in LOCK_RETRY_PAUSES_MS {
         match outcome {
-            Ok(()) => return Ok(()),
+            Ok(value) => return Ok(value),
             Err(source) if is_lock_refusal(&source) => {}
             Err(source) => return Err(ReplaceRefusal::Os(source)),
         }
@@ -1827,9 +1840,59 @@ fn replace_with_lock_retries(
         outcome = attempt();
     }
     match outcome {
-        Ok(()) => Ok(()),
+        Ok(value) => Ok(value),
         Err(source) if is_lock_refusal(&source) => Err(ReplaceRefusal::Locked { source }),
         Err(source) => Err(ReplaceRefusal::Os(source)),
+    }
+}
+
+/// The §9.5 transient-hold ladder as a shared primitive for the
+/// crates that touch files outside this crate's own pipeline: the
+/// store's backup-copy plumbing (the debris sweep, the daily-copy
+/// removal, the retention prunes) and the app's sync pipeline (the
+/// discarded-copy sweep) — the removals §9.5's backoff exists for,
+/// spelled once instead of mirrored (the 2026-12-10 audit's P2-5;
+/// the store→fs edge of the T-610/D-557 ruling carries it, D-562).
+///
+/// `op` runs once; on Windows a refusal that `is_lock_refusal`
+/// names (a sharing violation or an access denial — the scanner or
+/// editor hold of a freshly touched file) is retried after each
+/// pause of [`LOCK_RETRY_PAUSES_MS`], the last error returned when
+/// the schedule is spent or the refusal was never a hold. On every
+/// other platform `op` runs exactly once, whatever its raw code:
+/// there is no Win32 sharing violation to retry, and raw 32 and 5
+/// are EPIPE and EIO there — I/O facts, never holds (rule 3; the
+/// audit's finding was this match spelled un-gated in two crates).
+///
+/// The loop arm is Windows-only DELIBERATELY — unlike the
+/// fault-injection channel above, which lets the Linux legs drive
+/// the write pipeline's Unix-unreachable loop, this helper is
+/// production-reachable from platform-neutral code, so its test
+/// builds must answer exactly what the shipped binary answers on
+/// each platform (D-562's reading 2: a workspace test invocation
+/// unifies the `fault-injection` feature on, which would otherwise
+/// make every test build retry raw codes production never retries).
+///
+/// The exhaustion-vs-Os distinction the write pipeline keeps
+/// (`ReplaceRefusal`, §10's `E_FILE_LOCKED` vs `E_WRITE_FAILED`)
+/// is not these callers' vocabulary: every removal site's documented
+/// contract is "the last error is returned", so both refusal arms
+/// map onto it. Policy the CALLER owns — such as phase 2's
+/// "a raced-away copy is converged" D-091 arm — belongs in `op`
+/// itself, where it runs per attempt.
+pub fn retry_transient_holds<T>(op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    #[cfg(windows)]
+    {
+        match replace_with_lock_retries(op, lock_retry_pause) {
+            Ok(value) => Ok(value),
+            Err(ReplaceRefusal::Os(source)) => Err(source),
+            Err(ReplaceRefusal::Locked { source }) => Err(source),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let mut op = op;
+        op()
     }
 }
 
@@ -2834,7 +2897,7 @@ mod tests {
         let refusal = replace_with_lock_retries(
             || {
                 attempts += 1;
-                Err(io::Error::from_raw_os_error(32))
+                Err::<(), _>(io::Error::from_raw_os_error(32))
             },
             |pause| pauses.push(pause),
         )
@@ -2869,7 +2932,7 @@ mod tests {
         let refusal = replace_with_lock_retries(
             || {
                 attempts += 1;
-                Err(io::Error::from_raw_os_error(5))
+                Err::<(), _>(io::Error::from_raw_os_error(5))
             },
             |pause| pauses.push(pause),
         )
@@ -2932,7 +2995,7 @@ mod tests {
             let refusal = replace_with_lock_retries(
                 || {
                     attempts += 1;
-                    Err(io::Error::from_raw_os_error(code))
+                    Err::<(), _>(io::Error::from_raw_os_error(code))
                 },
                 |pause| pauses.push(pause),
             )
@@ -2958,7 +3021,7 @@ mod tests {
             || {
                 attempts += 1;
                 if attempts == 1 {
-                    Err(io::Error::from_raw_os_error(32))
+                    Err::<(), _>(io::Error::from_raw_os_error(32))
                 } else {
                     Err(io::Error::from_raw_os_error(13))
                 }
@@ -2988,7 +3051,7 @@ mod tests {
             || {
                 attempts += 1;
                 if attempts <= 3 {
-                    Err(io::Error::from_raw_os_error(32))
+                    Err::<(), _>(io::Error::from_raw_os_error(32))
                 } else {
                     Err(io::Error::from_raw_os_error(13))
                 }
@@ -3236,6 +3299,76 @@ mod tests {
             b"untouched"
         );
         assert_eq!(entry_names(dir.path()), ["AGENTS.md"]);
+    }
+
+    // ---- the shared transient-hold ladder (D-562/T-596) ------------------
+
+    /// The helper's everywhere-compiled contract: the operation runs
+    /// once, its value rides unchanged and a NON-hold refusal
+    /// surfaces after that one attempt — true on Windows (28 is
+    /// neither of the spec's two codes) and the whole answer on Unix.
+    #[test]
+    fn the_transient_hold_helper_passes_value_and_refusal_through() {
+        let mut calls = 0;
+        let value = retry_transient_holds(|| {
+            calls += 1;
+            Ok::<_, io::Error>(calls)
+        })
+        .expect("the success value rides unchanged");
+        assert_eq!(value, 1);
+        assert_eq!(calls, 1);
+
+        let mut calls = 0;
+        let refusal = retry_transient_holds(|| {
+            calls += 1;
+            Err::<(), _>(io::Error::from_raw_os_error(28))
+        })
+        .expect_err("a non-hold refusal surfaces after one attempt");
+        assert_eq!(calls, 1, "no retries for a non-hold code");
+        assert_eq!(refusal.raw_os_error(), Some(28));
+    }
+
+    /// Rule 3 at the ladder's owner: on Unix the raw codes 32 and 5
+    /// are EPIPE and EIO, so the helper runs the operation exactly
+    /// once and surfaces the refusal at once — the platform-blind
+    /// match the audit found in two consumer crates, pinned absent
+    /// here.
+    #[test]
+    #[cfg(not(windows))]
+    fn the_transient_hold_helper_does_not_retry_unix_io_errors() {
+        for code in [32, 5] {
+            let mut calls = 0;
+            let refusal = retry_transient_holds(|| {
+                calls += 1;
+                Err::<(), _>(io::Error::from_raw_os_error(code))
+            })
+            .expect_err("an I/O refusal surfaces at once on Unix");
+            assert_eq!(calls, 1, "EPIPE/EIO are not holds on Unix (rule 3)");
+            assert_eq!(refusal.raw_os_error(), Some(code));
+        }
+    }
+
+    /// The Windows arm through the real helper: the schedule retries
+    /// the hold and returns the LAST error when it is spent. CI's
+    /// Windows leg runs this; the loop's own mechanics (the pause
+    /// order, the exhaustion shape) are otherwise pinned by the
+    /// simulated-lock channel above, which drives the very same
+    /// `replace_with_lock_retries`.
+    #[test]
+    #[cfg(windows)]
+    fn the_transient_hold_helper_retries_then_returns_the_last_error() {
+        let mut calls = 0;
+        let refusal = retry_transient_holds(|| {
+            calls += 1;
+            Err::<(), _>(io::Error::from_raw_os_error(32))
+        })
+        .expect_err("an eternal hold surfaces after the schedule");
+        assert_eq!(calls, 4, "one initial attempt plus the three §9.5 retries");
+        assert_eq!(
+            refusal.raw_os_error(),
+            Some(32),
+            "the last error is returned"
+        );
     }
 
     // ---- a failure at every step: original intact, staging removed ------

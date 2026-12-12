@@ -90659,3 +90659,311 @@ candidate noted for the same ruling: the test's `eprintln` is captured
 by libtest on green runs, so no per-runner history accumulates (none
 exists in any prior windows log) — a `--nocapture` channel for this
 one test would give the margin an observable series.
+
+### D-562 — T-596: the §9.5 transient-hold ladder consolidates onto one `eunomia-fs` helper (`retry_transient_holds`) — the store's and phase 2's ungated raw 32/5 matches die with their mirrors (rule 3), and the DB busy ladder is recorded as a deliberate non-participant — 2026-12-12
+
+Problem: the 2026-12-10 audit, part-2 P2-5 (with part-3's rule-3 P3 and
+part-5's P2 as the same defect's site halves): the §9.5 retry ladder
+(pauses 100/300/900 ms; on Windows retry a sharing violation, 32, or
+access denied, 5) is spelled four times in three crates —
+`eunomia-fs`'s `atomic.rs` keeps the cfg-gated owner; the store's
+`storage.rs` (`retry_transient_hold` + `is_transient_hold`) and the
+app's `sync_phase2.rs` (`remove_copy_with`) match the RAW codes with
+no cfg gate, so on Linux and macOS those numbers are EPIPE and EIO and
+an I/O error on a copy removal is retried three times over 1.3 s as a
+"transient hold" (rule 3); `db.rs`'s `BUSY_RETRY_PAUSES_MS` divides
+out only the constant values. D-557 (T-597) already retired the
+store's ungated link retries inside `publish_no_clobber` and left
+`retry_transient_hold` for "its other sites, P2-5's own scope" — this
+task.
+
+Readings fixed before code (rule 1):
+
+1. **Reading (б): the shared helper lives in `eunomia-fs`, not
+   `eunomia-core` (the audit's option (а)).** The owner's T-610 ruling
+   (2026-12-11, recorded as D-557) opened the store→fs edge for "file
+   primitives of storage artifacts (§9.5)" and this task's brief names
+   reading (б) the default; both consumers already depend on the crate
+   (the store since D-557, the shell since D-096), so no new edge and
+   no cargo-deny change. Option (а) — a `RETRY_PAUSES_MS` constant plus
+   a `retry_with_pauses` helper in core, per-crate cfg'd predicates —
+   would move a wall-clock pause schedule and an OS-code predicate into
+   the crate whose purity is pinned ("no I/O, no clock", the D-552
+   reading-1 precedent that kept `digest_reader` out of core for the
+   same reason); the ladder is §9.5 step 4's file-write mechanics, and
+   `atomic` is its declared owner (D-095). Rejected here, not just
+   deprioritized: the ruling made the fs home available without new
+   edges, so core would have been the weaker home even absent the
+   ruling.
+2. **The helper's platform gate is `#[cfg(windows)]` for the loop and
+   `#[cfg(not(windows))]` for a single attempt — NOT the fs-internal
+   `#[cfg(any(windows, test, feature = "fault-injection"))]` gate the
+   ladder's own pieces carry.** The two gates answer different needs.
+   The fs-internal pieces (`replace_with_lock_retries`,
+   `is_lock_refusal`, the two Win32 literals) are reached on Unix only
+   through the explicit fault-injection/simulated-lock channel, so
+   their `test`/`feature` arm lets the Linux legs drive the REAL
+   Windows loop without changing any Unix production path (D-095's
+   channel design, D-548's gate discipline). The public helper is
+   different: it is called from platform-neutral production code in two
+   other crates, and a `test`/`feature` arm would make TEST builds
+   retry raw 32/5 where production never does — a workspace test
+   invocation unifies the `fault-injection` feature ON across members
+   (T-596's probe: a store test unit resolving
+   `eunomia_fs::fault_injection` fails E0433 under
+   `cargo check -p eunomia-store --tests` but E0425 "module present,
+   windows-gated member missing" under `cargo check --workspace
+--tests`; D-548 observed the same unification), so every
+   `--workspace` test run would exercise a loop the shipped Linux
+   binary never contains, and the Unix rule-3 pin could not exist as
+   an execution test at all. With the loop Windows-only, the helper's
+   behavior is identical in test and production builds on each
+   platform — the honest contract for a cross-crate primitive. The
+   Windows arm reuses the owner's pieces as-is: `replace_with_lock_retries`
+   (generalized from `()` to `T`; every existing caller passes `T =
+()` unchanged) and `lock_retry_pause`; the exhaustion/Os split of
+   `ReplaceRefusal` is the WRITE pipeline's §10 vocabulary
+   (`E_FILE_LOCKED` vs `E_WRITE_FAILED`) — the removal sites' documented
+   contract is "the last error is returned", so both refusal arms map
+   to the last `io::Error`. The Unix arm is `op()` — one attempt,
+   whatever the raw code: on Unix there is no Win32 sharing violation,
+   and 32/5 are EPIPE/EIO (rule 3; the audit's scenario: "an I/O error
+   on a copy removal … retried three times over 1.3 s as a 'transient
+   hold'").
+3. **The store keeps its `pub(crate) retry_transient_hold` name as a
+   one-line delegate.** The wrapper re-spells nothing (no pauses, no
+   codes, no loop — a single call into
+   `eunomia_fs::atomic::retry_transient_holds`), keeps the three call
+   sites' and `backup_retention`'s import stable, and is the stable
+   entry the store's new Unix pin drives red-then-green: the pre-fix
+   body (the ungated local ladder) reddens the pin, the delegate turns
+   it green, and a future regression that re-spells the ladder locally
+   reddens it again. `sync_phase2`'s equivalent seam is
+   `remove_copy_with` (the closure injector its unit tests already
+   drive); its D-091 "raced-away is converged" arm is the CALLER's
+   policy, folded into the closure the helper runs — the helper itself
+   stays policy-free.
+4. **`db.rs`'s `BUSY_RETRY_PAUSES_MS` stays local — a recorded
+   non-participant, not a fifth site.** The busy ladder is §10's
+   `E_DB_LOCKED` policy (§10 pins its COUNT: "up to 3 automatic
+   retries"; the pause values are the app's own §9.5-inspired choice
+   for it), while §9.5 pins the FILE-WRITE replace pauses the fs
+   helper serves; the two ladders also differ in predicate (the
+   busy/locked rusqlite class), in shape (a fresh transaction and a
+   logged line per attempt) and in owner (the shell's `Db` executor,
+   D-037). Sharing the constant would couple them: a future schedule
+   change to §9.5's file-write ladder would silently move the database
+   backoff. The constant's current justification ("the store's copy is
+   function-local and not visible here") died with the consolidation —
+   a shared definition IS visible now — so the comment is rewritten to
+   the deliberate-decoupling reading (rule 11).
+5. **Test placement follows the platform truth.** The Unix rule-3 pins
+   live at the two migrated sites (the store's wrapper;
+   `remove_copy_with`), each driving the REAL Linux errno numbers —
+   EPIPE (32) and EIO (5) — through the site's existing closure seam
+   and asserting exactly one attempt and the error's immediate
+   surface: red against today's ungated mirrors, green on the helper.
+   The brief's "seed the real errno through fault-injection" is
+   recorded as unavailable for this proof: the fs fault-injection
+   seams fire inside the atomic-write pipeline's steps, there is no
+   seam for the store's or the phase's `remove_file`, and arming the
+   feature is exactly what compiles loop arms in test builds — it
+   cannot be the vehicle for proving a loop absent. The
+   ladder-MECHANICS pins that today run on Linux through the ungated
+   mirrors (two store tests, one phase-2 test) move to their honest
+   homes: the loop and its pauses are already pinned on every platform
+   by the fs crate's own simulated-lock channel (D-095/D-099's
+   three-level pin, `recorded_lock_pauses()`), the helper's own
+   battery adds the passthrough contract (everywhere) and
+   `#[cfg(windows)]` loop legs (the CI Windows leg — the same leg that
+   owns the real-editor-lock criterion today), and the two sites keep
+   `#[cfg(windows)]` mechanics legs for site-level integration on that
+   leg. Nothing is deleted without a home; the Linux legs stop paying
+   the mirrors' 1.3 s real sleeps.
+
+Implementation (one commit with this entry):
+
+- `crates/eunomia-fs/src/atomic.rs`: `replace_with_lock_retries`
+  generalized to `T`; `pub fn retry_transient_holds<T>` — the
+  `#[cfg(windows)]` loop arm (both refusal arms mapping to the last
+  error) and the `#[cfg(not(windows))]` single-attempt arm; the module
+  doc's ladder section extended with the shared-helper paragraph.
+- `crates/eunomia-store/src/storage.rs`: `retry_transient_hold`
+  delegates to the fs helper; `is_transient_hold` and `PAUSES_MS`
+  deleted; the doc rewritten to the platform split; the mechanics
+  tests `#[cfg(windows)]`-gated, the `is_transient_hold` asserts
+  removed from the non-hold control, the new Unix rule-3 pin added.
+- `src-tauri/src/sync_phase2.rs`: `remove_copy_with` delegates to the
+  helper with the D-091 closure arm; `PAUSES_MS` and the raw match
+  deleted; the module doc and both removal functions' docs rewritten
+  (the "mirrored here because the store's helper is `pub(crate)`"
+  rationale is dead); the ladder test split per platform, the Unix
+  rule-3 pin added.
+- `src-tauri/src/db.rs`: the `BUSY_RETRY_PAUSES_MS` doc rewritten to
+  the deliberate-decoupling reading.
+- `crates/eunomia-fs/src/lib.rs` and `ARCHITECTURE.md`: the store→fs
+  primitive lists gain the transient-hold ladder (rule 11 — the
+  contract's "staging/publish primitives" sentence names what the
+  store draws; the ladder is now one of them).
+- `DECISIONS.md`: this entry.
+
+Testing (the red-first order the task brief pinned; every run
+exit-code gated, CARGO_BUILD_JOBS=2):
+
+- The two Unix rule-3 pins were written FIRST and verified RED
+  against the pre-fix tree — the store's
+  `epipe_and_eio_are_not_transient_holds_on_unix`
+  (`crates/eunomia-store/src/storage.rs`) and the phase's
+  `epipe_and_eio_removals_surface_at_once_on_unix`
+  (`src-tauri/src/sync_phase2.rs`): each drove its site's ladder with
+  `io::Error::from_raw_os_error(32)` and `(5)` — the REAL Linux
+  EPIPE/EIO errno numbers — and observed `calls: 4` against the
+  asserted 1 (exit 100 both, 1.3 s of the bug's own sleeping in
+  each). After the fix: 1 call, the refusal surfacing with its code
+  intact, and the runs take milliseconds (the 1.3 s sleeps are gone
+  from the Linux legs entirely).
+- The fs helper's own battery
+  (`the_transient_hold_helper_passes_value_and_refusal_through`,
+  everywhere: value passthrough, one attempt, non-hold refusal;
+  `the_transient_hold_helper_does_not_retry_unix_io_errors`,
+  `#[cfg(not(windows))]`: the owner-side rule-3 pin;
+  `the_transient_hold_helper_retries_then_returns_the_last_error`,
+  `#[cfg(windows)]`: 4 calls, the last error — the CI Windows leg's).
+- The mechanics pins' re-homing (reading 5): the store's
+  `transient_hold_retries_three_times_and_then_succeeds` and
+  `transient_hold_gives_up_after_the_prescribed_retries` and the
+  phase's `the_removal_ladder_retries_transient_holds_only` are
+  `#[cfg(windows)]`-gated (they pin the loop, which now exists only
+  where §9.5 runs it); the phase's platform-neutral halves (the code
+  28 one-attempt refusal, the D-091 raced-away convergence) stay
+  everywhere in
+  `a_non_transient_removal_refusal_surfaces_and_a_raced_away_copy_converges`;
+  the bounded-tail outcome pin stays everywhere
+  (`the_removal_ladder_is_bounded`). The loop's own mechanics — the
+  pause order, the attempt count, the exhaustion classification —
+  were already pinned on every platform by the fs crate's
+  simulated-lock channel (`a_sharing_violation_rides_the_full_schedule_
+then_refuses_locked` and siblings) and stay green unchanged; the
+  `Err::<(), _>` annotations those five closures gained are the
+  inference price of generalizing `replace_with_lock_retries` to `T`
+  (the closures spell only `Err`, so `T` is no longer inferable from
+  the signature) — same values, same oracles.
+- The store's `non_hold_errors_are_not_retried` keeps its code-28
+  control (platform-stable: 28 is not a lock code anywhere) and lost
+  its three `is_transient_hold` asserts (the predicate no longer
+  exists in the store — the fs owner's `is_lock_refusal` is the one
+  spelling, behind its own gate).
+
+Mutations performed (rule 4, each applied, the scoped run observed
+red, then reverted byte-identical):
+
+- **M1** — the pre-fix ungated ladder reintroduced verbatim in the
+  store's `retry_transient_hold` (the raw `Some(32) | Some(5)` match
+  and the local pause loop):
+  `epipe_and_eio_are_not_transient_holds_on_unix` exit 100 (`calls: 4`
+  against the pin's 1). Reverted; the pin and the suite green again.
+- **M2** — the same ungated ladder reintroduced verbatim in
+  `remove_copy_with` (sync_phase2):
+  `epipe_and_eio_removals_surface_at_once_on_unix` exit 100 (`calls:
+4`). Reverted; green again.
+
+Grep oracle (the task's second acceptance, stated exactly): over the
+production halves of the three crates
+(`crates/eunomia-fs/src`, `crates/eunomia-store/src`,
+`src-tauri/src`, `*_tests.rs` files excluded), the raw pattern
+`raw_os_error(), Some(32) | Some(5)` has ZERO hits after this change
+(the two ungated matches the audit filed are deleted); every remaining
+`Some(32)`/`Some(5)` hit in those trees sits inside a `#[cfg(test)]`
+module (checked line-by-line: atomic.rs 2510→, write_access.rs
+513→, storage.rs 1147→, action_log.rs 1448→, logging.rs 3538→,
+sync_phase4.rs 727→, sync_phase2.rs 971→), and the owner's own
+predicate spells the codes as the named constants
+`ERROR_SHARING_VIOLATION`/`ERROR_ACCESS_DENIED` behind
+`#[cfg(any(windows, test, feature = "fault-injection"))]` — the
+D-548 discipline unchanged.
+
+Checks (all green, real exit codes, CARGO_BUILD_JOBS=2): `cargo fmt
+--all -- --check` 0; `cargo clippy --workspace --all-targets --
+-D warnings` 0; `cargo nextest run --no-fail-fast --test-threads=4`
+0 — 2429 tests, 0 failed; `cargo test --doc --workspace` 0; `cargo
+deny check` 0 (no new ignores — no dependency change at all); `pnpm
+run format:check` 0 (after prettier reflowed this entry's own
+markdown); `cargo check --workspace` 0 and `cargo check -p
+eunomia-store` 0 (the dev-dep-free E0425 detector, D-548's class —
+the helper's Windows-only references sit inside the `#[cfg(windows)]`
+arm); `cargo check -p eunomia-fs --target x86_64-pc-windows-msvc` 0
+and, beyond the brief's list, `--tests` for the same target 0 (the
+new `#[cfg(windows)]` fs test compiles for Windows). Environment
+limits, recorded (D-557's class): cross-checking the store and the
+shell for the Windows target fails on this machine in the
+`libsqlite3-sys`/`ring` build scripts (no Windows cross-cc) — the
+store's and the phase's own `#[cfg(windows)]` tests compile only on
+CI's native Windows leg; their bodies are the pre-existing test
+bodies (which that leg ran green before this change) with the gate
+added, desk-checked here.
+
+Review round 1 (2026-12-12, `opencode-go/deepseek-v4.1-flash`,
+`/tmp/opencode/review-t-596-r1.md`), verdict FIX-THEN-APPROVE —
+every finding verified against the code and taken (the reviewer
+independently re-ran the grep oracle, the three Unix pins, the
+fs-mechanics battery, the fresh Windows-target `--tests` cross-check
+and read the whole diff):
+
+- **P2-1 (the Windows arm failed the lint gate on its own target):**
+  the helper's `#[cfg(windows)]` arm spelled `return match …`, the
+  function's tail on that platform — `clippy::needless_return` under
+  `-D warnings`, invisible in the Linux-only lint job the CI runs
+  but a hard failure for anyone linting for
+  `x86_64-pc-windows-msvc` (the reviewer reproduced it red). Fixed:
+  the `return` dropped, the block is the tail expression (the
+  reviewer's own cfg-inverted scratch verified the shape compiles
+  warning-free in both states); the round-1 fixes' re-check added
+  the Windows-target CLIPPY run to this chain —
+  `CARGO_TARGET_DIR`-fresh `cargo clippy -p eunomia-fs --target
+x86_64-pc-windows-msvc --all-targets -- -D warnings` exit 0 — so
+  the arm's own platform now lints green here, not only on CI.
+- **P2-2 (db.rs's module doc still carried the dead "not visible
+  here" justification):** the brief's reading 4 rewrote the
+  CONSTANT's doc but missed the module header's busy-retries
+  paragraph, which still said "the ladder is duplicated deliberately
+  (the store's copy is function-local and not visible here)" — false
+  since this commit, and self-contradicting beside the constant's new
+  text. Fixed: the paragraph now states the decoupling reading (the
+  count pinned by §10, the values the executor's own, the shared
+  file-write ladder in fs since T-596, the policies free to move
+  apart).
+- **P3-1 (the new module paragraph miscounted and over-claimed):**
+  "the ladder's fourth spelling, retired" and "REMOVE or publish"
+  were both wrong — the helper IS the one spelling, the retired
+  things are the two mirror matches, no migrated caller publishes
+  (publication is D-557's `StagingFile`/`publish_no_clobber`). Fixed
+  in the module doc and the helper's own doc ("publications" dropped
+  there too).
+- **P3-2 (a platform-neutral test claimed "one attempt" without
+  asserting it):** `a_non_transient_removal_refusal_surfaces_and_a_
+raced_away_copy_converges` now counts the code-28 arm's calls with
+  a `Cell` and asserts exactly one — the local claim is locally
+  falsifiable.
+- **P3-3 (D-562's reading 5 miscounted the re-homed tests):** "three
+  store tests" → "two" (the third, the non-hold control, stayed
+  platform-neutral — as the record's own Testing section says).
+  Fixed in this entry.
+
+The check chain re-ran green after the fixes (the full list above,
+plus the new Windows-target clippy); the commit stands amended once,
+after this round.
+
+Round-2 review (2026-12-12, `opencode-go/hy4-flash`,
+`/tmp/opencode/review-t-596-r2.md`): no findings at any priority —
+verdict APPROVE. The reviewer independently re-ran the grep oracle
+(zero production raw matches; every `Some(32)`/`Some(5)` hit inside a
+`#[cfg(test)]` module whose start line matches this record's list),
+verified all five round-1 fixes landed real and side-effect-free
+(including a fresh-target-dir Windows-target clippy, exit 0, for the
+P2-1 tail-expression fix), confirmed the two Unix pins redden under
+the M1/M2 shapes, audited the re-homing as honest (the loop's
+mechanics stay pinned on Linux by the simulated channel; CI's Windows
+leg runs the gated bodies), and checked every doc claim and this
+record's numbers against the final tree. The review phase ends here
+(two rounds, no third); the round-2 record rides the same amended
+commit.

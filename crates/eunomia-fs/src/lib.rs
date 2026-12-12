@@ -13,7 +13,11 @@
 //! recovery restore stage and publish through [`atomic`]'s streaming
 //! primitive, its SEC-007 mode step through [`perms::set_owner_only`]
 //! (D-540), and the store's backup copies stage and publish through
-//! the same primitive — the store→fs edge the owner's T-610 ruling
+//! the same primitive — and both layers' copy REMOVALS (the store's
+//! debris sweep, daily removal and retention prunes; the shell's
+//! discarded-copy sweep) ride [`atomic::retry_transient_holds`],
+//! the §9.5 transient-hold ladder's one spelling (T-596/D-562) —
+//! the store→fs edge the owner's T-610 ruling
 //! opened for exactly that (one-directional: this crate never imports
 //! `eunomia-store` — the Layering contract, ARCHITECTURE.md, pinned by
 //! `crate_layer_boundaries_hold` in `src-tauri/src/layering_tests.rs`).

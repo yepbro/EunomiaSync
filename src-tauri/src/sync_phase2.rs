@@ -90,8 +90,11 @@
 //! * the copies THIS run created are physically deleted first — on
 //!   the blocking pool, `NotFound` already converged (D-091's
 //!   `remove_copy` ruling), §9.5's transient-hold ladder applied
-//!   (100/300/900 ms on a sharing violation or access denied — the
-//!   same backoff the retention prunes ride), and the failed copy's
+//!   (100/300/900 ms on a sharing violation or access denied ON
+//!   WINDOWS, the shared `eunomia-fs` primitive since T-596/D-562 —
+//!   the same backoff the retention prunes ride; on Unix the removal
+//!   runs once, the raw 32/5 this module used to match un-gated
+//!   being EPIPE and EIO there), and the failed copy's
 //!   own leftover partial bytes (`cleanup: Some`, the fs operation's
 //!   retrier handshake) swept with them; a deletion the filesystem
 //!   still refuses leaves that copy's record `ok` (a verified live
@@ -789,12 +792,13 @@ fn record_input<'a>(
 }
 
 /// Removes one copy file, `NotFound` counting as converged (D-091's
-/// `remove_copy` ruling) and everything else retried through §9.5's
-/// transient-hold ladder (100/300/900 ms on a sharing violation or
-/// access denied — the same backoff `storage::retry_transient_hold`
-/// gives the retention prunes; a freshly written copy is exactly
-/// what an antivirus scanner holds, and `eunomia-store`'s helper is
-/// `pub(crate)`, so the ladder is mirrored here with the same gate).
+/// `remove_copy` ruling) and everything else through §9.5's
+/// transient-hold ladder — the shared `eunomia-fs` primitive since
+/// T-596 (D-562: a sharing violation or access denied is retried
+/// after 100/300/900 ms ON WINDOWS — a freshly written copy is
+/// exactly what an antivirus scanner holds; on Unix the removal runs
+/// once, the raw 32/5 this module used to match un-gated being
+/// EPIPE and EIO there, I/O errors no §9.5 schedule belongs to).
 fn remove_copy(copy_path: &Path) -> std::io::Result<()> {
     // The closure, not the bare fn item: `std::fs::remove_file` is
     // generic over the argument's lifetime and a bare fn item does
@@ -805,28 +809,19 @@ fn remove_copy(copy_path: &Path) -> std::io::Result<()> {
 /// The ladder over an injectable single-attempt removal — the seam
 /// the unit tests drive (a closure counting calls and answering
 /// transient holds), so the retry semantics are pinned without
-/// staging real antivirus interference.
+/// staging real antivirus interference. The D-091 "raced away is
+/// converged" arm is this caller's own policy, folded into the
+/// closure the shared ladder runs per attempt; the ladder itself
+/// owns nothing but the §9.5 schedule and the platform split.
 fn remove_copy_with(
     remove: impl Fn(&Path) -> std::io::Result<()>,
     copy_path: &Path,
 ) -> std::io::Result<()> {
-    const PAUSES_MS: [u64; 3] = [100, 300, 900];
-    let mut attempt = 0;
-    loop {
-        match remove(copy_path) {
-            Ok(()) => return Ok(()),
-            // Raced away: converged, not a failure (D-091).
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(source)
-                if matches!(source.raw_os_error(), Some(32) | Some(5))
-                    && attempt < PAUSES_MS.len() =>
-            {
-                std::thread::sleep(std::time::Duration::from_millis(PAUSES_MS[attempt]));
-                attempt += 1;
-            }
-            Err(source) => return Err(source),
-        }
-    }
+    eunomia_fs::atomic::retry_transient_holds(|| match remove(copy_path) {
+        // Raced away: converged, not a failure (D-091).
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    })
 }
 
 /// The partial bytes a FAILED copy left behind and could not remove
@@ -1028,15 +1023,18 @@ mod tests {
         );
     }
 
-    /// The transient-hold ladder over the injectable seam (§9.5):
-    /// a transient hold (os 32/5) is retried through the pauses, a
-    /// non-transient refusal is answered after one attempt, and a
-    /// raced-away copy (NotFound) is converged success.
+    /// The transient-hold ladder's Windows mechanics over the
+    /// injectable seam (§9.5): two transient holds (os 32) are
+    /// answered through the pauses and the third attempt succeeds.
+    /// Windows-only since T-596/D-562 — the shared ladder's Unix arm
+    /// runs the removal once (the rule-3 pin below); the loop's own
+    /// mechanics are otherwise pinned by `eunomia-fs`'s simulated
+    /// channel. The CI Windows leg runs this.
     #[test]
+    #[cfg(windows)]
     fn the_removal_ladder_retries_transient_holds_only() {
         use std::cell::Cell;
         let path = Path::new("/data/backups/p/x.bak");
-        // Two transient holds, then success: three attempts.
         let transient_calls = Cell::new(0);
         let outcome = remove_copy_with(
             |_| {
@@ -1055,11 +1053,31 @@ mod tests {
             3,
             "two holds answered, third attempt succeeds"
         );
+    }
 
-        // A non-transient refusal: one attempt, the error passes
-        // through untouched (its code survives).
-        let refusal = remove_copy_with(|_| Err(std::io::Error::from_raw_os_error(28)), path)
-            .expect_err("a permanent refusal must surface");
+    /// The ladder's platform-neutral halves over the injectable
+    /// seam: a non-transient refusal (28) is answered after one
+    /// attempt with its code intact, and a raced-away copy (NotFound)
+    /// is converged success (D-091) — true on every platform, loop
+    /// or no loop.
+    #[test]
+    fn a_non_transient_removal_refusal_surfaces_and_a_raced_away_copy_converges() {
+        use std::cell::Cell;
+        let path = Path::new("/data/backups/p/x.bak");
+
+        // A non-transient refusal: ONE attempt (28 is neither of the
+        // spec's two codes anywhere), the error passing through
+        // untouched (its code survives).
+        let calls = Cell::new(0);
+        let refusal = remove_copy_with(
+            |_| {
+                calls.set(calls.get() + 1);
+                Err(std::io::Error::from_raw_os_error(28))
+            },
+            path,
+        )
+        .expect_err("a permanent refusal must surface");
+        assert_eq!(calls.get(), 1, "a non-hold code never retries");
         assert_eq!(refusal.raw_os_error(), Some(28));
 
         // Raced away: converged (D-091), not a failure.
@@ -1075,14 +1093,42 @@ mod tests {
         );
     }
 
-    /// The transient-hold ladder's bounded tail: holds past the
-    /// third pause surface the refusal instead of retrying forever.
+    /// The transient-hold ladder's bounded tail: a hold past the
+    /// third pause surfaces the refusal instead of retrying forever
+    /// (Windows; the CI leg runs the real sleeps there) — on Unix
+    /// the same refusal surfaces at once, the ladder's single-attempt
+    /// arm (rule 3, pinned by the test below).
     #[test]
     fn the_removal_ladder_is_bounded() {
         let path = Path::new("/data/backups/p/x.bak");
         let refusal = remove_copy_with(|_| Err(std::io::Error::from_raw_os_error(5)), path)
             .expect_err("an eternal hold must surface after the ladder");
         assert_eq!(refusal.raw_os_error(), Some(5));
+    }
+
+    /// Rule 3 (platform facts behind cfg gates): on Unix the raw os
+    /// codes 32 and 5 are EPIPE and EIO — the copy removal runs once
+    /// and the refusal surfaces at once, not through the §9.5
+    /// schedule (the pre-T-596 shape: the ungated local match
+    /// retried them three times over 1.3 s).
+    #[test]
+    #[cfg(not(windows))]
+    fn epipe_and_eio_removals_surface_at_once_on_unix() {
+        use std::cell::Cell;
+        let path = Path::new("/data/backups/p/x.bak");
+        for code in [32, 5] {
+            let calls = Cell::new(0);
+            let refusal = remove_copy_with(
+                |_| {
+                    calls.set(calls.get() + 1);
+                    Err(std::io::Error::from_raw_os_error(code))
+                },
+                path,
+            )
+            .expect_err("an I/O refusal surfaces at once on Unix");
+            assert_eq!(calls.get(), 1, "EPIPE/EIO are not retried on Unix (rule 3)");
+            assert_eq!(refusal.raw_os_error(), Some(code));
+        }
     }
 
     /// Every typed backup failure carries its error kind — BKP-005's

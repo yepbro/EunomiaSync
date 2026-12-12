@@ -244,7 +244,10 @@ Two finer rules complete the graph:
   scanning, path normalization and validation, target-file backup
   copies, atomic writes, watching. The store's backup copies (the
   `VACUUM INTO` staging and their no-clobber publication, §9.5) draw
-  from the fs crate's staging/publish primitives — the store→fs edge
+  from the fs crate's staging/publish primitives, and the copies'
+  removals (the debris sweep, the daily removal, the retention
+  prunes) ride the fs crate's §9.5 transient-hold ladder
+  (`atomic::retry_transient_holds`, T-596/D-562) — the store→fs edge
   the owner's T-610 ruling (2026-12-11) opened for exactly that
   ("file primitives of storage artifacts", recorded as D-557 and
   machine-checked as a REQUIRED edge by the pin below). The store's
@@ -263,9 +266,10 @@ Two finer rules complete the graph:
   existing-file read, the backups export), routing through
   `eunomia-fs` only for the shared §9.5 primitives of its own writes
   (the config first-run write and the recovery restore's stage and
-  publish, D-557) and the SEC-007 mode step of the data-directory
-  layout and the recovery paths (`perms::set_owner_only`,
-  DECISIONS.md D-540).
+  publish, D-557), the sync pipeline's discarded-copy sweep (the same
+  transient-hold ladder, T-596/D-562), and the SEC-007 mode step of
+  the data-directory layout and the recovery paths
+  (`perms::set_owner_only`, DECISIONS.md D-540).
 - **SQL lives in the store.** All schema and statement text — the
   embedded migrations and every repository — is `eunomia-store`'s; the
   only other `rusqlite` edges are the shell's executor and the bench's

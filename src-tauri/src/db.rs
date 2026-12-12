@@ -85,10 +85,12 @@
 //! `&Transaction` is undone by the rollback before the next call, and
 //! the body must read its inputs inside the transaction (never cache
 //! them across attempts). The pauses between attempts are
-//! spec §9.5's 100/300/900 ms ladder — the same backoff the store's
-//! file-copy retries use; the ladder is duplicated deliberately (the
-//! store's copy is function-local and not visible here, the same
-//! wording `schema_version_of` uses for the 5000 ms value) — and the
+//! spec §9.5's 100/300/900 ms schedule by this executor's own
+//! reading — §10's `E_DB_LOCKED` row pins the retry count alone, so
+//! the values are this ladder's own (kept local deliberately, the
+//! decoupling [`BUSY_RETRY_PAUSES_MS`]'s doc records; the shared
+//! file-write ladder lives in `eunomia-fs` since T-596/D-562, and
+//! the two policies stay free to move apart) — and the
 //! sleep runs inside the blocking closure (`std::thread::sleep` on
 //! the blocking pool, never an async sleep parked on a worker).
 //! Only the busy/locked class is retried; every other failure —
@@ -188,11 +190,15 @@ use eunomia_store::sync_runs::SyncRunsError;
 const BUSY_RETRY_COUNT: usize = 3;
 
 /// The pauses between the original attempt and the retries, in order
-/// (§9.5's backoff ladder — the same 100/300/900 ms the store's
-/// `retry_transient_hold` uses for §9.5 file-write retries; the
-/// ladder is duplicated deliberately, like the 5000 ms value in
-/// `schema_version_of` — the store's copy is function-local and not
-/// visible here). Indexed by the retry number: after
+/// (100/300/900 ms — the §9.5 schedule this ladder FOLLOWS by the
+/// app's own reading; §10's `E_DB_LOCKED` row pins the retry count
+/// alone: "up to 3 automatic retries"). The values are spelled here
+/// deliberately, decoupled from the file-write ladder they follow:
+/// that ladder lives once in `eunomia-fs` since T-596 (D-562,
+/// `eunomia_fs::atomic::retry_transient_holds`), and sharing the
+/// constant would let a future §9.5 schedule change silently move
+/// the database busy backoff — two policies with one owner each.
+/// Indexed by the retry number: after
 /// the original attempt fails, pause 100 ms; after retry 1, 300 ms;
 /// after retry 2, 900 ms; retry 3's failure is the verdict. The
 /// array length and [`BUSY_RETRY_COUNT`] are the same number by

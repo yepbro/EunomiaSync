@@ -55,6 +55,7 @@ use std::time::Duration;
 
 use eunomia_fs::atomic::{
     AtomicWriteError, FileLockedFailure, PublishOutcome, StagingFile, WriteFailed,
+    retry_transient_holds,
 };
 use jiff::Timestamp;
 use rusqlite::Connection;
@@ -763,33 +764,24 @@ pub(crate) fn assert_joins_caller_transaction(conn: &Connection) {
     );
 }
 
-/// Runs `op`, retrying the transient Windows holds spec §9.5 prescribes
-/// for file writes (an antivirus scanner briefly holding a freshly
-/// created file): a sharing violation or access denied is retried up to
-/// three more times after 100 ms, 300 ms and 900 ms pauses, then the
-/// last error is returned. Shared with `backup_retention`, whose copy
-/// removals ride the same §9.5 backoff.
+/// Runs `op`, retrying the transient Windows holds spec §9.5
+/// prescribes for file writes (an antivirus scanner briefly holding
+/// a freshly created file): a sharing violation or access denied is
+/// retried up to three more times after 100 ms, 300 ms and 900 ms
+/// pauses, then the last error is returned. Shared with
+/// `backup_retention`, whose copy removals ride the same §9.5
+/// backoff. The ladder itself lives once in `eunomia-fs` since
+/// T-596 (D-562, `eunomia_fs::atomic::retry_transient_holds`): the
+/// loop runs on Windows, and on Unix the operation runs exactly once
+/// — raw 32 and 5 are EPIPE and EIO there, I/O facts no §9.5
+/// schedule belongs to (the un-gated local match this delegation
+/// replaced spent 1.3 s retrying them, the audit's rule-3 finding).
+/// This wrapper keeps the store's name over the one-line delegation
+/// so the call sites and the retention import stay stable.
 pub(crate) fn retry_transient_hold<T>(
-    mut op: impl FnMut() -> std::io::Result<T>,
+    op: impl FnMut() -> std::io::Result<T>,
 ) -> std::io::Result<T> {
-    const PAUSES_MS: [u64; 3] = [100, 300, 900];
-    let mut attempt = 0;
-    loop {
-        match op() {
-            Ok(value) => return Ok(value),
-            Err(err) if is_transient_hold(&err) && attempt < PAUSES_MS.len() => {
-                std::thread::sleep(Duration::from_millis(PAUSES_MS[attempt]));
-                attempt += 1;
-            }
-            Err(err) => return Err(err),
-        }
-    }
-}
-
-/// Whether `err` is a transient hold on Windows: a sharing violation
-/// (os error 32) or access denied (os error 5).
-fn is_transient_hold(err: &std::io::Error) -> bool {
-    matches!(err.raw_os_error(), Some(32) | Some(5))
+    retry_transient_holds(op)
 }
 
 /// Writes a `VACUUM INTO` copy of the database into `backup_dir`.
@@ -2207,6 +2199,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn transient_hold_retries_three_times_and_then_succeeds() {
         // Three sharing violations (Windows os error 32) then success:
         // the helper must absorb all of them and return the value. The
@@ -2225,6 +2218,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn transient_hold_gives_up_after_the_prescribed_retries() {
         let mut calls = 0;
         let err = retry_transient_hold(|| {
@@ -2246,9 +2240,27 @@ mod tests {
         .expect_err("non-hold errors must surface immediately");
         assert_eq!(calls, 1, "no retries for other error classes");
         assert_eq!(err.raw_os_error(), Some(28));
-        assert!(!is_transient_hold(&err));
-        assert!(is_transient_hold(&std::io::Error::from_raw_os_error(32)));
-        assert!(is_transient_hold(&std::io::Error::from_raw_os_error(5)));
+    }
+
+    /// Rule 3 (platform facts behind cfg gates): on Unix the raw os
+    /// codes 32 and 5 are EPIPE and EIO — I/O facts, never Win32
+    /// holds. The ladder runs the removal exactly once and surfaces
+    /// the refusal at once; a retry would spend the §9.5 schedule on
+    /// an error that was never transient (the pre-T-596 shape: the
+    /// ungated local match retried it three times over 1.3 s).
+    #[test]
+    #[cfg(not(windows))]
+    fn epipe_and_eio_are_not_transient_holds_on_unix() {
+        for code in [32, 5] {
+            let mut calls = 0;
+            let refusal = retry_transient_hold(|| {
+                calls += 1;
+                Err::<(), _>(std::io::Error::from_raw_os_error(code))
+            })
+            .expect_err("an I/O refusal surfaces at once on Unix");
+            assert_eq!(calls, 1, "EPIPE/EIO are not retried on Unix (rule 3)");
+            assert_eq!(refusal.raw_os_error(), Some(code));
+        }
     }
 
     // ---- daily startup copies (spec §10 ERR-001) ------------------------------
