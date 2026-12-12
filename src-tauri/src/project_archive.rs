@@ -30,11 +30,11 @@ use eunomia_store::projects::{self, AddedVia, ExclusionReason, NewExclusion, Pro
 use tauri::{AppHandle, Runtime};
 
 use crate::commands::{
-    activity_log_to_app_error, journal_and_record, managed_db, projects_store_to_app_error,
-    reject_during_sync, rejected_field,
+    journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync, rejected_field,
 };
 use crate::errors::AppError;
 use crate::logging;
+use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// Archives the project with this id (§6.4: `state = archived`): the
 /// folder is not touched, the assignments are kept (DB-014), and a
@@ -165,7 +165,8 @@ async fn project_archive_impl<R: Runtime>(
                 id: archived.id.as_str(),
             });
             entry.project_id = Some(archived.id.as_str());
-            journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
+            journal_and_record(transaction, &entry, mirror)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
             Ok(())
         })
         .await

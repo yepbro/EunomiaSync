@@ -175,11 +175,10 @@ use eunomia_store::backup_records::{
 };
 use eunomia_store::sync_runs::{AbortDetails, abort_run, reset_projects_not_started};
 
-use crate::commands::{
-    activity_log_to_app_error, managed_db, projects_store_to_app_error, registry_code,
-};
+use crate::commands::{managed_db, projects_store_to_app_error, registry_code};
 use crate::db::{backup_records_to_app_error, join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
+use crate::store_errors::{StorageFamily, storage_to_app_error};
 use crate::sync_phase1::{Phase1Outcome, PreflightVerdict};
 
 /// One eligible project's copy inputs — everything the blocking copy
@@ -425,8 +424,9 @@ where
                         entry.details = record.copy_path.as_deref().map(|copy| Details::File {
                             path: copy.to_path_buf(),
                         });
-                        crate::commands::journal_and_record(transaction, &entry, mirror)
-                            .map_err(activity_log_to_app_error)?;
+                        crate::commands::journal_and_record(transaction, &entry, mirror).map_err(
+                            |error| storage_to_app_error(error, StorageFamily::ActivityLogReads),
+                        )?;
                     }
                     Ok(())
                 })
@@ -596,8 +596,9 @@ where
                                 path: Some(failed_source.clone()),
                                 os_code: failed_os_code,
                             });
-                    crate::commands::journal_and_record(transaction, &entry, mirror)
-                        .map_err(activity_log_to_app_error)?;
+                    crate::commands::journal_and_record(transaction, &entry, mirror).map_err(
+                        |error| storage_to_app_error(error, StorageFamily::ActivityLogReads),
+                    )?;
                     Ok(())
                 })
                 .await;

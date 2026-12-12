@@ -127,10 +127,11 @@ use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 use eunomia_store::settings::{self, SettingKey};
 
-use crate::commands::{managed_db, reject_during_sync, settings_cell_to_app_error};
+use crate::commands::{managed_db, reject_during_sync};
 use crate::db::join_failure_to_app_error;
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::logging;
+use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// One completed check's verdict against the stable feed (§7.10 System
 /// module; UPD-001/UPD-002), carried by [`UpdateCheckOutcome::Completed`]
@@ -942,7 +943,7 @@ pub(crate) async fn run_startup_check<R: Runtime>(
     let enabled = database
         .run(|transaction| {
             settings::get_bool(transaction, SettingKey::UpdateCheckOnStart)
-                .map_err(settings_cell_to_app_error)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))
         })
         .await?;
     if !enabled {

@@ -428,7 +428,7 @@ fn a_tampered_variant_cell_reaches_the_wire_class_only() {
     // The production read through the mapper the wire surfaces use.
     let app_error = tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::build_snapshot::read(tx)
-            .map_err(crate::dirty_recalc::build_snapshot_to_app_error)
+            .map_err(crate::store_errors::build_snapshot_to_app_error)
     }))
     .expect_err("the tampered assignment must fail the snapshot read");
 
@@ -1296,7 +1296,7 @@ fn set_l_recalculation_answers_the_dirty_list_within_the_budget() {
     let (snapshot, rows) = tauri::async_runtime::block_on(database.run(move |transaction| {
         let t_snapshot = Instant::now();
         let snapshot = eunomia_store::build_snapshot::read(transaction)
-            .map_err(crate::dirty_recalc::build_snapshot_to_app_error)?;
+            .map_err(crate::store_errors::build_snapshot_to_app_error)?;
         let snapshot_elapsed = t_snapshot.elapsed();
         let t_list = Instant::now();
         let rows = eunomia_store::projects::list(transaction, ListScope::Active)

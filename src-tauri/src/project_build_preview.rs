@@ -79,9 +79,9 @@ use eunomia_core::content_build::build_one;
 use eunomia_store::build_snapshot::read as read_build_snapshot;
 
 use crate::commands::{bounded_echo, managed_db, rejected_field};
-use crate::dirty_recalc::build_snapshot_to_app_error;
 use crate::errors::AppError;
 use crate::logging;
+use crate::store_errors::build_snapshot_to_app_error;
 use crate::sync_phase0::target_path_text;
 
 /// The `project_build_preview` answer (§7.10, MAIN-033): where the

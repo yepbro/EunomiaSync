@@ -14,6 +14,13 @@ use tauri_specta::{Builder, collect_commands, collect_events};
 // builder below.
 pub(crate) mod errors;
 
+// The store-error seam (spec §7.10, §10; D-093's boundary
+// normalization, consolidated by T-591/D-564): one mapper per store
+// error enum — the library/revision/storage/build-snapshot families
+// — with the command family the verdicts diverge on. See that
+// module's docs for what stays outside it by ruling.
+pub(crate) mod store_errors;
+
 // The machine-level `config.toml` (spec §5.8, SYS-011…013) is needed on
 // every platform, exactly like the app itself.
 pub(crate) mod config;
@@ -1549,6 +1556,9 @@ mod db_tests;
 
 #[cfg(test)]
 mod errors_tests;
+
+#[cfg(test)]
+mod store_errors_tests;
 
 #[cfg(test)]
 mod layering_tests;

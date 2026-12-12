@@ -350,9 +350,14 @@ fn assignments_of(
 
 fn journal_of(database: &crate::db::Db) -> Vec<LogRecord> {
     let database = database.clone();
-    tauri::async_runtime::block_on(
-        database.run(|tx| recent(tx, 1000).map_err(crate::commands::activity_log_to_app_error)),
-    )
+    tauri::async_runtime::block_on(database.run(|tx| {
+        recent(tx, 1000).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::ActivityLogReads,
+            )
+        })
+    }))
     .expect("journal reads")
 }
 
@@ -1004,7 +1009,12 @@ fn project_relink_refuses_an_unknown_id_with_the_typed_envelope() {
             });
             entry.project_id = Some(neighbour_id.as_str());
             insert(tx, &entry)
-                .map_err(crate::commands::activity_log_to_app_error)
+                .map_err(|error| {
+                    crate::store_errors::storage_to_app_error(
+                        error,
+                        crate::store_errors::StorageFamily::ActivityLogReads,
+                    )
+                })
                 .map(|_| ())
         }))
         .expect("seeding the neighbour journal entry must work");

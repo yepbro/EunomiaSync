@@ -27,21 +27,20 @@ use eunomia_store::action_log::{
     Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
 };
 use eunomia_store::library::{
-    Assignment, AssignmentTarget, ItemKind, LibraryError, NewAssignment, VariantState, assign,
-    get_assignment, get_item, get_variant, list_active_variants, list_variants, reassign,
-    set_custom, unassign,
+    Assignment, AssignmentTarget, ItemKind, NewAssignment, VariantState, assign, get_assignment,
+    get_item, get_variant, list_active_variants, list_variants, reassign, set_custom, unassign,
 };
 use eunomia_store::projects;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{
-    activity_log_to_app_error, journal_and_record, managed_db, projects_store_to_app_error,
-};
-use crate::db;
+use crate::commands::{journal_and_record, managed_db, projects_store_to_app_error};
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging;
+use crate::store_errors::{
+    LibraryFamily, StorageFamily, field_refusal, library_to_app_error, storage_to_app_error,
+};
 
 /// The assignment's one content target on the wire. The tagged enum keeps
 /// "neither" unrepresentable (DB-012): a variant, replace-mode text, or
@@ -141,42 +140,12 @@ pub(crate) struct BulkAssignmentResult {
     pub(crate) already_assigned: Vec<AssignmentPair>,
 }
 
-fn field_refusal(field: &str, reason: &str) -> AppError {
-    let mut error = AppError::new(ErrorCode::Validation);
-    error.params.insert("field".to_owned(), field.to_owned());
-    error.params.insert("reason".to_owned(), reason.to_owned());
-    error
-}
-
-fn store_error(error: LibraryError) -> AppError {
-    match error {
-        LibraryError::Sql(source) => db::sqlite_error_to_app_error(source),
-        LibraryError::NotFound { .. } => field_refusal("id", "no assignment row has this id"),
-        LibraryError::NotAnInstruction { .. } => {
-            field_refusal("instruction_id", "a heading has no assignment cell")
-        }
-        LibraryError::AlreadyAssigned { .. } => field_refusal(
-            "instruction_id",
-            "the project already has this instruction assigned",
-        ),
-        LibraryError::VariantNotAssignable { .. } => field_refusal(
-            "variant_id",
-            "the variant must be active and belong to the same instruction (DB-012)",
-        ),
-        LibraryError::NoActiveMain { .. } | LibraryError::MainRequired { .. } => field_refusal(
-            "instruction_id",
-            "the instruction has no active main variant (DB-010)",
-        ),
-        LibraryError::Member { column, .. } => d037_fallback(
-            "LibraryCorrupt",
-            &format!("a stored {column} cell is outside its vocabulary"),
-        ),
-        _ => d037_fallback(
-            "LibraryError",
-            "the library repository refused an outcome these assignment commands do not map",
-        ),
-    }
-}
+// The shared `E_VALIDATION` no-echo refusal builder
+// (`crate::store_errors::field_refusal`) is imported above since
+// T-591; this module's byte-identical private copy is deleted, and
+// the library store mapper this module once spelled
+// (`store_error`) is `crate::store_errors::library_to_app_error`
+// with the `LibraryFamily::Assignments` family.
 
 fn custom_text_error(error: LibraryFieldError) -> AppError {
     match error {
@@ -231,7 +200,7 @@ fn ensure_instruction(
     instruction_id: &str,
 ) -> Result<(), AppError> {
     let item = get_item(transaction, instruction_id)
-        .map_err(store_error)?
+        .map_err(|error| library_to_app_error(error, LibraryFamily::Assignments))?
         .ok_or_else(|| field_refusal("instruction_id", "no instruction has this id"))?;
     if item.kind != ItemKind::Instruction {
         return Err(field_refusal(
@@ -256,7 +225,7 @@ fn active_main(
     instruction_id: &str,
 ) -> Result<String, AppError> {
     list_variants(transaction, instruction_id)
-        .map_err(store_error)?
+        .map_err(|error| library_to_app_error(error, LibraryFamily::Assignments))?
         .into_iter()
         .find(|variant| variant.is_main && variant.state == VariantState::Active)
         .map(|variant| variant.id)
@@ -274,7 +243,7 @@ fn ensure_assignable(
     variant_id: &str,
 ) -> Result<(), AppError> {
     let variant = get_variant(transaction, variant_id)
-        .map_err(store_error)?
+        .map_err(|error| library_to_app_error(error, LibraryFamily::Assignments))?
         .ok_or_else(|| {
             field_refusal(
                 "variant_id",
@@ -309,7 +278,8 @@ fn journal(
     });
     entry.project_id = project_id;
     entry.details = Some(Details::Bulk { changed });
-    journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
+    journal_and_record(transaction, &entry, mirror)
+        .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
     Ok(())
 }
 
@@ -369,13 +339,14 @@ async fn assignment_set_impl<R: Runtime>(
     database
         .run_with_mirror(move |transaction, mirror| {
             ensure_pair(transaction, &project_id, &instruction_id)?;
-            let current =
-                get_assignment(transaction, &project_id, &instruction_id).map_err(store_error)?;
+            let current = get_assignment(transaction, &project_id, &instruction_id)
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Assignments))?;
             if !enabled {
                 if current.is_none() {
                     return Ok(None);
                 }
-                unassign(transaction, &project_id, &instruction_id).map_err(store_error)?;
+                unassign(transaction, &project_id, &instruction_id)
+                    .map_err(|error| library_to_app_error(error, LibraryFamily::Assignments))?;
                 let entity_id = format!("{project_id}/{instruction_id}");
                 journal(transaction, mirror, Some(&project_id), Some(&entity_id), 1)?;
                 return Ok(None);
@@ -415,7 +386,7 @@ async fn assignment_set_impl<R: Runtime>(
                     },
                 )
             }
-            .map_err(store_error)?;
+            .map_err(|error| library_to_app_error(error, LibraryFamily::Assignments))?;
             let entity_id = format!("{project_id}/{instruction_id}");
             journal(transaction, mirror, Some(&project_id), Some(&entity_id), 1)?;
             Ok(Some(AssignmentRecord::from_store(assignment)))
@@ -467,8 +438,8 @@ async fn assignment_set_custom_impl<R: Runtime>(
     database
         .run_with_mirror(move |transaction, mirror| {
             ensure_pair(transaction, &project_id, &instruction_id)?;
-            let before =
-                get_assignment(transaction, &project_id, &instruction_id).map_err(store_error)?;
+            let before = get_assignment(transaction, &project_id, &instruction_id)
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Assignments))?;
             let after = set_custom(
                 transaction,
                 &project_id,
@@ -476,7 +447,7 @@ async fn assignment_set_custom_impl<R: Runtime>(
                 content.as_deref(),
                 mode,
             )
-            .map_err(store_error)?;
+            .map_err(|error| library_to_app_error(error, LibraryFamily::Assignments))?;
             if before != after {
                 let entity_id = format!("{project_id}/{instruction_id}");
                 journal(transaction, mirror, Some(&project_id), Some(&entity_id), 1)?;
@@ -559,7 +530,9 @@ async fn assignments_bulk_impl<R: Runtime>(
                     ensure_assignable(transaction, instruction_id, variant_id)?;
                     mains.insert(instruction_id.to_owned(), variant_id.to_owned());
                 } else {
-                    for variant in list_active_variants(transaction).map_err(store_error)? {
+                    for variant in list_active_variants(transaction)
+                        .map_err(|error| library_to_app_error(error, LibraryFamily::Assignments))?
+                    {
                         if variant.is_main {
                             mains.insert(variant.instruction_id, variant.id);
                         }
@@ -580,7 +553,7 @@ async fn assignments_bulk_impl<R: Runtime>(
             for instruction_id in &instruction_ids {
                 for project_id in &project_ids {
                     let current = get_assignment(transaction, project_id, instruction_id)
-                        .map_err(store_error)?;
+                        .map_err(|error| library_to_app_error(error, LibraryFamily::Assignments))?;
                     if enabled {
                         if current.is_some() {
                             already_assigned.push(AssignmentPair {
@@ -600,7 +573,7 @@ async fn assignments_bulk_impl<R: Runtime>(
                                 variant_id: target,
                             },
                         )
-                        .map_err(store_error)?;
+                        .map_err(|error| library_to_app_error(error, LibraryFamily::Assignments))?;
                         changed += 1;
                     } else if let Some(current) = current {
                         // MAIN-007/MAIN-034: bulk work never touches a
@@ -615,7 +588,9 @@ async fn assignments_bulk_impl<R: Runtime>(
                             });
                             continue;
                         }
-                        unassign(transaction, project_id, instruction_id).map_err(store_error)?;
+                        unassign(transaction, project_id, instruction_id).map_err(|error| {
+                            library_to_app_error(error, LibraryFamily::Assignments)
+                        })?;
                         changed += 1;
                     }
                 }
@@ -643,70 +618,16 @@ async fn assignments_bulk_impl<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    //! The fallback hands of the assignment module's two mappers,
-    //! pinned at the mapper level: the arms are unreachable from the
-    //! assignment commands (a heading row, an instruction-title
-    //! member — the mapping's own comments say so), so a synthetic
-    //! input is the only honest drive. The corrupt-cell envelope's
-    //! end-to-end pin for the library family lives in
-    //! `library_tests.rs` (`library_get`'s mapper, the same shared
-    //! builder).
+    //! The fallback hand of the assignment module's field-validator
+    //! mapper, pinned at the mapper level: the arm is unreachable
+    //! from the custom-text commands (the mapping's own comment says
+    //! so), so a synthetic input is the only honest drive. The
+    //! library store-mapper verdicts this module once pinned moved
+    //! with the mapper to `store_errors_tests.rs`
+    //! (`LibraryFamily::Assignments`); the corrupt-cell end-to-end
+    //! pin for the library family lives in `library_tests.rs`.
 
     use super::*;
-
-    #[test]
-    fn a_corrupt_library_cell_maps_to_the_corrupt_fallback_class_only() {
-        // Arrange: the store's corrupt-cells rejection — a stored
-        // vocabulary member outside the CHECK vocabulary (the D-039
-        // policy; only corruption or a newer app version can produce
-        // it).
-        let stored = LibraryError::Member {
-            column: "state",
-            found: "half-hidden".to_owned(),
-        };
-
-        // Act
-        let app_error = store_error(stored);
-
-        // Assert: the shared D-037 fallback with the family's corrupt
-        // label and the column-only diagnostic — never the stored
-        // value (the T-027 round-2 rule).
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert_eq!(app_error.message_key, "errors.db_locked");
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("a stored state cell is outside its vocabulary"),
-            "the diagnostic names the column and class only"
-        );
-    }
-
-    #[test]
-    fn an_unmapped_library_outcome_maps_to_the_family_fallback_without_the_id() {
-        // Arrange: a heading row reaching the assignment mapper — no
-        // assignment command can produce it (assignments target
-        // instructions; §2), so the arm is the mapping's totality
-        // belt. The stored id must not travel.
-        let stored = LibraryError::NotAHeading {
-            id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-        };
-
-        // Act
-        let app_error = store_error(stored);
-
-        // Assert
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("LibraryError"));
-        let message = details.os_message.expect("the diagnostic is present");
-        assert!(
-            !message.contains("0193a2bb"),
-            "no stored id travels in the diagnostic, got: {message}"
-        );
-    }
 
     #[test]
     fn an_unmapped_field_validator_outcome_maps_to_the_field_family_fallback() {

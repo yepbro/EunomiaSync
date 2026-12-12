@@ -219,7 +219,12 @@ fn set_skip_identical(app: &tauri::App<tauri::test::MockRuntime>, enabled: bool)
             SettingKey::SyncSkipIdentical,
             SettingValue::Bool(enabled),
         )
-        .map_err(crate::commands::settings_write_to_app_error)
+        .map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::SettingsWrites,
+            )
+        })
     }))
     .expect("setting sync.skip_identical must work");
 }

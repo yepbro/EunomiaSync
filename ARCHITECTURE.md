@@ -92,6 +92,7 @@ src-tauri/
   src/db_verify.rs         # DB invariant checks + db_verify: §6.3 sweep, DB-017 journal (working)
   src/dirty_recalc.rs      # Background dirty recalc, state://dirty events (working)
   src/errors.rs            # AppError + MVP error-code registry  (working)
+  src/store_errors.rs      # Store-to-wire seam: one mapper per store enum over a command family (working)
   src/file_watch.rs        # Target-file watch service, state://file-changed (working)
   src/logging.rs           # File log: daily + 10 MB rotation, 5-file cap (working)
   src/markdown.rs          # Markdown preview renderer (pulldown-cmark; preview only) (working)
@@ -702,11 +703,22 @@ return it directly — the first registered fallible commands, with the
 §7.10 rejection envelope pinned by `ipc_tests.rs`. `errors_tests.rs`
 pins the registration and the exported literal set. DECISIONS.md D-034
 records the field design; the SQLite→registry classifier lives in
-`db.rs` (D-037), and the store-to-wire mapping for the sync-run
+`db.rs` (D-037), the store-to-wire mapping for the sync-run
 tables is that module's one `sync_runs_to_app_error` (T-264 — the
 seven per-module copies consolidated; the corrupt-cell arm stays
 class-only under SEC-008, and the `BackupRecordsCorrupt` sibling
-over the backups table keeps its own label on purpose).
+over the backups table keeps its own label on purpose), and the
+store-to-wire mapping for every OTHER multi-copy family —
+`LibraryError`, `RevisionError`, `StorageError`,
+`BuildSnapshotError` — is the one mapper per enum in
+`store_errors.rs` (T-591/D-564): a function per store enum, exhaustive
+arms over a command-family parameter (which wire field a refusal
+names, whether the caller's id is echoed, which outcomes the family's
+commands can honestly refuse), pinned by `store_errors_tests.rs`
+including a unity pin that keeps the mappers single-spelled. The
+single-copy families stay where D-149 ruled them (`db.rs`'s pair,
+`commands.rs`'s `projects_store_to_app_error`), and the
+`eunomia-core` field-validator mappers stay in their command modules.
 
 ## Plugins
 

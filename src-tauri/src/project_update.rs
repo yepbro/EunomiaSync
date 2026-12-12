@@ -59,12 +59,13 @@ use specta::Type;
 use tauri::{AppHandle, Runtime};
 
 use crate::commands::{
-    activity_log_to_app_error, bounded_echo, journal_and_record, managed_db,
-    projects_store_to_app_error, reject_during_sync, rejected_field,
+    bounded_echo, journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync,
+    rejected_field,
 };
 use crate::errors::{AppError, ErrorCode};
 use crate::file_watch;
 use crate::logging;
+use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// One extra-file option of the `project_update` patch (§7.5 scheme A,
 /// D-01): the include flag and where the "read this file" line goes,
@@ -407,7 +408,8 @@ async fn project_update_impl<R: Runtime>(
                 id: updated.id.as_str(),
             });
             entry.project_id = Some(updated.id.as_str());
-            journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
+            journal_and_record(transaction, &entry, mirror)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
             Ok(watch_inputs_changed)
         })
         .await?;

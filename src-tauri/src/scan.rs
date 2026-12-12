@@ -201,15 +201,16 @@ use eunomia_store::action_log::{
 
 use crate::commands::{
     AddedProject, ColorOccupancy, ExistingProject, ProjectFields, Registered, WriteDefaults,
-    activity_log_to_app_error, journal_and_record, managed_db, projects_store_to_app_error,
-    register_project, reject_during_sync, rejected_field, repo_lookup_failed,
-    settings_cell_to_app_error, sync_running_refusal, write_access_warning,
+    journal_and_record, managed_db, projects_store_to_app_error, register_project,
+    reject_during_sync, rejected_field, repo_lookup_failed, sync_running_refusal,
+    write_access_warning,
 };
 use crate::db;
 use crate::errors::{AppError, d037_fallback};
 use crate::file_watch;
 use crate::logging;
 use crate::session_paths;
+use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// The minimum spacing between two `scan://progress` emissions
 /// (SYS-003, ALG-053: "no more than 10 times per second" — one tenth
@@ -1213,8 +1214,9 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
                     // transaction; the unreachable duplicate arm has no
                     // row to name.
                     lifted.project_id = created_id.as_deref();
-                    journal_and_record(transaction, &lifted, mirror)
-                        .map_err(activity_log_to_app_error)?;
+                    journal_and_record(transaction, &lifted, mirror).map_err(|error| {
+                        storage_to_app_error(error, StorageFamily::ActivityLogReads)
+                    })?;
                     slots.push(slot);
                     continue;
                 }
@@ -1467,12 +1469,12 @@ async fn load_scan_inputs<R: Runtime>(
                 transaction,
                 eunomia_store::settings::SettingKey::ScanMaxDepth,
             )
-            .map_err(settings_cell_to_app_error)?;
+            .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))?;
             let names = eunomia_store::settings::get_str_list(
                 transaction,
                 eunomia_store::settings::SettingKey::ScanExcludeNames,
             )
-            .map_err(settings_cell_to_app_error)?;
+            .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))?;
             let options = scan_options(depth, names)?;
             let active = eunomia_store::projects::list(
                 transaction,
@@ -1532,7 +1534,7 @@ fn scan_options(depth: i64, names: Vec<String>) -> Result<eunomia_fs::scan::Scan
 /// The [`scan_options`] refusal: the recorded D-037 fallback with a
 /// class-only diagnostic (a value that defies its key's contract is
 /// a stored-data anomaly, not caller input — the
-/// `settings_cell_to_app_error` corruption posture; the rendered
+/// `StorageFamily::SettingsReads` corruption posture; the rendered
 /// message carries the number and the range, never a stored path or
 /// name).
 fn scan_settings_shape(message: String) -> AppError {

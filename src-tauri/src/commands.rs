@@ -113,6 +113,10 @@ use crate::logging;
 use crate::markdown;
 use crate::recovery::{self, DbBackupInfo};
 use crate::session_paths;
+use crate::store_errors::{
+    LibraryFamily, RevisionFamily, StorageFamily, library_to_app_error, revision_to_app_error,
+    storage_to_app_error,
+};
 use crate::sync_phase0;
 use crate::sync_phase1;
 use crate::sync_phase2;
@@ -135,18 +139,17 @@ use eunomia_fs::backup::{BackupError, BackupOutcome, BackupTarget};
 use eunomia_fs::paths::NotARepoError;
 use eunomia_fs::write_access::WriteAccessError;
 use eunomia_store::action_log::{
-    Action, ActionLogError, ActivityQuery, Details, Entity, EntityType, Level, LogEntry, Outcome,
-    Visibility, insert,
+    Action, ActivityQuery, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
+    insert,
 };
 use eunomia_store::library::{
-    ItemKind, ItemScope, ItemState, ItemUpdate, LibraryError, LibraryItem, NewLibraryItem,
-    NewVariant, Variant,
+    ItemKind, ItemScope, ItemState, ItemUpdate, LibraryItem, NewLibraryItem, NewVariant, Variant,
 };
 use eunomia_store::library_versions::{
-    InstructionOp, Recorded, RevisionError, VariantOp, record_instruction, record_variant,
+    InstructionOp, Recorded, VariantOp, record_instruction, record_variant,
 };
 use eunomia_store::projects::{ListScope, ProjectState, ProjectsError};
-use eunomia_store::settings::{SettingKey, SettingValue, SettingsError};
+use eunomia_store::settings::{SettingKey, SettingValue};
 use eunomia_store::storage::StorageError;
 use eunomia_store::sync_runs::{AbortDetails, abort_run};
 
@@ -2122,7 +2125,9 @@ async fn stop_run<R: Runtime>(
                     id: run_id.as_str(),
                 });
                 entry.sync_run_id = Some(run_id.as_str());
-                journal_and_record(tx, &entry, mirror).map_err(activity_log_to_app_error)?;
+                journal_and_record(tx, &entry, mirror).map_err(|error| {
+                    storage_to_app_error(error, StorageFamily::ActivityLogReads)
+                })?;
             }
             Ok(())
         })
@@ -2201,7 +2206,8 @@ async fn stop_run_if_running<R: Runtime>(
                         path: None,
                         os_code,
                     });
-            journal_and_record(tx, &entry, mirror).map_err(activity_log_to_app_error)?;
+            journal_and_record(tx, &entry, mirror)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
             Ok(true)
         })
         .await
@@ -2314,7 +2320,7 @@ async fn activity_list_impl<R: Runtime>(
         .run(move |transaction| {
             eunomia_store::action_log::list(transaction, &validated)
                 .map(ActivityPage::from_store)
-                .map_err(activity_log_to_app_error)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))
         })
         .await
 }
@@ -2460,8 +2466,10 @@ const PARAM_ECHO_CODE_POINTS: usize = 1024;
 /// The D-553 builder-level clamp, D-115's device at the builder's own
 /// larger cap: the first 1024 code points plus the count of the rest.
 /// Applied inside the two `E_VALIDATION` builders so every call site
-/// inherits the bound without each spelling its own.
-fn bounded_param(value: &str) -> String {
+/// inherits the bound without each spelling its own. `pub(crate)`
+/// since T-591: the store-error seam's settings-write and query-bound
+/// arms share the builder-level bound (the same clamp, one spelling).
+pub(crate) fn bounded_param(value: &str) -> String {
     let total = value.chars().count();
     if total <= PARAM_ECHO_CODE_POINTS {
         value.to_owned()
@@ -2510,9 +2518,11 @@ pub(crate) fn registry_code(code: ErrorCode) -> eunomia_store::action_log::Failu
 /// executor-owned (D-228's boundary, unchanged). Returns
 /// [`insert`]'s own `Result` — the rowid and the store error
 /// verbatim — so every caller keeps its existing error mapping
-/// (`activity_log_to_app_error` at the app-layer sites, the
-/// `journal.failures` swallow in `sync_phase4`) and every diagnostic
-/// text stays byte-identical. Not every journal insert pairs (the
+/// (`store_errors::storage_to_app_error`'s `ActivityLogReads`
+/// family at the app-layer sites, the `journal.failures` swallow in
+/// `sync_phase4`) and every diagnostic text stays byte-identical.
+///
+/// Not every journal insert pairs (the
 /// recovery sweep's deliberately unmirrored `sync.run_interrupted`,
 /// D-244 — store-side, below the buffer's app-layer home; the tests'
 /// fixture seeds): those stay on the raw [`insert`], and this
@@ -2534,87 +2544,13 @@ pub(crate) fn journal_and_record(
     Ok(id)
 }
 
-/// Maps a store failure of the `activity_list` read onto the §7.10
-/// wire, by what the failure is: query-bound failures (`Timestamp`/
-/// `Range` — the defense-in-depth twin of the command's own
-/// validation) are `E_VALIDATION` (they name the caller's input);
-/// corrupt journal cells (`Member`/`Json`/`TsCell`) take the recorded
-/// D-037 fallback with an `ActionLogCorrupt` diagnostic — see the
-/// arms for why neither `E_VALIDATION` nor `E_DB_CORRUPT` fits, and
-/// [`corrupt_cell_diagnostic`] for why the stored value stays out of
-/// the wire; SQLite failures go through the shared base classifier;
-/// anything else (unreachable from a read) keeps the same fallback
-/// shape. `pub(crate)` in the `sqlite_error_to_app_error` shape: the
-/// IPC tests' seeding closures map their store errors through it too
-/// (the exact mapping the command's own closure uses), and the unit
-/// tests drive its arms directly.
-pub(crate) fn activity_log_to_app_error(error: StorageError) -> AppError {
-    match error {
-        StorageError::ActionLog { source } => match source {
-            // The caller's bounds, not the database: the honest
-            // `E_VALIDATION` (normally pre-empted by the command's own
-            // validation; this is the store-contract twin).
-            ActionLogError::Timestamp { field, found } => {
-                let mut app_error = AppError::new(ErrorCode::Validation);
-                app_error
-                    .params
-                    .insert("field".to_owned(), field.to_owned());
-                app_error.params.insert("value".to_owned(), found);
-                app_error.params.insert(
-                    "reason".to_owned(),
-                    "must be a DB-002 UTC timestamp (YYYY-MM-DDTHH:MM:SS.sssZ)".to_owned(),
-                );
-                app_error
-            }
-            ActionLogError::Range { from, to } => {
-                let mut app_error = AppError::new(ErrorCode::Validation);
-                app_error.params.insert(
-                    "reason".to_owned(),
-                    format!("inverted date range: {from} is later than {to}"),
-                );
-                app_error
-            }
-            // A stored cell outside its contract — an unknown
-            // vocabulary member, a non-JSON details cell, a `ts`
-            // outside the DB-002 shape: corruption, not caller input.
-            // `E_VALIDATION` would tell the user to fix their input —
-            // a lie about the database (the round-1 review finding) —
-            // and `E_DB_CORRUPT` is the other lie the D-037 reasoning
-            // already rejected (one bad cell must not force the
-            // destructive recovery screen), so this is the recorded
-            // fallback with its own diagnostic label. The raw cell
-            // deliberately does not travel — not in `params` (they
-            // feed the localized message) and not in `os_message`
-            // (they feed the log line): a tampered cell is arbitrary
-            // database text, and SEC-008's surfaces are exactly those
-            // two. The diagnostic names the column and the failure
-            // class only; whoever debugs a tampered database reads the
-            // cell from the database.
-            corrupt => d037_fallback("ActionLogCorrupt", &corrupt_cell_diagnostic(&corrupt)),
-        },
-        StorageError::Sql(source) => db::sqlite_error_to_app_error(source),
-        other => d037_fallback("StorageError", &other.to_string()),
-    }
-}
-
-/// The fixed-text diagnostic of a corrupt journal cell for
-/// [`activity_log_to_app_error`]'s fallback arm: the failing column
-/// and the failure class, **never the stored value** — the variant's
-/// own `Display` embeds the raw cell, and a tampered cell is arbitrary
-/// database text that must not reach the log line or the wire
-/// (SEC-008; the round-2 review finding).
-fn corrupt_cell_diagnostic(corrupt: &ActionLogError) -> String {
-    match corrupt {
-        ActionLogError::Member { column, .. } => {
-            format!("a stored {column} cell is outside its vocabulary")
-        }
-        ActionLogError::Json(_) => "a stored details cell is not valid JSON".to_owned(),
-        ActionLogError::TsCell { .. } => {
-            "a stored ts cell is not the DB-002 timestamp shape".to_owned()
-        }
-        other => format!("a stored action_log cell failed validation: {other}"),
-    }
-}
+// The activity-log, settings and journal storage mappers this
+// module once spelled (`activity_log_to_app_error`,
+// `settings_write_to_app_error`, `settings_cell_to_app_error` and
+// their corrupt-cell diagnostic helpers) are
+// `crate::store_errors::storage_to_app_error` with the
+// `StorageFamily` column since T-591; the module's call sites
+// carry the family inline.
 
 // ---------------------------------------------------------------------------
 // Settings (T-030, §7.10 Settings module, §6.5, §7.2 DEF-001…005,
@@ -2700,7 +2636,7 @@ async fn settings_get_impl<R: Runtime>(app: AppHandle<R>) -> Result<Vec<SettingI
         .run(|transaction| {
             eunomia_store::settings::get_all(transaction)
                 .map(|all| all.into_iter().map(setting_item).collect::<Vec<_>>())
-                .map_err(settings_cell_to_app_error)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))
         })
         .await
 }
@@ -2753,7 +2689,7 @@ async fn settings_set_impl<R: Runtime>(
         .run_with_mirror(move |transaction, mirror| {
             for (key, value) in &validated {
                 eunomia_store::settings::set(transaction, *key, value.clone())
-                    .map_err(settings_write_to_app_error)?;
+                    .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsWrites))?;
                 // LOG-001…004 ("changing settings"), inside the
                 // operation's own transaction (D-051): one entry per
                 // changed key, its entity id the dotted key — the
@@ -2775,8 +2711,9 @@ async fn settings_set_impl<R: Runtime>(
                     kind: EntityType::Setting,
                     id: key.as_str(),
                 });
-                journal_and_record(transaction, &entry, mirror)
-                    .map_err(activity_log_to_app_error)?;
+                journal_and_record(transaction, &entry, mirror).map_err(|error| {
+                    storage_to_app_error(error, StorageFamily::ActivityLogReads)
+                })?;
                 // The journal call maps through the action-log
                 // mapper, not the settings one: the two error
                 // families are not interchangeable, and the
@@ -2789,7 +2726,7 @@ async fn settings_set_impl<R: Runtime>(
             // answer describes exactly what committed.
             eunomia_store::settings::get_all(transaction)
                 .map(|all| all.into_iter().map(setting_item).collect::<Vec<_>>())
-                .map_err(settings_cell_to_app_error)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))
         })
         .await
 }
@@ -2800,8 +2737,8 @@ async fn settings_set_impl<R: Runtime>(
 /// text that is not JSON, and every §6.5 type/range/member/shape
 /// violation are `E_VALIDATION` naming the key, the sent value and the
 /// reason, with nothing executed (the store's own `set` re-validation
-/// is the defense-in-depth twin — see
-/// [`settings_write_to_app_error`]). A valid list is bounded by the
+/// is the defense-in-depth twin — see the `StorageFamily::SettingsWrites`
+/// column of [`crate::store_errors::storage_to_app_error`]). A valid list is bounded by the
 /// vocabulary: at most fourteen distinct keys, so nothing a caller
 /// sends can make the write loop unbounded.
 fn validated_settings_changes(
@@ -2872,88 +2809,6 @@ fn rejected_setting(key: &str, value: &str, reason: &str) -> AppError {
         .params
         .insert("reason".to_owned(), bounded_param(reason));
     error
-}
-
-/// Maps a store failure of the `settings_set` **write** path onto the
-/// §7.10 wire. A `Settings` rejection here is the store-contract twin
-/// of the command's own validation (normally pre-empted: `set`
-/// validates the same value through the same parse before writing —
-/// see [`validated_settings_changes`]), so it stays `E_VALIDATION`;
-/// the unreachable twin carries `key`+`reason` only — the store's
-/// error does not hold the sent value, and the pre-empting path is
-/// the one that adds it (a frontend message interpolating `value`
-/// never sees this shape). SQLite failures go through the shared base
-/// classifier (a constraint abort — the rollback path's staged
-/// failure — is `E_VALIDATION` with the SQLite facts in `details`).
-/// `pub(crate)` in the `activity_log_to_app_error` shape: the IPC
-/// tests map their store errors through it too, and the unit tests
-/// drive its arms directly.
-pub(crate) fn settings_write_to_app_error(error: StorageError) -> AppError {
-    match error {
-        StorageError::Settings { key, source } => {
-            let mut app_error = AppError::new(ErrorCode::Validation);
-            app_error.params.insert("key".to_owned(), key);
-            // Clamped (D-553): the store's `Display` embeds the
-            // rejected member (bounded by D-531's caps) and the
-            // Shape arm's unknown-field listing (the caller's own
-            // JSON field names, unbounded) — the builder's cap keeps
-            // the class-only residual bounded while the Member-family
-            // cleanup stays a follow-up.
-            app_error
-                .params
-                .insert("reason".to_owned(), bounded_param(&source.to_string()));
-            app_error
-        }
-        StorageError::Sql(source) => db::sqlite_error_to_app_error(source),
-        other => d037_fallback("StorageError", &other.to_string()),
-    }
-}
-
-/// Maps a store failure of a settings **read** (`settings_get`, and
-/// the `get_all` tail of `settings_set`): a `Settings` error on a read
-/// is a stored cell outside its contract — corruption, not caller
-/// input. `E_VALIDATION` would tell the user to fix their input (the
-/// lie the T-027 review rejected for journal cells) and `E_DB_CORRUPT`
-/// is the other lie D-037 already rejected (one bad cell must not
-/// force the destructive recovery screen), so this is the recorded
-/// fallback with its own diagnostic label — class-only text, never the
-/// stored value or key (the T-027 round-2 rule: a tampered cell is
-/// arbitrary database text, and `params`/`os_message` are exactly the
-/// surfaces the log line and the localized message read).
-/// `pub(crate)` for the same reason as
-/// [`settings_write_to_app_error`].
-pub(crate) fn settings_cell_to_app_error(error: StorageError) -> AppError {
-    match error {
-        StorageError::Settings { source, .. } => {
-            d037_fallback("SettingsCorrupt", &settings_corrupt_diagnostic(&source))
-        }
-        StorageError::Sql(source) => db::sqlite_error_to_app_error(source),
-        other => d037_fallback("StorageError", &other.to_string()),
-    }
-}
-
-/// The fixed-text diagnostic of a corrupt settings cell for
-/// [`settings_cell_to_app_error`]: the failure class only, **never the
-/// stored value or key** — `SettingsError`'s own `Display` embeds both
-/// (the rejected number, the offending member, the problem string),
-/// and a tampered cell is arbitrary database text (the
-/// [`corrupt_cell_diagnostic`] rule, applied to the settings table).
-fn settings_corrupt_diagnostic(source: &SettingsError) -> String {
-    match source {
-        SettingsError::Json(_) => "a stored settings value cell is not valid JSON".to_owned(),
-        SettingsError::Type { .. } => {
-            "a stored settings value cell is the wrong JSON type".to_owned()
-        }
-        SettingsError::Range { .. } => {
-            "a stored settings value cell is outside its key's range".to_owned()
-        }
-        SettingsError::Member { .. } => {
-            "a stored settings value cell is outside its key's vocabulary".to_owned()
-        }
-        SettingsError::Shape { .. } => {
-            "a stored settings value cell has the wrong object shape".to_owned()
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3392,9 +3247,11 @@ fn availability_of(root: &Path) -> (bool, Option<String>) {
 /// failures go through the shared base classifier; everything else is
 /// the recorded D-037 fallback — `E_DB_CORRUPT` remains the lie
 /// D-037 rejected (one bad cell must not force the destructive
-/// recovery screen). `pub(crate)` in the `activity_log_to_app_error`
-/// shape: the IPC tests map their store errors through it too, and
-/// the unit tests drive its arms directly.
+/// recovery screen). `pub(crate)`: the IPC tests map their store
+/// errors through it too, and the unit tests drive its arms
+/// directly (the mapper's own home is `commands.rs` by D-149's
+/// single-copy ruling — the multi-copy families moved to
+/// `crate::store_errors` by T-591).
 pub(crate) fn projects_store_to_app_error(error: ProjectsError) -> AppError {
     match error {
         ProjectsError::Sql(source) => db::sqlite_error_to_app_error(source),
@@ -4250,11 +4107,11 @@ impl WriteDefaults {
     /// with the create that consumes it (a concurrent `settings_set`
     /// cannot split them). A missing row answers the §6.5 default; a
     /// corrupt cell answers the settings corrupt fallback
-    /// ([`settings_cell_to_app_error`], never `E_VALIDATION` — the
+    /// (`StorageFamily::SettingsReads`, never `E_VALIDATION` — the
     /// T-027 round-2 rule: corruption is not the caller's input). The
     /// key→kind pairing is the store's own rule now: the accessors
     /// refuse a wrong-variant value with the one typed
-    /// [`SettingsError::Type`], so this seam has no "unreachable"
+    /// `SettingsError::Type`, so this seam has no "unreachable"
     /// arm of its own.
     ///
     /// # Errors
@@ -4262,16 +4119,16 @@ impl WriteDefaults {
     /// The settings corrupt fallback for a cell that cannot be read.
     pub(crate) fn load(transaction: &rusqlite::Transaction<'_>) -> Result<Self, AppError> {
         let scheme = eunomia_store::settings::get_scheme(transaction, SettingKey::DefaultScheme)
-            .map_err(settings_cell_to_app_error)?;
+            .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))?;
         let base_name =
             eunomia_store::settings::get_base_name(transaction, SettingKey::DefaultBaseName)
-                .map_err(settings_cell_to_app_error)?;
+                .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))?;
         let extra_local =
             eunomia_store::settings::get_extra_file(transaction, SettingKey::DefaultExtraLocal)
-                .map_err(settings_cell_to_app_error)?;
+                .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))?;
         let extra_project =
             eunomia_store::settings::get_extra_file(transaction, SettingKey::DefaultExtraProject)
-                .map_err(settings_cell_to_app_error)?;
+                .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))?;
         Ok(Self {
             scheme,
             base_name,
@@ -4402,8 +4259,9 @@ pub(crate) enum Registered {
 /// `E_DB_LOCKED`-coded store fallbacks: a `create` the SQLite CHECKs
 /// refused or the database could not carry (through
 /// [`projects_store_to_app_error`]), the base classifier's verdict for
-/// a failed journal insert ([`activity_log_to_app_error`]), and the
-/// D-037 fallback when a duplicate conflict vanishes on the re-read.
+/// a failed journal insert (`StorageFamily::ActivityLogReads`), and
+/// the D-037 fallback when a duplicate conflict vanishes on the
+/// re-read.
 pub(crate) fn register_project(
     transaction: &rusqlite::Transaction<'_>,
     mirror: &mut crate::logging::MirrorBuffer,
@@ -4468,7 +4326,8 @@ pub(crate) fn register_project(
         id: created.id.as_str(),
     });
     entry.project_id = Some(created.id.as_str());
-    journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
+    journal_and_record(transaction, &entry, mirror)
+        .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
     // The row and its entry both exist (uncommitted): its color is
     // occupied from here on — recorded only now, so every recorded
     // color belongs to a fully written row whatever failed earlier.
@@ -4801,7 +4660,8 @@ async fn exclusion_remove_impl<R: Runtime>(app: AppHandle<R>, id: String) -> Res
             entry.details = Some(Details::File {
                 path: PathBuf::from(&exclusion.path),
             });
-            journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
+            journal_and_record(transaction, &entry, mirror)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
             Ok(())
         })
         .await
@@ -5104,7 +4964,8 @@ async fn projects_reorder_impl<R: Runtime>(
             entry.details = Some(Details::Bulk {
                 changed: u64::try_from(changed).expect("a table wider than u64 rows is impossible"),
             });
-            journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
+            journal_and_record(transaction, &entry, mirror)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
             Ok(())
         })
         .await
@@ -5391,9 +5252,9 @@ async fn library_get_impl<R: Runtime>(
     let read = database
         .run(move |transaction| {
             let items = eunomia_store::library::list_items(transaction, scope)
-                .map_err(library_store_to_app_error)?;
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?;
             let variants = eunomia_store::library::list_active_variants(transaction)
-                .map_err(library_store_to_app_error)?;
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?;
             let projects = eunomia_store::projects::list(
                 transaction,
                 eunomia_store::projects::ListScope::Active,
@@ -5401,7 +5262,7 @@ async fn library_get_impl<R: Runtime>(
             .map_err(projects_store_to_app_error)?;
             let assignments =
                 eunomia_store::library::list_assignments_for_active_projects(transaction)
-                    .map_err(library_store_to_app_error)?;
+                    .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?;
             // D-200: the D-14 number rides the SAME read transaction —
             // the default answer knows its hidden half without serving
             // it.
@@ -5409,7 +5270,7 @@ async fn library_get_impl<R: Runtime>(
                 transaction,
                 eunomia_store::library::ItemScope::Hidden,
             )
-            .map_err(library_store_to_app_error)?;
+            .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?;
             Ok((
                 LibraryRead {
                     items,
@@ -5617,92 +5478,14 @@ fn assemble_library_tree(read: LibraryRead) -> Result<Vec<LibraryTreeItem>, AppE
     Ok(tree)
 }
 
-/// Normalizes a [`eunomia_store::library::LibraryError`] into the
-/// §7.10 envelope — the D-093 boundary's planned seam (the repository
-/// returns its typed error directly until a task allowed to edit
-/// `src-tauri` normalizes the shapes): `Sql` goes through the shared
-/// SQLite base classifier, a corrupt vocabulary cell through the
-/// D-037 fallback with a class-only diagnostic naming the column —
-/// never the stored value (rule 8; a tampered cell is arbitrary
-/// database text, and `params`/`os_message` are exactly the surfaces
-/// the log line and the localized message read). The NOCASE-twin
-/// title rejection is the typed `E_VALIDATION` refusal of the `name`
-/// field WITHOUT a value — the context-free form (the title the
-/// store names can be the row's own STORED title on the restore
-/// path, and stored text never travels, SEC-008; the
-/// create/update paths add the caller's own echo through
-/// [`library_write_to_app_error`], T-328). The write-path variants
-/// (`NotFound`, `AlreadyAssigned`, …) are unreachable from the reads
-/// this mapper serves today and map to the family fallback — the
-/// same belt every store mapper here wears.
-pub(crate) fn library_store_to_app_error(error: eunomia_store::library::LibraryError) -> AppError {
-    match error {
-        eunomia_store::library::LibraryError::Sql(source) => db::sqlite_error_to_app_error(source),
-        eunomia_store::library::LibraryError::Member { column, .. } => d037_fallback(
-            "LibraryCorrupt",
-            &format!("a stored {column} cell is outside its vocabulary"),
-        ),
-        // The context-free duplicate-title arm (T-328): `field` +
-        // `reason` only — the stored title never travels (SEC-008);
-        // the create/update commands enrich it with the caller's own
-        // echo through [`library_write_to_app_error`].
-        eunomia_store::library::LibraryError::DuplicateInstructionTitle { .. } => {
-            let mut app_error = AppError::new(ErrorCode::Validation);
-            app_error
-                .params
-                .insert("field".to_owned(), "name".to_owned());
-            app_error.params.insert(
-                "reason".to_owned(),
-                "a visible instruction already carries this name, case-insensitive (6.9)"
-                    .to_owned(),
-            );
-            app_error
-        }
-        write_outcome => d037_fallback(
-            "LibraryError",
-            match &write_outcome {
-                eunomia_store::library::LibraryError::NotFound { .. } => {
-                    "a by-id write outcome reached a command that does not map it"
-                }
-                eunomia_store::library::LibraryError::NotAnInstruction { .. } => {
-                    "a heading-only outcome reached a command that does not map it"
-                }
-                eunomia_store::library::LibraryError::NotAHeading { .. } => {
-                    "an instruction-only outcome reached a command that does not map it"
-                }
-                eunomia_store::library::LibraryError::DuplicateInstructionTitle { .. }
-                | eunomia_store::library::LibraryError::DuplicateVariantName { .. } => {
-                    "a name-conflict outcome reached a command that does not map it"
-                }
-                eunomia_store::library::LibraryError::MainVariantExists { .. }
-                | eunomia_store::library::LibraryError::MainRequired { .. }
-                | eunomia_store::library::LibraryError::NoActiveMain { .. } => {
-                    "a main-variant outcome reached a command that does not map it"
-                }
-                eunomia_store::library::LibraryError::LastVariant { .. }
-                | eunomia_store::library::LibraryError::ReplacementRequired { .. }
-                | eunomia_store::library::LibraryError::ReplacementInvalid { .. } => {
-                    "a delete-replacement outcome reached a command that does not map it"
-                }
-                eunomia_store::library::LibraryError::PositionOutOfRange { .. }
-                | eunomia_store::library::LibraryError::InvalidItemOrder { .. }
-                | eunomia_store::library::LibraryError::DuplicateOrderId { .. }
-                | eunomia_store::library::LibraryError::UnknownOrderId { .. } => {
-                    "an order/position outcome reached a command that does not map it"
-                }
-                eunomia_store::library::LibraryError::AlreadyAssigned { .. }
-                | eunomia_store::library::LibraryError::VariantNotAssignable { .. }
-                | eunomia_store::library::LibraryError::VariantNotActive { .. } => {
-                    "an assignment outcome reached a command that does not map it"
-                }
-                eunomia_store::library::LibraryError::Member { .. }
-                | eunomia_store::library::LibraryError::Sql(_) => {
-                    "an unexpected library store outcome"
-                }
-            },
-        ),
-    }
-}
+// The library store mapper this module once spelled
+// (`library_store_to_app_error`, the context-free column, and its
+// enriched write twin `library_write_to_app_error`) is
+// `crate::store_errors::library_to_app_error` with the
+// `LibraryFamily::Instructions` and
+// `LibraryFamily::InstructionWrites` families since T-591; the
+// per-outcome fallback litany the context-free mapper carried is
+// the family fallback's wording there.
 
 /// Renders the editor's Markdown into sanitized preview HTML with the
 /// Markdown warnings alongside (§7.10 Library module `markdown_preview`,
@@ -6264,7 +6047,14 @@ async fn instruction_create_impl<R: Runtime>(
                 transaction,
                 &NewLibraryItem::Instruction { title: &name },
             )
-            .map_err(|error| library_write_to_app_error(error, &name))?;
+            .map_err(|error| {
+                library_to_app_error(
+                    error,
+                    LibraryFamily::InstructionWrites {
+                        sent_name: name.clone(),
+                    },
+                )
+            })?;
             let variant = eunomia_store::library::create_variant(
                 transaction,
                 &NewVariant {
@@ -6274,13 +6064,13 @@ async fn instruction_create_impl<R: Runtime>(
                     is_main: true,
                 },
             )
-            .map_err(library_store_to_app_error)?;
+            .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?;
             // The placement: `create_item` appended at the table end
             // (`M + 1`); a target short of that moves the row through
             // the store's own renumbering (DB-011 stays dense).
             let placed = if item.position != target {
                 eunomia_store::library::move_item(transaction, &item.id, target)
-                    .map_err(library_store_to_app_error)?
+                    .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?
             } else {
                 item
             };
@@ -6364,7 +6154,14 @@ async fn instruction_update_impl<R: Runtime>(
                     heading_level: None,
                 },
             )
-            .map_err(|error| library_write_to_app_error(error, &name))?;
+            .map_err(|error| {
+                library_to_app_error(
+                    error,
+                    LibraryFamily::InstructionWrites {
+                        sent_name: name.clone(),
+                    },
+                )
+            })?;
             // The `update` version (ALG-070/071): the pre-check above
             // skipped the byte-equal title, and a different title is a
             // different snapshot hash — a real rename always records.
@@ -6425,7 +6222,7 @@ async fn instruction_hide_impl<R: Runtime>(
                 return instruction_row_read(transaction, item);
             }
             let hidden = eunomia_store::library::hide_item(transaction, &id)
-                .map_err(library_store_to_app_error)?;
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?;
             let max_revisions = history_max_revisions(transaction)?;
             record_instruction_version(transaction, &hidden, InstructionOp::Hide, max_revisions)?;
             journal_instruction(transaction, mirror, Action::InstructionHidden, &hidden.id)?;
@@ -6478,7 +6275,7 @@ async fn instruction_restore_impl<R: Runtime>(
             // class-only (the stored title never travels, SEC-008's
             // rule for arbitrary stored text).
             let restored = eunomia_store::library::restore_item(transaction, &id)
-                .map_err(library_store_to_app_error)?;
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?;
             let max_revisions = history_max_revisions(transaction)?;
             record_instruction_version(
                 transaction,
@@ -6518,7 +6315,7 @@ fn instruction_row_read(
 ) -> Result<LibraryRead, AppError> {
     let variants: Vec<eunomia_store::library::Variant> =
         eunomia_store::library::list_active_variants(transaction)
-            .map_err(library_store_to_app_error)?
+            .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?
             .into_iter()
             .filter(|variant| variant.instruction_id == item.id)
             .collect();
@@ -6527,7 +6324,7 @@ fn instruction_row_read(
             .map_err(projects_store_to_app_error)?;
     let assignments: Vec<eunomia_store::library::Assignment> =
         eunomia_store::library::list_assignments_for_active_projects(transaction)
-            .map_err(library_store_to_app_error)?
+            .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?
             .into_iter()
             .filter(|assignment| assignment.instruction_id == item.id)
             .collect();
@@ -6648,7 +6445,7 @@ fn section_target(
     section: Option<&str>,
 ) -> Result<i64, AppError> {
     let items = eunomia_store::library::list_items(transaction, ItemScope::All)
-        .map_err(library_store_to_app_error)?;
+        .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?;
     // The position AFTER the current last row — where `create_item`
     // appends, and the target when no boundary follows.
     let table_end = items.len() as i64 + 1;
@@ -6698,7 +6495,7 @@ fn instruction_of(
     id: &str,
 ) -> Result<LibraryItem, AppError> {
     let item = eunomia_store::library::get_item(transaction, id)
-        .map_err(library_store_to_app_error)?
+        .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?
         .ok_or_else(|| rejected_field("id", &bounded_echo(id), "no instruction with this id"))?;
     if item.kind != ItemKind::Instruction {
         return Err(rejected_field(
@@ -6721,7 +6518,7 @@ pub(crate) fn history_max_revisions(
     transaction: &rusqlite::Transaction<'_>,
 ) -> Result<i64, AppError> {
     eunomia_store::settings::get_int(transaction, SettingKey::HistoryMaxRevisions)
-        .map_err(settings_cell_to_app_error)
+        .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))
 }
 
 /// Records the instruction's version (§9.8 ALG-070/071) for the row's
@@ -6742,7 +6539,7 @@ fn record_instruction_version(
     let snapshot = instruction_snapshot(&item.title, state);
     let hash = instruction_snapshot_hash(&item.title, state);
     record_instruction(transaction, &item.id, op, &snapshot, &hash, max_revisions)
-        .map_err(revision_store_to_app_error)
+        .map_err(|error| revision_to_app_error(error, RevisionFamily::Recording))
 }
 
 /// The variant twin of [`record_instruction_version`]: the snapshot
@@ -6764,7 +6561,7 @@ fn record_variant_version(
         &hash,
         max_revisions,
     )
-    .map_err(revision_store_to_app_error)
+    .map_err(|error| revision_to_app_error(error, RevisionFamily::Recording))
 }
 
 /// Writes one library lifecycle journal entry (LOG-001…004, D-051)
@@ -6785,57 +6582,15 @@ fn journal_instruction(
         kind: EntityType::Instruction,
         id: instruction_id,
     });
-    journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
+    journal_and_record(transaction, &entry, mirror)
+        .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
     Ok(())
 }
 
-/// Maps a library store failure of the four instruction commands'
-/// WRITES onto the §7.10 wire, enriching one arm with the caller's
-/// own name: the NOCASE-twin title rejection ([`LibraryError::DuplicateInstructionTitle`])
-/// carries the SENT name as the envelope's value — the caller's own
-/// input, bounded (D-115). Everything else is
-/// [`library_store_to_app_error`].
-fn library_write_to_app_error(error: LibraryError, sent_name: &str) -> AppError {
-    match error {
-        LibraryError::DuplicateInstructionTitle { .. } => rejected_field(
-            "name",
-            &bounded_echo(sent_name),
-            "a visible instruction already carries this name, case-insensitive (6.9)",
-        ),
-        other => library_store_to_app_error(other),
-    }
-}
-
-/// Maps a version-recording failure onto the wire (the
-/// `library_store_to_app_error` shape, the revisions family): SQLite
-/// failures through the shared base classifier, a corrupt vocabulary
-/// cell through the fallback with a class-only diagnostic, and the
-/// by-id outcomes — unreachable in these flows (the row was just
-/// written inside the same transaction on the one connection,
-/// D-037) — through the same fallback with the family label.
-fn revision_store_to_app_error(error: RevisionError) -> AppError {
-    match error {
-        RevisionError::Sql(source) => db::sqlite_error_to_app_error(source),
-        RevisionError::Member { column, .. } => d037_fallback(
-            "RevisionCorrupt",
-            &format!("a stored {column} cell is outside its vocabulary"),
-        ),
-        other => d037_fallback(
-            "RevisionError",
-            match &other {
-                RevisionError::NotFound { .. } => {
-                    "a by-id recording outcome reached a command that does not map it"
-                }
-                RevisionError::NotAnInstruction { .. } => {
-                    "a heading row reached a version recording"
-                }
-                RevisionError::Member { .. } | RevisionError::Sql(_) => {
-                    "an unexpected revision outcome"
-                }
-            },
-        ),
-    }
-}
+// The revision recording mapper this module once spelled
+// (`revision_store_to_app_error`) is
+// `crate::store_errors::revision_to_app_error` with the
+// `RevisionFamily::Recording` family since T-591.
 
 #[cfg(test)]
 mod tests {
@@ -6951,202 +6706,6 @@ mod tests {
             "the OS code travels in the message text, got: {:?}",
             details.os_message
         );
-    }
-
-    #[test]
-    fn a_query_bound_failure_maps_to_validation_naming_the_field() {
-        // Arrange: the store's own rejection of a non-DB-002 bound —
-        // the defense-in-depth twin of the command's validation.
-        let stored = StorageError::ActionLog {
-            source: ActionLogError::Timestamp {
-                field: "from_ts",
-                found: "2026-11-10".to_owned(),
-            },
-        };
-
-        // Act
-        let app_error = activity_log_to_app_error(stored);
-
-        // Assert: the honest E_VALIDATION — a bound is caller input —
-        // with the field/value/reason params (the same shape the
-        // command's own validation builds).
-        assert_eq!(app_error.code, ErrorCode::Validation);
-        assert_eq!(app_error.message_key, "errors.validation");
-        assert_eq!(
-            app_error.params.get("field").map(String::as_str),
-            Some("from_ts")
-        );
-        assert_eq!(
-            app_error.params.get("value").map(String::as_str),
-            Some("2026-11-10")
-        );
-        assert!(app_error.params.contains_key("reason"));
-        assert!(app_error.details.is_none());
-    }
-
-    #[test]
-    fn a_corrupt_journal_cell_maps_to_the_fallback_with_its_own_label() {
-        // Arrange: the store's corrupt-cells rejection — a stored
-        // action outside the closed vocabulary (the D-039 policy).
-        let stored = StorageError::ActionLog {
-            source: ActionLogError::Member {
-                column: "action",
-                found: "project.exploded".to_owned(),
-            },
-        };
-
-        // Act
-        let app_error = activity_log_to_app_error(stored);
-
-        // Assert: the D-037 fallback with the `ActionLogCorrupt`
-        // diagnostic — NOT E_VALIDATION (the §10 row would tell the
-        // user to fix input for database corruption) and NOT
-        // E_DB_CORRUPT (one bad cell must not force the recovery
-        // screen). No raw cell value travels anywhere the log line or
-        // the localized message can reach: `params` stays empty and
-        // `os_message` is the fixed column-only diagnostic (a tampered
-        // cell is arbitrary database text — SEC-008's surfaces are
-        // exactly params and os_message; the round-2 review finding).
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert_eq!(app_error.message_key, "errors.db_locked");
-        assert!(app_error.params.is_empty(), "no raw cell travels in params");
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("ActionLogCorrupt"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("a stored action cell is outside its vocabulary"),
-            "the diagnostic names the column and class only"
-        );
-    }
-
-    #[test]
-    fn a_shapeless_stored_ts_cell_maps_to_the_fallback_not_validation() {
-        // Arrange: the read path's rejection of a stored `ts` cell
-        // outside the DB-002 shape — stored data, NOT the caller's
-        // bounds (the round-2 review finding: routing it through the
-        // bound variant would misreport corruption as bad input and
-        // leak the raw cell into params).
-        let stored = StorageError::ActionLog {
-            source: ActionLogError::TsCell {
-                found: "2026-11-10T00:00:00Z".to_owned(),
-            },
-        };
-
-        // Act
-        let app_error = activity_log_to_app_error(stored);
-
-        // Assert: the corrupt-cells fallback, params empty, the fixed
-        // ts diagnostic — the bound twin of the same shape rule keeps
-        // E_VALIDATION (see `a_query_bound_failure_maps_to_validation_
-        // naming_the_field`).
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("ActionLogCorrupt"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("a stored ts cell is not the DB-002 timestamp shape")
-        );
-    }
-
-    #[test]
-    fn a_settings_write_rejection_maps_to_validation_naming_the_key() {
-        // Arrange: the store's own rejection of a write value — the
-        // defense-in-depth twin of the command's validation (normally
-        // pre-empted by `validated_settings_changes`).
-        let stored = StorageError::Settings {
-            key: "scan.max_depth".to_owned(),
-            source: SettingsError::Range {
-                value: 21,
-                min: 1,
-                max: 20,
-            },
-        };
-
-        // Act
-        let app_error = settings_write_to_app_error(stored);
-
-        // Assert: the honest E_VALIDATION — the write path's Settings
-        // failures are about the caller's value — naming the key and
-        // the reason (the command's own validation adds the sent
-        // value).
-        assert_eq!(app_error.code, ErrorCode::Validation);
-        assert_eq!(app_error.message_key, "errors.validation");
-        assert_eq!(
-            app_error.params.get("key").map(String::as_str),
-            Some("scan.max_depth")
-        );
-        assert!(
-            app_error
-                .params
-                .get("reason")
-                .is_some_and(|reason| reason.contains("21")),
-            "the reason carries the store's own wording, got: {:?}",
-            app_error.params
-        );
-    }
-
-    #[test]
-    fn corrupt_settings_cells_map_to_class_only_diagnostics() {
-        // Every SettingsError class a stored cell can fail with: the
-        // answer is the D-037 fallback with a fixed, class-only
-        // diagnostic — never E_VALIDATION (the §10 row would blame the
-        // user's input for database corruption) and never the stored
-        // value or key in params or os_message (a tampered cell is
-        // arbitrary database text; SEC-008's surfaces are exactly
-        // those two).
-        let cases: [(SettingsError, &str); 5] = [
-            (
-                SettingsError::Json(serde_json::from_str::<()>("nope").expect_err("must error")),
-                "a stored settings value cell is not valid JSON",
-            ),
-            (
-                SettingsError::Type {
-                    expected: "integer",
-                    found: "string",
-                },
-                "a stored settings value cell is the wrong JSON type",
-            ),
-            (
-                SettingsError::Range {
-                    value: 9999,
-                    min: 1,
-                    max: 20,
-                },
-                "a stored settings value cell is outside its key's range",
-            ),
-            (
-                SettingsError::Member {
-                    found: "Q".to_owned(),
-                },
-                "a stored settings value cell is outside its key's vocabulary",
-            ),
-            (
-                SettingsError::Shape {
-                    problem: "unknown field \"payload\"".to_owned(),
-                },
-                "a stored settings value cell has the wrong object shape",
-            ),
-        ];
-        for (source, expected) in cases {
-            let app_error = settings_cell_to_app_error(StorageError::Settings {
-                key: "tampered.key".to_owned(),
-                source,
-            });
-            assert_eq!(app_error.code, ErrorCode::DbLocked);
-            assert_eq!(app_error.message_key, "errors.db_locked");
-            assert!(
-                app_error.params.is_empty(),
-                "no stored cell travels in params"
-            );
-            let details = app_error.details.expect("the details carry the cause");
-            assert_eq!(details.os_kind.as_deref(), Some("SettingsCorrupt"));
-            assert_eq!(
-                details.os_message.as_deref(),
-                Some(expected),
-                "the diagnostic names the class only, never the stored value"
-            );
-        }
     }
 
     // ---- `projects_list` store-error mapping pins (T-072) --------------
@@ -7906,204 +7465,6 @@ mod tests {
             !app_error.params.contains_key("value"),
             "the instruction text never rides the envelope"
         );
-    }
-
-    #[test]
-    fn a_duplicate_title_from_the_store_maps_context_free_its_caller_enriched() {
-        // Arrange: the store's NOCASE-twin rejection, which can carry
-        // the row's own STORED title on the restore path — the mapper
-        // must stay class-only, and only the caller's own input may be
-        // echoed by the enriched write twin.
-        let stored = LibraryError::DuplicateInstructionTitle {
-            title: "a stored user title".to_owned(),
-        };
-
-        // Act & Assert (context-free): field + reason, never the title.
-        let bare = library_store_to_app_error(stored);
-        assert_eq!(bare.code, ErrorCode::Validation);
-        assert_eq!(bare.params.get("field").map(String::as_str), Some("name"));
-        assert!(
-            !bare.params.contains_key("value"),
-            "a stored title never travels (SEC-008)"
-        );
-        let reason = bare
-            .params
-            .get("reason")
-            .map(|reason| reason.as_str().to_owned())
-            .unwrap_or_default();
-        assert!(
-            !reason.contains("a stored user title"),
-            "the reason is class-only, got: {reason}"
-        );
-
-        // Act & Assert (enriched): the caller's own sent name is the
-        // value — bounded by the D-115 cap.
-        let enriched = library_write_to_app_error(
-            LibraryError::DuplicateInstructionTitle {
-                title: "the sent name".to_owned(),
-            },
-            &"The Sent Name".repeat(80),
-        );
-        let value = enriched
-            .params
-            .get("value")
-            .map(String::as_str)
-            .unwrap_or_default();
-        assert!(
-            value.ends_with("more code points)"),
-            "the echo is capped: {value}"
-        );
-        assert!(!value.contains("The Sent Name".repeat(80).as_str()));
-    }
-
-    #[test]
-    fn corrupt_library_and_revision_cells_map_to_the_fallback_class_only() {
-        // Arrange: the D-039 corrupt-cell arms of both store families —
-        // a vocabulary cell outside its closed set.
-        let library_member = LibraryError::Member {
-            column: "state",
-            found: "half-hidden".to_owned(),
-        };
-        let revision_member = RevisionError::Member {
-            column: "kind",
-            found: "subsection".to_owned(),
-        };
-
-        // Act
-        let library_error = library_store_to_app_error(library_member);
-        let revision_error = revision_store_to_app_error(revision_member);
-
-        // Assert: each family's own fallback label, the column named in
-        // the diagnostic, the stored value never present.
-        for (app_error, kind, column) in [
-            (library_error, "LibraryCorrupt", "state"),
-            (revision_error, "RevisionCorrupt", "kind"),
-        ] {
-            assert_eq!(app_error.code, ErrorCode::DbLocked);
-            assert!(app_error.params.is_empty());
-            let details = app_error.details.expect("the details carry the cause");
-            assert_eq!(details.os_kind.as_deref(), Some(kind));
-            let message = details.os_message.clone().unwrap_or_default();
-            assert!(
-                message.contains(column),
-                "the diagnostic names the column ({column}), got: {message}"
-            );
-            assert!(
-                !message.contains("half-hidden") && !message.contains("subsection"),
-                "the stored value never travels, got: {message}"
-            );
-        }
-    }
-
-    #[test]
-    fn unreachable_library_write_outcomes_map_to_the_family_fallback() {
-        // Arrange: the write-path outcomes an instruction command does
-        // not itself pre-empt, each carrying a stored identifier.
-        let outcomes = [
-            LibraryError::NotFound {
-                id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-            },
-            LibraryError::NotAnInstruction {
-                id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-            },
-            LibraryError::AlreadyAssigned {
-                project_id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-                instruction_id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-            },
-        ];
-
-        // Act
-        for outcome in outcomes {
-            let app_error = library_store_to_app_error(outcome);
-
-            // Assert: the family fallback, class-only text — the
-            // identifiers never reach `params` or `os_message`.
-            assert_eq!(app_error.code, ErrorCode::DbLocked);
-            assert!(app_error.params.is_empty());
-            let details = app_error.details.expect("the details carry the cause");
-            assert_eq!(details.os_kind.as_deref(), Some("LibraryError"));
-            let message = details.os_message.unwrap_or_default();
-            assert!(
-                !message.contains("0193a2bb"),
-                "no stored identifier travels in the diagnostic, got: {message}"
-            );
-        }
-    }
-
-    #[test]
-    fn unreachable_revision_outcomes_map_to_the_family_fallback_class_only() {
-        // Arrange: the recorder's by-id outcomes — unreachable in
-        // these flows (the row was just written inside the same
-        // transaction on the one connection, D-037) — each carrying a
-        // stored id. The sibling corrupt-cell arm (RevisionCorrupt)
-        // is pinned above; this is the family arm's own pin.
-        let outcomes = [
-            RevisionError::NotFound {
-                id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-            },
-            RevisionError::NotAnInstruction {
-                id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-            },
-        ];
-
-        // Act / Assert: the same D-037 fallback with the family label
-        // and class-only text — the id never reaches `params` or
-        // `os_message` (SEC-008's surfaces).
-        for outcome in outcomes {
-            let app_error = revision_store_to_app_error(outcome);
-            assert_eq!(app_error.code, ErrorCode::DbLocked);
-            assert!(app_error.params.is_empty());
-            let details = app_error.details.expect("the details carry the cause");
-            assert_eq!(details.os_kind.as_deref(), Some("RevisionError"));
-            let message = details.os_message.expect("the diagnostic is present");
-            assert!(
-                !message.contains("0193a2bb"),
-                "no stored id travels in the diagnostic, got: {message}"
-            );
-        }
-    }
-
-    #[test]
-    fn unreachable_storage_variants_map_to_the_family_fallback_with_the_stored_reason() {
-        // Arrange: the store's error enum is wider than what the
-        // settings and activity-log calls can produce today (they run
-        // on an OPEN, migrated database, so `Open` cannot arrive at
-        // any of the three mappers' `other` arms). The honest wire
-        // answer for an unreachable variant is the recorded D-037
-        // fallback with the family name and the variant's own reason:
-        // unlike a corrupt CELL, a storage-level reason is
-        // infrastructure fact — a path and a code — which rule 8
-        // allows to travel (the class-only rule bites one level down,
-        // at `settings_corrupt_diagnostic` and
-        // `corrupt_cell_diagnostic`, for stored text).
-        let stored = || StorageError::Open {
-            path: "/tmp/eunomia-t378/settings.db".into(),
-            source: rusqlite::Error::InvalidQuery,
-        };
-
-        // Act: the three fallback hands of the same label — the
-        // settings write, the settings read, and the activity log.
-        let write_error = settings_write_to_app_error(stored());
-        let read_error = settings_cell_to_app_error(stored());
-        let log_error = activity_log_to_app_error(stored());
-
-        // Assert: each hand answers the same envelope — the family
-        // label, the variant's own Display text as the reason (paths
-        // and codes may travel; rule 8), nothing interpolated into
-        // `params`.
-        for app_error in [write_error, read_error, log_error] {
-            assert_eq!(app_error.code, ErrorCode::DbLocked);
-            assert_eq!(app_error.message_key, "errors.db_locked");
-            assert!(app_error.params.is_empty());
-            let details = app_error.details.expect("the details carry the cause");
-            assert_eq!(details.os_kind.as_deref(), Some("StorageError"));
-            let message = details.os_message.expect("the reason is present");
-            assert!(
-                message.contains("failed to open or configure database at")
-                    && message.contains("/tmp/eunomia-t378/settings.db"),
-                "the storage reason (path and class) travels, got: {message}"
-            );
-        }
     }
 
     #[test]

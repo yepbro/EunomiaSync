@@ -167,13 +167,14 @@ use tauri::{AppHandle, Manager, Runtime};
 use tauri_specta::Event;
 
 use eunomia_core::content_build::{chunk_verdicts, group_assignments};
-use eunomia_store::build_snapshot::{BuildSnapshotError, read as read_build_snapshot};
+use eunomia_store::build_snapshot::read as read_build_snapshot;
 use eunomia_store::projects::ListScope;
 
 use crate::commands::{managed_db, projects_store_to_app_error};
 use crate::db::join_failure_to_app_error;
-use crate::errors::{AppError, d037_fallback};
+use crate::errors::AppError;
 use crate::logging;
+use crate::store_errors::build_snapshot_to_app_error;
 
 /// DB-022's window: a committed transaction's recalculation runs no
 /// sooner than this after the commit that triggered it, and triggers
@@ -716,73 +717,22 @@ pub(crate) fn commit_hook<R: Runtime>(app: AppHandle<R>) -> std::sync::Arc<dyn F
     })
 }
 
-/// Maps the snapshot read's failures onto the §7.10 wire — the
-/// D-093/D-096 boundary in the `projects_store_to_app_error` shape:
-/// SQLite failures through the shared base classifier, corrupt
-/// vocabulary cells as class-only fallbacks (never the stored value —
-/// a tampered cell is arbitrary database text on the SEC-008
-/// surfaces), and the graph-validation arm as its own honest
-/// fallback. The library read has no command-layer mapper yet (the
-/// library commands are another task's), so its arms are mapped here
-/// in the same shape; of `LibraryError`'s many variants only `Sql`
-/// and `Member` are reachable from the three reads the snapshot
-/// performs, so the rest share one family fallback rather than a
-/// variant-by-variant litany a future library variant would break for
-/// no behavioral reason (a write-path outcome arriving here is a
-/// broken-invariant event either way). `pub(crate)`: the set-L budget
-/// test's read probe maps through the production seam instead of
-/// duplicating the fallback spellings.
-pub(crate) fn build_snapshot_to_app_error(error: BuildSnapshotError) -> AppError {
-    match error {
-        BuildSnapshotError::Projects(source) => projects_store_to_app_error(source),
-        BuildSnapshotError::Library(source) => match source {
-            eunomia_store::library::LibraryError::Sql(sql) => {
-                crate::db::sqlite_error_to_app_error(sql)
-            }
-            eunomia_store::library::LibraryError::Member { column, .. } => d037_fallback(
-                "LibraryCorrupt",
-                &format!("a stored {column} cell is outside its vocabulary"),
-            ),
-            write_outcome => d037_fallback(
-                "LibraryError",
-                match write_outcome {
-                    eunomia_store::library::LibraryError::NotFound { .. }
-                    | eunomia_store::library::LibraryError::NotAnInstruction { .. }
-                    | eunomia_store::library::LibraryError::NotAHeading { .. }
-                    | eunomia_store::library::LibraryError::DuplicateInstructionTitle { .. }
-                    | eunomia_store::library::LibraryError::DuplicateVariantName { .. }
-                    | eunomia_store::library::LibraryError::MainVariantExists { .. }
-                    | eunomia_store::library::LibraryError::MainRequired { .. }
-                    | eunomia_store::library::LibraryError::LastVariant { .. }
-                    | eunomia_store::library::LibraryError::ReplacementRequired { .. }
-                    | eunomia_store::library::LibraryError::ReplacementInvalid { .. }
-                    | eunomia_store::library::LibraryError::NoActiveMain { .. }
-                    | eunomia_store::library::LibraryError::PositionOutOfRange { .. }
-                    | eunomia_store::library::LibraryError::InvalidItemOrder { .. }
-                    | eunomia_store::library::LibraryError::DuplicateOrderId { .. }
-                    | eunomia_store::library::LibraryError::UnknownOrderId { .. }
-                    | eunomia_store::library::LibraryError::AlreadyAssigned { .. }
-                    | eunomia_store::library::LibraryError::VariantNotAssignable { .. }
-                    | eunomia_store::library::LibraryError::VariantNotActive { .. } => {
-                        "a write-path library outcome reached a read"
-                    }
-                    eunomia_store::library::LibraryError::Sql(_)
-                    | eunomia_store::library::LibraryError::Member { .. } => {
-                        unreachable!("the Sql and Member arms are matched above")
-                    }
-                },
-            ),
-        },
-        BuildSnapshotError::HeadingLevel(source) => d037_fallback(
-            "LibraryCorrupt",
-            &format!("a stored heading level is outside 2..=6: {source}"),
-        ),
-        BuildSnapshotError::Invalid(source) => d037_fallback(
-            "SnapshotInvalid",
-            &format!("the assembled snapshot is inconsistent: {source}"),
-        ),
-    }
-}
+// The snapshot mapper this module once owned
+// (`build_snapshot_to_app_error`, homed in a service module while
+// its consumers spread to `sync_phase0`, `file_watch` and
+// `project_build_preview`) is
+// `crate::store_errors::build_snapshot_to_app_error` since T-591:
+// the store seam owns the store mappers. Its `Library` arm routes
+// through the `LibraryFamily::Instructions` column — the read
+// family the instruction commands share — so the snapshot read's
+// corrupt-cell and SQLite verdicts are the same envelope and its
+// write-path fallback is the family's per-outcome litany.
+
+// The seed helper below still names the wrapper type; its import is
+// cfg(test) — the production half stopped naming the type when the
+// mapper moved (T-591).
+#[cfg(test)]
+use eunomia_store::build_snapshot::BuildSnapshotError;
 
 /// The assertion-side seam of the library seeding failures for the
 /// test suites (T-304, D-162's play over the sibling family): the
@@ -864,9 +814,11 @@ mod tests {
     //! (DB-021 through the real build) and the managed-text seam
     //! moved to the shared mechanics' suite in
     //! `eunomia_core::content_build` when this module's private
-    //! spelling dissolved (T-265/D-145); the mock-runtime halves (the
-    //! triggers, the debounce, the card's criteria, the L budget)
-    //! live in `dirty_recalc_tests.rs`, which owns its own mock-app
+    //! spelling dissolved (T-265/D-145); the snapshot mapper's
+    //! belt-arm pins moved with the mapper to `store_errors_tests.rs`
+    //! (T-591); the mock-runtime halves (the triggers, the debounce,
+    //! the card's criteria, the L budget) live in
+    //! `dirty_recalc_tests.rs`, which owns its own mock-app
     //! harness.
 
     use super::*;
@@ -1023,129 +975,8 @@ mod tests {
         assert_eq!(changes, vec![change("p2", true), change("p3", true)]);
     }
 
-    // ---- the wire mapping's belt arms (D-274) ------------------------------
-
-    use crate::errors::ErrorCode;
-    use eunomia_core::library::InvalidHeadingLevel;
-    use eunomia_core::snapshot::SnapshotError;
-    use eunomia_store::library::LibraryError;
-
-    /// The mapper's `Library` corrupt-cell arm pinned directly: the
-    /// snapshot read serves the watch service, the preview command and
-    /// sync phase 0, and none of those paths can stage a corrupt
-    /// vocabulary cell through the API (the CHECKs make it
-    /// unreachable), so a synthetic input is the honest drive.
-    #[test]
-    fn a_corrupt_library_cell_maps_to_the_corrupt_fallback_class_only() {
-        // Arrange
-        let stored = BuildSnapshotError::Library(LibraryError::Member {
-            column: "state",
-            found: "half-hidden".to_owned(),
-        });
-
-        // Act
-        let app_error = build_snapshot_to_app_error(stored);
-
-        // Assert: the shared D-037 fallback with the corrupt label and
-        // the column-only diagnostic — never the stored value (the
-        // T-027 round-2 rule: a tampered cell is arbitrary database
-        // text on the SEC-008 surfaces).
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert_eq!(app_error.message_key, "errors.db_locked");
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("a stored state cell is outside its vocabulary"),
-            "the diagnostic names the column and class only"
-        );
-    }
-
-    /// The write-path family arm: a library write outcome reaching a
-    /// read is a broken-invariant event either way — the fallback
-    /// keeps the family label and a class-only text (never the id).
-    #[test]
-    fn a_write_path_library_outcome_reaching_a_read_maps_to_the_family_fallback() {
-        // Arrange
-        let stored = BuildSnapshotError::Library(LibraryError::NotFound {
-            id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-        });
-
-        // Act
-        let app_error = build_snapshot_to_app_error(stored);
-
-        // Assert
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("LibraryError"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("a write-path library outcome reached a read"),
-        );
-        let message = details.os_message.expect("checked above");
-        assert!(
-            !message.contains("0193a2bb"),
-            "no stored id travels in the diagnostic, got: {message}"
-        );
-    }
-
-    /// The heading-level arm — a decoder/map drift, not a data state
-    /// (the store's decoder validates the same §6.2 matrix on read),
-    /// so the arm is unreachable end-to-end; the diagnostic names the
-    /// class and the rejected value.
-    #[test]
-    fn a_heading_level_outside_the_matrix_maps_to_the_corrupt_fallback() {
-        // Arrange
-        let stored = BuildSnapshotError::HeadingLevel(InvalidHeadingLevel { value: 7 });
-
-        // Act
-        let app_error = build_snapshot_to_app_error(stored);
-
-        // Assert: the corrupt label; the message names the class and
-        // the value (a number — rule 8 lets numbers travel).
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some(
-                "a stored heading level is outside 2..=6: \
-                 invalid heading level 7: headings are levels 2 to 6"
-            )
-        );
-    }
-
-    /// The graph-validation arm — surfaced at sync start with its own
-    /// honest label (the assembly refusal is not a corrupt CELL and
-    /// not caller input). `SnapshotError`'s Display is class-only
-    /// (D-358): the inconsistent assignment's ids are opaque database
-    /// TEXT (D-042 — a tampered cell can carry anything), so the arm
-    /// composes its wrapper with the violation CLASS and no stored
-    /// value; the end-to-end marker pin lives in
-    /// `dirty_recalc_tests.rs` (a planted variant cell through the
-    /// production read).
-    #[test]
-    fn an_inconsistent_snapshot_maps_to_the_snapshot_invalid_fallback() {
-        // Arrange
-        let stored = BuildSnapshotError::Invalid(SnapshotError::UnknownProject);
-
-        // Act
-        let app_error = build_snapshot_to_app_error(stored);
-
-        // Assert
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("SnapshotInvalid"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some(
-                "the assembled snapshot is inconsistent: an assignment references \
-                 a project missing from the snapshot"
-            )
-        );
-    }
+    // The mapper's belt-arm pins (the corrupt cell, the write-path
+    // fallback, the heading-level arm, the snapshot-invalid arm)
+    // moved with the mapper to `store_errors_tests.rs` (T-591) —
+    // `build_snapshot_to_app_error`'s own home's suite.
 }

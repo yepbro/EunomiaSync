@@ -979,7 +979,12 @@ fn the_startup_check_is_gated_off_by_the_stored_setting() {
                 SettingKey::UpdateCheckOnStart,
                 SettingValue::Bool(false),
             )
-            .map_err(crate::commands::settings_write_to_app_error)
+            .map_err(|error| {
+                crate::store_errors::storage_to_app_error(
+                    error,
+                    crate::store_errors::StorageFamily::SettingsWrites,
+                )
+            })
         },
     ))
     .expect("storing the off setting must work");
@@ -1776,7 +1781,12 @@ fn the_startup_disabled_gate_has_its_own_observable_state() {
                 SettingKey::UpdateCheckOnStart,
                 SettingValue::Bool(false),
             )
-            .map_err(crate::commands::settings_write_to_app_error)
+            .map_err(|error| {
+                crate::store_errors::storage_to_app_error(
+                    error,
+                    crate::store_errors::StorageFamily::SettingsWrites,
+                )
+            })
         },
     ))
     .expect("storing the off setting must work");

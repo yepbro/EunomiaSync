@@ -1978,7 +1978,7 @@ pub(crate) fn project_update_failed(error: &AppError) {
 /// recovery state's `NoDatabase` fallback, or a typed-refusal
 /// session's parked envelope — D-397), and the classified store
 /// errors of the snapshot read
-/// ([`crate::dirty_recalc::build_snapshot_to_app_error`]'s arms —
+/// ([`crate::store_errors::build_snapshot_to_app_error`]'s arms —
 /// the shared SQLite base classifier for `Sql`, the D-037 fallback
 /// for a corrupt vocabulary cell, class-only text, SEC-008's rule:
 /// stored library text never reaches the log line) and of the
@@ -3065,7 +3065,7 @@ pub(crate) fn file_watch_mutation_refresh_degraded(error: &AppError) {
 /// the code literal, its interpolation params, the OS facts — in the
 /// `availability_check_failed` shape. The reachable answers are the
 /// pass's own read failures: the snapshot read's classified store
-/// errors ([`crate::dirty_recalc::build_snapshot_to_app_error`]'s
+/// errors ([`crate::store_errors::build_snapshot_to_app_error`]'s
 /// arms — the shared SQLite base classifier, the corrupt-vocabulary
 /// D-037 fallbacks, class-only text, SEC-008's rule: stored library
 /// text never reaches the log line), the project-list read's SQL
@@ -6415,7 +6415,7 @@ mod tests {
             os_kind: Some("NoDatabase".to_owned()),
             os_message: Some("no database is running (recovery mode?)".to_owned()),
         });
-        let corrupt_cell = crate::dirty_recalc::build_snapshot_to_app_error(
+        let corrupt_cell = crate::store_errors::build_snapshot_to_app_error(
             eunomia_store::build_snapshot::BuildSnapshotError::Library(
                 eunomia_store::library::LibraryError::Member {
                     column: "state",

@@ -123,8 +123,8 @@ use eunomia_store::sync_runs::{NewSyncRunProject, SyncRun};
 
 use crate::commands::{CancelToken, SyncCancelSlot, begin_sync, managed_db};
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
-use crate::dirty_recalc::build_snapshot_to_app_error;
 use crate::errors::{AppError, d037_fallback};
+use crate::store_errors::{StorageFamily, build_snapshot_to_app_error, storage_to_app_error};
 use crate::sync_running::SyncGuard;
 
 /// One active project's phase-0 product: the content the pipeline
@@ -371,7 +371,7 @@ pub(crate) async fn record_run<R: Runtime>(
             });
             entry.sync_run_id = Some(run.id.as_str());
             crate::commands::journal_and_record(transaction, &entry, mirror)
-                .map_err(crate::commands::activity_log_to_app_error)?;
+                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
             Ok(run)
         })
         .await

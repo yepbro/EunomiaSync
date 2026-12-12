@@ -147,7 +147,6 @@ use eunomia_store::sync_runs::{SyncRun, last_attempt, last_success_finished_at, 
 
 use crate::commands::{
     CancelToken, SyncRunOutcome, SyncRunSeams, SyncRunSummary, projects_store_to_app_error,
-    settings_write_to_app_error,
 };
 use crate::data_dirs;
 use crate::db::{
@@ -954,7 +953,12 @@ fn run_project_statuses(world: &World, run_id: &str) -> Vec<&'static str> {
 fn set_setting(world: &World, key: SettingKey, value: SettingValue) {
     let database = database_of(world);
     tauri::async_runtime::block_on(database.run(move |tx| {
-        eunomia_store::settings::set(tx, key, value.clone()).map_err(settings_write_to_app_error)
+        eunomia_store::settings::set(tx, key, value.clone()).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::SettingsWrites,
+            )
+        })
     }))
     .expect("storing the setting must work");
 }

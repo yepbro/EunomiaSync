@@ -52,15 +52,15 @@ use eunomia_store::projects::{self, ProjectState};
 use tauri::{AppHandle, Runtime};
 
 use crate::commands::{
-    activity_log_to_app_error, bounded_echo, journal_and_record, managed_db,
-    projects_store_to_app_error, reject_during_sync, rejected_field, rejected_non_utf8_path,
-    repo_lookup_failed,
+    bounded_echo, journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync,
+    rejected_field, rejected_non_utf8_path, repo_lookup_failed,
 };
 use crate::db::join_failure_to_app_error;
 use crate::errors::AppError;
 use crate::file_watch;
 use crate::logging;
 use crate::session_paths;
+use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// Re-points the project with this id at a newly picked folder (D-09's
 /// "Locate…": the action an unavailable column offers beside
@@ -278,7 +278,8 @@ async fn project_relink_impl<R: Runtime>(
                 id: relinked.id.as_str(),
             });
             entry.project_id = Some(relinked.id.as_str());
-            journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
+            journal_and_record(transaction, &entry, mirror)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
             Ok(true)
         })
         .await?;

@@ -90967,3 +90967,312 @@ leg runs the gated bodies), and checked every doc claim and this
 record's numbers against the final tree. The review phase ends here
 (two rounds, no third); the round-2 record rides the same amended
 commit.
+
+### D-564 — T-591: the library/revision/storage store-error mappers consolidate into one `store_errors.rs` (a function per store enum, exhaustive arms over a command-family parameter) — the heading path's duplicate-title refusal answers E_VALIDATION instead of the D-037 catch-all — 2026-12-12
+
+Problem: the 2026-12-10 backend audit, part-4 P2 / part-5 P2 / REPORT
+§3.3 row 2 and X4 (proposal 2). `LibraryError → AppError` was spelled
+six times, `RevisionError` three times, `StorageError` four times, and
+the copies disagree: `DuplicateInstructionTitle` is `E_VALIDATION` on
+the instruction paths but falls into `headings.rs`'s catch-all and
+answers `E_DB_LOCKED` (the wire half of the P1-2 chain — T-590/D-539
+removed the error's only heading-path producer, but the catch-all
+still guards it with the wrong verdict); a corrupt revision cell is
+`RevisionCorrupt`+column in `commands.rs`/`revisions.rs` but
+`RevisionError`+entity-member in `variants.rs`; `NotFound` echoes the
+id in the variants family and refuses class-only in the structure
+families; three mappers end in a `_ =>` wildcard that would silently
+absorb the next store variant. The audit's census (part-6 row 8): 23
+mapper functions in 10 modules, 16 over store error types.
+
+Inventory (the 14 store-enum spellings this task consolidates; the
+other 9 of the census's 23 map `eunomia-core` enums — see reading 4):
+
+| Store enum         | Old spelling                  | Module          | After                                                                                                             |
+| ------------------ | ----------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------- |
+| LibraryError       | `library_store_to_app_error`  | commands.rs     | `library_to_app_error(Instructions)`                                                                              |
+| LibraryError       | `library_write_to_app_error`  | commands.rs     | `library_to_app_error(InstructionWrites { sent_name })`                                                           |
+| LibraryError       | `library_store_to_app_error`  | variants.rs     | `library_to_app_error(Variants)`                                                                                  |
+| LibraryError       | `library_error`               | headings.rs     | `library_to_app_error(Headings)`                                                                                  |
+| LibraryError       | `store_error`                 | assignments.rs  | `library_to_app_error(Assignments)`                                                                               |
+| LibraryError       | the snapshot arm              | dirty_recalc.rs | the `Library` arm of the moved `build_snapshot_to_app_error`, routed through `library_to_app_error(Instructions)` |
+| RevisionError      | `revision_store_to_app_error` | commands.rs     | `revision_to_app_error(Recording)`                                                                                |
+| RevisionError      | `revision_store_to_app_error` | variants.rs     | `revision_to_app_error(Recording)`                                                                                |
+| RevisionError      | `revision_error`              | revisions.rs    | `revision_to_app_error(LookupByInstruction / LookupById)`                                                         |
+| StorageError       | `activity_log_to_app_error`   | commands.rs     | `storage_to_app_error(ActivityLogReads)`                                                                          |
+| StorageError       | `settings_write_to_app_error` | commands.rs     | `storage_to_app_error(SettingsWrites)`                                                                            |
+| StorageError       | `settings_cell_to_app_error`  | commands.rs     | `storage_to_app_error(SettingsReads)`                                                                             |
+| StorageError       | `storage_to_app_error`        | retention.rs    | `storage_to_app_error(RetentionPass)`                                                                             |
+| BuildSnapshotError | `build_snapshot_to_app_error` | dirty_recalc.rs | moved to store_errors.rs unchanged (a service module stops owning a shared mapper; audit part-5 P3)               |
+
+Readings, fixed before any code (rule 1):
+
+1. **Home: `src-tauri/src/store_errors.rs`, a shell module.** The
+   store crate cannot host it — `AppError` is a shell type and the
+   Layering contract (ARCHITECTURE.md) has no store→shell edge; the
+   shell already owns the wire contract (`errors.rs`) and the SQLite
+   base classifier (`db.rs`). `db.rs` itself (D-149's home for the
+   sync-run pair) was rejected as the wider family's home: D-149
+   refused "a two-entry store-mapper module" as structure for
+   structure's sake, but the family has since grown to four functions
+   plus a builder — the module is no longer two entries. `db.rs`
+   keeps its D-149 pair (`sync_runs_to_app_error`,
+   `backup_records_to_app_error`) and `commands.rs` keeps
+   `projects_store_to_app_error` by that record's single-copy ruling
+   — this task consolidates the multi-copy families only.
+2. **Shape: one function per store enum, each taking a per-enum
+   family enum — not a global `CommandFamily`, not loose parameters.**
+   A single global family enum would force wildcard sub-matches for
+   the families a given function does not serve (re-breaking the
+   exhaustive-no-wildcard law); loose `(field: &str, echo: bool)`
+   parameters can express invalid combinations and cannot carry the
+   write family's sent-name echo. Per-enum families keep every match
+   exhaustive: `LibraryFamily` (Variants / Headings / Assignments /
+   Instructions / InstructionWrites { sent_name }),
+   `RevisionFamily` (LookupByInstruction / LookupById / Recording),
+   `StorageFamily` (ActivityLogReads / SettingsWrites / SettingsReads
+   / RetentionPass). `BuildSnapshotError` has no family — its four
+   consumers are all reads with one verdict column.
+3. **Canonical verdicts for the divergences** (the audit's three, plus
+   the two cosmetic ones):
+   - `DuplicateInstructionTitle` from the heading path:
+     `E_VALIDATION` naming the `name` field, class-only reason — the
+     instruction families' verdict. The D-037 fallback is a recorded
+     registry gap for outcomes a family cannot map; this outcome IS
+     mapped (§6.9's honest refusal), so the catch-all was a bug, not
+     a posture. This is the wire fix the card's acceptance names.
+   - A corrupt revision cell: `RevisionCorrupt` + the column-only
+     diagnostic (the `commands.rs`/`revisions.rs` spelling, the
+     D-274/T-027 corrupt-cell rule); `variants.rs`'s
+     "RevisionError/the version recorder refused the entity" loses —
+     it names no column. The recording family's unreachable by-id
+     fallbacks join `commands.rs`'s per-outcome spelling ("a by-id
+     recording outcome reached a command that does not map it" / "a
+     heading row reached a version recording") — richer than the old
+     single entity-member string, same code and kind label.
+   - The `NotFound` id echo: kept per family (the variants family
+     echoes the caller's id through `rejected_field`; the structure
+     families refuse class-only) — D-189 reading 7's deliberate
+     split, preserved by the family parameter, not flattened.
+   - The snapshot read's library fallback joins the instruction
+     read family's per-outcome litany (richer class-only diagnostics
+     than the old single "a write-path library outcome reached a
+     read" string; one pinned literal migrates with it). On that
+     same column the snapshot arm's `DuplicateInstructionTitle`
+     changes CODE — the old arm's D-037 fallback becomes the
+     family's `E_VALIDATION` refusal; unreachable from a read (reads
+     cannot produce a title collision), recorded here for
+     completeness. The three deleted module fallbacks' own
+     single-string wordings ("these commands do not map", "a
+     structure command", "these assignment commands do not map")
+     join the same litany — wording-only, unpinned, code/kind/
+     id-suppression verdicts unchanged.
+   - The audit's census phrase "23 mapper functions in 10 modules"
+     is quoted as the audit wrote it: the 16 store-enum spellings
+     live in 8 modules (the other 7 functions of the 23 map
+     `eunomia-core` enums inside the same modules).
+   - The retention pass keeps its class-only degrade reasons as the
+     `RetentionPass` family; its `unclassified_storage_shape`
+     builder folds into `d037_fallback("StorageError", reason)` —
+     the same wire envelope. D-274's single-instance ruling (which
+     kept that builder outside the folding tasks' zones) is
+     superseded here by this task's zone: `retention.rs` is in it.
+     `errors.rs`'s builder doc and the `errors_tests.rs` constructor
+     pin's expected homes are updated in the same change (rule 11).
+4. **The `LibraryFieldError` mappers stay per-module**
+   (`variants.rs`'s `library_field_to_app_error`, `headings.rs`'s
+   `heading_title_error`, `assignments.rs`'s `custom_text_error`,
+   `commands.rs`'s `rejected_title_field`/`rejected_text_field`):
+   `LibraryFieldError` is an `eunomia-core` enum, not a store enum —
+   "a function per store-enum" does not reach it, and its verdicts
+   are per-command-field by design (§6.9's field names). The
+   byte-identical `field_refusal` builder they share (spelled three
+   times — the audit's part-4 P3 cluster) moves to `store_errors.rs`
+   as the module's shared `E_VALIDATION` no-echo builder, imported
+   back by the three modules.
+5. **The echo builders stay in `commands.rs`**
+   (`rejected_field`, `bounded_param`, `bounded_echo`): twelve
+   importers outside this task's zones; `store_errors.rs` imports the
+   three it needs — the same crate-internal edge every domain module
+   already has toward `commands.rs`.
+6. **The acceptance pin lives at the mapper seam.** D-539 (T-590)
+   removed the only heading-path producer of
+   `DuplicateInstructionTitle`, so no end-to-end `heading_update`
+   refusal exists to drive; the command maps every store refusal
+   through exactly this seam (its rename arm's `update_item` mapping),
+   and the pin asserts the seam's verdict for the heading family —
+   red on the pre-fix catch-all, green after.
+
+Solution: `src-tauri/src/store_errors.rs` (new, registered beside
+`errors.rs`) with one function per store enum —
+`library_to_app_error(LibraryError, LibraryFamily)`,
+`revision_to_app_error(RevisionError, RevisionFamily)`,
+`storage_to_app_error(StorageError, StorageFamily)` and the moved
+`build_snapshot_to_app_error(BuildSnapshotError)` — plus the shared
+`field_refusal` builder (the three byte-identical per-module copies
+deleted; the three modules import it back). Every match is exhaustive
+over both the store enum and the family (explicit `|`-grouped arms,
+zero wildcards — the deleted per-module mappers' three `_ =>` arms
+and the snapshot arm's inner catch-all die with them); the family
+enums are `LibraryFamily` (Variants / Headings / Assignments /
+Instructions / InstructionWrites { sent_name }),
+`RevisionFamily` (LookupByInstruction / LookupById / Recording) and
+`StorageFamily` (ActivityLogReads / SettingsWrites / SettingsReads /
+RetentionPass). The corrupt-cell diagnostics moved with their mappers
+(`corrupt_cell_diagnostic`, `settings_corrupt_diagnostic`);
+`corrupt_cell_diagnostic` is now total over `ActionLogError` with
+class-only messages for every member (the old `other =>` arm embedded
+the variant's `Display` — the rule-8 leak class; the `FailureCode`
+message is reworded class-only, an unreachable arm's wording). The
+query-bound `Timestamp` arm's `value` echo gains the D-553
+`bounded_param` clamp (pin-compatible: the short oracle value rides
+whole). `retention.rs`'s `unclassified_storage_shape` folded into
+`d037_fallback("StorageError", reason)` — the same wire envelope —
+and `errors.rs`'s builder doc plus the `errors_tests.rs` constructor
+pin's expected homes are updated in the same change (rule 11: the
+third recorded home closes). `build_snapshot_to_app_error` moved from
+`dirty_recalc.rs` (a service module four unrelated modules imported
+for an error conversion — the audit's part-5 P3); its `Library` arm
+routes through `LibraryFamily::Instructions`.
+
+The migration map (principle-migrate-callers-then-delete-legacy-apis;
+the counts are the round-1 reviewer's re-measured figures — the
+first draft of this paragraph miscounted them):
+~94 production call sites re-pointed — 51 library family sites
+(variants 12, headings 13, assignments 12, commands 12 read + 2
+write), 5 revision sites (variants 1, commands 2, revisions 2), 38
+storage sites (23 activity-log, 11 settings-read, 1 settings-write, 3
+retention-pass — every `map_err(fn_path)` became
+`map_err(|error| <fn>(error, <Family>))`), plus the snapshot
+mapper's four consumers; ~66 test-side sites (`*_tests.rs` seeding
+closures, `library_tests.rs`'s 22 read seeds, and the retention
+suite's ten rewritten closures — thirteen sites in `retention.rs`
+including the three production ones). The three per-module `field_refusal` definitions, the eight
+commands.rs mappers/helpers, the retention builder pair and the
+snapshot mapper are deleted; `bounded_param` became `pub(crate)`
+(store_errors shares the D-553 clamp; its doc records why).
+
+Falsifiability (rule 4): the new `store_errors_tests.rs` (20 tests)
+carries the consolidated pins — the red-first wire pin
+(`a_duplicate_instruction_title_from_the_heading_family_maps_to_
+validation`, first run RED against the pre-fix headings.rs mapper:
+exit 100, `left: DbLocked, right: Validation`), the duplicate-title
+family table (context-free/enriched/fallback), the corrupt-cell
+envelope over all five library families, the per-family `NotFound`
+echo split (D-189 reading 7 preserved), the family-specific arm pins
+(variants lifecycle, headings structure + `LibraryOrder`, assignments
+wire fields), the per-outcome fallback litany, the revision
+corrupt-cell/lookup/recording pins, the storage families' six
+migrated pins, the retention family's three shapes, the snapshot
+mapper's four arms, and the structural unity pin (the census oracle,
+machine-run: the only production file whose comment-stripped lines
+carry both a store enum name and `-> AppError` is `store_errors.rs`
+with exactly the four signatures). The deleted per-module pins
+migrated with their oracles; two pinned literals changed by ruling
+(the snapshot read's fallback joins the per-outcome litany, and the
+variants recorder fallback joins commands.rs's per-outcome spelling —
+both recorded in reading 3; the code, kind labels and
+id-suppression verdicts are unchanged). The three deleted module
+fallbacks' unpinned wording joins the same litany (reading 3).
+
+Mutation record (both exit-code gated): M1 — the heading family's
+duplicate-title arm flipped back to the D-037 catch-all — reddens the
+wire pin (exit 100); M2 — the revision `Member` arm flipped back to
+the pre-T-591 `variants.rs` spelling (`RevisionError` label +
+entity-member message) — reddens the corrupt-cell pin (exit 100).
+Both reverted; the suite is green again (20/20).
+
+The grep oracle (the card's acceptance, run manually and as the unity
+pin): no `*_to_app_error` over `LibraryError`/`RevisionError`/
+`StorageError`/`BuildSnapshotError` exists outside `store_errors.rs`;
+the surviving `*_to_app_error` functions are the recorded
+non-participants — `db.rs`'s sync-run pair (D-149's home),
+`commands.rs`'s `projects_store_to_app_error` (single-copy ruling)
+and the non-store mappers (SQLite classifier, opener, dialog,
+updater, backup-name, `LibraryFieldError`).
+
+Check chain (all exit-code gated, after the fixes):
+`cargo fmt --all -- --check` 0; `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings` 0 (after fixing one
+`bool_comparison` in the new suite); `CARGO_BUILD_JOBS=2 cargo
+nextest run --no-fail-fast --test-threads=4` exit 0 (2430 passed);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0;
+`cargo-deny check` 0; `pnpm run format:check` 0 (prettier re-flowed
+this entry's table); `CARGO_BUILD_JOBS=2 cargo check --workspace` 0.
+
+Review round 1 (deepseek-v4.1-flash; report
+`/tmp/opencode/review-t-591-r1.md`): CHANGES REQUESTED — 0×P0/P1,
+2×P2, 8×P3, every finding documentation-side; the reviewer
+independently re-ran the census (16 store-enum spellings at the
+parent, 14 consolidated, the two recorded survivors), re-paired every
+call site with its family, audited the 20-test suite against the
+deleted pins, and verified the two mutations by their literals. All
+ten findings accepted and fixed here:
+
+- **P2-1, accepted — this entry's migration map miscounted the call
+  sites** (the figures are the reviewer's re-measured ones: 51
+  library + 5 revision + 38 storage production sites, ~66 test-side;
+  the paragraph now says so and names its correction).
+- **P2-2, accepted — the seed helper's 39-line doc block (including
+  its `# Panics` contract) had been pushed onto the cfg(test) `use`
+  line inserted above it in `dirty_recalc.rs`.** The import now sits
+  above the block with its own plain comment; the block decorates the
+  function again.
+- **P3-1/P3-2, accepted — the unity pin's comment said "seven old
+  spellings" (thirteen existed) and misattributed the seed helper's
+  escape to the file-name rule** (its file is not a `*_tests.rs`
+  file; only the wrapped signature keeps it outside the needle).
+  Both reworded.
+- **P3-3, accepted — headings.rs's test doc claimed the red-first
+  wire pin "once pinned" there**; no heading-side pin existed before
+  T-591 (the pin was written new, red-first, then migrated). The doc
+  now says exactly that.
+- **P3-4, accepted — the record named `GetById`; the code's member
+  is `LookupById`** (two places fixed).
+- **P3-5, accepted — two fallback changes were unrecorded**: the
+  three module fallbacks' single-string wordings joining the litany
+  (wording-only), and the snapshot arm's `DuplicateInstructionTitle`
+  changing code (D-037 fallback → the family's `E_VALIDATION`;
+  unreachable from a read). Both added to reading 3, with the census
+  footnote ("23 in 10 modules" is the audit's phrasing; the 16
+  store-enum spellings live in 8 modules).
+- **P3-6, accepted — the seam doc's rule-8 sentence was broader than
+  the code** (the `Settings`/`ActionLog` Displays at another family's
+  seam are not "a path and a code"); narrowed to the path-and-code
+  variants with the unreachability stated.
+- **P3-7, accepted — ARCHITECTURE.md's module tree omitted the new
+  module**; the entry is added beside `errors.rs`.
+- **P3-8, accepted — a `commands.rs` doc paragraph had merged onto
+  one over-long line** (the insertion landed mid-paragraph); the
+  paragraph break is restored.
+
+Round-2 review (hy4-flash, a different model; report
+`/tmp/opencode/review-t-591-r2.md`): CHANGES REQUESTED — 0×P0/P1/P2,
+2×P3, both documentation-side. The round re-verified all ten round-1
+fixes (nine judged fully fixed), re-derived every migration count by
+pairing sites by order, statically confirmed the census, the verdict
+table, the exhaustiveness (no `_ =>`, both diagnostics total over
+their enums) and the 20-test audit, and found no silent verdict
+change on any path. Both findings accepted and fixed here:
+
+- **P3-1 (round 2), accepted — the round-1 P3-8 fix had wrapped the
+  over-long line but not restored the blank `///` line between the
+  two paragraphs of `commands.rs`' journal helper doc, while the
+  round-1 addendum claimed the break was restored** (a rule-11 lie
+  in the record). The blank `///` line is now in place, making the
+  addendum true.
+- **P3-2 (round 2), accepted — the migration map said "the retention
+  suite's thirteen rewritten closures"; the suite (the cfg(test)
+  region) holds ten — thirteen is the module's site total including
+  the three production ones.** The parenthetical now says exactly
+  that.
+
+Post-round-2 check chain re-run (all exit-code gated):
+`cargo fmt --all -- --check` 0; `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings` 0; `CARGO_BUILD_JOBS=2
+cargo nextest run --no-fail-fast --test-threads=4` exit 0 (2430
+passed); `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0;
+`cargo-deny check` 0; `pnpm run format:check` 0;
+`CARGO_BUILD_JOBS=2 cargo check --workspace` 0. The review phase
+ends here (two rounds, no third); the round-2 record rides the same
+amended commit.

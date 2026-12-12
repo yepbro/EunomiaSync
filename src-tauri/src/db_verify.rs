@@ -679,8 +679,12 @@ fn journal_violation(
         id: entity_id.as_str(),
     });
     entry.project_id = violation.project_id.as_deref();
-    crate::commands::journal_and_record(transaction, &entry, mirror)
-        .map_err(crate::commands::activity_log_to_app_error)?;
+    crate::commands::journal_and_record(transaction, &entry, mirror).map_err(|error| {
+        crate::store_errors::storage_to_app_error(
+            error,
+            crate::store_errors::StorageFamily::ActivityLogReads,
+        )
+    })?;
     Ok(())
 }
 

@@ -165,7 +165,12 @@ fn seed_heading(database: &crate::db::Db, title: &'static str, level: u8) -> Str
             &eunomia_store::library::NewLibraryItem::Heading { title, level },
         )
         .map(|item| item.id)
-        .map_err(crate::commands::library_store_to_app_error)
+        .map_err(|error| {
+            crate::store_errors::library_to_app_error(
+                error,
+                crate::store_errors::LibraryFamily::Instructions,
+            )
+        })
     }))
     .expect("seeding a heading through the repository must work")
 }
@@ -179,7 +184,12 @@ fn seed_instruction(database: &crate::db::Db, title: &'static str) -> String {
             tx,
             &eunomia_store::library::NewLibraryItem::Instruction { title },
         )
-        .map_err(crate::commands::library_store_to_app_error)?;
+        .map_err(|error| {
+            crate::store_errors::library_to_app_error(
+                error,
+                crate::store_errors::LibraryFamily::Instructions,
+            )
+        })?;
         eunomia_store::library::create_variant(
             tx,
             &eunomia_store::library::NewVariant {
@@ -189,7 +199,12 @@ fn seed_instruction(database: &crate::db::Db, title: &'static str) -> String {
                 is_main: true,
             },
         )
-        .map_err(crate::commands::library_store_to_app_error)?;
+        .map_err(|error| {
+            crate::store_errors::library_to_app_error(
+                error,
+                crate::store_errors::LibraryFamily::Instructions,
+            )
+        })?;
         Ok(item.id)
     }))
     .expect("seeding an instruction with its main variant must work")
@@ -214,7 +229,12 @@ fn seed_variant(
             },
         )
         .map(|variant| variant.id)
-        .map_err(crate::commands::library_store_to_app_error)
+        .map_err(|error| {
+            crate::store_errors::library_to_app_error(
+                error,
+                crate::store_errors::LibraryFamily::Instructions,
+            )
+        })
     }))
     .expect("seeding a variant through the repository must work")
 }
@@ -237,7 +257,12 @@ fn seed_assignment(
             },
         )
         .map(|_| ())
-        .map_err(crate::commands::library_store_to_app_error)
+        .map_err(|error| {
+            crate::store_errors::library_to_app_error(
+                error,
+                crate::store_errors::LibraryFamily::Instructions,
+            )
+        })
     }))
     .expect("seeding an assignment through the repository must work");
 }
@@ -288,8 +313,12 @@ fn stored_item(database: &crate::db::Db, id: &str) -> eunomia_store::library::Li
     let id = id.to_owned();
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
-        eunomia_store::library::get_item(tx, &id)
-            .map_err(crate::commands::library_store_to_app_error)
+        eunomia_store::library::get_item(tx, &id).map_err(|error| {
+            crate::store_errors::library_to_app_error(
+                error,
+                crate::store_errors::LibraryFamily::Instructions,
+            )
+        })
     }))
     .expect("reading the stored item through the executor must work")
     .expect("the seeded item must be readable")
@@ -364,7 +393,12 @@ fn library_get_serves_the_position_ordered_tree_with_the_full_instruction_shape(
                         .map(|variant| variant.id)
                         .collect::<Vec<_>>()
                 })
-                .map_err(crate::commands::library_store_to_app_error)
+                .map_err(|error| {
+                    crate::store_errors::library_to_app_error(
+                        error,
+                        crate::store_errors::LibraryFamily::Instructions,
+                    )
+                })
         }))
         .expect("reading the stored variants through the executor must work")
     };
@@ -485,7 +519,12 @@ fn library_get_labels_match_the_assignments() {
                         .id
                         .clone()
                 })
-                .map_err(crate::commands::library_store_to_app_error)
+                .map_err(|error| {
+                    crate::store_errors::library_to_app_error(
+                        error,
+                        crate::store_errors::LibraryFamily::Instructions,
+                    )
+                })
         }))
         .expect("reading the main variant through the executor must work")
     };
@@ -601,7 +640,12 @@ fn library_get_labels_pin_the_cell_mode_of_all_three_target_shapes() {
                         .id
                         .clone()
                 })
-                .map_err(crate::commands::library_store_to_app_error)
+                .map_err(|error| {
+                    crate::store_errors::library_to_app_error(
+                        error,
+                        crate::store_errors::LibraryFamily::Instructions,
+                    )
+                })
         }))
         .expect("reading the main variant through the executor must work")
     };
@@ -621,7 +665,12 @@ fn library_get_labels_pin_the_cell_mode_of_all_three_target_shapes() {
             eunomia_store::library::CustomMode::Replace,
         )
         .map(|_| ())
-        .map_err(crate::commands::library_store_to_app_error)
+        .map_err(|error| {
+            crate::store_errors::library_to_app_error(
+                error,
+                crate::store_errors::LibraryFamily::Instructions,
+            )
+        })
     }))
     .expect("custom assignment seed succeeds");
 
@@ -671,7 +720,12 @@ fn library_get_labels_pin_the_cell_mode_of_all_three_target_shapes() {
             &instruction_for_assign,
             &alt_for_assign,
         )
-        .map_err(crate::commands::library_store_to_app_error)
+        .map_err(|error| {
+            crate::store_errors::library_to_app_error(
+                error,
+                crate::store_errors::LibraryFamily::Instructions,
+            )
+        })
         .map(|_| ())
     }))
     .expect("alt reassignment seed succeeds");
@@ -687,7 +741,12 @@ fn library_get_labels_pin_the_cell_mode_of_all_three_target_shapes() {
             eunomia_store::library::CustomMode::Extend,
         )
         .map(|_| ())
-        .map_err(crate::commands::library_store_to_app_error)
+        .map_err(|error| {
+            crate::store_errors::library_to_app_error(
+                error,
+                crate::store_errors::LibraryFamily::Instructions,
+            )
+        })
     }))
     .expect("extend assignment seed succeeds");
 
@@ -728,7 +787,12 @@ fn library_get_marks_level_skips_on_the_arriving_headings_only() {
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::library::hide_item(tx, &shy)
             .map(|_| ())
-            .map_err(crate::commands::library_store_to_app_error)
+            .map_err(|error| {
+                crate::store_errors::library_to_app_error(
+                    error,
+                    crate::store_errors::LibraryFamily::Instructions,
+                )
+            })
     }))
     .expect("hiding the instruction through the repository must work");
 
@@ -806,7 +870,12 @@ fn library_get_counts_only_active_variants() {
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::library::delete_variant(tx, &extra_for_delete, None)
             .map(|_| ())
-            .map_err(crate::commands::library_store_to_app_error)
+            .map_err(|error| {
+                crate::store_errors::library_to_app_error(
+                    error,
+                    crate::store_errors::LibraryFamily::Instructions,
+                )
+            })
     }))
     .expect("soft-deleting the variant through the repository must work");
 
@@ -863,7 +932,12 @@ fn library_get_hides_hidden_instructions_behind_the_flag_and_keeps_their_labels(
         tauri::async_runtime::block_on(database.run(move |tx| {
             eunomia_store::library::list_variants(tx, &keeper_for_read)
                 .map(|variants| variants[0].id.clone())
-                .map_err(crate::commands::library_store_to_app_error)
+                .map_err(|error| {
+                    crate::store_errors::library_to_app_error(
+                        error,
+                        crate::store_errors::LibraryFamily::Instructions,
+                    )
+                })
         }))
         .expect("reading the main variant through the executor must work")
     };
@@ -872,7 +946,12 @@ fn library_get_hides_hidden_instructions_behind_the_flag_and_keeps_their_labels(
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::library::hide_item(tx, &keeper_for_hide)
             .map(|_| ())
-            .map_err(crate::commands::library_store_to_app_error)
+            .map_err(|error| {
+                crate::store_errors::library_to_app_error(
+                    error,
+                    crate::store_errors::LibraryFamily::Instructions,
+                )
+            })
     }))
     .expect("hiding the instruction through the repository must work");
 
@@ -1122,7 +1201,12 @@ fn a_large_library_is_served_by_one_read_in_position_order() {
             let main_id = tauri::async_runtime::block_on(database.run(move |tx| {
                 eunomia_store::library::list_variants(tx, &id_for_read)
                     .map(|variants| variants[0].id.clone())
-                    .map_err(crate::commands::library_store_to_app_error)
+                    .map_err(|error| {
+                        crate::store_errors::library_to_app_error(
+                            error,
+                            crate::store_errors::LibraryFamily::Instructions,
+                        )
+                    })
             }))
             .expect("reading the main variant through the executor must work");
             seed_assignment(
@@ -1159,7 +1243,12 @@ fn a_large_library_is_served_by_one_read_in_position_order() {
         tauri::async_runtime::block_on(database.run(move |tx| {
             eunomia_store::library::list_items(tx, eunomia_store::library::ItemScope::All)
                 .map(|items| items.into_iter().map(|item| item.id).collect::<Vec<_>>())
-                .map_err(crate::commands::library_store_to_app_error)
+                .map_err(|error| {
+                    crate::store_errors::library_to_app_error(
+                        error,
+                        crate::store_errors::LibraryFamily::Instructions,
+                    )
+                })
         }))
         .expect("the store's whole-table read must work")
     };
@@ -1202,7 +1291,12 @@ fn library_get_counts_the_hidden_instructions_in_the_default_answer() {
         tauri::async_runtime::block_on(database.run(move |tx| {
             eunomia_store::library::hide_item(tx, &id)
                 .map(|_| ())
-                .map_err(crate::commands::library_store_to_app_error)
+                .map_err(|error| {
+                    crate::store_errors::library_to_app_error(
+                        error,
+                        crate::store_errors::LibraryFamily::Instructions,
+                    )
+                })
         }))
         .expect("hiding the instruction through the repository must work");
     }
@@ -1361,7 +1455,12 @@ fn instruction_update_answers_the_updated_row_matching_the_stored_post_state() {
         tauri::async_runtime::block_on(database.run(move |tx| {
             eunomia_store::library::list_variants(tx, &alpha_for_read)
                 .map(|variants| variants[0].id.clone())
-                .map_err(crate::commands::library_store_to_app_error)
+                .map_err(|error| {
+                    crate::store_errors::library_to_app_error(
+                        error,
+                        crate::store_errors::LibraryFamily::Instructions,
+                    )
+                })
         }))
         .expect("reading the main variant's id must work")
     };
@@ -1454,7 +1553,12 @@ fn instruction_hide_answers_the_hidden_row_with_labels_kept() {
         tauri::async_runtime::block_on(database.run(move |tx| {
             eunomia_store::library::list_variants(tx, &alpha_for_read)
                 .map(|variants| variants[0].id.clone())
-                .map_err(crate::commands::library_store_to_app_error)
+                .map_err(|error| {
+                    crate::store_errors::library_to_app_error(
+                        error,
+                        crate::store_errors::LibraryFamily::Instructions,
+                    )
+                })
         }))
         .expect("reading the main variant's id must work")
     };
@@ -1527,7 +1631,12 @@ fn instruction_restore_answers_the_restored_row() {
         tauri::async_runtime::block_on(database.run(move |tx| {
             eunomia_store::library::list_variants(tx, &alpha_for_read)
                 .map(|variants| variants[0].id.clone())
-                .map_err(crate::commands::library_store_to_app_error)
+                .map_err(|error| {
+                    crate::store_errors::library_to_app_error(
+                        error,
+                        crate::store_errors::LibraryFamily::Instructions,
+                    )
+                })
         }))
         .expect("reading the main variant's id must work")
     };

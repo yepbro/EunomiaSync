@@ -3597,7 +3597,8 @@ fn mirror_lines_for(run_id: &str) -> Vec<crate::logging::test_support::EmittedMi
 /// happened", now holding for the journal's echo too).
 #[test]
 fn a_rolled_back_operation_leaves_no_mirror_line_and_no_journal_row() {
-    use crate::commands::activity_log_to_app_error;
+    use crate::store_errors::StorageFamily;
+    use crate::store_errors::storage_to_app_error;
     use eunomia_store::action_log::{
         Action, Details, Entity, EntityType, FailureCode, Level, LogEntry, Outcome, Visibility,
     };
@@ -3625,7 +3626,7 @@ fn a_rolled_back_operation_leaves_no_mirror_line_and_no_journal_row() {
             os_code: None,
         });
         crate::commands::journal_and_record(tx, &entry, mirror)
-            .map_err(activity_log_to_app_error)?;
+            .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
         // The entry is buffered, NOT mirrored: a direct mirror call
         // here is the bug the buffer exists for.
         // A non-busy failure: the first attempt is the verdict.
@@ -3665,7 +3666,8 @@ fn a_rolled_back_operation_leaves_no_mirror_line_and_no_journal_row() {
 /// that also drained a failed attempt's records, would double it.
 #[test]
 fn a_committed_operation_mirrors_exactly_one_line_per_journal_entry() {
-    use crate::commands::activity_log_to_app_error;
+    use crate::store_errors::StorageFamily;
+    use crate::store_errors::storage_to_app_error;
     use eunomia_store::action_log::{
         Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
     };
@@ -3688,7 +3690,7 @@ fn a_committed_operation_mirrors_exactly_one_line_per_journal_entry() {
         entry.project_id = Some(PROJECT_ID);
         entry.sync_run_id = Some(RUN_ID);
         crate::commands::journal_and_record(tx, &entry, mirror)
-            .map_err(activity_log_to_app_error)?;
+            .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
         Ok(())
     }))
     .expect("the journaling operation must commit");
@@ -3737,7 +3739,8 @@ fn a_committed_operation_mirrors_exactly_one_line_per_journal_entry() {
 /// would make the discard discipline this test pins unobservable.
 #[test]
 fn a_busy_retry_flushes_only_the_successful_attempt() {
-    use crate::commands::activity_log_to_app_error;
+    use crate::store_errors::StorageFamily;
+    use crate::store_errors::storage_to_app_error;
     use eunomia_store::action_log::{
         Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
     };
@@ -3765,7 +3768,7 @@ fn a_busy_retry_flushes_only_the_successful_attempt() {
         // BOTH attempts record: the first attempt's buffer must die
         // with its rollback for the count below to stay one.
         crate::commands::journal_and_record(tx, &entry, mirror)
-            .map_err(activity_log_to_app_error)?;
+            .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
         if attempt == 0 {
             // A busy failure the way a failed statement would report
             // it: the real SQLite code through the shared classifier.

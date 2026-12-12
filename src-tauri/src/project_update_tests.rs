@@ -222,9 +222,14 @@ fn stored_project(database: &crate::db::Db, id: &str) -> eunomia_store::projects
 
 fn journal_of(database: &crate::db::Db) -> Vec<LogRecord> {
     let database = database.clone();
-    tauri::async_runtime::block_on(
-        database.run(|tx| recent(tx, 1000).map_err(crate::commands::activity_log_to_app_error)),
-    )
+    tauri::async_runtime::block_on(database.run(|tx| {
+        recent(tx, 1000).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::ActivityLogReads,
+            )
+        })
+    }))
     .expect("journal reads")
 }
 

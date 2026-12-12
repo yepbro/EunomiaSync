@@ -42,12 +42,12 @@ use eunomia_store::projects::{self, ProjectState};
 use tauri::{AppHandle, Runtime};
 
 use crate::commands::{
-    activity_log_to_app_error, journal_and_record, managed_db, projects_store_to_app_error,
-    reject_during_sync, rejected_field,
+    journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync, rejected_field,
 };
 use crate::errors::AppError;
 use crate::file_watch;
 use crate::logging;
+use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// Restores the archived project with this id (§6.4 / PRJ-013…018:
 /// `state` returns to `active`): the project comes back with its
@@ -196,7 +196,8 @@ async fn project_restore_impl<R: Runtime>(
                 id: restored.id.as_str(),
             });
             entry.project_id = Some(restored.id.as_str());
-            journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
+            journal_and_record(transaction, &entry, mirror)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
             Ok(true)
         })
         .await?;

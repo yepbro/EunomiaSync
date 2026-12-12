@@ -832,7 +832,12 @@ fn seed_journal_over_the_limit(database: &crate::db::Db) {
                     Outcome::Ok,
                 ),
             )
-            .map_err(crate::commands::activity_log_to_app_error)?;
+            .map_err(|error| {
+                crate::store_errors::storage_to_app_error(
+                    error,
+                    crate::store_errors::StorageFamily::ActivityLogReads,
+                )
+            })?;
         }
         Ok(())
     }))
@@ -2045,7 +2050,12 @@ fn seed_activity_entry(
             result,
         );
         entry.project_id = project_id.as_deref();
-        let id = insert(tx, &entry).map_err(crate::commands::activity_log_to_app_error)?;
+        let id = insert(tx, &entry).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::ActivityLogReads,
+            )
+        })?;
         tx.execute(
             "UPDATE action_log SET ts = ?1 WHERE id = ?2",
             rusqlite::params![ts, id],
@@ -2109,7 +2119,12 @@ fn activity_list_serves_a_filtered_page_over_ipc() {
                 path: None,
                 os_code: None,
             });
-            let id = insert(tx, &entry).map_err(crate::commands::activity_log_to_app_error)?;
+            let id = insert(tx, &entry).map_err(|error| {
+                crate::store_errors::storage_to_app_error(
+                    error,
+                    crate::store_errors::StorageFamily::ActivityLogReads,
+                )
+            })?;
             tx.execute(
                 "UPDATE action_log SET ts = ?1 WHERE id = ?2",
                 rusqlite::params!["2026-11-10T08:00:00.000Z", id],
@@ -2558,8 +2573,12 @@ fn invoke_settings_set(
 /// journaled.
 fn journal_entries(database: &crate::db::Db) -> Vec<eunomia_store::action_log::LogRecord> {
     tauri::async_runtime::block_on(database.run(|tx| {
-        eunomia_store::action_log::recent(tx, 100)
-            .map_err(crate::commands::activity_log_to_app_error)
+        eunomia_store::action_log::recent(tx, 100).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::ActivityLogReads,
+            )
+        })
     }))
     .expect("reading the journal through the executor must work")
 }
@@ -6019,8 +6038,12 @@ fn seed_setting(
         // The closure is `FnMut` (the executor may replay it on a busy
         // retry, D-050), so the value is cloned per attempt rather
         // than consumed.
-        eunomia_store::settings::set(tx, key, value.clone())
-            .map_err(crate::commands::settings_write_to_app_error)
+        eunomia_store::settings::set(tx, key, value.clone()).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::SettingsWrites,
+            )
+        })
     }))
     .expect("seeding a setting through the store must work");
 }
@@ -14938,8 +14961,12 @@ fn the_sync_journal_member_census_per_run_shape() {
                     id: run.id.as_str(),
                 });
                 entry.sync_run_id = Some(run.id.as_str());
-                eunomia_store::action_log::insert(tx, &entry)
-                    .map_err(crate::commands::activity_log_to_app_error)?;
+                eunomia_store::action_log::insert(tx, &entry).map_err(|error| {
+                    crate::store_errors::storage_to_app_error(
+                        error,
+                        crate::store_errors::StorageFamily::ActivityLogReads,
+                    )
+                })?;
                 Ok(run)
             }
         }))
@@ -17452,7 +17479,7 @@ fn library_positions(database: &crate::db::Db) -> Vec<(String, String, i64)> {
 fn built_body_of(database: &crate::db::Db) -> String {
     tauri::async_runtime::block_on(database.run(|tx| {
         let snapshot = eunomia_store::build_snapshot::read(tx)
-            .map_err(crate::dirty_recalc::build_snapshot_to_app_error)?;
+            .map_err(crate::store_errors::build_snapshot_to_app_error)?;
         let built = eunomia_core::content_build::build_projects(&snapshot);
         built
             .first()

@@ -179,12 +179,11 @@ use eunomia_store::sync_runs::{
 };
 use eunomia_store::{projects, settings};
 
-use crate::commands::{
-    managed_db, projects_store_to_app_error, registry_code, settings_cell_to_app_error,
-};
+use crate::commands::{managed_db, projects_store_to_app_error, registry_code};
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::logging;
+use crate::store_errors::{StorageFamily, storage_to_app_error};
 use crate::sync_phase0::{Phase0Outcome, PreparedProject};
 
 /// The phase's product for one project: what §9.4 phase 1 decided and
@@ -385,7 +384,7 @@ where
             // store's own rule, refused by the accessor — no caller
             // arm re-derives it.
             let skip_identical = settings::get_bool(transaction, SettingKey::SyncSkipIdentical)
-                .map_err(settings_cell_to_app_error)?;
+                .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))?;
             let mut schemes = Vec::with_capacity(project_ids.len());
             for id in &project_ids {
                 let project = projects::get(transaction, id)
@@ -532,8 +531,9 @@ where
                             path: None,
                             os_code: None,
                         });
-                crate::commands::journal_and_record(transaction, &entry, mirror)
-                    .map_err(crate::commands::activity_log_to_app_error)?;
+                crate::commands::journal_and_record(transaction, &entry, mirror).map_err(
+                    |error| storage_to_app_error(error, StorageFamily::ActivityLogReads),
+                )?;
                 Ok(())
             })
             .await?;

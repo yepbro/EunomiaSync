@@ -245,8 +245,12 @@ fn levels_of(rows: &[LibraryItem]) -> Vec<Option<u8>> {
 fn journal_of(database: &crate::db::Db) -> Vec<LogRecord> {
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(|tx| {
-        eunomia_store::action_log::recent(tx, 1000)
-            .map_err(crate::commands::activity_log_to_app_error)
+        eunomia_store::action_log::recent(tx, 1000).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::ActivityLogReads,
+            )
+        })
     }))
     .expect("reading the journal must work")
 }

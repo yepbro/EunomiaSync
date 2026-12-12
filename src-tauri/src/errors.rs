@@ -382,8 +382,13 @@ impl AppError {
 /// `recovery` `DbInitError` closure) — every foldable production
 /// site of the envelope now routes through this helper with its own
 /// label and diagnostic, and the recorded non-copies below stay
-/// outside by RULING, never by oversight. Two structural pins in
-/// `errors_tests.rs` keep it that
+/// outside by RULING, never by oversight. T-591 folded the last
+/// recorded same-shape builder, `retention.rs`'s
+/// `unclassified_storage_shape` (kept by D-274's single-instance
+/// ruling while outside the folding tasks' zones; the T-591 zone
+/// covered `retention.rs`, and the retention family's verdicts moved
+/// into `store_errors.rs` through this builder). Two structural pins
+/// in `errors_tests.rs` keep it that
 /// way: the unity pin scans the workspace for a second copy of the
 /// signature or the exact kind line, and the constructor pin holds
 /// the inline form to the recorded homes. What remains outside the
@@ -392,10 +397,7 @@ impl AppError {
 /// error's `Display` can embed stored text — SEC-008, and this
 /// helper always writes `Some(message)`) and
 /// `sqlite_error_to_app_error` carries the classifier's variable
-/// code verdict — those two are shape-different; `retention.rs`'s
-/// `unclassified_storage_shape` is the SAME shape, kept by D-274's
-/// single-instance ruling (outside the folding tasks' zones) — not
-/// a copy of this one.
+/// code verdict — those two are shape-different.
 ///
 /// The class-only diagnostic discipline (rule 8) lives at the CALL
 /// sites: the kind labels the producing family (`"ProjectsCorrupt"`,

@@ -8,16 +8,16 @@
 //! (including its snapshot) by the revision row's own id.
 
 use eunomia_store::library_versions::{
-    Revision, RevisionError, RevisionSummary, get_revision, list_revision_summaries,
+    Revision, RevisionSummary, get_revision, list_revision_summaries,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
 use crate::commands::managed_db;
-use crate::db;
-use crate::errors::{AppError, ErrorCode, d037_fallback};
+use crate::errors::AppError;
 use crate::logging;
+use crate::store_errors::{RevisionFamily, field_refusal, revision_to_app_error};
 
 /// One History-list row: time, operation and entity are explicit, while the
 /// potentially large snapshot is fetched only by `revision_get`.
@@ -98,40 +98,14 @@ impl RevisionRecord {
     }
 }
 
-fn revision_error(error: RevisionError, field: &str) -> AppError {
-    match error {
-        RevisionError::Sql(source) => db::sqlite_error_to_app_error(source),
-        RevisionError::NotFound { .. } => {
-            let mut refusal = AppError::new(ErrorCode::Validation);
-            refusal.params.insert("field".to_owned(), field.to_owned());
-            refusal.params.insert(
-                "reason".to_owned(),
-                if field == "instruction_id" {
-                    "no instruction has this id"
-                } else {
-                    "no revision has this id"
-                }
-                .to_owned(),
-            );
-            refusal
-        }
-        RevisionError::NotAnInstruction { .. } => {
-            let mut refusal = AppError::new(ErrorCode::Validation);
-            refusal
-                .params
-                .insert("field".to_owned(), "instruction_id".to_owned());
-            refusal.params.insert(
-                "reason".to_owned(),
-                "a heading has no version history (LIB-026/6.2)".to_owned(),
-            );
-            refusal
-        }
-        RevisionError::Member { column, .. } => d037_fallback(
-            "RevisionCorrupt",
-            &format!("a stored {column} cell is outside its vocabulary"),
-        ),
-    }
-}
+// The version-recording mapper this module once spelled
+// (`revision_error(error, field)`) is
+// `crate::store_errors::revision_to_app_error` with the
+// `RevisionFamily` lookup families since T-591: the by-id lookup
+// refusals are the shared `field_refusal` verdicts, and the corrupt
+// cell's `RevisionCorrupt` arm is the same class-only spelling every
+// revision consumer shares. The module's own mapper-level pins moved
+// with the mapper to `store_errors_tests.rs`.
 
 /// Lists the instruction's versions and every variant's versions,
 /// including soft-deleted variants, newest first (`created_at DESC`,
@@ -160,7 +134,7 @@ async fn revisions_list_impl<R: Runtime>(
                         .map(RevisionSummaryRecord::from_store)
                         .collect()
                 })
-                .map_err(|error| revision_error(error, "instruction_id"))
+                .map_err(|error| revision_to_app_error(error, RevisionFamily::LookupByInstruction))
         })
         .await
 }
@@ -185,61 +159,9 @@ async fn revision_get_impl<R: Runtime>(
     database
         .run(move |transaction| {
             get_revision(transaction, &id)
-                .map_err(|error| revision_error(error, "id"))?
+                .map_err(|error| revision_to_app_error(error, RevisionFamily::LookupById))?
                 .map(RevisionRecord::from_store)
-                .ok_or_else(|| {
-                    let mut refusal = AppError::new(ErrorCode::Validation);
-                    refusal.params.insert("field".to_owned(), "id".to_owned());
-                    refusal
-                        .params
-                        .insert("reason".to_owned(), "no revision has this id".to_owned());
-                    refusal
-                })
+                .ok_or_else(|| field_refusal("id", "no revision has this id"))
         })
         .await
-}
-
-#[cfg(test)]
-mod tests {
-    //! The corrupt-cell arm pin (the D-274 `variants.rs` precedent,
-    //! child-mod access to the private mapper): `revision_error`'s
-    //! `Member` arm — the byte-identical twin of the `commands.rs`
-    //! revision mapper's arm — driven with a synthetic corrupt cell.
-    //! Every oracle a literal; the stored value never travels
-    //! (SEC-008).
-    use super::*;
-
-    #[test]
-    fn a_corrupt_member_cell_maps_to_the_fallback_class_only() {
-        // Arrange: a vocabulary cell outside its closed set — the
-        // D-039 corruption posture, with the offending value along
-        // (the pin proves it stays out of the wire).
-        let corrupt = RevisionError::Member {
-            column: "kind",
-            found: "subsection".to_owned(),
-        };
-
-        // Act
-        let error = revision_error(corrupt, "instruction_id");
-
-        // Assert: the recorded D-037 fallback with the family's own
-        // label, the column named in the diagnostic, the stored value
-        // never present, nothing in params.
-        assert_eq!(error.code, ErrorCode::DbLocked);
-        assert!(error.params.is_empty());
-        let details = error.details.expect("the details carry the cause");
-        assert_eq!(details.os_code, None);
-        assert_eq!(details.os_kind.as_deref(), Some("RevisionCorrupt"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("a stored kind cell is outside its vocabulary")
-        );
-        assert!(
-            !details
-                .os_message
-                .as_deref()
-                .is_some_and(|message| message.contains("subsection")),
-            "the stored value never travels"
-        );
-    }
 }

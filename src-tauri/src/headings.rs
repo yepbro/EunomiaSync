@@ -31,17 +31,19 @@ use eunomia_store::action_log::{
     Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
 };
 use eunomia_store::library::{
-    ItemKind, ItemScope, ItemUpdate, LibraryError, LibraryItem, NewLibraryItem, core_items,
-    create_item, delete_heading, get_item, list_items, move_item, set_item_order, update_item,
+    ItemKind, ItemScope, ItemUpdate, LibraryItem, NewLibraryItem, core_items, create_item,
+    delete_heading, get_item, list_items, move_item, set_item_order, update_item,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{activity_log_to_app_error, journal_and_record, managed_db, wire_i32};
-use crate::db;
-use crate::errors::{AppError, ErrorCode, d037_fallback};
+use crate::commands::{journal_and_record, managed_db, wire_i32};
+use crate::errors::{AppError, d037_fallback};
 use crate::logging;
+use crate::store_errors::{
+    LibraryFamily, StorageFamily, field_refusal, library_to_app_error, storage_to_app_error,
+};
 
 // ---------------------------------------------------------------------------
 // Wire DTOs
@@ -145,13 +147,9 @@ const BRANCH_SHIFT_BOUNDS_KEY: &str = "errors.branch_shift_bounds";
 /// coordinated change D-451): `items_move`'s alignment answers it.
 const HEADING_LEVEL_BOUNDS_KEY: &str = "errors.heading_level_bounds";
 
-/// An `E_VALIDATION` refusal with no user-content echo.
-fn field_refusal(field: &str, reason: &str) -> AppError {
-    let mut error = AppError::new(ErrorCode::Validation);
-    error.params.insert("field".to_owned(), field.to_owned());
-    error.params.insert("reason".to_owned(), reason.to_owned());
-    error
-}
+// The shared `E_VALIDATION` no-echo refusal builder
+// (`crate::store_errors::field_refusal`) is imported above since
+// T-591; this module's byte-identical private copy is deleted.
 
 /// Adds one measured numeric fact to a refusal.
 fn with_number(mut error: AppError, key: &str, value: usize) -> AppError {
@@ -333,38 +331,12 @@ fn reorder_error(error: ReorderError) -> AppError {
     }
 }
 
-/// Maps repository failures. Caller/stale-id outcomes are validation;
-/// corrupt cells and impossible order permutations take the D-037
-/// class-only fallback; SQLite uses the shared base classifier.
-fn library_error(error: LibraryError) -> AppError {
-    match error {
-        LibraryError::Sql(source) => db::sqlite_error_to_app_error(source),
-        LibraryError::NotFound { .. } => field_refusal("id", "no library row has this id"),
-        LibraryError::NotAHeading { .. } => field_refusal("id", "the row is not a heading"),
-        LibraryError::PositionOutOfRange { requested, max } => {
-            let mut error = field_refusal("target", "the target position is outside the library");
-            error
-                .params
-                .insert("requested".to_owned(), requested.to_string());
-            error.params.insert("max".to_owned(), max.to_string());
-            error
-        }
-        LibraryError::Member { column, .. } => d037_fallback(
-            "LibraryCorrupt",
-            &format!("a stored {column} cell is outside its vocabulary"),
-        ),
-        LibraryError::InvalidItemOrder { .. }
-        | LibraryError::DuplicateOrderId { .. }
-        | LibraryError::UnknownOrderId { .. } => d037_fallback(
-            "LibraryOrder",
-            "the core order did not form an exact library permutation",
-        ),
-        _ => d037_fallback(
-            "LibraryError",
-            "a different library outcome reached a structure command",
-        ),
-    }
-}
+// The library store mapper this module once spelled
+// (`library_error`, whose catch-all answered the heading path's
+// duplicate-title refusal with `E_DB_LOCKED`) is
+// `crate::store_errors::library_to_app_error` with the
+// `LibraryFamily::Headings` family since T-591 — the duplicate-title
+// arm answers `E_VALIDATION` naming `name` there.
 
 // ---------------------------------------------------------------------------
 // Shared repository/core translation
@@ -373,7 +345,7 @@ fn library_error(error: LibraryError) -> AppError {
 /// The by-id heading read shared by update and delete.
 fn heading_of(transaction: &rusqlite::Transaction<'_>, id: &str) -> Result<LibraryItem, AppError> {
     let item = get_item(transaction, id)
-        .map_err(library_error)?
+        .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?
         .ok_or_else(|| field_refusal("id", "no heading has this id"))?;
     if item.kind != ItemKind::Heading {
         return Err(field_refusal(
@@ -406,7 +378,8 @@ fn apply_core_items(
             .all(|(before, after)| before.id == after.item_id().as_str());
     if !same_order {
         let ordered_ids: Vec<&str> = after.iter().map(|item| item.item_id().as_str()).collect();
-        set_item_order(transaction, &ordered_ids).map_err(library_error)?;
+        set_item_order(transaction, &ordered_ids)
+            .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
     }
 
     let levels: HashMap<&str, u8> = after
@@ -433,7 +406,7 @@ fn apply_core_items(
                     heading_level: Some(new),
                 },
             )
-            .map_err(library_error)?;
+            .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
         }
     }
     Ok(())
@@ -457,7 +430,8 @@ fn journal(
         id: entity_id,
     });
     entry.details = details;
-    journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
+    journal_and_record(transaction, &entry, mirror)
+        .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
     Ok(())
 }
 
@@ -509,7 +483,8 @@ async fn heading_create_impl<R: Runtime>(
     let database = managed_db(&app)?;
     database
         .run_with_mirror(move |transaction, mirror| {
-            let rows = list_items(transaction, ItemScope::All).map_err(library_error)?;
+            let rows = list_items(transaction, ItemScope::All)
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
             let target = match parent.as_deref() {
                 None => rows.len() as i64 + 1,
                 Some(parent_id) => {
@@ -531,9 +506,10 @@ async fn heading_create_impl<R: Runtime>(
                     level,
                 },
             )
-            .map_err(library_error)?;
+            .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
             let placed = if created.position != target {
-                move_item(transaction, &created.id, target).map_err(library_error)?
+                move_item(transaction, &created.id, target)
+                    .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?
             } else {
                 created
             };
@@ -603,7 +579,7 @@ async fn heading_update_impl<R: Runtime>(
                             heading_level: None,
                         },
                     )
-                    .map_err(library_error)?;
+                    .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
                     journal(
                         transaction,
                         mirror,
@@ -615,7 +591,8 @@ async fn heading_update_impl<R: Runtime>(
                     Ok(HeadingRecord::from_store(updated))
                 }
                 HeadingUpdate::ChangeLevel(level) => {
-                    let rows = list_items(transaction, ItemScope::All).map_err(library_error)?;
+                    let rows = list_items(transaction, ItemScope::All)
+                        .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
                     let index = index_of(&rows, &id, "id")?;
                     let level = u8::try_from(level).map_err(|_| {
                         with_i32(
@@ -656,7 +633,7 @@ async fn heading_update_impl<R: Runtime>(
                             heading_level: Some(new_level),
                         },
                     )
-                    .map_err(library_error)?;
+                    .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
                     journal(
                         transaction,
                         mirror,
@@ -678,7 +655,8 @@ async fn heading_update_impl<R: Runtime>(
                             delta,
                         )
                     })?;
-                    let rows = list_items(transaction, ItemScope::All).map_err(library_error)?;
+                    let rows = list_items(transaction, ItemScope::All)
+                        .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
                     let index = index_of(&rows, &id, "id")?;
                     let core = core_items(&rows).expect(
                         "the store decoder mirrors the §6.2 heading-level matrix on the read",
@@ -750,7 +728,8 @@ async fn heading_delete_impl<R: Runtime>(app: AppHandle<R>, id: String) -> Resul
             // instructions and nested headings alike — the module
             // never re-implements the walk.
             if heading.heading_level == Some(2) {
-                let rows = list_items(transaction, ItemScope::All).map_err(library_error)?;
+                let rows = list_items(transaction, ItemScope::All)
+                    .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
                 let index = index_of(&rows, &id, "id")?;
                 let core = core_items(&rows)
                     .expect("the store decoder mirrors the §6.2 heading-level matrix on the read");
@@ -768,7 +747,8 @@ async fn heading_delete_impl<R: Runtime>(app: AppHandle<R>, id: String) -> Resul
                     ));
                 }
             }
-            delete_heading(transaction, &id).map_err(library_error)?;
+            delete_heading(transaction, &id)
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
             journal(
                 transaction,
                 mirror,
@@ -818,7 +798,8 @@ async fn items_move_impl<R: Runtime>(
     let database = managed_db(&app)?;
     database
         .run_with_mirror(move |transaction, mirror| {
-            let rows = list_items(transaction, ItemScope::All).map_err(library_error)?;
+            let rows = list_items(transaction, ItemScope::All)
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
             let source_index = index_of(&rows, &id, "id")?;
             let source_is_heading = rows[source_index].kind == ItemKind::Heading;
             let core = core_items(&rows)
@@ -912,93 +893,22 @@ async fn items_move_impl<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    //! The fallback hands of the heading module's two mappers, pinned
-    //! at the mapper level: the arms are unreachable from the heading
-    //! commands (an instruction row in the heading mapper, an
-    //! instruction-title member in the field mapper — the mapping's
-    //! own comments say so), so a synthetic input is the only honest
-    //! drive. The corrupt-cell envelope's end-to-end pin for the
-    //! library family lives in `library_tests.rs` (`library_get`'s
-    //! mapper, the same shared builder).
+    //! The fallback hand of the heading module's field-validator
+    //! mapper, pinned at the mapper level: the arm is unreachable
+    //! from the heading commands (the mapping's own comment says the
+    //! member cannot arrive), so a synthetic input is the only
+    //! honest drive. The library store-mapper verdicts this module
+    //! once pinned — the corrupt cell, the order fallback, the
+    //! family belt — moved with the mapper to `store_errors_tests.rs`
+    //! (`LibraryFamily::Headings`); the duplicate-title wire pin is
+    //! NEW there (T-591 wrote it red-first against this module's old
+    //! catch-all, then migrated it with the mapper — no heading-side
+    //! pin existed before, T-590 had removed the producer); the
+    //! corrupt-cell end-to-end pin for the library family lives in
+    //! `library_tests.rs`.
 
     use super::*;
-
-    #[test]
-    fn a_corrupt_library_cell_maps_to_the_corrupt_fallback_class_only() {
-        // Arrange: the store's corrupt-cells rejection — a stored
-        // vocabulary member outside the CHECK vocabulary (the D-039
-        // policy; only corruption or a newer app version can produce
-        // it).
-        let stored = LibraryError::Member {
-            column: "state",
-            found: "half-hidden".to_owned(),
-        };
-
-        // Act
-        let app_error = library_error(stored);
-
-        // Assert: the shared D-037 fallback with the family's corrupt
-        // label and the column-only diagnostic — never the stored
-        // value (the T-027 round-2 rule).
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert_eq!(app_error.message_key, "errors.db_locked");
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("a stored state cell is outside its vocabulary"),
-            "the diagnostic names the column and class only"
-        );
-    }
-
-    #[test]
-    fn a_broken_order_maps_to_the_order_fallback() {
-        // Arrange: the order arms — the core order did not form an
-        // exact permutation of the library's rows (ALG-060/061's
-        // precondition), an out-of-band data state the heading
-        // commands cannot stage. The stored id must not travel.
-        let stored = LibraryError::UnknownOrderId {
-            id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-        };
-
-        // Act
-        let app_error = library_error(stored);
-
-        // Assert
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("LibraryOrder"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("the core order did not form an exact library permutation")
-        );
-    }
-
-    #[test]
-    fn an_unmapped_library_outcome_maps_to_the_family_fallback_without_the_id() {
-        // Arrange: an instruction row reaching the heading mapper
-        // (`NotAnInstruction` is the instruction-side twin of the
-        // mapped `NotAHeading`) — no heading command can produce it.
-        let stored = LibraryError::NotAnInstruction {
-            id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-        };
-
-        // Act
-        let app_error = library_error(stored);
-
-        // Assert
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("LibraryError"));
-        let message = details.os_message.expect("the diagnostic is present");
-        assert!(
-            !message.contains("0193a2bb"),
-            "no stored id travels in the diagnostic, got: {message}"
-        );
-    }
+    use crate::errors::ErrorCode;
 
     #[test]
     fn an_unmapped_field_validator_outcome_maps_to_the_field_family_fallback() {

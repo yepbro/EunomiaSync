@@ -338,8 +338,12 @@ fn seed_setting(
 ) {
     let database = database_of(app);
     tauri::async_runtime::block_on(database.run(move |tx| {
-        eunomia_store::settings::set(tx, key, value.clone())
-            .map_err(crate::commands::settings_write_to_app_error)
+        eunomia_store::settings::set(tx, key, value.clone()).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::SettingsWrites,
+            )
+        })
     }))
     .expect("seeding a setting through the store must work");
 }
@@ -973,8 +977,12 @@ fn stored_projects(
 fn journal_entries(app: &tauri::App<tauri::test::MockRuntime>) -> Vec<LogRecord> {
     let database = database_of(app);
     let mut records = tauri::async_runtime::block_on(database.run(move |tx| {
-        eunomia_store::action_log::recent(tx, 1000)
-            .map_err(crate::commands::activity_log_to_app_error)
+        eunomia_store::action_log::recent(tx, 1000).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::ActivityLogReads,
+            )
+        })
     }))
     .expect("reading the journal through the executor must work");
     records.reverse();

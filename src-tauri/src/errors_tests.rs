@@ -265,12 +265,13 @@ fn no_inline_d037_envelope_construction_outside_the_recorded_homes() {
     // follow-up card asked for): with the frozen-window and
     // out-of-zone residuals folded, an inline construction of the
     // D-037 envelope — `AppError::new(<…ErrorCode::DbLocked>)` —
-    // exists in exactly three recorded homes. `errors.rs` is the
+    // exists in exactly two recorded homes. `errors.rs` is the
     // shared builder itself; `db.rs` is the no-message
     // `SyncRunsJournalWrite` arm (the shape-different non-copy D-388
-    // rules, pinned in db_tests.rs); `retention.rs` is
-    // `unclassified_storage_shape` (the D-274 single-instance
-    // ruling, pinned in its own suite). Any OTHER production
+    // rules, pinned in db_tests.rs). The third home T-591 closed:
+    // `retention.rs`'s `unclassified_storage_shape` (the D-274
+    // single-instance ruling) folded into `d037_fallback` with the
+    // store seam. Any OTHER production
     // spelling is the drift class the consolidation closed: route
     // the arm through `d037_fallback`. Arrange & Act: every
     // workspace `.rs` source (comments stripped — the shared
@@ -317,11 +318,7 @@ fn no_inline_d037_envelope_construction_outside_the_recorded_homes() {
     // file (the unity pin's rule).
     const LOGGING_TEST_ANCHOR: &str = "\n#[cfg(test)]\npub(crate) mod test_support";
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let expected = [
-        (src.join("db.rs"), 1),
-        (src.join("errors.rs"), 1),
-        (src.join("retention.rs"), 1),
-    ];
+    let expected = [(src.join("db.rs"), 1), (src.join("errors.rs"), 1)];
     let mut homes = Vec::new();
     for file in &files {
         let name = file
@@ -360,18 +357,20 @@ fn no_inline_d037_envelope_construction_outside_the_recorded_homes() {
         }
     }
 
-    // Assert: exactly the three recorded homes, one construction
+    // Assert: exactly the two recorded homes, one construction
     // each, in the walker's sorted order (compared as `PathBuf`s —
-    // the Windows-separator rule the unity pin records). A fourth
+    // the Windows-separator rule the unity pin records). A third
     // entry, or a second construction in a home, is an inline
     // envelope that must route through `d037_fallback` instead
-    // (its doc names the lineage and the kept non-copies).
+    // (T-591 folded the last recorded third home, retention.rs's
+    // `unclassified_storage_shape`, into the helper with the store
+    // seam).
     assert_eq!(
         homes, expected,
         "the D-037 envelope's inline constructor is allowed only in \
          its recorded homes (errors.rs's builder, db.rs's no-message \
-         Journal arm, retention.rs's D-274 shape) — anywhere else it \
-         is the drift class D-274/D-388/D-423 closed; route the arm \
-         through `d037_fallback` instead"
+         Journal arm) — anywhere else it is the drift class \
+         D-274/D-388/D-423 closed; route the arm through \
+         `d037_fallback` instead"
     );
 }

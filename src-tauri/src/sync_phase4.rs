@@ -475,7 +475,11 @@ where
                         // class-only facts of the swallow, never the
                         // error's composed `Display`.
                         journal.failures.push(JournalLine::ProjectResult {
-                            code: crate::commands::activity_log_to_app_error(error).code,
+                            code: crate::store_errors::storage_to_app_error(
+                                error,
+                                crate::store_errors::StorageFamily::ActivityLogReads,
+                            )
+                            .code,
                         });
                         // The P2-1 liveness probe, spelled for this
                         // swallow point: a fatal-class insert failure
@@ -504,7 +508,11 @@ where
                     // The typed line (D-553): the summary's own shape
                     // and the classified §10 code.
                     journal.failures.push(JournalLine::RunSummary {
-                        code: crate::commands::activity_log_to_app_error(error).code,
+                        code: crate::store_errors::storage_to_app_error(
+                            error,
+                            crate::store_errors::StorageFamily::ActivityLogReads,
+                        )
+                        .code,
                     });
                     transaction_alive(tx)?;
                 }

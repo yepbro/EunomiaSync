@@ -406,8 +406,12 @@ fn plant_foreign(root: &std::path::Path, sql: &str, params: &[&str]) {
 /// executor — the assertions' window into what a check journaled.
 fn journal_of(database: &crate::db::Db) -> Vec<LogRecord> {
     tauri::async_runtime::block_on(database.run(|tx| {
-        eunomia_store::action_log::recent(tx, 100)
-            .map_err(crate::commands::activity_log_to_app_error)
+        eunomia_store::action_log::recent(tx, 100).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::ActivityLogReads,
+            )
+        })
     }))
     .expect("reading the journal must work")
 }

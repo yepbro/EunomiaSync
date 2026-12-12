@@ -237,9 +237,9 @@ use eunomia_store::projects::Project;
 use crate::availability::{ProjectAvailabilityEvent, Verdict};
 use crate::commands::{managed_db, projects_store_to_app_error};
 use crate::db::join_failure_to_app_error;
-use crate::dirty_recalc::build_snapshot_to_app_error;
 use crate::errors::{AppError, d037_fallback};
 use crate::logging;
+use crate::store_errors::build_snapshot_to_app_error;
 
 /// SYS-007's debounce: every watch delivery waits this window before
 /// the service sees it. A parameter of [`spawn_service`] only so the

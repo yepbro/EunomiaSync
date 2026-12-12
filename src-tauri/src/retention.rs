@@ -82,11 +82,11 @@ use jiff::Timestamp;
 use rusqlite::Transaction;
 
 use crate::db::Db;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::AppError;
 use crate::logging;
+use crate::store_errors::{StorageFamily, storage_to_app_error};
 use eunomia_store::action_log::{self, CleanupCounts, LogLimits};
 use eunomia_store::settings::{self, SettingKey};
-use eunomia_store::storage::StorageError;
 
 /// How long the retention task sleeps between cleanups (LOG-006:
 /// "cleanup runs at startup and once a day"). 24 h counted from the
@@ -171,7 +171,8 @@ async fn cleanup_loop(db: Db, interval: Duration, ticks: Option<u32>) {
 pub(crate) async fn run_once(db: &Db, now: Timestamp) -> Result<CleanupCounts, AppError> {
     db.run(move |tx| {
         let limits = read_limits(tx)?;
-        action_log::cleanup(tx, &limits, now).map_err(storage_to_app_error)
+        action_log::cleanup(tx, &limits, now)
+            .map_err(|error| storage_to_app_error(error, StorageFamily::RetentionPass))
     })
     .await
 }
@@ -485,73 +486,26 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
 /// of defaulting. The key→kind pairing is refused by the accessor
 /// itself, so no arm here re-derives it.
 fn read_limits(tx: &Transaction<'_>) -> Result<LogLimits, AppError> {
-    let max_entries =
-        settings::get_int(tx, SettingKey::LogMaxEntries).map_err(storage_to_app_error)?;
-    let max_days = settings::get_int(tx, SettingKey::LogMaxDays).map_err(storage_to_app_error)?;
+    let max_entries = settings::get_int(tx, SettingKey::LogMaxEntries)
+        .map_err(|error| storage_to_app_error(error, StorageFamily::RetentionPass))?;
+    let max_days = settings::get_int(tx, SettingKey::LogMaxDays)
+        .map_err(|error| storage_to_app_error(error, StorageFamily::RetentionPass))?;
     Ok(LogLimits {
         max_entries,
         max_days,
     })
 }
 
-/// Maps a storage failure of the retention pass onto the §7.10 wire
-/// shape the degrade path logs. A SQL failure keeps its classified
-/// form (the shared base classifier, D-037). Everything else — a
-/// corrupt settings cell is the realistic case — takes the recorded
-/// fallback code with a **class-only** diagnostic in `details`: the
-/// variant's own `Display` is deliberately not used, because several
-/// `SettingsError` variants embed the stored cell's text (a member
-/// string, a rejected value) and `os_message` feeds the §10 log line
-/// — the T-027 `corrupt_cell_diagnostic` rule, applied to this seam:
-/// the class and the key (this seam's own literal) travel, the
-/// stored text does not.
-fn storage_to_app_error(error: StorageError) -> AppError {
-    match error {
-        StorageError::Sql(sqlite) => crate::db::sqlite_error_to_app_error(sqlite),
-        StorageError::Settings { key, .. } => unclassified_storage_shape(&format!(
-            "reading the {key} setting failed (corrupt cell or version skew, D-039)"
-        )),
-        StorageError::ActionLog { .. } => unclassified_storage_shape(
-            "an action-log read failed (corrupt cell or version skew, D-039)",
-        ),
-        // Unreachable from this seam (the reads here produce only the
-        // `Sql`/`Settings` shapes above); kept honest anyway — the
-        // class word identifies the variant without echoing its
-        // payload.
-        other => unclassified_storage_shape(&format!(
-            "a storage failure of class {} (no further detail recorded)",
-            storage_class(&other)
-        )),
-    }
-}
-
-/// The variant's class word — a fixed label, never the variant's
-/// `Display`/`Debug` (either can embed stored values; a one-word
-/// class cannot).
-fn storage_class(error: &StorageError) -> &'static str {
-    match error {
-        StorageError::Migration { .. } => "migration",
-        StorageError::Sql(_) => "sql",
-        StorageError::Open { .. } => "open",
-        StorageError::JournalMode { .. } => "journal-mode",
-        StorageError::Backup { .. } => "backup",
-        StorageError::Settings { .. } => "settings",
-        StorageError::ActionLog { .. } => "action-log",
-        StorageError::Permissions { .. } => "permissions",
-    }
-}
-
-/// Builds the D-037 fallback wire value for a non-SQL storage
-/// failure, with the reason in `details`.
-fn unclassified_storage_shape(reason: &str) -> AppError {
-    let mut app_error = AppError::new(ErrorCode::DbLocked);
-    app_error.details = Some(ErrorDetails {
-        os_code: None,
-        os_kind: Some("StorageError".to_owned()),
-        os_message: Some(reason.to_owned()),
-    });
-    app_error
-}
+// The storage mapper this module once spelled
+// (`storage_to_app_error` + its `unclassified_storage_shape`
+// builder, the `storage_class` helper and the per-class reasons) is
+// `crate::store_errors::storage_to_app_error` with the
+// `StorageFamily::RetentionPass` family since T-591: the
+// class-only reasons are the family's verdict column, and the
+// builder folded into `d037_fallback` — the same wire envelope
+// (D-274's single-instance ruling superseded by this task's zone;
+// the errors.rs builder doc and the constructor pin's expected
+// homes are updated in the same change).
 
 #[cfg(test)]
 mod tests {
@@ -562,8 +516,10 @@ mod tests {
     //! are pinned by the store's own integration suite; what these
     //! tests pin is the app side: limits come from the settings table
     //! (stored values, not defaults, are honored), the pass runs
-    //! through the `Db::run` executor, and the fallback error shape
-    //! carries the storage reason.
+    //! through the `Db::run` executor, and the corrupt-cell failure
+    //! carries the retention family's storage reason (the mapper's
+    //! own verdict pins live in `store_errors_tests.rs` since
+    //! T-591).
 
     use super::*;
     use eunomia_store::settings::SettingValue;
@@ -616,8 +572,12 @@ mod tests {
                 .to_owned();
             let ts = ts.clone();
             tauri::async_runtime::block_on(db.run(move |tx| {
-                tx.execute(&sql, rusqlite::params![ts])
-                    .map_err(|error| super::storage_to_app_error(error.into()))?;
+                tx.execute(&sql, rusqlite::params![ts]).map_err(|error| {
+                    crate::store_errors::storage_to_app_error(
+                        error.into(),
+                        crate::store_errors::StorageFamily::RetentionPass,
+                    )
+                })?;
                 Ok(())
             }))
             .expect("seeding a journal row through the executor must work");
@@ -628,7 +588,12 @@ mod tests {
     fn log_rows(db: &Db) -> i64 {
         tauri::async_runtime::block_on(db.run(|tx| {
             tx.query_row("SELECT COUNT(*) FROM action_log", [], |row| row.get(0))
-                .map_err(|error| super::storage_to_app_error(error.into()))
+                .map_err(|error| {
+                    crate::store_errors::storage_to_app_error(
+                        error.into(),
+                        crate::store_errors::StorageFamily::RetentionPass,
+                    )
+                })
         }))
         .expect("counting the journal through the executor must work")
     }
@@ -663,8 +628,14 @@ mod tests {
         let timestamps: Vec<String> = (0..1001).map(|i| fixed_ts(i % 1000)).collect();
         seed_log_rows(&db, &timestamps);
         tauri::async_runtime::block_on(db.run(|tx| {
-            settings::set(tx, SettingKey::LogMaxEntries, SettingValue::Int(1000))
-                .map_err(super::storage_to_app_error)?;
+            settings::set(tx, SettingKey::LogMaxEntries, SettingValue::Int(1000)).map_err(
+                |error| {
+                    crate::store_errors::storage_to_app_error(
+                        error,
+                        crate::store_errors::StorageFamily::RetentionPass,
+                    )
+                },
+            )?;
             Ok(())
         }))
         .expect("storing the setting through the executor must work");
@@ -714,7 +685,12 @@ mod tests {
                  VALUES ('log.max_entries', 'not json', '2026-01-01T00:00:00.000Z')",
                 [],
             )
-            .map_err(|error| super::storage_to_app_error(error.into()))?;
+            .map_err(|error| {
+                crate::store_errors::storage_to_app_error(
+                    error.into(),
+                    crate::store_errors::StorageFamily::RetentionPass,
+                )
+            })?;
             Ok(())
         }))
         .expect("planting the corrupt cell through the executor must work");
@@ -757,8 +733,12 @@ mod tests {
         let yesterday = ts_days_back(1, 500);
         seed_log_rows(&db, &[ten_days_old, yesterday.clone()]);
         tauri::async_runtime::block_on(db.run(|tx| {
-            settings::set(tx, SettingKey::LogMaxDays, SettingValue::Int(7))
-                .map_err(super::storage_to_app_error)?;
+            settings::set(tx, SettingKey::LogMaxDays, SettingValue::Int(7)).map_err(|error| {
+                crate::store_errors::storage_to_app_error(
+                    error,
+                    crate::store_errors::StorageFamily::RetentionPass,
+                )
+            })?;
             Ok(())
         }))
         .expect("storing the setting through the executor must work");
@@ -774,7 +754,12 @@ mod tests {
         assert_eq!(counts.log_entries, 1, "the stored day limit prunes");
         let surviving_ts: String = tauri::async_runtime::block_on(db.run(|tx| {
             tx.query_row("SELECT ts FROM action_log", [], |row| row.get(0))
-                .map_err(|error| super::storage_to_app_error(error.into()))
+                .map_err(|error| {
+                    crate::store_errors::storage_to_app_error(
+                        error.into(),
+                        crate::store_errors::StorageFamily::RetentionPass,
+                    )
+                })
         }))
         .expect("reading the survivor through the executor must work");
         assert_eq!(
@@ -813,8 +798,14 @@ mod tests {
         let timestamps: Vec<String> = (0..1001).map(|i| fixed_ts(i % 1000)).collect();
         seed_log_rows(&db, &timestamps);
         tauri::async_runtime::block_on(db.run(|tx| {
-            settings::set(tx, SettingKey::LogMaxEntries, SettingValue::Int(1000))
-                .map_err(super::storage_to_app_error)?;
+            settings::set(tx, SettingKey::LogMaxEntries, SettingValue::Int(1000)).map_err(
+                |error| {
+                    crate::store_errors::storage_to_app_error(
+                        error,
+                        crate::store_errors::StorageFamily::RetentionPass,
+                    )
+                },
+            )?;
             Ok(())
         }))
         .expect("storing the setting through the executor must work");
@@ -851,7 +842,12 @@ mod tests {
                  VALUES ('log.max_days', 'not json', '2026-01-01T00:00:00.000Z')",
                 [],
             )
-            .map_err(|error| super::storage_to_app_error(error.into()))?;
+            .map_err(|error| {
+                crate::store_errors::storage_to_app_error(
+                    error.into(),
+                    crate::store_errors::StorageFamily::RetentionPass,
+                )
+            })?;
             Ok(())
         }))
         .expect("planting the corrupt cell through the executor must work");
@@ -871,10 +867,20 @@ mod tests {
         // replaces the corrupt cell.
         std::thread::sleep(Duration::from_millis(5));
         tauri::async_runtime::block_on(db.run(|tx| {
-            settings::set(tx, SettingKey::LogMaxEntries, SettingValue::Int(1000))
-                .map_err(super::storage_to_app_error)?;
-            settings::set(tx, SettingKey::LogMaxDays, SettingValue::Int(180))
-                .map_err(super::storage_to_app_error)?;
+            settings::set(tx, SettingKey::LogMaxEntries, SettingValue::Int(1000)).map_err(
+                |error| {
+                    crate::store_errors::storage_to_app_error(
+                        error,
+                        crate::store_errors::StorageFamily::RetentionPass,
+                    )
+                },
+            )?;
+            settings::set(tx, SettingKey::LogMaxDays, SettingValue::Int(180)).map_err(|error| {
+                crate::store_errors::storage_to_app_error(
+                    error,
+                    crate::store_errors::StorageFamily::RetentionPass,
+                )
+            })?;
             Ok(())
         }))
         .expect("repairing the settings between ticks must work");
@@ -894,18 +900,6 @@ mod tests {
         // teardown removes the directory (the Windows teardown rule).
         std::thread::sleep(Duration::from_millis(50));
         teardown(db, dir);
-    }
-
-    /// The fallback builder is pure — one direct probe of the wire
-    /// shape, independent of any database.
-    #[test]
-    fn the_fallback_shape_carries_the_reason() {
-        let error = unclassified_storage_shape("a probe reason");
-        assert_eq!(error.code.as_str(), "E_DB_LOCKED");
-        let details = error.details.expect("details are always attached");
-        assert_eq!(details.os_code, None);
-        assert_eq!(details.os_kind.as_deref(), Some("StorageError"));
-        assert_eq!(details.os_message.as_deref(), Some("a probe reason"));
     }
 
     // ---- Protective DB copies (T-253) ----------------------------------

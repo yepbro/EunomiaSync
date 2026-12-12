@@ -55,11 +55,12 @@
 //!
 //! The rule-8 posture (SEC-008's sibling at the error boundary):
 //! `params` carry fields, reasons, counts and indexes — never the
-//! variant's name or text; the two `LibraryError`-to-`AppError`
-//! mappers below are the D-093 normalization this module owns
-//! (typed outcomes → `E_VALIDATION` field refusals; corrupt cells →
-//! the D-037 fallback with a class-only `LibraryCorrupt` diagnostic;
-//! SQLite → the shared base classifier).
+//! variant's name or text; the `LibraryError`-to-`AppError` mapping
+//! this module once spelled is the D-093 normalization the store
+//! seam owns since T-591 (`crate::store_errors`, the
+//! `LibraryFamily::Variants` column); what remains below is the
+//! §6.9 field-validator mapper (typed outcomes → `E_VALIDATION`
+//! field refusals) over the `eunomia-core` enum.
 //!
 //! Failures reach the log through the typed
 //! `logging::variant_*_failed` edges (§10's every-error rule); a
@@ -74,21 +75,21 @@ use eunomia_store::action_log::{
     Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
 };
 use eunomia_store::library::{
-    ItemKind, LibraryError, NewVariant, Variant, VariantState, VariantUpdate, create_variant,
-    delete_variant, get_item, get_variant, list_assignments_for_variant, list_variants,
-    restore_variant, set_main_variant, update_variant,
+    ItemKind, NewVariant, Variant, VariantState, VariantUpdate, create_variant, delete_variant,
+    get_item, get_variant, list_assignments_for_variant, list_variants, restore_variant,
+    set_main_variant, update_variant,
 };
-use eunomia_store::library_versions::{Recorded, RevisionError, VariantOp, record_variant};
+use eunomia_store::library_versions::{Recorded, VariantOp, record_variant};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{
-    activity_log_to_app_error, history_max_revisions, journal_and_record, managed_db,
-    rejected_field,
-};
-use crate::db;
+use crate::commands::{history_max_revisions, journal_and_record, managed_db, rejected_field};
 use crate::errors::{AppError, ErrorCode, d037_fallback};
+use crate::store_errors::{
+    LibraryFamily, RevisionFamily, StorageFamily, field_refusal, library_to_app_error,
+    revision_to_app_error, storage_to_app_error,
+};
 
 // ---------------------------------------------------------------------------
 // The wire DTO
@@ -237,7 +238,9 @@ pub(crate) enum VariantSource {
 }
 
 // ---------------------------------------------------------------------------
-// The error mappers (the D-093 normalization this module owns)
+// The field validator mapper (the D-093 normalization this module
+// still owns; the library/revision store mappers and the field_refusal
+// builder they shared live in `crate::store_errors` since T-591)
 // ---------------------------------------------------------------------------
 
 /// Maps a library field failure onto the §7.10 wire: the §6.9 rule
@@ -322,105 +325,6 @@ fn break_name(character: char) -> &'static str {
     }
 }
 
-/// Maps a store failure of the library repository onto the §7.10
-/// wire, by what the failure is: the typed LIB/DB-010/DB-012
-/// outcomes are `E_VALIDATION` field refusals (the honest §10 fit of
-/// the frozen registry — no not-found code exists, and the D-037
-/// fallback would misname a stale screen as a database problem, the
-/// `exclusion_remove` rule); a corrupt vocabulary cell takes the
-/// D-037 fallback with a class-only `LibraryCorrupt` diagnostic —
-/// never the stored value (the T-027 round-2 rule); SQLite failures
-/// go through the shared base classifier. Members no command of this
-/// module can produce (the item/assignment/position family) share
-/// the class-only fallback so the match stays total.
-fn library_store_to_app_error(error: LibraryError) -> AppError {
-    match error {
-        LibraryError::Sql(source) => db::sqlite_error_to_app_error(source),
-        // By-id writers: an id that matches no row is the caller's
-        // stale screen, not a database fault.
-        LibraryError::NotFound { id } => rejected_field("id", &id, "no variant with this id"),
-        LibraryError::NotAnInstruction { id } => {
-            rejected_field("instruction_id", &id, "a heading has no variants")
-        }
-        // The name is deliberately NOT carried (rule 8): the UI holds
-        // the draft; the log gets the field and the rule.
-        LibraryError::DuplicateVariantName { .. } => field_refusal(
-            "variant_name",
-            "an active variant of this instruction already carries this name \
-             (case-insensitive)",
-        ),
-        LibraryError::MainRequired { .. } | LibraryError::NoActiveMain { .. } => field_refusal(
-            "instruction_id",
-            "the instruction has no active main variant (DB-010)",
-        ),
-        LibraryError::MainVariantExists { .. } => field_refusal(
-            "instruction_id",
-            "the instruction already has an active main variant",
-        ),
-        LibraryError::LastVariant { .. } => field_refusal(
-            "id",
-            "the last active variant of an instruction cannot be deleted",
-        ),
-        LibraryError::ReplacementRequired { .. } => field_refusal(
-            "replacement",
-            "deleting the main variant requires naming its successor",
-        ),
-        LibraryError::ReplacementInvalid { replacement, .. } => rejected_field(
-            "replacement",
-            &replacement,
-            "the replacement is not an active variant of the same instruction",
-        ),
-        LibraryError::VariantNotActive { id } => {
-            rejected_field("id", &id, "the variant is soft-deleted; restore it first")
-        }
-        // Corrupt cells and the members no command here can produce.
-        LibraryError::Member { column, .. } => d037_fallback(
-            "LibraryCorrupt",
-            &format!("a stored {column} cell is outside its vocabulary"),
-        ),
-        _ => d037_fallback(
-            "LibraryError",
-            "the library repository refused an outcome these commands do not map",
-        ),
-    }
-}
-
-/// Maps a version-recording failure: SQLite through the shared base
-/// classifier, the recorder's entity probes (a caller bug over rows
-/// this module just wrote, or out-of-band damage) the class-only
-/// fallback — the member name is the whole diagnostic, never the
-/// entity's id.
-fn revision_store_to_app_error(error: RevisionError) -> AppError {
-    match error {
-        RevisionError::Sql(source) => db::sqlite_error_to_app_error(source),
-        RevisionError::NotFound { .. } => revision_fallback("NotFound"),
-        RevisionError::NotAnInstruction { .. } => revision_fallback("NotAnInstruction"),
-        RevisionError::Member { .. } => revision_fallback("Member"),
-    }
-}
-
-/// The [`revision_store_to_app_error`] fallback arm over the member
-/// name.
-fn revision_fallback(member: &str) -> AppError {
-    d037_fallback(
-        "RevisionError",
-        &format!("the version recorder refused the entity ({member})"),
-    )
-}
-
-/// An `E_VALIDATION` refusal naming the field — the
-/// [`rejected_field`] shape without a `value` param: these refusals
-/// carry only the field, the rule and the measured numbers (D-189
-/// reading 7 — the project commands' `value` precedent is not
-/// followed for name and text, and the id-shaped refusals that DO
-/// carry one build themselves through [`rejected_field`]).
-fn field_refusal(field: &str, reason: &str) -> AppError {
-    let mut error = AppError::new(ErrorCode::Validation);
-    error.params.insert("field".to_owned(), field.to_owned());
-    error.params.insert("reason".to_owned(), reason.to_owned());
-    error
-}
-
 /// Adds a string param to a refusal (rule 8: fields, reasons, counts
 /// and indexes — short codes — are the blessed diagnostic facts).
 fn with_param(mut error: AppError, key: &str, value: &str) -> AppError {
@@ -455,7 +359,7 @@ fn record_version(
         &hash,
         history_max_revisions(transaction)?,
     )
-    .map_err(revision_store_to_app_error)
+    .map_err(|error| revision_to_app_error(error, RevisionFamily::Recording))
 }
 
 /// Writes the operation's journal entry inside its own transaction
@@ -476,7 +380,8 @@ fn journal_variant(
         id: variant.id.as_str(),
     });
     entry.details = details;
-    journal_and_record(transaction, &entry, mirror).map_err(activity_log_to_app_error)?;
+    journal_and_record(transaction, &entry, mirror)
+        .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
     Ok(())
 }
 
@@ -547,7 +452,7 @@ async fn variant_get_impl<R: Runtime>(
             // rows alike (its own "Restore variant" surface's read):
             // the answer carries the state, the caller reads it.
             let variant = get_variant(transaction, &id)
-                .map_err(library_store_to_app_error)?
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?
                 // The typed refusal of the `exclusion_remove`
                 // unknown-id shape (D-198): caller input that names
                 // no row — nothing was written.
@@ -631,7 +536,7 @@ async fn variant_create_impl<R: Runtime>(
             // check is the same rule one layer down; the pre-read
             // shapes the `instruction_id` field refusal).
             let item = get_item(transaction, &instruction_id)
-                .map_err(library_store_to_app_error)?
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?
                 .ok_or_else(|| {
                     rejected_field(
                         "instruction_id",
@@ -651,7 +556,7 @@ async fn variant_create_impl<R: Runtime>(
             let content = match source {
                 VariantSource::CopyMain => {
                     let variants = list_variants(transaction, &instruction_id)
-                        .map_err(library_store_to_app_error)?;
+                        .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?;
                     variants
                         .into_iter()
                         .find(|variant| variant.is_main && variant.state == VariantState::Active)
@@ -678,7 +583,7 @@ async fn variant_create_impl<R: Runtime>(
                     is_main: false,
                 },
             )
-            .map_err(library_store_to_app_error)?;
+            .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?;
             // §9.8: the create is the entity's first version — the
             // hash gate always inserts here (no prior version).
             record_version(transaction, &variant, VariantOp::Create)?;
@@ -774,8 +679,8 @@ async fn variant_update_impl<R: Runtime>(
             };
             // The fieldless call is the store's own verified no-op
             // (nothing is written, `updated_at` is not churned).
-            let variant =
-                update_variant(transaction, &id, &update).map_err(library_store_to_app_error)?;
+            let variant = update_variant(transaction, &id, &update)
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?;
             // ALG-070: the version — and with it the journal entry —
             // exists only for a real change of the snapshot (D-16).
             match record_version(transaction, &variant, VariantOp::Update)? {
@@ -848,7 +753,7 @@ async fn variant_set_main_impl<R: Runtime>(
             // (promoting the current main is a net nothing — the
             // store would demote and re-promote it).
             let variant = get_variant(transaction, &id)
-                .map_err(library_store_to_app_error)?
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?
                 .ok_or_else(|| rejected_field("id", &id, "no variant with this id"))?;
             if variant.is_main && variant.state == VariantState::Active {
                 return Ok(VariantRecord::from_store(variant));
@@ -875,8 +780,8 @@ async fn variant_set_main_impl<R: Runtime>(
             }
             // The flag swap: DB-010's exactly-one holds through the
             // demote-then-promote order the store owns.
-            let promoted =
-                set_main_variant(transaction, &id).map_err(library_store_to_app_error)?;
+            let promoted = set_main_variant(transaction, &id)
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?;
             // D-16: no version for a main-flag change — the journal's
             // "main choice" member is the whole record.
             journal_variant(transaction, mirror, Action::VariantChanged, &promoted, None)?;
@@ -954,7 +859,7 @@ async fn variant_delete_impl<R: Runtime>(
             // (the store's delete is idempotent; the journal must not
             // claim a second transition that did not happen).
             let variant = get_variant(transaction, &id)
-                .map_err(library_store_to_app_error)?
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?
                 .ok_or_else(|| rejected_field("id", &id, "no variant with this id"))?;
             if variant.state == VariantState::Deleted {
                 return Ok(VariantRecord::from_store(variant));
@@ -963,13 +868,13 @@ async fn variant_delete_impl<R: Runtime>(
             // payload name — read BEFORE the move, inside the same
             // transaction.
             let moved = list_assignments_for_variant(transaction, &id)
-                .map_err(library_store_to_app_error)?
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?
                 .len();
             // The store's own order: assignments move first (DB-012:
             // nothing disappears silently), then the soft delete,
             // then the successor's promotion.
             let deleted = delete_variant(transaction, &id, replacement.as_deref())
-                .map_err(library_store_to_app_error)?;
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?;
             // §9.8: the delete is a version (the snapshot-blind op —
             // a genuine transition always records).
             record_version(transaction, &deleted, VariantOp::Delete)?;
@@ -1037,7 +942,7 @@ async fn variant_restore_impl<R: Runtime>(
             // The pre-read: the by-id refusal and the verified no-op
             // (the store's restore is idempotent over an active row).
             let variant = get_variant(transaction, &id)
-                .map_err(library_store_to_app_error)?
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?
                 .ok_or_else(|| rejected_field("id", &id, "no variant with this id"))?;
             if variant.state == VariantState::Active {
                 return Ok(VariantRecord::from_store(variant));
@@ -1045,7 +950,8 @@ async fn variant_restore_impl<R: Runtime>(
             // The name-collision check is the store's own (the NOCASE
             // twin of an ACTIVE sibling — THE card criterion's
             // `E_VALIDATION`).
-            let restored = restore_variant(transaction, &id).map_err(library_store_to_app_error)?;
+            let restored = restore_variant(transaction, &id)
+                .map_err(|error| library_to_app_error(error, LibraryFamily::Variants))?;
             // §9.8: the restore is a version (the snapshot-blind op —
             // it alternates with delete, so a genuine transition
             // always records).
@@ -1068,74 +974,18 @@ async fn variant_restore_impl<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    //! The fallback hands of this module's three store mappers,
-    //! pinned at the mapper level: the arms are unreachable from the
-    //! variant commands (the mapping's own comments say which member
-    //! or outcome cannot arrive), so a synthetic input is the only
-    //! honest drive. The envelopes' behavior on the live wire through
-    //! the real commands is `variants_tests.rs`'s; the corrupt-cell
-    //! end-to-end pin for the library family lives in
-    //! `library_tests.rs` (`library_get`'s mapper, the same shared
-    //! builder).
+    //! The fallback hand of this module's field-validator mapper,
+    //! pinned at the mapper level: the arm is unreachable from the
+    //! variant commands (the mapping's own comment says the member
+    //! cannot arrive), so a synthetic input is the only honest
+    //! drive. The store-mapper verdicts this module once pinned
+    //! (library, revision) moved with the mappers to
+    //! `store_errors_tests.rs` (T-591); the envelopes' behavior on
+    //! the live wire through the real commands is
+    //! `variants_tests.rs`'s, and the corrupt-cell end-to-end pin
+    //! for the library family lives in `library_tests.rs`.
 
     use super::*;
-
-    #[test]
-    fn a_corrupt_library_cell_maps_to_the_corrupt_fallback_class_only() {
-        // Arrange: the store's corrupt-cells rejection — a stored
-        // vocabulary member outside the CHECK vocabulary (the D-039
-        // policy; only corruption or a newer app version can produce
-        // it).
-        let stored = LibraryError::Member {
-            column: "state",
-            found: "half-hidden".to_owned(),
-        };
-
-        // Act
-        let app_error = library_store_to_app_error(stored);
-
-        // Assert: the shared D-037 fallback with the family's corrupt
-        // label and the column-only diagnostic — never the stored
-        // value (`params` empty, `os_message` the fixed text; the
-        // T-027 round-2 rule).
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert_eq!(app_error.message_key, "errors.db_locked");
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("a stored state cell is outside its vocabulary"),
-            "the diagnostic names the column and class only"
-        );
-    }
-
-    #[test]
-    fn an_unmapped_library_outcome_maps_to_the_family_fallback_without_the_ids() {
-        // Arrange: an outcome the variant commands do not map
-        // (`AlreadyAssigned` belongs to the assignment family; no
-        // variant command can produce it here), carrying two stored
-        // ids.
-        let stored = LibraryError::AlreadyAssigned {
-            project_id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-            instruction_id: "0193a2bb-2222-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-        };
-
-        // Act
-        let app_error = library_store_to_app_error(stored);
-
-        // Assert: the same fallback, the family label, class-only
-        // text — neither id travels (SEC-008's surfaces).
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("LibraryError"));
-        let message = details.os_message.expect("the diagnostic is present");
-        assert!(
-            !message.contains("0193a2bb"),
-            "no stored id travels in the diagnostic, got: {message}"
-        );
-    }
 
     #[test]
     fn an_unmapped_field_validator_outcome_maps_to_the_field_family_fallback() {
@@ -1156,33 +1006,6 @@ mod tests {
         assert_eq!(
             details.os_message.as_deref(),
             Some("a library field validator rejected a field these commands do not map")
-        );
-    }
-
-    #[test]
-    fn the_revision_recorder_refusals_map_to_the_recorder_fallback() {
-        // Arrange: the recorder's entity probes — a caller bug over
-        // rows this module just wrote, or out-of-band damage (the row
-        // was written inside the same transaction on the one
-        // connection, D-037). The recorder's own belt names the
-        // refused entity CLASS — the member name is the whole
-        // diagnostic, never the entity's id (the mapper's doc).
-        let stored = RevisionError::NotFound {
-            id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
-        };
-
-        // Act
-        let app_error = revision_store_to_app_error(stored);
-
-        // Assert
-        assert_eq!(app_error.code, ErrorCode::DbLocked);
-        assert!(app_error.params.is_empty());
-        let details = app_error.details.expect("the details carry the cause");
-        assert_eq!(details.os_kind.as_deref(), Some("RevisionError"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("the version recorder refused the entity (NotFound)"),
-            "the diagnostic names the entity class, not the id"
         );
     }
 }

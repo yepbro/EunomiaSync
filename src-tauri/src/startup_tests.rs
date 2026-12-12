@@ -254,8 +254,12 @@ fn daily_copy_of(root: &Path, now: jiff::Timestamp) -> Option<PathBuf> {
 /// the assertions' window into what startup journaled.
 fn journal_of(database: &crate::db::Db) -> Vec<eunomia_store::action_log::LogRecord> {
     tauri::async_runtime::block_on(database.run(|tx| {
-        eunomia_store::action_log::recent(tx, 200)
-            .map_err(crate::commands::activity_log_to_app_error)
+        eunomia_store::action_log::recent(tx, 200).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::ActivityLogReads,
+            )
+        })
     }))
     .expect("reading the journal must work")
 }
@@ -523,7 +527,12 @@ fn seed_journal_over_the_limit(database: &crate::db::Db) {
             eunomia_store::settings::SettingKey::LogMaxEntries,
             eunomia_store::settings::SettingValue::Int(JOURNAL_LIMIT),
         )
-        .map_err(crate::commands::settings_write_to_app_error)?;
+        .map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::SettingsWrites,
+            )
+        })?;
         Ok(())
     }))
     .expect("seeding the journal limit must work");
@@ -540,7 +549,12 @@ fn seed_journal_over_the_limit(database: &crate::db::Db) {
                     Outcome::Ok,
                 ),
             )
-            .map_err(crate::commands::activity_log_to_app_error)?;
+            .map_err(|error| {
+                crate::store_errors::storage_to_app_error(
+                    error,
+                    crate::store_errors::StorageFamily::ActivityLogReads,
+                )
+            })?;
         }
         Ok(())
     }))

@@ -335,9 +335,14 @@ fn exclusions_of(database: &crate::db::Db) -> Vec<eunomia_store::projects::Exclu
 
 fn journal_of(database: &crate::db::Db) -> Vec<LogRecord> {
     let database = database.clone();
-    tauri::async_runtime::block_on(
-        database.run(|tx| recent(tx, 1000).map_err(crate::commands::activity_log_to_app_error)),
-    )
+    tauri::async_runtime::block_on(database.run(|tx| {
+        recent(tx, 1000).map_err(|error| {
+            crate::store_errors::storage_to_app_error(
+                error,
+                crate::store_errors::StorageFamily::ActivityLogReads,
+            )
+        })
+    }))
     .expect("journal reads")
 }
 
@@ -878,7 +883,12 @@ fn project_restore_refuses_an_unknown_id_with_the_typed_envelope() {
             });
             entry.project_id = Some(neighbour_id.as_str());
             insert(tx, &entry)
-                .map_err(crate::commands::activity_log_to_app_error)
+                .map_err(|error| {
+                    crate::store_errors::storage_to_app_error(
+                        error,
+                        crate::store_errors::StorageFamily::ActivityLogReads,
+                    )
+                })
                 .map(|_| ())
         }))
         .expect("seeding the neighbour journal entry must work")
@@ -1138,7 +1148,7 @@ fn the_restored_project_is_dirty_exactly_as_the_service_decides() {
     let snapshot_ids = {
         let database = database.clone();
         tauri::async_runtime::block_on(database.run(move |tx| {
-            build_snapshot::read(tx).map_err(crate::dirty_recalc::build_snapshot_to_app_error)
+            build_snapshot::read(tx).map_err(crate::store_errors::build_snapshot_to_app_error)
         }))
         .expect("the build snapshot reads")
         .projects()
