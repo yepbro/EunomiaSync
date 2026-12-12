@@ -1,3 +1,11 @@
+// The SQLite stack works through safe `rusqlite` — no FFI of its own.
+// The crate must stay unsafe-free structurally: `forbid` (unlike
+// `deny`) cannot be overridden by a local `#[allow]`. The sanctioned
+// unsafe sites live in `eunomia-fs` and the shell (their
+// SAFETY-commented blocks carry DECISIONS.md records); this crate's
+// guarantee is DECISIONS.md D-555.
+#![forbid(unsafe_code)]
+
 //! Database layer for EunomiaSync.
 //!
 //! This crate owns everything SQLite: the schema migrations and the

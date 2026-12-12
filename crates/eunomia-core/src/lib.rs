@@ -1,3 +1,11 @@
+// Pure application logic — no FFI, no raw memory, no intrinsics. The
+// crate must stay unsafe-free structurally: `forbid` (unlike `deny`)
+// cannot be overridden by a local `#[allow]`. The sanctioned unsafe
+// sites live in `eunomia-fs` and the shell (their SAFETY-commented
+// blocks carry DECISIONS.md records); this crate's guarantee is
+// DECISIONS.md D-555.
+#![forbid(unsafe_code)]
+
 //! Core library for EunomiaSync.
 //!
 //! Pure application logic with no application input or output of its

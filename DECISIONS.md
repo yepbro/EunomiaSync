@@ -89322,3 +89322,81 @@ Unix-wide number. One P3 (fault_injection.rs's docs and the old
 ENOSPC comment could name the quota twin) declined: the texts stand
 accurate as written (the reviewer's own reading), the module sits
 outside this task's zone, and a comment-only fix redds no pin.
+
+### D-555 — T-647: the unsafe-free fact about `eunomia-core` and `eunomia-store` becomes structural — `#![forbid(unsafe_code)]` at both crate roots; `eunomia-fs` and the shell keep their sanctioned blocks — 2026-12-11
+
+Source: the 2026-12-10 backend audit, part 6 P3-6
+(`lint-gate-is-two-lints-and-nothing-guards-unsafe`): the workspace
+gate is exactly `[workspace.lints.clippy]` `print_stderr`/`print_stdout`
+(root `Cargo.toml`), core and store contain no `unsafe` today (audit
+parts 1 and 3), and the project's standing note is "the project stays
+unsafe-free" (the rust-skills EunomiaSync Notes overlay, D-012) — but
+nothing guards the property: an `unsafe` block in a Windows-only path
+no Linux reviewer executes would compile silently.
+
+Readings (rule 1; each was open to more than one form):
+
+1. **`forbid`, not `deny`.** A `deny`-level lint can be re-allowed by
+   a local `#[allow(unsafe_code)]` — allow is an ordinary downgrade of
+   a deny — while `forbid` rejects any such attempt with E0453
+   ("allow(unsafe_code) incompatible with previous forbid"). The
+   audit's scenario is exactly a local override a reviewer would have
+   to notice; forbid makes the override itself a compile error, so the
+   guarantee does not depend on review attention.
+2. **Attribute position: the crate root's first lines, before any
+   item.** Inner attributes and inner doc comments may interleave at
+   the top of the file, but only before the first item — so the
+   attribute precedes both roots' `//!` module docs and the `pub mod`
+   list (comment lines 1–6, the attribute at line 7 in both files).
+   The store root carries no `pub use` at this HEAD (T-594's
+   core-enum re-exports live in `settings.rs`); if a `pub use` ever
+   lands in a root, the attribute is already ahead of it and
+   unaffected.
+3. **Why not `eunomia-fs` and the shell.** Their three unsafe blocks
+   are legal, SAFETY-commented and D-recorded: the fs crate's
+   Windows-FFI pair (D-089 — `GetDiskFreeSpaceExW` in `free_space.rs`;
+   D-095 — `MoveFileExW` in `atomic.rs`) and the shell's Linux-only
+   `libc::geteuid` read (D-058, `commands.rs::current_uid`). A forbid
+   in those roots would break their builds for no structural gain;
+   their unsafe surface stays review-governed, as before.
+
+Facts (verified against this worktree at 6c60ccc by workspace grep):
+the only `unsafe` sites in the workspace are
+`crates/eunomia-fs/src/atomic.rs:1356`,
+`crates/eunomia-fs/src/free_space.rs:265` and
+`src-tauri/src/commands.rs:5695` (plus test names containing the
+word); `eunomia-core` and `eunomia-store` are clean — both roots gain
+the attribute with a comment stating the rationale and this record.
+
+Mutation checks (rule 4; the compiler is the oracle — a structural
+lint has no runtime behavior a permanent test could pin, so the
+falsifiability rides these probes): a temporary `#[cfg(test)]` module
+with `unsafe { std::ptr::read(&u8) }` was appended to each root —
+`cargo check -p eunomia-store --all-targets` failed with
+"error: usage of an `unsafe` block" at `lib.rs:35` and the note "the
+lint level is defined here" pointing at `#![forbid(unsafe_code)]`
+(`lib.rs:7`), exit 101; the same probe in `eunomia-core` failed the
+same way (`lib.rs:117`, attribute at `lib.rs:7`, exit 101). Both
+probes were reverted immediately. Positive side-check: during the
+store probe's run `eunomia-core` compiled green under its attribute,
+dev-targets included.
+
+Consequences: the audit's production scenario — an `unsafe` block in
+core or store production code, including a Windows-only path — is now
+a compile error; `eunomia-fs` and the shell are untouched (their roots
+stay gate-free). Coverage boundary (review r1's P3-1, taken as the
+record's wording): the inner attribute governs the crate's lib target
+— the production code and the in-crate `#[cfg(test)]` code both probes
+exercised — while the integration test crates under `tests/` (19 roots
+in the store, the only gated crate that has them; core carries none)
+and the doc-test targets are separate crates the attribute does not
+reach; they stay review-governed. Follow-ups reported to the
+orchestrator for board cards: (1) if the fs/shell unsafe blocks are
+ever refactored away, `forbid` should extend to those crate roots;
+(2) test-root coverage, if ever wanted, is one attribute line per
+`tests/*.rs` root; (3) a text pin (the
+`every_workspace_member_inherits_the_lint_gate` shape in
+`config_tests.rs`) asserting both gated roots carry the attribute
+would turn a silent future deletion red — its home file is a frozen
+zone of the parallel tasks, so it rides a follow-up rather than this
+commit.
