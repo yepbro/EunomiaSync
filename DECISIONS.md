@@ -93001,3 +93001,152 @@ or optional-call timer shape (the card's mutation check, automated;
 demonstrated: with the old drain line re-added the pin goes red,
 without it green; aliasing and bracket access stay outside the net —
 review r2 P3's recorded boundary).
+
+### D-578 — T-644: a rule-10 deviation record must carry its reconciliation line and its board card — the convention, and the audit's four residues written to it — 2026-12-12
+
+Problem: the 2026-12-10 audit's part-6 P3-3
+(`.opencode/review/2026-12-10-backend/part-6-cross-cutting.md`).
+Rule 10 lets a task leave a deviation in a file owned by a parallel
+window and requires a DECISIONS.md record, but no record was required
+to say how the deviation ends. The audit found four residues whose
+"frozen zone for this task" note outlived the task, and only two
+older examples of a later reconciliation (D-149's seven sync-run
+mapper copies consolidated to one `db.rs` spelling, D-423's
+out-of-zone envelope constructions). Two
+of the four have since been reconciled by other cards — a reader of
+the original note cannot tell which without a sweep, and defaults to
+reading the deviation as a design. Line numbers in the audit are
+`ddec770` coordinates; every site below was re-located in the current
+tree (rule 2) before this record was written.
+
+Convention (a checkable rule, applied from this entry on): every
+DECISIONS.md record of a rule-10 deviation contains two labelled
+bullets, in the record itself — a companion card does not replace
+them:
+
+- **Reconciliation:** names the concrete move that ends the
+  deviation — the item, its CURRENT file:line, the home it moves to
+  when the owning zone frees, and the trigger (a named task, or the
+  zone opening). If a later change already ended it, the bullet names
+  that change and its D-number instead of a future move.
+- **Board:** names the tracking card (T-NNN), or states explicitly
+  that no card covers the residual and that the orchestrator owes a
+  follow-up card. Per AGENTS.local.md the card, not the D-line, is
+  the tracking unit; a D-entry alone does not count as tracked.
+
+A rule-10 record missing either bullet is incomplete at review —
+including a deviation recorded as an amendment inside an existing
+entry, which carries the bullets in that entry. The acceptance
+oracle is the NEXT rule-10 record written after this one: the
+reviewer checks that it contains a `Reconciliation:` bullet with a
+current location and a concrete target, or, for a deviation already
+ended, the ending change and its D-number, plus its `Board:` bullet.
+The four records below obey the convention themselves (each carries
+both bullets) and are records only — no sibling's file and no frozen
+zone is edited here.
+
+1. **The app-layer entry-kind gate** (D-131's round-1 P2-4,
+   `DECISIONS.md:11571-11581`): the phase re-derived the regular-file
+   verdict with a second stat because `eunomia-fs` was a frozen zone.
+   The audit recorded it at `sync_phase1.rs:594-597`; the deviation
+   is now retired — the current code is
+   `src-tauri/src/sync/phase1.rs:91-101` ("the D-131 app-layer gate
+   was a frozen-zone deviation, retired by the verdict's move"), and
+   the verdict lives in `crates/eunomia-fs/src/paths.rs:1369`,
+   `:1517`, `:1653` (`TargetPathError::NotRegularFile`). D-131's own
+   amendment at `DECISIONS.md:11692-11700` already records the
+   reconciliation; this entry re-links it as the first residue.
+
+   - **Reconciliation:** DONE — T-589 / D-532 (2026-12-11) moved the
+     kind verdict into `resolve_target_path` (`NotRegularFile`), the
+     app-layer second stat collapsed into the refusal mapping, and
+     the §10 wire (the `E_PROJECT_UNAVAILABLE` skip and the class-only
+     message) stayed byte-identical.
+   - **Board:** T-589 (landed, D-532). No new card needed.
+
+2. **The phases' N+1 scheme re-reads** (D-131's "scheme's second
+   home", `DECISIONS.md:11519-11529`): `Phase0Outcome` carries
+   content, hash and target path but not the scheme, so each phase
+   queries `projects` again per project. The audit's
+   `sync_phase1.rs:129-138` is now `src-tauri/src/sync/phase1.rs:140-149`
+   (still "a frozen zone for this task") with the read loop at
+   `phase1.rs:381-398`; phase 2 has the same loop at
+   `src-tauri/src/sync/phase2.rs:342-354`. `BuiltProject`
+   (`crates/eunomia-core/src/content_build.rs:154`) still lacks the
+   fields needed to carry the scheme forward; the audit's part-5 P3
+   names the narrow race (a mutation that passed the SYS-005 gate
+   before the flag rose can commit between the snapshot and the
+   re-read).
+
+   - **Reconciliation:** PENDING — extend `BuiltProject` in
+     `crates/eunomia-core/src/content_build.rs` with `scheme`,
+     `base_name`, `extra_*` and `name`, take the projects by value into
+     phase 1, and move `managed` into the write plan; both per-project
+     `projects::get` loops (`phase1.rs:390`, `phase2.rs:342`) and the
+     stale "frozen zone" doc paragraphs disappear. Trigger: the core
+     `content_build.rs` + sync phase 0/1/2 zone frees — the queued
+     T-635 card, not this process task.
+   - **Board:** T-635 (queued, per this task's card; D-556's note at
+     `DECISIONS.md:89825-89831` floated the same number for a
+     different residual — the orchestrator owns the card's scope).
+
+3. **Raw SQL in `db_verify.rs`** (D-230's reading 6, recording
+   D-189's reading 1, `DECISIONS.md:30266-30277`): seven read-only
+   `SELECT` sweeps over the live connection, justified at the time
+   because "the store crate stays untouched (D-017/D-051's scope line,
+   the brief's own preference)" and because a separate module
+   minimised the conflict surface with parallel `commands.rs` edits.
+   Current location:
+   `src-tauri/src/db_verify.rs:110-119` (the `# Why the app layer`
+   doc) with the sweeps at `:301`, `:344`, `:397`, `:454`, `:487-489`,
+   `:565`, `:591`. Since D-536 / T-592 (`DECISIONS.md:86250-86499`)
+   the SQL rule is written into `ARCHITECTURE.md` with THIS module
+   named as a sanctioned exception — the deviation is now documented
+   and pinned, but it is still unreconciled: the store remains the
+   schema owner and the sweeps still parse its column names by hand.
+
+   - **Reconciliation:** PENDING — move the seven read-only sweeps
+     (`src-tauri/src/db_verify.rs:301,344,397,454,487-489,565,591`)
+     into named read functions in `crates/eunomia-store/src` (the
+     schema owner), keep `db_verify.rs` as the typed-report/journal/
+     command shell, and delete the `db_verify.rs` exception from
+     `ARCHITECTURE.md`'s layering contract and from D-536's recorded
+     site inventory.
+     Trigger: a task whose zone includes `crates/eunomia-store/src`;
+     no such card exists today.
+   - **Board:** NO CARD FOUND — reported to the orchestrator as a
+     follow-up needing an INBOX card (source: this D-entry; essence:
+     store the `db_verify` sweeps in the store, options: full move vs
+     a read-only query module in the store vs keep the sanctioned
+     exception with an expiry review). No task was invented here.
+
+4. **The duplicate `errors.rs` builder** (the audit's
+   `errors.rs:372-375`: `retention.rs`'s `unclassified_storage_shape`
+   kept by D-274's single-instance ruling while outside the folding
+   tasks' zones): the current tree records the fold at
+   `src-tauri/src/errors.rs:385-390` — the builder doc now names T-591
+   as the task that ended the exception. The old retention site
+   routed through `d037_fallback("StorageError", reason)` and the
+   `errors_tests.rs` constructor pin's expected homes were updated in
+   the same change (`DECISIONS.md:91178-91182`). Unlike residue 3,
+   this one HAS a covering task despite the audit card's hint.
+
+   - **Reconciliation:** DONE — T-591 / D-564 (2026-12-12) folded
+     `retention.rs`'s last same-shape builder into the one
+     `errors.rs` spelling; no duplicate production builder remains
+     outside the recorded homes.
+   - **Board:** T-591 (landed, D-564). No new card needed.
+
+Verification: this is a Markdown-only diff — no test suites were run
+(md discipline, AGENTS.local.md's 2026-11-22 ruling); `pnpm run
+format:check` gates the change and the pre-commit hook rides the
+commit. The oracle for the convention is documentary: the next
+rule-10 record is checked at review for a `Reconciliation:` bullet
+with a current file:line and a concrete target (or a D-number for an
+already-done move) and a `Board:` bullet; this record supplies four
+worked examples. Every cited line above was read in the current tree,
+not copied from the audit.
+
+Follow-ups for the board (the orchestrator cards them): only the
+`db_verify.rs` sweep move (residue 3) lacks a card. Residues 1 and 4
+are closed by landed tasks; residue 2 is tracked by T-635.
