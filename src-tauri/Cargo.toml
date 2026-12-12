@@ -17,7 +17,12 @@ workspace = true
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "eunomia_sync_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop-only project (DECISIONS.md D-013; bundle targets dmg/deb/appimage
+# in tauri.conf.json, NSIS in release.yml): the bin links this lib as an
+# rlib, and every shipped artifact is built from the bin. The Tauri
+# template's staticlib/cdylib pair serves mobile targets this repo does
+# not have — no artifact of either form was ever packaged (T-646).
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

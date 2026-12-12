@@ -530,7 +530,6 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         .typ::<errors::AppError>()
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = specta_builder();
 

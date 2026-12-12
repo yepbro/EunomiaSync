@@ -1049,6 +1049,11 @@ CI proves the build half — the `package` job produces the artifacts
 and uploads them (`if-no-files-found: error`) — but a built package
 is not an installed one, and a clean system is a state this dev
 machine cannot reproduce. This entry is the install half.
+Since T-646 (D-559) the shell's manifest declares
+`crate-type = ["rlib"]` — the bundled bin links the lib as an
+rlib and no staticlib/cdylib artifact exists, so a lib-linkage
+regression surfaces at this item's launch steps rather than as
+a separate build artifact to inspect.
 
 **Prepare.** The `packages-*` artifacts from a green `package` run
 (downloaded from the workflow run page), and a clean OS per leg:

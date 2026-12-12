@@ -90448,3 +90448,64 @@ transport-class record (its bundled corpus cannot reach the cap).
 With the ruling landed, the editor's draft cap keeps its meaning
 (the Preview tab clears on a refused over-cap draft) while the
 File-preview surface renders its aggregate whole.
+
+### D-559 — T-646: the desktop shell ships one lib form — `crate-type = ["rlib"]` and the `mobile_entry_point` attribute come off, retiring the Tauri template's staticlib/cdylib pair that never produced a shipped artifact — 2026-12-12
+
+Problem: the 2026-12-10 backend audit's part-6 P3-5: `src-tauri/Cargo.toml`
+declared `crate-type = ["staticlib", "cdylib", "rlib"]` — the Tauri
+template's mobile outputs — in a desktop-only project (D-013; bundle
+targets `dmg`/`deb`/`appimage` in `tauri.conf.json`, NSIS in
+`release.yml`). Every build therefore linked the whole app lib three ways —
+one rustc invocation emits an rlib, a staticlib and a cdylib together
+(cargo passes all three `--crate-type` flags to that single invocation;
+verified on the installed cargo with `-v` in the round-1 review) — while
+only the rlib is consumed: the staticlib archive and the cdylib link are
+the redundant work the change removes, and in release they sit beside the
+rlib the bin links. Nothing ships either retired artifact: the bundler
+packages the bin (`main.rs` calls `eunomia_sync_lib::run()`, so the lib is
+consumed as an rlib). No D-record or doc mentions `crate-type` (grep over
+`DECISIONS.md`, `ARCHITECTURE.md`, `CONTRIBUTING.md`, `README.md`), and no
+test or workflow consumes either retired form (the
+`eunomia_sync_lib-*.exe` glob in `ci.yml`'s Windows diagnostic is the lib
+target's test harness under cargo's build-dir layout v2 — an rlib
+consumer, not the staticlib/cdylib forms).
+
+Solution: `crate-type = ["rlib"]` with a manifest comment carrying the
+desktop-only facts, and the `#[cfg_attr(mobile, tauri::mobile_entry_point)]`
+line above `run()` removed — it expanded to nothing on desktop targets. The
+`#[cfg(desktop)]` gates elsewhere (`lib.rs`, `commands.rs`) stay: the
+`desktop`/`mobile` cfg flags come from tauri-build per target, not from the
+crate-type list. Empirical oracle (debug, `CARGO_BUILD_JOBS=2`): the
+rlib-only build produces exactly one lib artifact
+(`libeunomia_sync_lib-<hash>.rlib`), while the triple build produced a
+1.22 GB staticlib and a 361 MB cdylib beside the 389 MB rlib, and the
+package's `cargo clean -p` volume dropped 3.3 GiB → 1.8 GiB. Timed
+protocol (the brief's, not the card's "release build" wording — under the
+two-job policy and the 3600 s synchronous cap each release run risks the
+cap, while the debug build emits the same three artifact forms, so the
+redundancy the change removes is measurable there; the release-profile
+saving stays unmeasured): warm-dependency app-crate rebuilds of
+`pnpm run tauri build --debug --no-bundle`, best of two runs per side —
+the triple manifest rebuilt in 76.7 s and 72.5 s wall (cargo 49.8 s /
+48.3 s; the second base run executed on the byte-identical base, with
+`git diff` verified empty; the cold full build measured 462.8 s once,
+context only), the rlib-only manifest in 64.2 s and 64.5 s (cargo 38.9 s /
+40.6 s) — best-vs-best 72.5 → 64.2 s (−11.4%), the cargo phase −19%. The
+two clusters do not overlap, so the difference is valid beyond run noise;
+the absolute numbers are indicative-under-load (parallel cargo/opencode
+sessions ran through the window, load average 3.7–8.9, memory 19–22 GB
+available at the recorded checks). The card's "the bundle assembles"
+check rides the CI package jobs (the bundler packages the bin); the
+compile-level proof here is `tauri build --debug --no-bundle` green. The
+desktop-launch check stays with the standing manual smoke item 17 — its
+intro now names the rlib-only manifest and where a lib-linkage regression
+surfaces.
+
+Adjudicated:
+
+- `cargo clean -p eunomia-sync` under the new manifest does not remove the
+  dropped forms' stale artifacts (it removes what the current manifest
+  declares): the last triple build's staticlib/cdylib survived the
+  post-change clean as orphans and were deleted by hand once. Harmless
+  (cargo ignores unknown artifacts) — recorded as an operational note for
+  one-time crate-type migrations.
