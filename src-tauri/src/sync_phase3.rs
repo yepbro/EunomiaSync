@@ -156,16 +156,12 @@ use crate::sync_phase1::{Phase1Outcome, PreflightVerdict, WritePlan};
 pub(crate) enum WriteOutcome {
     /// §9.4 phase 3 step 2: the file on disk holds the final bytes
     /// and passed §9.5 step 6's re-read; the row is `written` and
-    /// the project's last-sync facts are stamped.
-    Written {
-        /// The written content's size in bytes (marker included).
-        size: u64,
-        /// The written content's SHA-256 — the digest §9.5 step 6
-        /// confirmed against the disk, 64 lowercase hex characters.
-        /// NOT the DB-020 build hash (that is the markerless form's
-        /// fingerprint, the one `last_synced_hash` stores).
-        sha256_hex: String,
-    },
+    /// the project's last-sync facts are stamped. The verified
+    /// size and digest are facts of the write operation (§9.5
+    /// step 5's verify) and of the file on disk — the outcome
+    /// carries the verdict only; the committed rows and the file
+    /// are the record (D-217's read-the-rows posture).
+    Written,
     /// §9.4 phase 3 step 3: the write refused; the row is `failed`
     /// with the §10 code and message, the backup stays, and the run
     /// took the next project.
@@ -344,7 +340,7 @@ where
             .map_err(failure_of);
 
         match written {
-            Ok(file) => {
+            Ok(_) => {
                 // §9.4 phase 3 step 2: `written` plus the project's
                 // last-sync facts, one short transaction, right away.
                 // The owned inputs ride the `'static` executor
@@ -366,13 +362,7 @@ where
                         Ok(())
                     })
                     .await?;
-                results.push((
-                    project_id.to_owned(),
-                    WriteOutcome::Written {
-                        size: file.size,
-                        sha256_hex: file.sha256_hex,
-                    },
-                ));
+                results.push((project_id.to_owned(), WriteOutcome::Written));
             }
             Err(failure) => {
                 // §9.4 phase 3 step 3: `failed` with the code and

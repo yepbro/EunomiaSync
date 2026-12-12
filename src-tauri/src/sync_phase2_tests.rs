@@ -79,7 +79,7 @@ use crate::dirty_recalc::library_seed_error_for_tests;
 use crate::errors::{AppError, ErrorCode, ErrorDetails};
 use crate::sync_phase0;
 use crate::sync_phase1::{self, Phase1Outcome};
-use crate::sync_phase2::{self, BackupFact, Phase2Outcome};
+use crate::sync_phase2;
 use crate::sync_running::SyncRunning;
 
 /// The ALG-032 example marker, verbatim (the phase-1 suite's fixture
@@ -359,7 +359,7 @@ fn run_phase2(
     app: &tauri::App<tauri::test::MockRuntime>,
     phase1: &Phase1Outcome,
     data_dir: &Path,
-) -> Result<Phase2Outcome, AppError> {
+) -> Result<(), AppError> {
     tauri::async_runtime::block_on(sync_phase2::run_with_abort_clock(
         app.handle(),
         phase1,
@@ -499,19 +499,7 @@ fn ready_projects_with_files_get_verified_copies_and_ok_records() {
     fs::write(&second_target, b"abc").expect("writing the fixture must work");
 
     let phase1 = preflight_ok(&app);
-    let outcome = run_phase2(&app, &phase1, temp.path()).expect("phase 2 must succeed");
-
-    // The outcome: one Created fact per eligible project, in order.
-    assert_eq!(outcome.backups.len(), 2, "both files get a copy");
-    assert_eq!(outcome.backups[0].0, first);
-    assert_eq!(outcome.backups[1].0, second);
-    for (_, fact) in &outcome.backups {
-        let BackupFact::Created(copy) = fact else {
-            panic!("a fresh copy must be Created, got {fact:?}");
-        };
-        assert_eq!(copy.size, 3);
-        assert_eq!(copy.sha256_hex, ABC_DIGEST);
-    }
+    run_phase2(&app, &phase1, temp.path()).expect("phase 2 must succeed");
 
     // The files: builder-spelled §5.5 names under the project
     // folders — the fixed instant's stamp and the digest's hash8,
@@ -531,8 +519,10 @@ fn ready_projects_with_files_get_verified_copies_and_ok_records() {
         "the copy holds the source's bytes"
     );
 
-    // The records: one `ok` row per copy — resolved source path, the
-    // FIPS-oracle digest and size, the run's one created_at stamp.
+    // The records: one `ok` row per copy, in the eligible projects'
+    // sort_order — resolved source path, the FIPS-oracle digest and
+    // size, the run's one created_at stamp (the run's backup record
+    // lives in the committed rows).
     let records = records_of(&app, &phase1.run_id);
     assert_eq!(records.len(), 2, "one record per copy");
     let first_source = eunomia_fs::paths::canonicalize(&first_target)
@@ -548,6 +538,12 @@ fn ready_projects_with_files_get_verified_copies_and_ok_records() {
     assert_eq!(records[0].status, "ok");
     assert_eq!(records[0].created_at, CREATED_AT);
     assert!(records[0].backup_path.ends_with(first_name));
+    // The second record's own facts, pinned like the first's — the
+    // deleted outcome loop covered BOTH rows' digest and size.
+    assert_eq!(records[1].project_id, second);
+    assert_eq!(records[1].sha256, ABC_DIGEST);
+    assert_eq!(records[1].size_bytes, 3);
+    assert!(records[1].backup_path.ends_with(second_name));
     assert_eq!(records[1].status, "ok");
 
     // The run and its rows: still phase 1's shape — phase 2 writes
@@ -779,7 +775,7 @@ fn a_source_matching_the_last_copy_dedups_into_the_existing_record() {
     .expect("seeding the earlier record must work");
 
     let phase1 = preflight_ok(&app);
-    let outcome = run_phase2(&app, &phase1, temp.path()).expect("phase 2 must succeed");
+    run_phase2(&app, &phase1, temp.path()).expect("phase 2 must succeed");
 
     // No second file: the tree holds exactly the earlier copy.
     assert_eq!(
@@ -787,23 +783,12 @@ fn a_source_matching_the_last_copy_dedups_into_the_existing_record() {
         vec![earlier_copy.clone()],
         "an identical file does not multiply copies"
     );
-    // The outcome and the record both point at the existing copy.
-    let BackupFact::Deduplicated {
-        size,
-        sha256_hex,
-        backup_path,
-    } = &outcome.backups[0].1
-    else {
-        panic!(
-            "the matching digest must dedup, got {:?}",
-            outcome.backups[0].1
-        );
-    };
-    assert_eq!((*size, sha256_hex.as_str()), (3, ABC_DIGEST));
-    assert_eq!(backup_path, &earlier_path);
     // No new record: the UNIQUE `backup_path` column keeps one row
     // per copy, and the existing `ok` row already documents it — the
-    // phase's run writes no row of its own for a dedup decision.
+    // phase's run writes no row of its own for a dedup decision (the
+    // source's size/digest and the existing copy's path are the
+    // existing row's own facts, pinned by the seed and the `b"abc"`
+    // fixture, with the digest and path re-read below).
     assert!(
         records_of(&app, &phase1.run_id).is_empty(),
         "a dedup decision writes no record"
@@ -903,23 +888,19 @@ fn a_climbing_corrupt_cell_neither_probes_outside_nor_false_dedups() {
     seed_earlier_record(&app, &project, &source_path, corrupt_cell);
 
     let phase1 = preflight_ok(&app);
-    let outcome = run_phase2(&app, &phase1, &data_dir).expect("phase 2 must succeed");
+    run_phase2(&app, &phase1, &data_dir).expect("phase 2 must succeed");
 
-    // No false dedup: the outcome is a REAL creation...
-    let BackupFact::Created(copy) = &outcome.backups[0].1 else {
-        panic!(
-            "the climbing cell must not dedup, got {:?}",
-            outcome.backups[0].1
-        );
-    };
-    // ...and the probe outside the tree never paid off: the data
-    // directory's tree holds exactly the fresh builder-spelled copy
-    // — the planted file is not in it, and no path the phase built
-    // addresses anything outside the tree.
+    // The probe outside the tree never paid off: the data
+    // directory's tree holds exactly the fresh copy, at exactly the
+    // path the run's record names — and the row stores the fresh
+    // copy's digest.
+    let records = records_of(&app, &phase1.run_id);
+    assert_eq!(records.len(), 1, "exactly the fresh copy's record");
+    assert_eq!(records[0].sha256, ABC_DIGEST, "the fresh copy's digest");
     assert_eq!(
         every_copy(&data_dir),
-        vec![copy.path.clone()],
-        "the fresh copy is the tree's only copy"
+        vec![data_dir.join(&records[0].backup_path)],
+        "the fresh copy is the tree's only copy, exactly where the row says"
     );
     // The planted file outside the data directory is untouched.
     assert_eq!(
@@ -927,11 +908,6 @@ fn a_climbing_corrupt_cell_neither_probes_outside_nor_false_dedups() {
         b"abc",
         "nothing outside the data directory was touched"
     );
-    // The run's record documents the FRESH copy, not the corrupt
-    // cell — the climb is history, not the pair's answer.
-    let records = records_of(&app, &phase1.run_id);
-    assert_eq!(records.len(), 1, "exactly the fresh copy's record");
-    assert_eq!(records[0].backup_path, copy.relative_path);
     // And the pair's checked copy after the run is the fresh one
     // (the newer `ok` row wins the lookup), never the planted
     // escape.
@@ -955,7 +931,7 @@ fn a_climbing_corrupt_cell_neither_probes_outside_nor_false_dedups() {
     .expect("the dedup lookup must work");
     assert_eq!(
         still_checked.map(|checked| (checked.sha256_hex, checked.backup_path)),
-        Some((ABC_DIGEST.to_owned(), copy.relative_path.clone())),
+        Some((ABC_DIGEST.to_owned(), records[0].backup_path.clone())),
         "the corrupt cell is no longer the pair's answer"
     );
     // The target is untouched.
@@ -1910,13 +1886,8 @@ fn fileless_unchanged_and_skipped_projects_get_no_copy_and_the_run_continues() {
     fs::remove_dir_all(repos.join("repo-3")).expect("removing the folder must work");
 
     let phase1 = preflight_ok(&app);
-    let outcome =
-        run_phase2(&app, &phase1, temp.path()).expect("a backupless run must succeed, not abort");
+    run_phase2(&app, &phase1, temp.path()).expect("a backupless run must succeed, not abort");
 
-    assert!(
-        outcome.backups.is_empty(),
-        "no eligible project, no backup fact"
-    );
     assert!(
         every_copy(temp.path()).is_empty(),
         "no copy exists anywhere in the tree"
@@ -1987,29 +1958,21 @@ fn a_vanished_recorded_copy_does_not_dedup() {
     seed_earlier_record(&app, &project, source_path, &earlier_path);
 
     let phase1 = preflight_ok(&app);
-    let outcome = run_phase2(&app, &phase1, temp.path()).expect("phase 2 must succeed");
+    run_phase2(&app, &phase1, temp.path()).expect("phase 2 must succeed");
 
-    let BackupFact::Created(copy) = &outcome.backups[0].1 else {
-        panic!(
-            "a vanished copy must force a fresh copy, got {:?}",
-            outcome.backups[0].1
-        );
-    };
     // The fresh copy is real, on disk, under the RUN's instant — a
     // different name than the vanished one (whose folder was never
-    // recreated).
-    assert_eq!(copy.sha256_hex, ABC_DIGEST);
-    assert_ne!(copy.relative_path, earlier_path);
-    assert_eq!(
-        every_copy(temp.path()),
-        vec![temp.path().join(&copy.relative_path)],
-        "exactly the fresh copy exists"
-    );
-    // And its record is this run's `ok` row.
+    // recreated); the run's record carries the fresh copy's facts.
     let records = records_of(&app, &phase1.run_id);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].status, "ok");
-    assert_eq!(records[0].backup_path, copy.relative_path);
+    assert_eq!(records[0].sha256, ABC_DIGEST);
+    assert_ne!(records[0].backup_path, earlier_path);
+    assert_eq!(
+        every_copy(temp.path()),
+        vec![temp.path().join(&records[0].backup_path)],
+        "exactly the fresh copy exists, where the row says"
+    );
 }
 
 #[test]
@@ -2236,7 +2199,7 @@ fn a_copy_vanishing_inside_the_hash_window_is_made_fresh() {
     };
 
     let phase1 = preflight_ok(&app);
-    let outcome = tauri::async_runtime::block_on(sync_phase2::run_with_abort_clock(
+    tauri::async_runtime::block_on(sync_phase2::run_with_abort_clock(
         app.handle(),
         &phase1,
         temp.path(),
@@ -2247,21 +2210,15 @@ fn a_copy_vanishing_inside_the_hash_window_is_made_fresh() {
     .expect("the vanished copy must not fail the run");
 
     // The re-copy is real and recorded — never a dedup over a
-    // missing file.
-    let BackupFact::Created(copy) = &outcome.backups[0].1 else {
-        panic!(
-            "a vanished copy must force a fresh copy, got {:?}",
-            outcome.backups[0].1
-        );
-    };
-    assert_ne!(copy.relative_path, earlier_path);
-    assert_eq!(
-        every_copy(temp.path()),
-        vec![temp.path().join(&copy.relative_path)],
-        "exactly the fresh copy exists (the vanished one is gone)"
-    );
+    // missing file: the run's record carries the fresh copy's facts.
     let records = records_of(&app, &phase1.run_id);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].status, "ok");
-    assert_eq!(records[0].backup_path, copy.relative_path);
+    assert_ne!(records[0].backup_path, earlier_path);
+    assert_eq!(
+        every_copy(temp.path()),
+        vec![temp.path().join(&records[0].backup_path)],
+        "exactly the fresh copy exists (the vanished one is gone), \
+         where the row says"
+    );
 }

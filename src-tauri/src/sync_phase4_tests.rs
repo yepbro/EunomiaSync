@@ -394,7 +394,7 @@ fn run_phase4_counting(
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                     Some((row.status.as_str().to_owned(), row.finished_at));
-                Ok(Vec::new())
+                Ok(())
             }
         },
     ))
@@ -1354,7 +1354,7 @@ fn a_run_with_an_unsettled_row_refuses_and_stays_running() {
         &phase3,
         temp.path(),
         first_finish_instant(),
-        |_| async { Ok(Vec::new()) },
+        |_| async { Ok(()) },
     ))
     .expect_err("the unsettled run must refuse");
 
@@ -1421,7 +1421,7 @@ fn an_unchanged_row_without_a_fingerprint_refuses() {
         &phase3,
         temp.path(),
         first_finish_instant(),
-        |_| async { Ok(Vec::new()) },
+        |_| async { Ok(()) },
     ))
     .expect_err("the fingerprintless run must refuse");
 
@@ -1630,7 +1630,7 @@ fn a_second_finish_of_one_run_refuses_before_any_stamp_or_prune() {
         &phase3,
         temp.path(),
         first_finish_instant(),
-        |_| async { Ok(Vec::new()) },
+        |_| async { Ok(()) },
     ))
     .expect_err("a second finish of one run must refuse");
     let details = error.details.expect("the refusal carries details");
@@ -1680,7 +1680,7 @@ fn a_second_finish_of_one_run_refuses_before_any_stamp_or_prune() {
         &phase3,
         temp.path(),
         first_finish_instant(),
-        |_| async { Ok(Vec::new()) },
+        |_| async { Ok(()) },
     ))
     .expect_err("a finish over an aborted run must refuse");
     let details = error.details.expect("the refusal carries details");

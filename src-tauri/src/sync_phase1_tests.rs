@@ -732,15 +732,15 @@ fn a_symlinked_target_resolves_to_the_real_file() {
     assert_eq!(verdict_of(&outcome, &project), &PreflightVerdict::Unchanged);
 
     // And with a differing real file, the ready product names the
-    // real file — the link is NOT the write target, and the resolved
-    // name keys staging and sweeping (D-088/D-092).
+    // real file — the link is NOT the write target (D-092): the
+    // resolved path is what the write renames over and what the
+    // step-7 sweep keys on.
     fs::write(&real, old_sync_file("Different.")).expect("writing the fixture must work");
     let outcome_b = preflight_ok(&app, plenty);
     let PreflightVerdict::Ready(ready) = verdict_of(&outcome_b, &project) else {
         panic!("the changed real file must be ready");
     };
     assert_eq!(ready.resolved_path, real);
-    assert_eq!(ready.resolved_name, "AGENTS.md");
 }
 
 // ---- step 4: the existing file, scheme B's gates ---------------------
@@ -869,20 +869,48 @@ fn scheme_b_builds_the_splice_form_and_compares_by_alg033() {
         &PreflightVerdict::Unchanged,
         "the file holding the build is unchanged"
     );
-    let PreflightVerdict::Ready(ready) = verdict_of(&outcome, &moved) else {
+    let PreflightVerdict::Ready(_) = verdict_of(&outcome, &moved) else {
         panic!("the changed block must stay ready");
     };
-    // The expected markerless form spelled from the spec's rules, not
-    // from the code: the markerless managed block — the managed text
-    // in the file's dominant style (CRLF — strictly more frequent)
-    // plus ALG-030's blank line before the absent marker (D-550: the
-    // field is the ALG-033 new side, compared against the managed
-    // region).
-    assert_eq!(ready.markerless, "Be brief.\r\n\r\n");
+    // The comparison basis itself is implementation detail — the
+    // verdicts are its behavior. The style rule (D-550: the block
+    // follows the file's DOMINANT line ending) is pinned
+    // behaviorally below with the CRLF twin of the `same` fixture.
     // The file survives byte for byte (preflight changes nothing).
     assert_eq!(
         fs::read(moved_repo.join("AGENTS.md")).expect("reading the target back must work"),
         crlf_file.as_bytes()
+    );
+
+    // The CRLF twin of `same`, spelled as a literal from the spec's
+    // rules (never derived from the module's builders): a
+    // CRLF-dominant file whose managed block already holds the
+    // CRLF-styled build — managed text in the file's dominant style
+    // plus ALG-030's blank line before the marker. `unchanged` here
+    // pins the dominant-style rule at the verdict level: an
+    // LF-styled comparison basis would mismatch this block and make
+    // the project `ready` (a rewrite every run).
+    let (crlf_same, crlf_same_repo) = seed_repo_project(
+        &app,
+        &repos,
+        3,
+        eunomia_store::settings::Scheme::B,
+        BaseName::AgentsMd,
+    );
+    seed_assigned_instruction(&app, &crlf_same, "Be brief.");
+    let crlf_same_file = "Intro.\r\n\
+         <!-- EUNOMIASYNC:BEGIN -->\r\n\
+         Be brief.\r\n\r\n\
+         <!-- Created by EunomiaSync 2026-11-17 14:03:22 Europe/Prague +01:00 -->\r\n\
+         <!-- EUNOMIASYNC:END -->\r\n\
+         Tail.\r\n";
+    fs::write(crlf_same_repo.join("AGENTS.md"), crlf_same_file)
+        .expect("writing the fixture must work");
+    let outcome_crlf = preflight_ok(&app, plenty);
+    assert_eq!(
+        verdict_of(&outcome_crlf, &crlf_same),
+        &PreflightVerdict::Unchanged,
+        "the CRLF-dominant file holding the CRLF-styled build is unchanged"
     );
 }
 
@@ -1271,7 +1299,6 @@ fn a_missing_ac_target_is_the_creation_case_and_scheme_c_gets_its_name() {
             .expect("the repo must canonicalize")
             .join("CLAUDE.project.md")
     );
-    assert_eq!(c.resolved_name, "CLAUDE.project.md");
     // Neither file came into existence (preflight changes nothing).
     assert!(!creation_repo.join("AGENTS.md").exists());
     assert!(!scheme_c_repo.join("CLAUDE.project.md").exists());

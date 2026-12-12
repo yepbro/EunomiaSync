@@ -42,9 +42,11 @@
 //! one" is therefore read as "the pair's record-pointer resolves to
 //! the existing copy" — the existing `ok` row already documents it
 //! (its own run, its own stamp), and a second row over the same file
-//! cannot exist. The outcome still carries the
-//! [`BackupFact::Deduplicated`] fact (the referenced copy's path),
-//! so the run's log and phase 4 see what happened.
+//! cannot exist. A dedup decision therefore leaves nothing new
+//! behind — no file, no row, no journal entry — and the committed
+//! rows are the run's record: the phase returns nothing on success
+//! (the run's summary and `backups_list` read the committed rows
+//! back, D-217's read-the-rows posture).
 //!
 //! **The composition, D-130-shaped** (two transactions around a
 //! blocking pass — the phase 0/1 pattern):
@@ -177,46 +179,6 @@ use crate::db::{backup_records_to_app_error, join_failure_to_app_error, sync_run
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::sync_phase1::{Phase1Outcome, PreflightVerdict};
 
-/// The phase's product for one backed-up project.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum BackupFact {
-    /// A new copy exists under the §5.5 layout and passed the
-    /// BKP-010 check; its record is `ok`.
-    Created(BackupCopy),
-    /// BKP-010's dedup: the source digest equals the pair's last
-    /// checked copy — no file was made and no record is written (the
-    /// schema's UNIQUE `backup_path` keeps one row per copy; the
-    /// existing row already documents it).
-    Deduplicated {
-        /// The source file's size in bytes.
-        size: u64,
-        /// The source's (and the existing copy's) full SHA-256.
-        sha256_hex: String,
-        /// The §5.5 relative path of the existing copy the pair's
-        /// record already names.
-        backup_path: String,
-    },
-}
-
-/// What phase 2 hands the pipeline: the run's id and one fact per
-/// backed-up project, in the snapshot's `sort_order`.
-///
-/// The fact list has no production reader yet — the run's summary
-/// reads the committed rows back, and the future consumers (the P1
-/// `backups_list` screen, run diagnostics) are not this card's; the
-/// behavior suite reads it today (the D-130 tested-today/consumed-
-/// later posture, updated by T-118: the sync-run command composes
-/// the phase but not this outcome).
-#[allow(dead_code)] // the fact list's consumers are future cards; tested today
-#[derive(Debug)]
-pub(crate) struct Phase2Outcome {
-    /// The run these backups belong to (the `sync_runs` id).
-    pub(crate) run_id: String,
-    /// One `(project_id, fact)` pair per eligible project, in
-    /// `sort_order`; empty when the run had nothing to back up.
-    pub(crate) backups: Vec<(String, BackupFact)>,
-}
-
 /// One eligible project's copy inputs — everything the blocking copy
 /// loop needs, owned (the loop moves onto the pool, SYS-001).
 struct EligibleBackup {
@@ -243,8 +205,9 @@ struct EligibleBackup {
 
 /// What the blocking copy pass came to.
 enum CopyPass {
-    /// Every eligible project's copy was made (or deduped).
-    Done(Vec<(String, BackupFact)>, Vec<NewRecordInput>),
+    /// Every eligible project's copy was made (or deduped): the
+    /// record inputs the success transaction inserts.
+    Done(Vec<NewRecordInput>),
     /// One copy failed: the typed error, the failing project's facts
     /// (BKP-005's message fields — boxed to keep the pass enum's
     /// other arm small), and everything made so far.
@@ -329,7 +292,7 @@ pub(crate) async fn run_with_abort_clock<R, B>(
     backup: B,
     now: Timestamp,
     abort_clock: impl FnOnce() -> Timestamp,
-) -> Result<Phase2Outcome, AppError>
+) -> Result<(), AppError>
 where
     R: Runtime,
     B: Fn(&BackupTarget<'_>) -> Result<BackupOutcome, BackupError> + Send + 'static,
@@ -350,11 +313,9 @@ where
         .collect::<Vec<_>>();
     if eligible.is_empty() {
         // Zero copies cannot fail (§9.4 has no step for it): the run
-        // continues, and the outcome is the empty fact list.
-        return Ok(Phase2Outcome {
-            run_id: phase1.run_id.clone(),
-            backups: Vec::new(),
-        });
+        // continues, and there is nothing to report — the committed
+        // rows hold no backup for this run.
+        return Ok(());
     }
 
     // The run's one backup instant (D-061): the copy names' stamp and
@@ -414,7 +375,7 @@ where
     };
 
     match pass {
-        CopyPass::Done(facts, records) => {
+        CopyPass::Done(records) => {
             // Step D — ONE write transaction: every CREATED copy's
             // record lands `ok` (the BKP-010 check passed inside the
             // fs operation; dedup decisions write no row — the module
@@ -481,10 +442,7 @@ where
                 .await;
                 return Err(error);
             }
-            Ok(Phase2Outcome {
-                run_id: phase1.run_id.clone(),
-                backups: facts,
-            })
+            Ok(())
         }
         CopyPass::Failed {
             error,
@@ -679,7 +637,6 @@ where
     B: Fn(&BackupTarget<'_>) -> Result<BackupOutcome, BackupError>,
 {
     let mut made = Vec::new();
-    let mut done = Vec::new();
     for fact in facts {
         // A recorded copy that no longer exists is not a dedup
         // target: hand the fs operation no digest and let it make a
@@ -721,9 +678,8 @@ where
                     sha256_hex: copy.sha256_hex.clone(),
                     copy_path: Some(copy.path.clone()),
                 });
-                done.push((fact.project_id.to_string(), BackupFact::Created(copy)));
             }
-            Ok(BackupOutcome::Deduplicated { size, sha256_hex }) => {
+            Ok(BackupOutcome::Deduplicated { .. }) => {
                 // The dedup decision is only as good as the copy it
                 // points at: re-check the file AFTER the decision —
                 // the recorded copy can vanish between the pre-call
@@ -741,21 +697,12 @@ where
                 // filter already dropped it — and a refused layout
                 // re-copies rather than dedups, the safe direction).
                 if backup_os_path(data_dir, &checked.backup_path).is_ok_and(|path| path.is_file()) {
-                    // The dedup fact for the outcome: the existing
-                    // copy's path (the lookup named it — the outcome
-                    // is the run's report of WHERE the pair's backup
-                    // lives). No `NewRecordInput`: the schema's
-                    // UNIQUE `backup_path` keeps one row per copy,
-                    // and the existing row already documents this
-                    // one (the module docs' ruling).
-                    done.push((
-                        fact.project_id.to_string(),
-                        BackupFact::Deduplicated {
-                            size,
-                            sha256_hex,
-                            backup_path: checked.backup_path.clone(),
-                        },
-                    ));
+                    // The dedup stands: no `NewRecordInput` — the
+                    // schema's UNIQUE `backup_path` keeps one row per
+                    // copy, and the existing row already documents
+                    // this one (the module docs' ruling); the
+                    // operation's size/digest answer is the lookup's
+                    // own fact, nothing new to record.
                 } else {
                     match rebackup_without_digest(&backup, &fact, data_dir, time) {
                         Ok(copy) => {
@@ -768,7 +715,6 @@ where
                                 sha256_hex: copy.sha256_hex.clone(),
                                 copy_path: Some(copy.path.clone()),
                             });
-                            done.push((fact.project_id.to_string(), BackupFact::Created(copy)));
                         }
                         Err(error) => {
                             return CopyPass::Failed {
@@ -789,7 +735,7 @@ where
             }
         }
     }
-    CopyPass::Done(done, made)
+    CopyPass::Done(made)
 }
 
 /// The vanished-dedup fallback: one more `backup` call with NO

@@ -256,17 +256,6 @@ pub(crate) struct ReadyProject {
     /// The resolved write path (D-092): the real file behind any
     /// symlink, the path the atomic write renames over.
     pub(crate) resolved_path: PathBuf,
-    /// The resolved target's file name (lossy text) — the staging
-    /// grammar's and the step-7 sweep's key (D-088).
-    pub(crate) resolved_name: String,
-    /// The ALG-033 comparison basis this phase decided on — the
-    /// markerless new side step 5 compared: for A/C the whole file's
-    /// markerless form (`target_file::markerless_from_managed` of the
-    /// managed text), for scheme B the markerless managed block
-    /// (`assembly_b::markerless_block`), whose existing side is the
-    /// managed region (D-550). The write plan plus the run's marker
-    /// line writes exactly the bytes each side was derived from.
-    pub(crate) markerless: String,
     /// The phase-3 write recipe (the scheme rides the variant:
     /// A and C share the whole-file shape, B splices).
     pub(crate) plan: WritePlan,
@@ -731,8 +720,6 @@ fn preflight_one(
     sweep_stale(&target, &project.project_id, now);
     PreflightVerdict::Ready(ReadyProject {
         resolved_path: target.path().to_owned(),
-        resolved_name: target.file_name().to_owned(),
-        markerless,
         plan,
         existing_size,
         needs_confirmation,

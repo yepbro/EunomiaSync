@@ -89703,3 +89703,174 @@ the finding. The review phase ends here (two rounds, no third);
 the commit stands amended once more (md-only since round 1 — the
 code bytes are exactly the ones the full check chain ran green on
 after round 1's fixes).
+
+### D-556 — T-634: the audit's dead phase-outcome payload goes — phase 2 and the phase-4 dirty seam return (), the two unread `ReadyProject` fields and the `Written` payload die, and the stale outcome justifications are rewritten — the readings taken before the code — 2026-12-11
+
+Problem: the 2026-12-10 backend audit's part-5 P3
+("phase outcomes carry payload no production code reads"): production
+code builds per-run payload only tests read, and the doc comments
+justifying it state facts that stopped being true. Verified against
+the worktree's code (the audit's line numbers had drifted after
+T-589/T-601/T-595/T-613; the sites below are the current ones):
+
+1. `sync_phase2.rs` — `BackupFact` (182-199) and `Phase2Outcome`
+   (210-218, under `#[allow(dead_code)]`): the only production caller
+   `commands.rs:1797` discards the `Ok` value (`if let Err`),
+   `backups_list` reads the committed `backup_records` rows (the
+   module's own stale doc at 204-209 promised it would read THIS
+   outcome), and the fact list feeds nothing else. Workspace grep
+   (`Phase2Outcome|BackupFact`): production readers — zero; test
+   readers — sync_phase2_tests.rs only.
+2. `sync_phase4.rs` — `DirtyReport::changes` (224-238, under
+   `#[allow(dead_code)]`): the seam's `Vec<ProjectDirtyChange>` is
+   threaded to a field no production code reads; the unsynced-changes
+   dialog reads the `project_target_path` command
+   (`UnsyncedChangesDialog.vue:28,142` — verified), never this field.
+3. `sync_phase1.rs` — `ReadyProject::resolved_name` (261) and
+   `.markerless` (269): set at 734-735, read by sync_phase1_tests.rs
+   only (743, 881, 1274 — grep `.resolved_name|.markerless`: no
+   production reader). The ALG-033 comparison consumes the LOCAL
+   `markerless` binding (652-718), not the stored field.
+4. `sync_phase3.rs` — `WriteOutcome::Written { size, sha256_hex }`
+   (160-168), constructed at 371-375 and never matched in production
+   (commands.rs:1866 and sync_phase4.rs:314 match only `Failed`).
+
+Readings taken BEFORE the code (the ТЗ's forks):
+
+- **Scope — `Phase4Outcome::run` stays.** The ТЗ names it in the
+  finding ("поле без читателя") but its "Что делать" prescription
+  lists exactly three removals: phase 2 → (), the dirty seam → (),
+  the two `ReadyProject` fields plus the `Written` payload. The
+  audit's own Fix line (the ТЗ's source) matches word for word and
+  deliberately does not drop `Phase4Outcome::run`. Its doc claim
+  ("no production reader; the committed row is the authority;
+  rides the outcome for the tests alone") is TRUE today — the stale
+  justifications the ТЗ orders rewritten are the phase-2 fact-list
+  doc and the `DirtyReport::changes` doc only. Removing
+  `Phase4Outcome::run` would also re-pin ~10 phase-4 test assertions
+  (`outcome.run.status`) on committed rows — real churn the
+  prescription did not ask for. Residual recorded below for the
+  related task.
+- **`allow(dead_code)` fates.** The phase-2 outcome's allow dies with
+  the type (retiring D-138's P3-1 allowance for the fact list); the
+  `DirtyReport::changes` allow dies with the field (retiring D-138's
+  round-2 R2-P3-1 correction's subject); `Phase4Outcome::run`'s allow
+  stays with the field (its reason text remains the true posture).
+  No new allow anywhere.
+- **The `()` shapes.** `run_with_abort_clock` →
+  `Result<(), AppError>` (the `Err` half is the contract — the abort
+  envelope; the `Ok` half carried nothing). The phase-4 dirty seam's
+  future output → `Result<(), AppError>`: `production_dirty` keeps
+  calling `recalc_and_emit` (whose `Vec<ProjectDirtyChange>` stays —
+  the commit seam and the suites read it) and drops the list at the
+  seam (`?` + `Ok(())`); `DirtyReport` keeps only `failure`. The
+  seam's contract is that the pass RAN and refused-or-not — the
+  changes themselves ride the `state://dirty` event.
+- **Migration order.** One commit, all four files at once: the
+  compiler is the oracle (every reader of a removed item fails to
+  compile until re-plumbed), so no intermediate compilable state is
+  needed or wanted.
+- **T-635 relation.** This task does NOT touch T-635's scope (a
+  separate card on the board; the orchestrator owns the split). What
+  this task leaves behind that the audit named but the ТЗ
+  prescription did not include: `Phase4Outcome::run` (field +
+  `#[allow(dead_code)]`, tested-today posture) — if T-635 is the
+  dead-payload follow-up, that field is its first candidate; if not,
+  it is recorded here as the residual.
+
+Implementation (what the change does):
+
+- `sync_phase2.rs`: `BackupFact` and `Phase2Outcome` deleted;
+  `CopyPass::Done` carries only the record inputs (the fact list was
+  outcome-only); `run_with_abort_clock` returns `Result<(), AppError>`
+  (empty-eligible → `Ok(())`, success → `Ok(())` after the record
+  transaction); the module docs' stale sentences rewritten (the
+  "the outcome still carries the Deduplicated fact ... so the run's
+  log and phase 4 see what happened" claim was false — phase 4 never
+  read the fact list; a dedup decision leaves no file, no row and no
+  entry, and the committed rows are the run's record).
+- `sync_phase4.rs`: `DirtyReport::changes` deleted (the struct keeps
+  `failure`); the seam bounds and `production_dirty` take/return
+  `Result<(), AppError>`.
+- `sync_phase3.rs`: `WriteOutcome::Written` becomes a unit variant
+  (the §9.5 write operation itself verified size and digest against
+  the disk; the file and the committed rows are the record).
+- `sync_phase1.rs`: `ReadyProject::resolved_name` and `.markerless`
+  deleted; the local `markerless` binding and the comparison stay.
+- Tests (the acceptance: existing committed-row oracles stay green;
+  the outcome-only pins re-land on committed rows/files):
+  - phase 2: the fact-list pins re-land on `records_of` rows
+    (ordered `ORDER BY created_at, id`: project ids in sort_order,
+    the digest/size per row) and on the copy files under the
+    builder-spelled names; the dedup test's fact pin re-lands on the
+    `last_checked` lookup (digest + backup_path of the existing row)
+    it already asserted.
+  - phase 3: the `Written { size, sha256_hex }` digest oracle
+    re-lands as a digest computed over the file ON DISK compared
+    against the stored `last_synced_hash` (the DB-020-fingerprint
+    distinction, pinned against an independently hashed source, not
+    the outcome's copy of the digest).
+  - phase 1: `resolved_name` pins dropped where the
+    `resolved_path` pin already carries the fact (a name is the
+    path's tail — no independent fact); the scheme-B
+    `ready.markerless` literal pin re-lands BEHAVIORALLY: a new
+    CRLF-dominant `unchanged` case whose managed block already holds
+    the CRLF-styled build — under a style regression (an LF-styled
+    comparison basis) the verdict flips to `ready` and the test
+    reddens (mutation-verified below). This replaces an
+    implementation-detail pin (the field's literal) with a verdict
+    pin, the test-behavior-not-implementation posture.
+  - phase 4: the injected seam answers `Ok(())`.
+
+Falsifiability: the removals' oracle is the compiler — deleting each
+field/type leaves every re-plumbed site red until the reader is
+moved to the committed rows (the grep facts above are the record of
+who those readers were). The re-pinned assertions keep independent
+sources: the store rows read back through the suite's own SQL, the
+copy files on disk, the digest recomputed over the written file. The
+new CRLF-unchanged case was mutation-verified: with the scheme-B
+comparison basis forced to the LF style, the run reddens at exactly
+the new assert — the CRLF fixture's verdict flips to `ready` while
+the same test's LF `unchanged` case stays green under the same
+mutation (the mutation run was filtered to this one test; the file
+was reverted byte-identical afterwards, its sha256 re-checked).
+
+Checks: the full chain (fmt, clippy -D warnings, nextest, doc-tests,
+cargo-deny, prettier over the touched markdown, dev-dep-free cargo
+check) gates on exit codes; one commit `refactor: ... (T-634)`.
+
+Round-1 review addendum (D-556, same task; report
+`/tmp/opencode/review-t-634-r1.md`, deepseek-v4.1-flash — CHANGES
+REQUESTED: no P0/P1, 2×P2, 2×P3; all four verified against the code
+and taken):
+
+- P2-1 (taken): the `Phase4Outcome.dirty` field doc (sync_phase4.rs
+  ~183) still claimed the report carries "the diff the pass emitted"
+  — the same stale-justification class the task was chartered to
+  remove, one site the D-556 doc-sweep bullet had missed. Rewritten:
+  the report carries the class-only refusal alone; the changes rode
+  the `state://dirty` event; the pass's list is not carried.
+- P2-2 (taken): the re-pin of the fact-list test covered row 0 fully
+  but row 1 only (project id, status) while the deleted outcome loop
+  had pinned BOTH rows' digest and size — a test narrowing, and this
+  entry's "the digest/size per row" claim overstated what was done.
+  The second record's `sha256`, `size_bytes` and `backup_path`
+  (ends_with the builder-spelled `second_name` literal) are pinned
+  now; the entry's claim is true as written with the fix taken.
+- P3-1 (taken): the dedup test's comment said the existing row's
+  size is "re-read below" — the `last_checked` re-read returns digest
+  and path only; reworded to "pinned by the seed and the `b"abc"`
+  fixture, with the digest and path re-read below".
+- P3-2 (taken, record-only): the allow-fates bullet now names D-138
+  explicitly — its P3-1 allowance (and its round-2 R2-P3-1
+  correction's subject) are what this change retires.
+
+Declined: none — every finding was verified valid against the code.
+The reviewer's independent greps (no production reader of any removed
+item; the one surviving `allow(dead_code)` = `Phase4Outcome::run` with
+a verified-true doc claim; the `Err` paths, the copy-pass gates and
+the abort envelope byte-identical in substance) match this entry's
+own facts. The mutation-verification claim was assessed "consistent
+with the code" (not re-executed — the review is read-only and ran no
+builds); the mutation itself was executed and reverted byte-identical
+in this task's session, as the falsifiability paragraph records.

@@ -581,24 +581,25 @@ fn ready_projects_are_written_with_the_run_s_one_marker_and_stamped() {
         );
     }
 
-    // The outcome: one Written fact per project, in ready order, with
-    // the §9.5-verified size and digest of the WRITTEN bytes (an
-    // independent hasher over the expected literal is the oracle).
+    // The outcome: one Written verdict per project, in ready order
+    // (the order phase 1 established). The §9.5-verified size and
+    // digest of the WRITTEN bytes are facts of the file on disk and
+    // the committed rows, not of the outcome — the files above are
+    // pinned to their expected literals byte for byte, and the
+    // digest-vs-fingerprint distinction is pinned below.
     assert_eq!(outcome.results.len(), 2);
     assert_eq!(outcome.results[0].0, first);
     assert_eq!(outcome.results[1].0, second);
-    for (result, expected) in [
-        (&outcome.results[0], &first_expected),
-        (&outcome.results[1], &second_expected),
-    ] {
-        let WriteOutcome::Written { size, sha256_hex } = &result.1 else {
-            panic!("a successful write must be Written, got {:?}", result.1);
-        };
-        let mut hasher = Sha256Hex::new();
-        hasher.update(expected.as_bytes());
-        assert_eq!(*size, expected.len() as u64);
-        assert_eq!(*sha256_hex, hasher.finalize_hex());
-    }
+    assert!(
+        matches!(&outcome.results[0].1, WriteOutcome::Written),
+        "a successful write is Written, got {:?}",
+        outcome.results[0].1
+    );
+    assert!(
+        matches!(&outcome.results[1].1, WriteOutcome::Written),
+        "a successful write is Written, got {:?}",
+        outcome.results[1].1
+    );
 
     // The rows: `written` for both, in sort_order.
     let rows = run_rows_of(&app, &phase1.run_id);
@@ -619,12 +620,17 @@ fn ready_projects_are_written_with_the_run_s_one_marker_and_stamped() {
         Some(LAST_SYNCED_AT)
     );
     assert_eq!(stored_second.last_synced_hash.as_deref(), Some(second_hash));
-    let WriteOutcome::Written { sha256_hex, .. } = &outcome.results[0].1 else {
-        unreachable!("asserted above");
-    };
+    // The fingerprint is NOT the digest of the written bytes: the
+    // written file (the marker-carrying ALG-030 form on disk) is
+    // hashed here with the core hasher — an independent source, the
+    // file the §9.5 write verified — and must differ from the
+    // DB-020 markerless fingerprint the row stores.
+    let written_bytes = fs::read(&first_target).expect("reading the target back must work");
+    let mut hasher = Sha256Hex::new();
+    hasher.update(&written_bytes);
     assert_ne!(
         stored_first.last_synced_hash.as_deref(),
-        Some(sha256_hex.as_str()),
+        Some(hasher.finalize_hex().as_str()),
         "last_synced_hash is the DB-020 markerless fingerprint, never the \
          digest of the written (marker-carrying) bytes"
     );
@@ -776,10 +782,7 @@ fn a_failed_write_marks_the_row_and_the_run_continues() {
         Some(13),
         "the §10 log fact rides the outcome"
     );
-    assert!(matches!(
-        &outcome.results[1].1,
-        WriteOutcome::Written { .. }
-    ));
+    assert!(matches!(&outcome.results[1].1, WriteOutcome::Written));
 
     // The rows: `failed` with the §10 literal and the message, then
     // `written` — the other project continued.

@@ -154,7 +154,6 @@ use eunomia_store::sync_runs::{SyncRun, SyncRunProjectStatus, finish_run};
 
 use crate::commands::{managed_db, projects_store_to_app_error};
 use crate::db::sync_runs_to_app_error;
-use crate::dirty_recalc::ProjectDirtyChange;
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging::{JournalLine, RetentionLine};
 use crate::sync_phase1::{Phase1Outcome, PreflightVerdict};
@@ -181,9 +180,10 @@ pub(crate) struct Phase4Outcome {
     /// The run journal's report: how many entries landed, and every
     /// refusal as a class-only line (never fatal).
     pub(crate) journal: JournalReport,
-    /// The after-commit `state://dirty` seam's outcome: the diff the
-    /// pass emitted, or the class-only reason it refused (at-least-
-    /// once, D-121 — the next trigger re-runs it).
+    /// The after-commit `state://dirty` seam's report: the class-only
+    /// reason it refused, when it refused (at-least-once, D-121 — the
+    /// next trigger re-runs it). The changes themselves rode the
+    /// `state://dirty` event; the pass's list is not carried.
     pub(crate) dirty: DirtyReport,
 }
 
@@ -219,17 +219,11 @@ pub(crate) struct JournalReport {
 }
 
 /// The after-commit dirty seam's outcome (§9.4 phase 4 step 5's send
-/// half).
+/// half). The pass's change list is not carried — the changes rode
+/// the `state://dirty` event and the committed rows are the verdict's
+/// record; what this phase reports is the seam's refusal alone.
 #[derive(Debug, Default)]
 pub(crate) struct DirtyReport {
-    /// The changes the pass emitted (empty — nothing to tell the UI;
-    /// a pass that emitted nothing is not a failure). The command
-    /// logs only the refusal below; the changes themselves rode the
-    /// `state://dirty` event and have no further reader — future
-    /// cards (diagnostics, the unsynced dialog's after-sync refresh)
-    /// are the consumers.
-    #[allow(dead_code)] // the event carried the payload; consumers are future cards
-    pub(crate) changes: Vec<ProjectDirtyChange>,
     /// The §10 code of the refusal the seam answered, when it
     /// refused (D-553: the typed class, never a composed string):
     /// the at-least-once contract (D-121) leaves the recalculation to
@@ -288,7 +282,7 @@ pub(crate) async fn run<R, D, F>(
 where
     R: Runtime,
     D: FnOnce(&AppHandle<R>) -> F,
-    F: Future<Output = Result<Vec<ProjectDirtyChange>, AppError>> + Send,
+    F: Future<Output = Result<(), AppError>> + Send,
 {
     let database = managed_db(app)?;
     let finished_at = db002_stamp(now);
@@ -526,12 +520,8 @@ where
     // at-least-once contract leaves it to the next trigger (the
     // commit seam already fired one for this transaction).
     let dirty = match dirty(app).await {
-        Ok(changes) => DirtyReport {
-            changes,
-            failure: None,
-        },
+        Ok(()) => DirtyReport { failure: None },
         Err(error) => DirtyReport {
-            changes: Vec::new(),
             // Class-only (SEC-008, D-553 typed): the §10 code, the
             // class-only fact — never a composed string.
             failure: Some(error.code),
@@ -550,12 +540,13 @@ where
 /// caller-side half): D-121's after-sync recalculation point — the
 /// same pass the commit seam schedules, awaited directly so §9.4
 /// phase 4 step 5's "send `state://dirty`" and the 150 ms-debounced
-/// trigger share every line of the computation. `pub(crate)`: the
-/// `sync_run` command (T-118) passes it.
-pub(crate) async fn production_dirty<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<Vec<ProjectDirtyChange>, AppError> {
-    crate::dirty_recalc::recalc_and_emit(app).await
+/// trigger share every line of the computation. The pass's change
+/// list is dropped at the seam — the event carried it; the seam's
+/// contract is that the pass ran and refused-or-not. `pub(crate)`:
+/// the `sync_run` command (T-118) passes it.
+pub(crate) async fn production_dirty<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    crate::dirty_recalc::recalc_and_emit(app).await?;
+    Ok(())
 }
 
 /// The journal shape of one project's entry (the module docs'
