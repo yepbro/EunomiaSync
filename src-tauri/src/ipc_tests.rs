@@ -7521,6 +7521,18 @@ fn the_exclusion_commands_are_registered_with_the_specta_builder() {
 /// `EventRegistry` mount is what makes `emit` resolve the spec's wire
 /// name instead of panicking on a lookup).
 fn availability_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
+    availability_app_with_budget(crate::availability::PROBE_BUDGET)
+}
+
+/// The budget-parameterized shape the T-606 hung-mount battery uses
+/// (the D-156 knob: a 150 ms window makes the expiry arm reachable
+/// without ten real seconds — every healthy probe answers in
+/// microseconds, so the small budget never false-trips); every other
+/// availability test keeps the production budget through
+/// [`availability_app`].
+fn availability_app_with_budget(
+    probe_budget: std::time::Duration,
+) -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
     let temp = tempfile::tempdir().expect("failed to create a temp directory");
     data_dirs::ensure_data_layout(temp.path())
         .expect("creating the data-directory layout in a temp directory must work");
@@ -7530,7 +7542,9 @@ fn availability_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::availability::AvailabilityState::new());
+    app.manage(crate::availability::AvailabilityState::with_probe_budget(
+        probe_budget,
+    ));
     tauri_specta::Builder::<tauri::test::MockRuntime>::new()
         .events(tauri_specta::collect_events![
             crate::availability::ProjectAvailabilityEvent
@@ -8048,6 +8062,429 @@ fn the_project_availability_event_and_its_triggers_are_registered_with_the_spect
         1,
         "lib.rs must wire DB-032's window check point exactly once"
     );
+}
+
+/// Waits until the project's probe from an earlier pass has finished
+/// (its blocking closure returned or unwound) — the marker's recovery
+/// rendezvous: dropping a `probe_park` guard wakes the closure, and
+/// this wait makes the NEXT pass's re-probe deterministic (the
+/// battery pins the recovery verdict, not a wake race). The
+/// `wait_for_availability_slot` shape: bounded polling of a
+/// production observable, a deadline the honest world never nears.
+fn wait_for_probe_finished(app: &tauri::App<tauri::test::MockRuntime>, project_id: &str) {
+    let state = app.state::<crate::availability::AvailabilityState>();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while state.probe_unfinished(project_id) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the parked probe must finish once its park is released — the marker \
+             never cleared (the round-1 P1-1 fix's self-heal regressed)"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_hung_probe_does_not_silence_the_other_projects() {
+    // T-606's acceptance criterion (the audit's 2026-12-10 part-5
+    // P2): a pass hung on one dead mount held the in-flight slot
+    // forever — the guard drops only when the pass RETURNS, and a
+    // hang is not a crash — so every later focus recheck coalesced
+    // into the dead pass and `state://project-availability` went
+    // silent for EVERY project. Now every project's probe runs on
+    // its own task under the per-project budget: the hung projects
+    // degrade to the timeout verdict (their own event, their own
+    // reason), the pass completes, and LATER passes answer the other
+    // projects' changes — the hung ones still hung (carried, not
+    // re-probed: the round-1 P1-1 dedup). The park is the honest
+    // hung-mount shape at the probe seam (a portable stuck stat is
+    // not constructible — D-156/D-575's boundary; the blocking
+    // closure parks BEFORE the D-084 calls), and every drive is
+    // bounded by the outer DEGRADE_CEILING so a regression fails BY
+    // NAME, not by hanging the suite. This battery drives the DIRECT
+    // entry (`recheck_and_emit`, the sync pipeline's DB-032 shape)
+    // because the thread-local warn capture needs the future polled
+    // on the calling thread; the SPAWNED pass's own slot narrative
+    // (a focus pass parked while holding the slot, yet returning and
+    // freeing it) is the twin test below.
+    let (temp, app) = availability_app_with_budget(HUNG_WORLD_BUDGET);
+    let database = app.state::<crate::db::Db>().inner().clone();
+    // alpha, gamma, delta: the projects whose folders "sit on the
+    // dead mount" — real repo folders, parked through the probe_park
+    // seam. Three of them: the warn's count and the pass's wall time
+    // both discriminate (below) what one parked project cannot.
+    let alpha_folder = repo_dir(temp.path(), "alpha");
+    let alpha_id = seed_project(
+        &database,
+        alpha_folder.display().to_string(),
+        "/alpha",
+        "Alpha",
+        "ALP",
+        "red",
+    );
+    // beta: the healthy project whose changes must keep flowing.
+    let beta_folder = repo_dir(temp.path(), "beta");
+    let beta_id = seed_project(
+        &database,
+        beta_folder.display().to_string(),
+        "/beta",
+        "Beta",
+        "BET",
+        "green",
+    );
+    let gamma_folder = repo_dir(temp.path(), "gamma");
+    let gamma_id = seed_project(
+        &database,
+        gamma_folder.display().to_string(),
+        "/gamma",
+        "Gamma",
+        "GAM",
+        "blue",
+    );
+    let delta_folder = repo_dir(temp.path(), "delta");
+    let delta_id = seed_project(
+        &database,
+        delta_folder.display().to_string(),
+        "/delta",
+        "Delta",
+        "DEL",
+        "amber",
+    );
+    let events = listen_availability(&app);
+
+    // Baseline: the healthy world under the small budget — all four
+    // probes answer, no change, no event, and the facade stays
+    // SILENT (the D-575 F6 discipline: an unconditional or premature
+    // degrade line reddens the empty-capture assert).
+    let healthy_capture = WarnCapture::new();
+    let healthy_subscriber = warn_capture_subscriber(&healthy_capture);
+    tracing::subscriber::with_default(healthy_subscriber, || {
+        let baseline = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(
+                DEGRADE_CEILING,
+                crate::availability::recheck_and_emit(app.handle()),
+            )
+            .await
+        })
+        .expect("the healthy recheck must answer within the ceiling, not hang")
+        .expect("the baseline recheck must succeed");
+        assert_eq!(baseline, Vec::new(), "a healthy first probe is no change");
+    });
+    assert!(
+        events.try_recv().is_err(),
+        "the healthy baseline emits nothing"
+    );
+    let healthy_log = healthy_capture.text();
+    assert!(
+        healthy_log.is_empty(),
+        "a pass whose every probe answered logs nothing, got: {healthy_log}"
+    );
+
+    // The mount dies (three probes will park and never answer) and
+    // beta's folder moves away: the parked projects have the timeout
+    // verdict coming, beta a pending `missing` diff.
+    let alpha_park = crate::availability::probe_park::park(alpha_folder.clone());
+    let gamma_park = crate::availability::probe_park::park(gamma_folder.clone());
+    let delta_park = crate::availability::probe_park::park(delta_folder.clone());
+    std::fs::rename(&beta_folder, temp.path().join("beta-moved"))
+        .expect("moving beta's fixture folder must work");
+
+    // Pass 1 — the direct entry, driven under the capture so the
+    // facade line is observed on the polling thread: the three
+    // parked probes expire at the budget, beta is marked missing,
+    // all four changes ride one event (probe order), and the pass
+    // RETURNS — what the audit's world could not do. The elapsed
+    // bound pins the CONCURRENCY the constant's doc rests on: three
+    // hung probes answer in ≈ one budget, so the pass stays under
+    // two — a sequential probe loop would sit at three.
+    let degraded_capture = WarnCapture::new();
+    let degraded_subscriber = warn_capture_subscriber(&degraded_capture);
+    let degraded_started = std::time::Instant::now();
+    tracing::subscriber::with_default(degraded_subscriber, || {
+        let first = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(
+                DEGRADE_CEILING,
+                crate::availability::recheck_and_emit(app.handle()),
+            )
+            .await
+        })
+        .expect(
+            "the recheck over the hung probes must answer within the ceiling, not \
+             hang — the probe budget regressed",
+        )
+        .expect("the recheck must succeed — an expired probe is a verdict, not a failure");
+        assert_eq!(
+            first,
+            vec![
+                expected_change(&alpha_id, false, Some("probe_timed_out")),
+                expected_change(&beta_id, false, Some("missing")),
+                expected_change(&gamma_id, false, Some("probe_timed_out")),
+                expected_change(&delta_id, false, Some("probe_timed_out")),
+            ],
+            "the hung projects degrade to the timeout verdict, the healthy one \
+             keeps its own, in probe order"
+        );
+    });
+    assert!(
+        degraded_started.elapsed() < HUNG_WORLD_BUDGET * 2,
+        "three hung probes must answer in about one budget (concurrent tasks), \
+         not three (sequential): {} ms",
+        degraded_started.elapsed().as_millis()
+    );
+    assert_eq!(
+        events
+            .try_recv()
+            .expect("the degraded pass still emits its diff"),
+        crate::availability::ProjectAvailabilityEvent {
+            changes: vec![
+                expected_change(&alpha_id, false, Some("probe_timed_out")),
+                expected_change(&beta_id, false, Some("missing")),
+                expected_change(&gamma_id, false, Some("probe_timed_out")),
+                expected_change(&delta_id, false, Some("probe_timed_out")),
+            ],
+        },
+        "the event carries the timeout verdict like any other"
+    );
+    // The degrade's one line: WARN, the pass's expired count, the
+    // injected budget — class-only (numbers, no ids, no paths), one
+    // line per pass (the pass is the episode).
+    let degraded_log = degraded_capture.text();
+    assert!(
+        degraded_log.contains(" WARN ")
+            && degraded_log.contains("project-folder probes exceeded the budget")
+            && degraded_log.contains("count=3")
+            && degraded_log.contains("budget_ms=150"),
+        "the expired probes warn once with the count and the budget, got: {degraded_log}"
+    );
+    assert_eq!(
+        degraded_log.matches(" WARN ").count(),
+        1,
+        "one warn per pass — the pass is the episode, got: {degraded_log}"
+    );
+
+    // beta's folder returns while the three probes are STILL parked:
+    // the next pass answers beta's recovery while the hung projects
+    // are CARRIED (their earlier probes still parked, so no second
+    // thread spawns for them — the round-1 P1-1 dedup), which is also
+    // why this pass answers in far less than a budget: no timer is
+    // armed for a carried verdict.
+    std::fs::rename(temp.path().join("beta-moved"), &beta_folder)
+        .expect("moving beta's fixture folder back must work");
+    let carried_capture = WarnCapture::new();
+    let carried_subscriber = warn_capture_subscriber(&carried_capture);
+    let carried_started = std::time::Instant::now();
+    tracing::subscriber::with_default(carried_subscriber, || {
+        let second = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(
+                DEGRADE_CEILING,
+                crate::availability::recheck_and_emit(app.handle()),
+            )
+            .await
+        })
+        .expect("the carried pass must answer within the ceiling, not hang")
+        .expect("the carried pass must succeed");
+        assert_eq!(
+            second,
+            vec![expected_change(&beta_id, true, None)],
+            "the carried projects keep their recorded timeout verdicts (silent), \
+             beta's recovery rides alone"
+        );
+    });
+    assert!(
+        carried_started.elapsed() < HUNG_WORLD_BUDGET,
+        "a carried verdict arms no timer: the pass over three still-parked \
+         projects must not wait a budget, took {} ms",
+        carried_started.elapsed().as_millis()
+    );
+    assert_eq!(
+        events
+            .try_recv()
+            .expect("the next pass answers the other project's change"),
+        crate::availability::ProjectAvailabilityEvent {
+            changes: vec![expected_change(&beta_id, true, None)],
+        },
+        "the others keep receiving availability events while three probes stay hung"
+    );
+    let carried_log = carried_capture.text();
+    assert!(
+        carried_log.is_empty(),
+        "a pass that only carries earlier expiries is not an expiry: no warn \
+         line, got: {carried_log}"
+    );
+
+    // The recovery direction of the timeout verdict: alpha's "mount"
+    // returns — the park releases, the parked closure finishes (the
+    // marker's self-heal, awaited deterministically), and the FOCUS
+    // pass (the audit's own trigger path, a real spawned recheck)
+    // re-probes alpha for real: `probe_timed_out` → available is a
+    // change, and the marking clears. gamma and delta stay parked and
+    // silent.
+    drop(alpha_park);
+    wait_for_probe_finished(&app, &alpha_id);
+    let reaction =
+        crate::availability::on_window_event(app.handle(), &tauri::WindowEvent::Focused(true));
+    match reaction {
+        crate::availability::WindowEventReaction::Recheck(pass) => {
+            tauri::async_runtime::block_on(async {
+                tokio::time::timeout(DEGRADE_CEILING, pass).await
+            })
+            .expect("the focus recheck must answer within the ceiling, not hang")
+            .expect("the focus-triggered pass must not fail");
+        }
+        other => panic!("a focus gain must recheck, got {other:?}"),
+    }
+    assert_eq!(
+        events
+            .try_recv()
+            .expect("the recovered project's marking must clear"),
+        crate::availability::ProjectAvailabilityEvent {
+            changes: vec![expected_change(&alpha_id, true, None)],
+        },
+        "the timeout verdict's recovery direction: a mount that answers again \
+         is a change, through the real focus trigger"
+    );
+    assert!(
+        events.try_recv().is_err(),
+        "no further event — the still-hung projects are silent on the repeat"
+    );
+
+    // Teardown: release the remaining parks (waking the parked probe
+    // threads so none leaks past the test), then the Windows rule —
+    // the managed `Db` closes first.
+    drop(gamma_park);
+    drop(delta_park);
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn a_spawned_pass_with_a_hung_probe_frees_the_slot_and_the_next_spawn_runs() {
+    // Round-1 review P2-1: the audit's exact shape is a SPAWNED pass
+    // (the startup/focus path) parked on a dead mount WHILE HOLDING
+    // the in-flight slot — pre-T-606 it never returned, so every
+    // later spawn coalesced into it and the event flow died. The
+    // battery above pins the pass's bound through the direct entry
+    // (which takes no slot); this twin pins the slot itself: the
+    // spawned pass is observed HOLDING the slot mid-probe (the
+    // audit's stuck state), still RETURNS within its budget (the
+    // guard's `Drop` lands — the slot frees), and the NEXT spawn
+    // RUNS, emitting the other project's recovery — exactly what a
+    // slot stuck on a dead pass could not do. The 400 ms budget (not
+    // the battery's 150 ms) widens the mid-hang window the slot-hold
+    // poll reads — the gated-DB coalesce test's poll shape against a
+    // 150 ms window would be flake-prone.
+    let (temp, app) = availability_app_with_budget(std::time::Duration::from_millis(400));
+    let database = app.state::<crate::db::Db>().inner().clone();
+    let alpha_folder = repo_dir(temp.path(), "alpha");
+    let alpha_id = seed_project(
+        &database,
+        alpha_folder.display().to_string(),
+        "/alpha",
+        "Alpha",
+        "ALP",
+        "red",
+    );
+    let beta_folder = repo_dir(temp.path(), "beta");
+    let beta_id = seed_project(
+        &database,
+        beta_folder.display().to_string(),
+        "/beta",
+        "Beta",
+        "BET",
+        "green",
+    );
+    let events = listen_availability(&app);
+    let slot = app
+        .state::<crate::availability::AvailabilityState>()
+        .inner()
+        .running
+        .clone();
+
+    // alpha's mount dies and beta's folder moves: the spawned pass
+    // will hang on alpha's probe.
+    let park = crate::availability::probe_park::park(alpha_folder.clone());
+    std::fs::rename(&beta_folder, temp.path().join("beta-moved"))
+        .expect("moving beta's fixture folder must work");
+
+    // The spawned pass takes the slot, reads the list, and parks on
+    // alpha's probe — observed holding the slot mid-hang (the
+    // audit's stuck state, bounded polling with the deadline the
+    // honest world never nears).
+    let hung_pass = crate::availability::spawn_recheck(app.handle().clone());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !slot.is_taken() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the spawned pass must take the in-flight slot before probing"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+
+    // The pass still RETURNS — within its budget, not forever: the
+    // pre-T-606 body would hang here and fail at the ceiling.
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(DEGRADE_CEILING, hung_pass).await
+    })
+    .expect(
+        "the spawned pass over the hung probe must answer within the ceiling, \
+         not hang — the probe budget regressed",
+    )
+    .expect("the spawned pass must not fail");
+    assert!(
+        !slot.is_taken(),
+        "the hung pass's return freed the in-flight slot (the guard's Drop)"
+    );
+    assert_eq!(
+        events
+            .try_recv()
+            .expect("the hung spawned pass still emits its diff"),
+        crate::availability::ProjectAvailabilityEvent {
+            changes: vec![
+                expected_change(&alpha_id, false, Some("probe_timed_out")),
+                expected_change(&beta_id, false, Some("missing")),
+            ],
+        },
+        "the spawned pass degrades the hung project and answers the healthy one"
+    );
+
+    // beta's folder returns; the next focus spawn must RUN — a slot
+    // stuck on the dead pass would coalesce this spawn into silence
+    // (no event at all). alpha is carried (its probe is still
+    // parked): beta's recovery rides alone.
+    std::fs::rename(temp.path().join("beta-moved"), &beta_folder)
+        .expect("moving beta's fixture folder back must work");
+    let reaction =
+        crate::availability::on_window_event(app.handle(), &tauri::WindowEvent::Focused(true));
+    match reaction {
+        crate::availability::WindowEventReaction::Recheck(pass) => {
+            tauri::async_runtime::block_on(async {
+                tokio::time::timeout(DEGRADE_CEILING, pass).await
+            })
+            .expect("the next focus spawn must answer within the ceiling, not hang")
+            .expect("the focus-triggered pass must not fail");
+        }
+        other => panic!("a focus gain must recheck, got {other:?}"),
+    }
+    assert_eq!(
+        events
+            .try_recv()
+            .expect("the next spawn answers the other project's change"),
+        crate::availability::ProjectAvailabilityEvent {
+            changes: vec![expected_change(&beta_id, true, None)],
+        },
+        "the slot freed by the hung pass's return lets the next spawn run — \
+         the audit's silence did not return"
+    );
+    assert!(
+        events.try_recv().is_err(),
+        "no further event — the still-hung project is carried silently"
+    );
+
+    // Teardown: release the park, then the Windows rule — the
+    // managed `Db` closes first.
+    drop(park);
+    drop(app);
+    drop(temp);
 }
 
 // ---------------------------------------------------------------------------

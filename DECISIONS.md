@@ -92878,6 +92878,360 @@ production budget). Its two non-blocking P3 notes, both taken:
 The review phase closes with this round (no third round); the
 wording fixes ride the same amended commit.
 
+### D-576 — T-606: every availability probe runs on its own bounded task — the recheck slot can no longer be held forever by a hung pass — 2026-12-12
+
+Problem: the 2026-12-10 audit (REPORT.md §3.2, part-5 P2).
+`recheck_and_emit` ran ALL projects' probes on one `spawn_blocking`
+with no budget: a pass whose one project sat on a hard-mounted dead
+share (a stat that never returns — D-156's motivating case, D-084's
+own "probes are separate OS calls over a live folder" premise) never
+returned, and the in-flight slot's RAII guard drops only when the
+pass DOES. The slot's documented protection was crash-only ("a
+crashed recheck cannot silence every later one", D-112): a hang is
+not a crash. Every later focus recheck coalesced into the dead pass,
+`state://project-availability` went silent for EVERY project (not
+the hung one), and the watch service lost the availability trigger
+it re-arms subscriptions on (ARCHITECTURE.md's Watcher section).
+Nothing was logged — the pass neither failed nor completed. The
+single blocking task also serialized the probes, so the hung
+project's own pass starved the OTHER projects' verdicts: even the
+dead pass delivered nobody's answer.
+
+Readings recorded BEFORE code (rule 1):
+
+1. **The form: the card's primary reading — each project's folder
+   probed on its OWN blocking task under `tokio::time::timeout`.**
+   The minimum variant (release the slot on a deadline, record the
+   degradation) is REJECTED as strictly weaker: it frees the slot,
+   but the parked pass still never delivers the other projects'
+   verdicts, and every later pass re-hangs on the same mount and
+   re-degrades — the deadline buys a slot rotation, not the event
+   flow back. The primary form bounds the PASS itself (wall time ≈
+   max over projects), the hung project gets its own unavailable
+   verdict, the others get theirs in the SAME pass, and the slot is
+   freed by the guard's ordinary `Drop` at the pass's bounded end —
+   the minimum form's guarantee is subsumed. This is also the
+   audit's first fix sentence and D-156/D-575's mechanism (the
+   already-present tokio `time` feature; no new dependency crosses
+   rule 9).
+2. **The budget: `PROBE_BUDGET = Duration::from_secs(10)` — a named
+   constant in `availability.rs`, not a config key (§5.8/D-129, the
+   `MUTATION_REFRESH_BUDGET`/`CONFIRM_EXIT_WAIT_BUDGET`
+   precedent).** A POLICY constant in D-575's sense: it covers with
+   orders of headroom every healthy project's D-084 probe (four
+   metadata calls — µs–ms locally, well under a second on a
+   slow-but-alive share), and it deliberately abandons a share that
+   answers a stat slower than the band — for the availability
+   marking that share is the "drive disconnected" world D-09's own
+   row names. The honest trade: a false expiry marks a
+   slow-but-alive project unavailable for ONE check point; the next
+   check point re-probes and the diff contract self-heals (available
+   again is a change) — the cheapest false-degrade in the budget
+   family (D-575's expiry abandoned a healthy WRITE; this one
+   abandons a verdict the next focus re-derives). The pass's wall
+   time is ≈ max over projects, not the sum: the probes run
+   CONCURRENTLY (every task spawned before any is awaited, results
+   kept in `sort_order`), so one hung project delays the others by
+   zero — not even one budget period — and a dead-mount world bounds
+   every check point at about one budget.
+3. **The timeout verdict: unavailable with a FIFTH reason spelling,
+   `probe_timed_out`.** The reason is a fact about the AWAIT, not
+   the filesystem — `Verdict::probe` itself is untouched and still
+   answers only D-084's four classes, so `projects_list` (D-096, its
+   own synchronous probe, no budget of its own) keeps its
+   four-spelling vocabulary; the event's field doc (and the
+   `bindings.ts`/`types.ts` mirrors) gains the fifth as the one
+   spelling only this service's budget can produce. `docs/spec.md`
+   is NOT edited: D-09/MAIN-028 never enumerated reason values — the
+   dead-mount marking is D-09's "drive disconnected" row verbatim —
+   and the wire shape (`string | null`) is unchanged (the D-575
+   spec-untouched precedent: a recorded behavior refinement, not a
+   contract change).
+4. **The timeout verdict is RECORDED in the cache like any
+   verdict.** Still-timed-out is silent (idempotent focus checks),
+   the mount returning is a change (the marking must clear), a
+   reason flip (`missing` ↔ `probe_timed_out`) is a change — the
+   diff contract applies verbatim.
+5. **The expired probe is NOT cancelled; ONE warn line per pass with
+   expired probes is the only diagnostic.** `spawn_blocking` has no
+   cancel seam — the dropped handle detaches the thread, released by
+   the process exit exactly as D-575's F7 note records (a future
+   graceful-shutdown change must revisit both arms with it). While a
+   mount stays dead, its project's detached probe stays parked — and
+   (the round-1 review's P1-1, taken) the pass must NOT spawn a
+   second blocking thread for it: tokio's blocking pool, which
+   `Db::run` itself shares, has a hard cap (512 threads; a task
+   queued past it waits for a thread that never frees), so
+   one-thread-per-check-point accumulation would eventually wedge
+   the app's whole blocking spine and re-create the very
+   slot-held-forever silence this task closes. A per-project
+   in-flight marker (the `parked_probes` field) refuses the re-probe
+   while the project's earlier closure is unfinished; the detached
+   threads are then bounded by the PROJECT count, not the check-point
+   count. The carried verdict of a refused probe is
+   [`Verdict::timed_out`] — the same verdict the cache recorded, so
+   the diff stays silent for it, and it counts toward no warn line
+   (the count states what THIS pass's budgets saw). The log is one
+   `warn` per pass (the pass is the episode — the D-156/T-278
+   ruling's analog), through a new facade edge
+   `availability_probe_timed_out(count, budget)`: a class-only
+   payload (the count of expired probes and `budget_ms` — numbers,
+   no ids, no paths; rule 8), `warn` not `error` (the pass still
+   succeeded — every project answered — and the degrade self-heals
+   at the next check point). Healthy passes stay silent, pinned by
+   an empty-capture twin (the D-575 F6 discipline).
+6. **The knob: `AvailabilityState::with_probe_budget(Duration)`,
+   `new()` delegating with the constant** (D-156's `with_budget`
+   shape — the constructor is not test-only, no cfg marker). The
+   hang itself is not constructible portably (a real stuck stat —
+   D-156/D-575's honest boundary), so the tests' harness is a
+   `#[cfg(test)]` park registry in `availability.rs` keyed by path:
+   the blocking closure consults `probe_park::hold_if_parked` before
+   the real probe and blocks on a condvar until the guard drops at
+   test teardown — the exact parked-thread shape a dead mount
+   produces, and the wake-at-drop leaves no thread parked past the
+   test. The `#[cfg(test)]` branch inside the production closure
+   follows `on_window_event`'s existing cfg-branch precedent;
+   production builds compile none of it.
+7. **The panic path is unchanged.** A probe that panics still fails
+   the WHOLE pass (the blocking join failure →
+   `join_failure_to_app_error` → the fire-and-forget callers log
+   `availability_check_failed`); the slot frees with the unwind as
+   before. Only the hang class changes behavior.
+
+Solution — one commit with this entry:
+
+- `src-tauri/src/availability.rs`: `PROBE_BUDGET` (the const) and
+  `AvailabilityState::with_probe_budget` (the knob; `new()`
+  delegates with the const); `probe_one` (the per-project bounded
+  probe: `spawn_blocking` under `tokio::time::timeout` over the
+  whole spawn-and-join region, the expiry answering
+  `Verdict::timed_out` — the new `TIMEOUT_REASON` spelling — and
+  leaving the parked blocking thread detached);
+  `recheck_and_emit`'s probe loop (every task spawned before any is
+  awaited, results kept in `sort_order`, one
+  `logging::availability_probe_timed_out` per pass with expired
+  probes); the round-1 P1-1 marker — `parked_probes` +
+  `begin_probe` (the per-project in-flight refusal, reading 5) +
+  `ProbeDone` (the closure's completion flag, flipped by `Drop` so
+  a PANICKED probe clears the marker too) + `ProbeLaunch` (the
+  row-order-preserving task-or-carried launch);
+  the `#[cfg(test)]` `probe_park` harness (a path-keyed condvar
+  registry the blocking closure consults before the real D-084
+  calls; the guard's drop wakes every waiter so no thread leaks
+  past the test); the module docs (the probe paragraph, the
+  in-flight-slot paragraph — the hang is now a bounded tenant, the
+  crash-only sentence retired), the `Verdict`/`unavailable_reason`
+  docs (the fifth spelling, and the honest split: the event can
+  carry it, `projects_list`'s own budget-less probe never does).
+- `src-tauri/src/logging.rs`: the `availability_probe_timed_out`
+  edge (warn, `count` + `budget_ms`, class-only) beside the other
+  availability edges, plus its pin.
+- `src-tauri/src/ipc_tests.rs`: `availability_app_with_budget` (the
+  knob-carrying harness; `availability_app()` delegates with the
+  production budget) and the acceptance battery.
+- `src/bindings.ts` (regenerated — the event field's doc-comment
+  drift, the D-003 loud-drift chain), `src/stores/projects/types.ts`
+  and `src/ipc/mock/state.ts` (the fifth spelling in the docs and
+  the mock's reason union), `ARCHITECTURE.md` (the Watcher section:
+  the availability events the subscriptions re-arm on can no longer
+  go silent from one dead mount), `docs/manual-smoke.md` (§12 step
+  1: the dead-mount clause — the timeout marking, the WARN, the
+  others still updating), `CHANGELOG.md` (the Fixed line).
+  `docs/spec.md` deliberately NOT edited (reading 3).
+
+Tests, as landed: 3 unit pins in `availability.rs` (the literal
+10 s; `new()` delegating and the knob overriding; the timeout
+verdict's own spelling) + 1 logging pin (WARN, message, the PASSED
+`count=3`/`budget_ms=9000` — the D-575 test-own-values discipline)
+
+- 2 ipc batteries:
+
+* `a_hung_probe_does_not_silence_the_other_projects` — FOUR
+  projects, THREE of them parked (the count and the wall time both
+  discriminate what one parked project cannot): the healthy
+  baseline under the injected 150 ms budget (no change, no event,
+  EMPTY capture — the D-575 F6 silence twin: a premature or
+  unconditional warn reddens here); pass 1, the direct
+  `recheck_and_emit` entry driven under the capture on the polling
+  thread (the sync pipeline's DB-032 shape — the direct entry is
+  also WHY the capture works: a spawned body would poll on a
+  runtime thread the thread-local capture cannot see), asserting
+  the pass returns within the ceiling, all four changes ride ONE
+  event in probe order, the elapsed time stays under TWO budgets
+  (three hung probes answer in ≈ one — the concurrency the
+  constant's doc rests on; a sequential loop would sit at three),
+  and the capture holds exactly one WARN with `count=3` and
+  `budget_ms=150`; pass 2 (direct, captured): beta's recovery rides
+  ALONE while the three hung projects are CARRIED — the pass
+  answers in under one budget (a carried verdict arms no timer: the
+  P1-1 dedup's pin) and the capture stays EMPTY (a carry is not an
+  expiry: no warn); pass 3 (the FOCUS trigger, the audit's own
+  path, a real spawned recheck): alpha's park released and its
+  closure awaited finished (`wait_for_probe_finished`, the
+  `wait_for_availability_slot` bounded-polling shape) — the
+  re-probe answers `probe_timed_out` → available, the marking
+  clears, gamma/delta stay parked and silent. Every drive is
+  wrapped in the outer `DEGRADE_CEILING` (3 s) so a budget
+  regression fails BY NAME, not by hanging the suite (the D-156
+  round-1 P3-3 shape); the teardown drops every `ParkGuard` first
+  so no probe thread leaks past the test.
+* `a_spawned_pass_with_a_hung_probe_frees_the_slot_and_the_next_spawn_runs`
+  (the round-1 P2-1 twin): the audit's exact shape — a SPAWNED pass
+  parked on a dead mount WHILE HOLDING the in-flight slot. The pass
+  is observed holding the slot mid-hang (bounded polling, the
+  gated-DB coalesce test's shape, over a widened 400 ms budget),
+  still RETURNS within the ceiling (pre-T-606 it never did — the
+  honest red), frees the slot (the guard's `Drop` lands, asserted),
+  and the NEXT focus spawn RUNS and emits the other project's
+  recovery — exactly what a slot stuck on a dead pass could not do.
+
+Mutation-verified, each red observed then reverted (the surgical
+edit/undo — never `git checkout`, the D-202 process note): the red
+was FIRST observed pre-implementation (the acceptance test against
+the budget-less body — the scaffolding carried the knob, the park
+and the per-task loop, but a bare join), then re-observed on the
+finished code — M1 the timeout removed (bare join) → the acceptance
+test fails BY NAME at 3.03 s ("the probe budget regressed:
+Elapsed(())" — the unbounded code's failure mode IS the hang, now
+named at the ceiling); M2 the spelling changed to a D-084 class
+(`not_readable`) → the spelling pin AND the acceptance test red
+(the expected `probe_timed_out` is spelled out, never derived);
+M3 the warn made unconditional (`>= 0`) → the healthy-baseline
+empty-capture assert red; M4 the const silently changed to 5 s →
+the literal pin red (`5s` vs `10s`; the delegation pin stayed
+green, correctly — a constant change is the literal pin's case, a
+wiring break is the delegation pin's); M5 the round-1 P1-1 dedup
+removed (`begin_probe` always registers) → the carried pass's
+budget-elapsed assert red ("took 152 ms" — a carried verdict armed
+a timer, the thread accumulation back) and the carry-only capture
+would show the returning warn; M6 the marker never clearing
+(`ProbeDone`'s flip removed) → BOTH batteries red at their first
+diff asserts (every probe after the first is carried — beta never
+probed — and the `wait_for_probe_finished` deadline names the
+marker's lost self-heal). The logging pin follows the D-575
+expiry-pin shape verbatim (test-own values, so a hard-coded
+implementation cannot fake the fields).
+
+Checks green by exit code, run from the workspace root:
+`CARGO_BUILD_JOBS=2 cargo fmt --all -- --check` (after one
+`cargo fmt --all` pass over the new test formatting);
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --
+-D warnings`; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` — 2452/2452 (five new: the acceptance battery,
+the three unit pins, the logging pin); `CARGO_BUILD_JOBS=2 cargo
+test --doc --workspace`; `cargo deny check` (advisories, bans,
+licenses, sources); and, because the regenerated `bindings.ts` and
+two frontend docs changed: `pnpm run lint`, `pnpm run
+format:check` (after one `prettier --write` over the mock union's
+re-wrap), `pnpm run typecheck`, `pnpm run test` — 3014/3014. No
+existing test was deleted, skipped or loosened; the test diff is
+addition-only.
+
+Honest boundaries: the park harness proves the bound at the
+PROBE-SEAM level (the blocking closure never returns) — the exact
+caller-visible shape of a dead mount — but no test drives a real
+stuck stat (a portable hung mount is not constructible; the D-156
+honest boundary, restated here). The before-sync await (T-118, the
+future sync pipeline) will inherit the bound: a pass over a dead
+mount answers within about one budget instead of never. The
+detached probe thread rides D-575's F7 note verbatim: it is
+released by the process exit, and a future graceful-shutdown change
+that drops the runtime instead of exiting must revisit BOTH arms
+(the exit wait's and this probe's) with it.
+
+Follow-ups (reported to the orchestrator, not decided here):
+
+- `projects_list`'s OWN synchronous availability probe
+  (`commands.rs`, D-096) still carries NO budget: the same dead
+  mount that this task bounds for the recheck would hang the
+  command's response instead. Recorded here as the boundary this
+  card does not cross (the audit's finding named the recheck slot);
+  the fix options (its own budget constant, or reuse
+  `PROBE_BUDGET`) are a card's material, not this task's.
+- The graceful-shutdown dependency above extends D-575's F7 note to
+  a second mechanism; folding the wording into one standing note
+  (or leaving two) is an owner's call.
+- The round-1 review's out-of-scope observation (its §5, not this
+  commit): `ipc_tests.rs`'s `DEGRADE_CEILING` doc paragraph is
+  duplicated and the second copy references a `HEALTHY_CEILING`
+  that does not exist — text from T-278's commit (`90e8375`), a
+  dangling rule-11 reference in another task's section. A card's
+  material, not a drive-by fix inside T-606.
+
+Round-1 review addendum (D-576, same task; report
+`/tmp/opencode/review-t-606-r1.md`, opencode-go/deepseek-v4.1-flash
+— VERDICT: REQUEST CHANGES; 1×P1, 1×P2, 4×P3): findings processed
+here —
+
+- P1-1 (taken, the round's core): the detached-probe threads
+  accumulate one per CHECK POINT, not one per project — the
+  pre-round doc's "bounded by the cadence" bounded the RATE, not
+  the TOTAL. The reviewer's mechanism, verified in the installed
+  sources before the fix (rule 2): tokio 1.54.1's blocking pool
+  caps at `max_blocking_threads` 512 (builder.rs:324) and queues
+  tasks past the cap for a thread that a parked probe never frees
+  (pool.rs:493's own comment); `Db::run` shares that pool, so the
+  cap would wedge the app's whole blocking spine and re-create the
+  slot-held-forever silence. Closed by the per-project in-flight
+  marker (reading 5 above, the `parked_probes`/`begin_probe`/
+  `ProbeDone` mechanism in the Solution): a refused re-probe
+  carries the recorded timeout verdict, so the detached threads are
+  bounded by the PROJECT count; the marker clears when the closure
+  finishes (by return OR unwind — a panicked probe must not leave
+  its project permanently skipped), and the battery pins the carry
+  (budget-free, warn-free) and the marker's self-heal (M5/M6).
+- P2-1 (taken): the battery's pass-1 comments claimed "the slot the
+  pass held is free" while the direct entry takes no slot at all.
+  Closed two ways: the comments now state the direct entry is the
+  capture's requirement (a spawned body polls on a runtime thread
+  the thread-local capture cannot see), and the new twin test pins
+  the audit's exact shape — a SPAWNED pass holding the slot
+  mid-hang, returning, freeing it, and the next spawn running.
+- P3-1 (taken): the smoke step asked the tester to see a reason the
+  screen never renders (no `.vue` reads `unavailableReason`; the
+  tooltip is the reason-agnostic D-09 marking — verified). The
+  clause now says the reason rides the event, the screen shows the
+  generic marking, and the WARN is the only visible trace.
+- P3-2 (taken, all three): count ≥ 2 through a real pass (three
+  parked projects, `count=3`); the max-not-sum concurrency bound
+  (three hung probes, elapsed < two budgets — a sequential loop
+  would sit at three); the `probe_timed_out` → available recovery
+  direction (pass 3, through the focus trigger).
+- P3-3 (taken): the spelling pin's `assert_ne` loop was a
+  consequence of the `assert_eq` above it — dropped (the four
+  D-084 classes stay named in the comment).
+- P3-4 (taken): `spawn_recheck`'s and `RecheckSlotGuard`'s docs
+  still read panic-only — both gained the bounded-pass clause (the
+  guard's `Drop` lands within about one budget even when a folder
+  never answers).
+
+Round-2 review addendum (D-576, same task; report
+`/tmp/opencode/review-t-606-r2.md`, opencode-go/hy4-flash —
+VERDICT: LGTM; 0×P0/P1/P2, 1×P3): findings processed here —
+
+- P3 (taken): `begin_probe`'s doc narrated an overlap race the
+  committed code makes impossible — a new flag replaces an old one
+  only when the old reads FINISHED, and the only setter is the old
+  closure's own `ProbeDone::drop`, so a still-running probe's
+  marker is never replaced (the reviewer verified the bound honest
+  and the race unreal; the sentence could have misled a future
+  maintainer into "fixing" the wrong thing — rule 11). Reworded to
+  the true mechanism: overlapping passes cannot double-register; a
+  refusal only ever defers.
+- The round also verified the round-1 fixes on the final state: the
+  marker's check-then-insert is one critical section (two
+  concurrent calls for one id serialize), `ProbeDone` holds a
+  private `Arc` clone (an old closure cannot flip a new flag), the
+  carried verdict preserves the at-least-once contract (an
+  emit-failed earlier pass leaves the cache at the AVAILABLE
+  baseline, so a carried `timed_out` re-emits), the twin test's
+  `!slot.is_taken()` assert is race-free (`block_on` on the handle
+  resolves only after the guard dropped), and the elapsed-time
+  asserts carry the most headroom their oracles allow. The review
+  phase closes with this round (no third round); the wording fix
+  rides the same amended commit.
+
 ### D-577 — T-651: the ActivityDialog spec's settle-drain becomes event-based — the file holds no wall-clock timer; the load-flake mechanism is measured and it is NOT the timing window the card named — 2026-12-12
 
 Problem: the T-427/D-376 Load-more pager suite flaked 1–7 tests

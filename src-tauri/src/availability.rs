@@ -35,7 +35,16 @@
 //! (DB-032's allowance). The probes are blocking file I/O and run on
 //! the blocking pool **after** the `Db::run` read (SYS-001, the
 //! D-096 ordering: a dead drive delays only this pass, never the one
-//! database lock).
+//! database lock). Since T-606 (D-576) each project's folder is
+//! probed on its OWN blocking task under the per-project budget
+//! ([`PROBE_BUDGET`]): the tasks all start together (spawned before
+//! any is awaited; the diff keeps the rows' order), and a folder
+//! whose probe never answers — a hard-mounted share that went away,
+//! D-156's motivating case — degrades to [`Verdict::timed_out`]
+//! instead of hanging the pass: the project is reported unavailable
+//! with the `probe_timed_out` reason, one warn per pass with expired
+//! probes records the degrade, and the OTHER projects keep their
+//! verdicts and events.
 //!
 //! **The diff contract (D-09's "event with the list of changes").**
 //! The last known verdicts live in the [`AvailabilityState`] managed
@@ -77,6 +86,14 @@
 //! guard makes the lifetime compile-time visible). Nothing ever
 //! waits on the slot, and a panic frees it with the unwind (the
 //! guard drops) — a crashed recheck cannot silence every later one.
+//! Neither can a HUNG one since T-606 (D-576): the guard drops when
+//! the pass RETURNS, and the per-project probe budget bounds the
+//! pass — the pre-budget slot was documented against a crash only,
+//! so a pass parked on one dead mount (a stat that never returns)
+//! held it FOREVER: every later focus recheck coalesced into the
+//! dead pass, `state://project-availability` went silent for every
+//! project, and the watch service lost the availability trigger it
+//! re-arms subscriptions on (the audit's 2026-12-10 part-5 P2).
 //!
 //! **Recovery mode** (no database, the T-024 state) is honest the
 //! house way: the recheck takes the [`crate::app_support::managed_db`]
@@ -93,6 +110,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -108,21 +126,50 @@ use crate::db::join_failure_to_app_error;
 use crate::errors::AppError;
 use crate::logging;
 
+/// The per-project probe budget (T-606, D-576): a POLICY constant in
+/// D-575's sense, not a proven bound over every healthy probe. It
+/// covers, with orders of headroom, every healthy project's D-084
+/// probe — four metadata calls, µs–ms locally, well under a second on
+/// a slow-but-alive share — and it deliberately abandons a share that
+/// answers a stat slower than the band: for the availability marking
+/// that share is D-09's "drive disconnected" world, so the project is
+/// reported unavailable rather than the pass parked forever. A false
+/// expiry self-heals at the next check point (the diff contract: a
+/// mount that answers again is a change) — the cheapest false-degrade
+/// in the budget family (D-575's expiry abandoned a healthy write;
+/// this one abandons a verdict the next focus re-derives). The pass's
+/// wall time is ≈ max over projects, not the sum: every probe task is
+/// spawned before any is awaited, so one hung folder delays the
+/// others by zero — not even one budget period.
+pub(crate) const PROBE_BUDGET: Duration = Duration::from_secs(10);
+
 /// One project's availability as this service speaks about it: the
 /// D-084 verdict pair behind the `available`/`unavailable_reason`
 /// fields `projects_list` already serves (D-096), single-sourced here
-/// so the command layer and this event can never drift apart. The
-/// reason spellings are the wire's own snake_case names of the
-/// D-084 verdict classes, not stored database cells.
+/// so the command layer and this event share the reason vocabulary.
+/// The spellings are the wire's own snake_case names of the D-084
+/// verdict classes, not stored database cells — plus one spelling
+/// this service alone produces: `probe_timed_out` (T-606, D-576), a
+/// fact about the AWAIT rather than the filesystem. [`Verdict::probe`]
+/// still answers only the four D-084 classes (`projects_list`, whose
+/// own synchronous probe carries no budget, never reports the fifth);
+/// only [`probe_one`]'s expired budget constructs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Verdict {
     /// Whether all four D-084 probes passed.
     pub(crate) available: bool,
     /// Why [`Verdict::available`] is `false` (`missing`,
-    /// `not_a_directory`, `not_readable`, `no_git_entry`);
+    /// `not_a_directory`, `not_readable`, `no_git_entry` — or
+    /// `probe_timed_out`, the budget expiry);
     /// `None` when the folder is available.
     pub(crate) unavailable_reason: Option<String>,
 }
+
+/// The budget-expiry reason spelling (D-576 reading 3): the one
+/// verdict class about the await, not the filesystem. A named const
+/// because the wire's consumers (the store's reason text, the facade
+/// line) key off the exact spelling.
+const TIMEOUT_REASON: &str = "probe_timed_out";
 
 impl Verdict {
     /// The implicit baseline for a project this session has not probed
@@ -153,6 +200,19 @@ impl Verdict {
             },
         }
     }
+
+    /// The budget-expiry verdict (T-606, D-576): unavailable with the
+    /// timeout reason — a fact about the await, produced only by
+    /// [`probe_one`]'s expired [`PROBE_BUDGET`], never by the D-084
+    /// probe itself. Recorded in the cache like any verdict: the
+    /// diff contract applies verbatim (a still-timed-out recheck is
+    /// silent, a mount that answers again is a change).
+    pub(crate) fn timed_out() -> Verdict {
+        Verdict {
+            available: false,
+            unavailable_reason: Some(TIMEOUT_REASON.to_owned()),
+        }
+    }
 }
 
 /// One entry of the `state://project-availability` diff (§7.10): the
@@ -169,8 +229,11 @@ pub(crate) struct ProjectAvailabilityChange {
     /// The verdict that now holds for the folder.
     pub(crate) available: bool,
     /// Why [`ProjectAvailabilityChange::available`] is `false`, in the
-    /// D-084 reason spellings; `None` when the folder is (again)
-    /// available.
+    /// D-084 reason spellings (`missing`, `not_a_directory`,
+    /// `not_readable`, `no_git_entry`) — plus `probe_timed_out`, the
+    /// per-project probe budget's expiry verdict (T-606, D-576: a
+    /// folder whose probe never answered, the dead-mount world);
+    /// `None` when the folder is (again) available.
     pub(crate) unavailable_reason: Option<String>,
 }
 
@@ -250,7 +313,11 @@ impl RecheckSlot {
 /// The in-flight guard: holds [`RecheckSlot`] for its owner's
 /// lifetime — across `.await`s included (`Send` by construction: it
 /// owns an `Arc`), and freed by `Drop` even on a panic (the unwind
-/// drops it), so a crashed recheck cannot leave the slot stuck taken.
+/// drops it), so a crashed recheck cannot leave the slot stuck taken
+/// — and since T-606 neither can a HUNG one: the pass under it is
+/// bounded by the per-project probe budget, so the guard's `Drop`
+/// lands within about one budget of the spawn even when a folder
+/// never answers.
 pub(crate) struct RecheckSlotGuard {
     slot: Arc<RecheckSlot>,
 }
@@ -263,7 +330,8 @@ impl Drop for RecheckSlotGuard {
 
 /// The session cache behind the diff (module docs): the last verdict
 /// this session recorded per active project id, plus the in-flight
-/// slot that coalesces overlapping spawned rechecks.
+/// slot that coalesces overlapping spawned rechecks and the probe
+/// budget the pass runs under.
 ///
 /// Managed once in the `setup` hook before anything that could fail
 /// (the [`crate::session_paths::SessionPaths`] shape): window events
@@ -279,15 +347,94 @@ pub(crate) struct AvailabilityState {
     /// The recheck coalescing slot ([`spawn_recheck`]); `Arc` so the
     /// spawned task's guard owns a share for the task's lifetime.
     pub(crate) running: Arc<RecheckSlot>,
+    /// The per-project probe budget ([`PROBE_BUDGET`], D-576): a
+    /// plain field on the managed state — the D-156 `with_budget` knob
+    /// shape, because the recheck takes no parameters, so the
+    /// injection point must be reachable from the app. Production is
+    /// the constant; the tests inject a short window so the expiry
+    /// arm is reachable without ten real seconds.
+    probe_budget: Duration,
+    /// One registered probe per project id (T-606, the round-1 review
+    /// P1-1's fix): the flag is flipped by the probe's blocking
+    /// closure when it finishes — by return or unwind, `ProbeDone`'s
+    /// `Drop`. An entry whose flag is still false is a probe an
+    /// earlier pass left DETACHED (a dead mount's stat that never
+    /// returned): the next pass must not spawn a second blocking
+    /// thread for the same project — tokio's blocking pool (which
+    /// `Db::run` shares) has a hard cap and a parked thread never
+    /// returns to it, so one-per-check-point accumulation would
+    /// eventually wedge the whole blocking spine and re-create the
+    /// slot-held-forever silence this task closes. The refusal in
+    /// [`Self::begin_probe`] bounds the detached threads by the
+    /// PROJECT COUNT instead.
+    parked_probes: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl AvailabilityState {
-    /// The empty session state a fresh launch starts from.
+    /// The empty session state a fresh launch starts from: the
+    /// production probe budget.
     pub(crate) fn new() -> Self {
+        Self::with_probe_budget(PROBE_BUDGET)
+    }
+
+    /// The budget knob: `new()` delegates with [`PROBE_BUDGET`], the
+    /// tests pass a shorter window (the constructor is not test-only
+    /// code, so no cfg marker — the D-156 shape).
+    pub(crate) fn with_probe_budget(probe_budget: Duration) -> Self {
         Self {
             last: Mutex::new(HashMap::new()),
             running: Arc::new(RecheckSlot::new()),
+            probe_budget,
+            parked_probes: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Registers this pass's probe of `id`, or refuses it (the
+    /// round-1 review P1-1's fix): `Some(finished)` — no unfinished
+    /// probe of this project exists, a fresh one is registered and
+    /// the flag flips when its blocking closure finishes; `None` — a
+    /// probe this session already detached for this project is still
+    /// parked, so the pass carries [`Verdict::timed_out`] for it
+    /// instead of parking a second blocking thread. The refusal is
+    /// what bounds the detached threads by the project count, not the
+    /// check-point count (the field's doc above).
+    ///
+    /// Overlapping passes (the module docs' at-least-once world)
+    /// cannot double-register: a new flag replaces an old one only
+    /// when the old reads finished, and the only setter is the old
+    /// closure's own `Drop` — so a still-running probe's marker is
+    /// never replaced, and the replaced flag's already-set value is
+    /// simply discarded. A refusal only ever defers.
+    fn begin_probe(&self, id: &str) -> Option<Arc<AtomicBool>> {
+        let mut parked = self
+            .parked_probes
+            .lock()
+            .expect("the parked-probe registry is locked only inside short synchronous sections");
+        if parked
+            .get(id)
+            .is_some_and(|finished| !finished.load(Ordering::Acquire))
+        {
+            return None;
+        }
+        let finished = Arc::new(AtomicBool::new(false));
+        parked.insert(id.to_owned(), Arc::clone(&finished));
+        Some(finished)
+    }
+
+    /// Whether the project's probe from an earlier pass is still
+    /// unfinished (its closure has neither returned nor unwound).
+    /// Test-only by design, the `RecheckSlot::is_taken` precedent:
+    /// production asks the same question through [`Self::begin_probe`]
+    /// and acts on it; the ipc battery polls this for the marker's
+    /// recovery rendezvous (a released park must be observed finished
+    /// before the next pass re-probes).
+    #[cfg(test)]
+    pub(crate) fn probe_unfinished(&self, id: &str) -> bool {
+        self.parked_probes
+            .lock()
+            .expect("the parked-probe registry is locked only inside short synchronous sections")
+            .get(id)
+            .is_some_and(|finished| !finished.load(Ordering::Acquire))
     }
 
     /// Computes the changes `probes` carry against the cache, without
@@ -341,8 +488,9 @@ impl AvailabilityState {
 
 /// The DB-032 recheck every check point shares: read the active
 /// projects (ALG-001's order — the probe order the event's diff
-/// keeps), probe each folder on the blocking pool (D-084, SYS-001,
-/// after the transaction — the D-096 ordering), diff against the
+/// keeps), probe each folder on its own blocking task on the pool
+/// (D-084, SYS-001, after the transaction — the D-096 ordering, each
+/// project under its budget since T-606, D-576), diff against the
 /// session cache, and emit `state://project-availability` when the
 /// diff is non-empty.
 ///
@@ -353,7 +501,11 @@ impl AvailabilityState {
 /// gate. Failures propagate in the §7.10 `AppError` shape — the
 /// honest `NoDatabase` answer in recovery mode, the classified store
 /// errors otherwise — and emit nothing: a read that could not see the
-/// project list has no diff worth claiming.
+/// project list has no diff worth claiming. An expired probe budget
+/// is NOT a failure: the project's verdict is the timeout verdict and
+/// the pass proceeds (one warn per pass with expired probes records
+/// the degrade; a pass that only CARRIES earlier expiries — parked
+/// probes skipped, not re-awakened — logs nothing new).
 pub(crate) async fn recheck_and_emit<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<Vec<ProjectAvailabilityChange>, AppError> {
@@ -364,19 +516,65 @@ pub(crate) async fn recheck_and_emit<R: Runtime>(
                 .map_err(projects_store_to_app_error)
         })
         .await?;
-    // The probes (D-084) are blocking file I/O over live folders: they
-    // run on the blocking pool, after the transaction — a dead drive
-    // delays only this pass, never the one database lock.
-    let probes = tauri::async_runtime::spawn_blocking(move || {
-        rows.into_iter()
-            .map(|project| {
-                let verdict = Verdict::probe(Path::new(&project.path));
-                (project.id, verdict)
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .map_err(join_failure_to_app_error)?;
+    // The probes (D-084) are blocking file I/O over live folders, so
+    // they run on the blocking pool, after the transaction — the
+    // D-096 ordering: a dead drive delays only this pass, never the
+    // one database lock. Each project's folder runs on its OWN
+    // blocking task under the per-project budget (T-606, D-576):
+    // every task is spawned before any is awaited, so the probes run
+    // concurrently and the results keep the rows' `sort_order` — one
+    // hung folder delays nobody else's verdict, and the pass's wall
+    // time is ≈ the slowest probe, not the sum. A project whose probe
+    // an earlier pass left parked is carried, not re-probed (the
+    // round-1 P1-1 dedup): its verdict is the timeout verdict, the
+    // same one the cache recorded, so the diff stays silent for it.
+    let budget = app.state::<AvailabilityState>().probe_budget;
+    let launches = {
+        let state = app.state::<AvailabilityState>();
+        let mut launches = Vec::with_capacity(rows.len());
+        for project in rows {
+            match state.begin_probe(&project.id) {
+                Some(finished) => launches.push(ProbeLaunch::Task(tauri::async_runtime::spawn(
+                    probe_one(project.id, project.path, budget, finished),
+                ))),
+                None => launches.push(ProbeLaunch::Carried((project.id, Verdict::timed_out()))),
+            }
+        }
+        // The managed-state guard ends here, before the join loop's
+        // awaits: every lock section it spans is synchronous (rule 7).
+        launches
+    };
+    let mut probes = Vec::with_capacity(launches.len());
+    let mut timed_out = 0_usize;
+    for launch in launches {
+        let pair = match launch {
+            ProbeLaunch::Task(task) => {
+                // Two joins to unwrap: this task's own (a panic in the
+                // probe wrapper fails the pass) and the blocking
+                // probe's (the pre-T-606 panic semantics, preserved:
+                // the pass fails, the fire-and-forget callers log it
+                // through `availability_check_failed`, and the slot
+                // frees with the unwind).
+                let outcome = task
+                    .await
+                    .map_err(join_failure_to_app_error)?
+                    .map_err(join_failure_to_app_error)?;
+                timed_out += usize::from(outcome.timed_out);
+                (outcome.id, outcome.verdict)
+            }
+            // Not an expiry: the verdict is carried from the
+            // still-parked probe, so it counts toward no warn line
+            // (the count states what this pass's budgets saw).
+            ProbeLaunch::Carried(pair) => pair,
+        };
+        probes.push(pair);
+    }
+    if timed_out > 0 {
+        // One line per pass with expired probes (the pass is the
+        // episode): the expired count and the budget are numbers —
+        // class-only, rule 8.
+        logging::availability_probe_timed_out(timed_out, budget);
+    }
 
     let state = app.state::<AvailabilityState>();
     let changes = state.diff_against_last(&probes);
@@ -405,7 +603,10 @@ pub(crate) async fn recheck_and_emit<R: Runtime>(
 /// task return immediately (focus storms coalesce into the running
 /// probe pass; the next focus rechecks again — a skipped run never
 /// loses a verdict change for longer than one check point). The
-/// guard frees the slot when the task ends or panics.
+/// guard frees the slot when the task ends, panics — or, since
+/// T-606, merely has a probe hang: the pass is bounded by the
+/// per-project budget, so even a dead-mount pass RETURNS within
+/// about one budget and drops the guard.
 ///
 /// Failures are logged through the facade, never propagated: the
 /// callers (the shared session tail, the window-event route) have no
@@ -459,6 +660,194 @@ pub(crate) enum WindowEventReaction {
     /// The event does not recheck (anything but a focus gain — losing
     /// focus, resizes, theme changes, close requests, …).
     Ignored,
+}
+
+/// One project's probe outcome for the pass: the id–verdict pair the
+/// cache consumes, and whether the pair is the budget's expiry
+/// verdict — the pass logs the count once (the pass is the episode,
+/// D-576 reading 5); downstream the pair is an ordinary verdict.
+struct ProbeOutcome {
+    id: String,
+    verdict: Verdict,
+    timed_out: bool,
+}
+
+/// One row's launch decision from [`AvailabilityState::begin_probe`]:
+/// the spawned bounded probe, or the carried timeout verdict of a
+/// project whose earlier probe is still parked. Kept in row order so
+/// the collected `probes` preserve `sort_order` (ALG-001) whichever
+/// arm a row took.
+enum ProbeLaunch {
+    Task(tauri::async_runtime::JoinHandle<Result<ProbeOutcome, tauri::Error>>),
+    Carried((String, Verdict)),
+}
+
+/// The probe closure's completion flag, flipped by `Drop` — the
+/// normal return AND a panic's unwind included (the
+/// [`RecheckSlotGuard`] shape): the marker
+/// [`AvailabilityState::begin_probe`] consults must clear exactly
+/// when the closure dies, whichever way it dies, or a dead probe
+/// would leave its project marked "still parked" forever.
+struct ProbeDone(Arc<AtomicBool>);
+
+impl Drop for ProbeDone {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// Probes one project's folder on its own blocking task under the
+/// per-project budget (T-606, D-576): the D-084 probe is a
+/// `spawn_blocking` closure — the blocking-pool placement the D-096
+/// ordering demands — and the whole spawn-and-join region runs under
+/// the budget (the D-156/D-575 whole-region argument: a blocking pool
+/// slow to START the probe degrades at the same budget a parked one
+/// does).
+///
+/// On expiry the verdict is [`Verdict::timed_out`] and the parked
+/// blocking task is NOT cancelled: `spawn_blocking` has no cancel
+/// seam, the dropped handle detaches the thread, and it is released
+/// by the process exit — D-575's F7 note, applying verbatim (a future
+/// graceful-shutdown change must revisit both arms). The detached
+/// threads are bounded by the PROJECT COUNT, not the check-point
+/// count: `begin_probe` refuses a second probe while the project's
+/// earlier one is still parked (the round-1 review P1-1's fix — one
+/// per check point would eventually exhaust tokio's blocking pool,
+/// which `Db::run` shares, and re-create the very silence this task
+/// closes). A probe that PANICS still fails the pass (the join error
+/// propagates): the pre-T-606 semantics, preserved — and its
+/// `ProbeDone` unwind clears the marker, so later passes probe again.
+async fn probe_one(
+    id: String,
+    path: String,
+    budget: Duration,
+    finished: Arc<AtomicBool>,
+) -> Result<ProbeOutcome, tauri::Error> {
+    let joined = tauri::async_runtime::spawn_blocking(move || {
+        // The completion flag's RAII half (see `ProbeDone`): dropped
+        // when this closure returns or unwinds.
+        let _finished = ProbeDone(Arc::clone(&finished));
+        // The tests' hung-mount harness (a portable stuck stat is not
+        // constructible — D-156/D-575's honest boundary): a probe of
+        // a registered path parks BEFORE the real D-084 calls, the
+        // exact shape of a stat on a dead hard mount. Compiled only
+        // under `cfg(test)` (the `on_window_event` cfg-branch
+        // precedent); production builds see none of it.
+        #[cfg(test)]
+        probe_park::hold_if_parked(Path::new(&path));
+        Verdict::probe(Path::new(&path))
+    });
+    match tokio::time::timeout(budget, joined).await {
+        Ok(joined) => Ok(ProbeOutcome {
+            id,
+            verdict: joined?,
+            timed_out: false,
+        }),
+        Err(_elapsed) => Ok(ProbeOutcome {
+            id,
+            verdict: Verdict::timed_out(),
+            timed_out: true,
+        }),
+    }
+}
+
+/// The hung-mount harness for this module's tests (T-606): a portable
+/// stuck mount is not constructible, so a test registers the path
+/// whose probe must park — [`hold_if_parked`] (called from the
+/// blocking closure above) blocks exactly the way a stat on a dead
+/// hard mount does: it does not return until the test drops its
+/// [`ParkGuard`] at teardown, which wakes every waiter so no thread
+/// stays parked past the test. Keyed by path, so parallel tests park
+/// their own projects without interference. `#[cfg(test)]` all the
+/// way down: production builds compile none of it.
+#[cfg(test)]
+pub(crate) mod probe_park {
+    use std::{
+        path::{Path, PathBuf},
+        sync::{Arc, Condvar, Mutex},
+    };
+
+    /// One parked path: the release flag the waiters poll and the
+    /// condvar they block on (the flag's guard lives across the whole
+    /// wait — rule 7).
+    struct Slot {
+        released: Mutex<bool>,
+        woken: Condvar,
+    }
+
+    /// The live parks: a `Vec` of (path, slot) pairs (`HashSet::new`
+    /// is not const), one entry per [`park`] call.
+    static SLOTS: Mutex<Vec<(PathBuf, Arc<Slot>)>> = Mutex::new(Vec::new());
+
+    /// The lock-failure spelling shared by every registry/section
+    /// lock in this harness (the module's own house phrasing).
+    const LOCK_EXPECT: &str =
+        "the probe-park registry is locked only inside short synchronous sections";
+
+    /// Registers `path` as hung: every probe of that path parks until
+    /// the returned guard drops.
+    pub(crate) fn park(path: PathBuf) -> ParkGuard {
+        let slot = Arc::new(Slot {
+            released: Mutex::new(false),
+            woken: Condvar::new(),
+        });
+        SLOTS
+            .lock()
+            .expect(LOCK_EXPECT)
+            .push((path, Arc::clone(&slot)));
+        ParkGuard { slot }
+    }
+
+    /// The blocking closure's half: parks while `path` is registered.
+    /// The registry lock is NOT held across the wait — only the
+    /// slot's own flag guard is, across the whole condvar wait.
+    pub(crate) fn hold_if_parked(path: &Path) {
+        let slot = SLOTS
+            .lock()
+            .expect(LOCK_EXPECT)
+            .iter()
+            .find(|(parked, _)| parked.as_path() == path)
+            .map(|(_, slot)| Arc::clone(slot));
+        let Some(slot) = slot else {
+            return;
+        };
+        let mut released = slot
+            .released
+            .lock()
+            .expect("the probe-park slot is locked only by its guard and its waiters");
+        while !*released {
+            released = slot
+                .woken
+                .wait(released)
+                .expect("the probe-park slot is locked only by its guard and its waiters");
+        }
+    }
+
+    /// The test-side registration guard: dropping it releases every
+    /// waiter of the parked path and forgets the park (later probes
+    /// of the path run for real).
+    pub(crate) struct ParkGuard {
+        slot: Arc<Slot>,
+    }
+
+    impl Drop for ParkGuard {
+        fn drop(&mut self) {
+            *self
+                .slot
+                .released
+                .lock()
+                .expect("the probe-park slot is locked only by its guard and its waiters") = true;
+            self.slot.woken.notify_all();
+            // Forget the park after the wake: later probes of the
+            // path run for real, and a concurrent `hold_if_parked`
+            // that already holds the slot leaves through the released
+            // flag either way.
+            SLOTS
+                .lock()
+                .expect(LOCK_EXPECT)
+                .retain(|(_, parked)| !Arc::ptr_eq(parked, &self.slot));
+        }
+    }
 }
 
 /// The DB-032 window trigger: route one window event to the recheck
@@ -546,6 +935,56 @@ mod tests {
         assert!(
             slot.try_take().is_some(),
             "the freed slot is takeable again"
+        );
+    }
+
+    #[test]
+    fn the_probe_budget_is_the_recorded_ten_seconds() {
+        // D-576 reading 2: the POLICY constant, not a config key —
+        // pinned as the literal so a silent value change reddens here
+        // (the `MUTATION_REFRESH_BUDGET` literal-pin precedent). The
+        // derivation lives in the constant's doc; the pin only keeps
+        // the value and the doc from drifting apart.
+        assert_eq!(PROBE_BUDGET, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn new_delegates_the_production_budget_and_the_knob_overrides_it() {
+        // The D-156 knob shape: `new()` is the production constant
+        // (every real launch), `with_probe_budget` is the tests'
+        // short window — pinned so a wiring mistake (a swapped or
+        // hard-coded default) cannot hide behind the constructor.
+        assert_eq!(
+            AvailabilityState::new().probe_budget,
+            PROBE_BUDGET,
+            "`new()` must launch with the production budget"
+        );
+        let short = Duration::from_millis(150);
+        assert_eq!(
+            AvailabilityState::with_probe_budget(short).probe_budget,
+            short,
+            "the knob must carry exactly the budget it was given"
+        );
+    }
+
+    #[test]
+    fn the_timeout_verdict_is_unavailable_with_its_own_reason() {
+        // D-576 reading 3: the expiry's own spelling — the FIFTH
+        // reason class, a fact about the await, not the filesystem:
+        // `Verdict::probe` still answers only D-084's four (missing,
+        // not_a_directory, not_readable, no_git_entry — the distinct
+        // classes the exact literal below cannot collide with). Pinned
+        // as the exact literal because the wire's consumers (the
+        // store's reason text, the facade line) key off the spelling.
+        let verdict = Verdict::timed_out();
+        assert!(
+            !verdict.available,
+            "an expired probe marks the project unavailable"
+        );
+        assert_eq!(
+            verdict.unavailable_reason.as_deref(),
+            Some("probe_timed_out"),
+            "the expiry's own reason spelling"
         );
     }
 

@@ -3565,8 +3565,11 @@ export type ProjectAvailabilityChange_Deserialize = {
 	available: boolean,
 	/**
 	 *  Why [`ProjectAvailabilityChange::available`] is `false`, in the
-	 *  D-084 reason spellings; `None` when the folder is (again)
-	 *  available.
+	 *  D-084 reason spellings (`missing`, `not_a_directory`,
+	 *  `not_readable`, `no_git_entry`) — plus `probe_timed_out`, the
+	 *  per-project probe budget's expiry verdict (T-606, D-576: a
+	 *  folder whose probe never answered, the dead-mount world);
+	 *  `None` when the folder is (again) available.
 	 */
 	unavailable_reason?: string | null,
 };
@@ -3589,8 +3592,11 @@ export type ProjectAvailabilityChange_Serialize = {
 	available: boolean,
 	/**
 	 *  Why [`ProjectAvailabilityChange::available`] is `false`, in the
-	 *  D-084 reason spellings; `None` when the folder is (again)
-	 *  available.
+	 *  D-084 reason spellings (`missing`, `not_a_directory`,
+	 *  `not_readable`, `no_git_entry`) — plus `probe_timed_out`, the
+	 *  per-project probe budget's expiry verdict (T-606, D-576: a
+	 *  folder whose probe never answered, the dead-mount world);
+	 *  `None` when the folder is (again) available.
 	 */
 	unavailable_reason: string | null,
 };

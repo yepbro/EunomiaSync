@@ -1551,7 +1551,15 @@ through, a non-regular entry never opened, and a file above a
 16 MiB cap never read whole (T-589/D-532, the entry-kind verdict
 living in `eunomia-fs`'s `resolve_target_path`); the
 verdicts are readable by any caller through the `projects_list`
-column carrier). On Linux, the `fs.inotify.max_user_watches` limit must be
+column carrier). The availability events those subscriptions re-arm
+on cannot themselves go silent from one dead mount: since T-606
+(D-576) every recheck probes each project's folder on its own task
+under a per-project budget (10 s, the D-156/D-575 mechanism), so a
+folder whose probe never answers degrades to the `probe_timed_out`
+verdict — the other projects keep their events, the pass completes,
+and the in-flight slot that coalesces focus storms is released in
+bounded time instead of being held forever by the hung pass (the
+2026-12-10 audit's part-5 P2). On Linux, the `fs.inotify.max_user_watches` limit must be
 respected: an event-queue overflow degrades to one full re-check
 through the `Backend` event (SYS-010), while a REFUSED watch (an
 unwatchable root, the watch limit itself, or a refused re-arm the

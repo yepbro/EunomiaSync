@@ -502,9 +502,12 @@ export function toVariantRecord(
 // of an active row or a reset.
 // ---------------------------------------------------------------------------
 
-/** The D-084 unavailable-reason spellings (single-sourced in the backend's
- * `Verdict::probe`; mirrored here so a mock verdict cannot invent one). */
-export type MockUnavailableReason = 'missing' | 'not_a_directory' | 'not_readable' | 'no_git_entry'
+/** The unavailable-reason spellings the wire can carry (single-sourced
+ * in the backend's `Verdict::probe` plus `probe_timed_out`, the
+ * availability service's probe-budget expiry; mirrored here so a mock
+ * verdict cannot invent one). */
+export type MockUnavailableReason =
+  'missing' | 'not_a_directory' | 'not_readable' | 'no_git_entry' | 'probe_timed_out'
 
 /**
  * One probe verdict for [`applyMockAvailability`]. An available folder

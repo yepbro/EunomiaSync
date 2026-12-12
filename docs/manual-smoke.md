@@ -827,7 +827,16 @@ step 6 produces it.)
    project unavailable — the circle-slash icon with the visible
    "unavailable" text, and the two actions "Locate…" / "Archive"
    render under the marking (D-09; the state is told apart without
-   color — NFR-020).
+   color — NFR-020). A folder that sits on a dead mount instead
+   (a hard-mounted share that went away) needs no move: focus the
+   window and, after the recheck's per-project probe budget (10 s,
+   T-606/D-576), the column marks the project unavailable — the
+   screen's generic D-09 marking (the `probe_timed_out` reason rides
+   the event, not the screen; the log's WARN is the only visible
+   trace, naming the expired count) — while the OTHER columns'
+   availability changes keep arriving (the marking, not the whole
+   event flow, degrades). The next focus re-probes: a mount that
+   answers again clears the marking by itself.
 2. Press "Locate…" and cancel the OS picker: nothing is sent, the
    column stays unavailable, the region shows no error.
 3. Press "Locate…" again and pick a non-Git folder: the region alert

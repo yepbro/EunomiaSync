@@ -112,7 +112,9 @@ export type ProjectColumn = {
   readonly status: ProjectStatus
   /**
    * Why the column is unavailable, in the D-084 verdict spellings
-   * (`missing`, `not_a_directory`, `not_readable`, `no_git_entry`);
+   * (`missing`, `not_a_directory`, `not_readable`, `no_git_entry`),
+   * plus `probe_timed_out` — the availability service's probe-budget
+   * expiry (T-606), a fact about the await, not the filesystem;
    * null while the folder is available (D-09's text half).
    */
   readonly unavailableReason: string | null

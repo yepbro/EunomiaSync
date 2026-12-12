@@ -2929,6 +2929,31 @@ pub(crate) fn availability_emit_failed(error: &tauri::Error) {
     );
 }
 
+/// Project-folder probes timed out under their budget (T-606, D-576):
+/// `count` probes of one pass did not answer within
+/// [`PROBE_BUDGET`](crate::availability::PROBE_BUDGET) — the
+/// dead-mount world (D-156's motivating case; D-084's probes are
+/// separate OS calls over a live folder, and a hard-mounted share
+/// that goes away can make one never return) — and those projects are
+/// reported unavailable with the `probe_timed_out` reason instead of
+/// hanging the pass. `warn`, not `error`: the pass still succeeded —
+/// every project answered, the diff was emitted — and the degrade
+/// self-heals at the next check point (the diff contract: a mount
+/// that answers again is a change). One line per pass (the pass is
+/// the episode — the D-156/T-278 ruling's analog); the count and the
+/// budget's milliseconds are the whole payload — numbers, never user
+/// content (SEC-008's class-only posture, rule 8). A pass whose every
+/// probe answered logs nothing, as before.
+pub(crate) fn availability_probe_timed_out(count: usize, budget: Duration) {
+    tracing::warn!(
+        target: "eunomia::availability",
+        count,
+        budget_ms = budget.as_millis(),
+        "project-folder probes exceeded the budget; the projects are \
+         reported unavailable (probe_timed_out)"
+    );
+}
+
 /// The watch service's backend failed to START (D-137's follow-up 1,
 /// D-155): `file_watch::spawn_service` refused to construct the
 /// watcher (the instances limit at `inotify_init`, a resource error)
@@ -5743,6 +5768,41 @@ mod tests {
                 && log.contains("budget_ms=9000"),
             "the expiry line is WARN and carries its message and the passed budget in \
              milliseconds, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn the_availability_probe_timeout_line_is_a_warn_with_count_and_budget() {
+        // T-606 (D-576): the budget expiry is a degraded PASS, not a
+        // failed one — every project answered, the event was emitted —
+        // so WARN, not ERROR (the `availability_check_failed` shape is
+        // a different world), and the payload is class-only: the
+        // expired count and the budget's milliseconds, numbers never
+        // user content (rule 8). The values driven here are the
+        // test's OWN, not the production constant: the pin proves the
+        // fields are the PASSED ones, so hard-coded values cannot
+        // fake it (the D-575 expiry-pin precedent).
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Warn)
+            .expect("building the subscriber must work");
+
+        tracing::subscriber::with_default(subscriber, || {
+            availability_probe_timed_out(3, Duration::from_secs(9));
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains(" WARN ")
+                && log.contains(
+                    "project-folder probes exceeded the budget; the projects are \
+                     reported unavailable (probe_timed_out)"
+                )
+                && log.contains("count=3")
+                && log.contains("budget_ms=9000"),
+            "the timeout line is WARN and carries its message, the passed count \
+             and the passed budget in milliseconds, got: {log}"
         );
         drop(temp);
     }
