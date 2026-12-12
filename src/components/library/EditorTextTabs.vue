@@ -32,7 +32,7 @@
 // the catch is the documented no-op).
 import { ref, useId, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ipc } from '../../ipc'
+import { ipc, asAppErrorWire } from '../../ipc'
 import MarkdownPreview from '../ui/MarkdownPreview.vue'
 import VariantTextField from './VariantTextField.vue'
 import type { FieldMessage } from './useInstructionDraft'
@@ -123,10 +123,24 @@ const refreshPreview = async (): Promise<void> => {
   const request = ++previewRequest
   let answer: PreviewPayload
   try {
-    answer = await ipc.commands.markdownPreview(previewedText())
-  } catch {
-    // Unreachable per the command's contract (the pipeline is
-    // total); keeping the previous preview beats blanking the panel.
+    answer = await ipc.commands.markdownPreview(previewedText(), null)
+  } catch (error) {
+    const envelope = asAppErrorWire(error)
+    if (envelope?.code === 'E_VALIDATION' && envelope.params['field'] === 'text') {
+      // The command is fallible on the §6.9 length cap (T-627/D-558):
+      // a draft over the stored cap is refused, and the Preview tab
+      // must not keep showing the PREVIOUS draft's render — that
+      // reads as a current render of the overflowing text. Clearing
+      // the stale document hands the surface to the field's own
+      // over-limit state.
+      if (request === previewRequest) {
+        previewHtml.value = ''
+        previewWarnings.value = []
+      }
+      return
+    }
+    // A transport-class failure is not the draft's fault: keeping the
+    // last good render beats blanking the panel.
     return
   }
   if (request === previewRequest) {

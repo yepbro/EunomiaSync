@@ -3039,8 +3039,25 @@ export const mockCommands: IpcCommands = {
     return updatedInstructionRow(state, id)
   },
 
-  /** `markdown_preview` (§7.10, SEC-005/D-15): sanitized HTML + warnings. */
-  async markdownPreview(text) {
+  /** `markdown_preview` (§7.10, SEC-005/D-15): sanitized HTML + warnings.
+   * The §6.9 cap twin (T-627/D-558): the real command refuses draft-surface
+   * text over the stored cap with the typed `E_VALIDATION`
+   * (field/reason/length, no content echo); the stand-in answers the same
+   * shape so the UI's over-cap surface is pinnable. The count is code
+   * points, matching the Rust `chars().count()` and the store's validator.
+   * The `build_preview` source (the D-558 seam) is exempt: the File-preview
+   * aggregate is store-composed from fields capped at save time. */
+  async markdownPreview(text, source) {
+    if (source !== 'build_preview') {
+      const length = [...text].length
+      if (length > 262144) {
+        return rejectWith('E_VALIDATION', 'errors.validation', {
+          field: 'text',
+          reason: 'preview text is at most 262144 characters',
+          length: String(length),
+        })
+      }
+    }
     return renderMarkdownPreview(text)
   },
 

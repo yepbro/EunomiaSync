@@ -90260,3 +90260,191 @@ against the code (the table is the report's), the T-610 checkpoint's
 four obligations confirmed present, the test audit clean — no new
 findings at any priority, verdict APPROVE. The review phase ends here
 (two rounds, no third); the commit stands amended once, after round 1.
+
+### D-558 — The preview render and the platform install join the blocking pool; the §6.9 cap bounds `markdown_preview`'s unbounded IPC text; D-083's inline reading superseded — 2026-12-12
+
+Problem: the 2026-12-10 backend audit (REPORT.md part-4, P3
+"cpu-and-blocking-work-on-the-async-runtime") found two synchronous
+bodies of unbounded duration running on the async workers, against
+SYS-001's discipline: (1) `markdown_preview` parsed and sanitized the
+IPC `text` inline (commands.rs — pulldown-cmark, then html5ever) with
+no input cap, while the STORED form of the same text is capped by
+migration 0001's `content` CHECK — the cap a UI rule enforces never
+reached the command that renders the draft; (2) `update.install`
+(plugin 2.14.1) ran inline on the runtime worker — the AppImage arm
+is a rename plus a write, and the deb arm escalates through
+`pkexec`/`zenity`/`sudo`, parking the worker for as long as a
+privilege dialog stays open. D-083 had recorded the inline render as
+a deliberate reading; its premise priced the render against the
+editor's §6.9 caller-side ceiling, which nothing enforces on the
+wire (the audit's point, and the exact gap D-083's own round-1
+review already flagged in its wording).
+
+Solution: `spawn_blocking` for both, the §6.9 length cap for the
+preview, decided in six forks:
+
+(1) CAP SEMANTICS — code points, not bytes. The audit's "262,144
+bytes" is imprecise: the migration's CHECK `length(content) <=
+262144` counts SQLite characters (code points), and the save
+validator enforces `chars().count()` (`validate_variant_text`), so
+"the same cap as storage" IS the code-point count. The preview cap
+checks `text.chars().count() > VARIANT_TEXT_LIMIT` inside the
+blocking hop — the linear count never runs on an async worker either.
+(2) CAP FORM — one spelling. core's `VARIANT_TEXT_LIMIT` becomes
+`pub` and the command imports it (the D-039
+single-validation-path reading extended to the draft preview): the
+storage CHECK, the save validators and the preview command share the
+constant the validator owns; no second literal in commands.rs. The
+test pins the §6.9 numbers as its own literals (the variants_tests
+form), so a cap drift reddens both arms.
+(3) REFUSAL SHAPE — the store's `VariantTextTooLong` mapper shape:
+`E_VALIDATION` with `field: "text"`, the rule in `reason`, the
+measured `length` as params; NO value echo — the overflowing text is
+exactly the unbounded caller input rule 6/8 keeps off the wire and
+the log (the D-115/D-553 echo discipline for unbounded content).
+(4) ONLY THE LENGTH GATE. D-083's as-is reading survives for
+content: the preview renders the draft (NUL, reserved markers and
+warnings observed as-is, D-15) and the save path keeps enforcing the
+other §6.9 rules; the length here is a resource bound on unbounded
+IPC input, not a save rule. No second validation gate is invented.
+(5) PLACEMENT — one blocking hop per command. The render (cap check
+included) moves into a single `tauri::async_runtime::spawn_blocking`
+inside the command body; the install call moves into
+[`install_update_with`] — the seam BOTH the production adapter and
+the witness battery drive, so every install path (release, startup
+composition, tests) rides the blocking pool. The download stays on
+the async workers (network I/O is an await, not a block). The join
+failure maps through `db::join_failure_to_app_error` (the
+session_paths precedent; panic/cancellation fallback) and crosses
+the log edge too — the `db_backups_list` form: the join arm is
+mapped WITHOUT `?`, so the finished `Result` runs
+`inspect_err(logging::markdown_preview_failed)` on every failure
+branch, §10's every-error rule with no unmapped arm (round-1 P2-1).
+(6) WITNESS 'STATIC — the honest cost of (5): a spawn_blocking
+closure needs `'static`, so `install_update_with`/`install_release_with`
+gained `+ Send + 'static` on the witness bound and the seven borrowed
+test witnesses became owned captures (`Arc<AtomicUsize>` counters,
+`Arc<Mutex<Vec<u8>>>` byte buffers) — the witness now runs on the
+blocking pool in tests exactly as production does.
+
+Also superseded: D-083's "no log edge" clause. The command can now
+fail (`E_VALIDATION`), so §10's every-error rule applies:
+`logging::markdown_preview_failed` joins the facade over the
+Library target, its params class-only (field, reason, length — no
+content). ARCHITECTURE.md's non-database/registration description
+stays true unchanged; docs/spec.md §7.10's `markdown_preview` note
+gains the cap clause (wire-visible behavior).
+
+Tests (falsifiability stated per test): the cap pair over the real
+mock-IPC envelope — text at exactly 262,144 code points renders whole
+(the full run is counted into the HTML, so a truncating render fails
+the count, not just a missing substring), one more is the typed
+refusal with `field`/`length`/`reason` and no content echo; the
+code-point semantics get their OWN pair (round-1 P2-2): a
+two-byte-per-character text of exactly 262,144 code points (524,288
+bytes) renders and one more wide code point is refused with the
+code-point length — so a `text.len()` mutant reddens while both ASCII
+arms stay green (mutation: cap check removed → red, verified; unit
+mutation `len()` → red on the wide pair by construction); the
+executor pins in the db_tests.rs D-034 source-pin form — the
+`markdown_preview` command region must contain
+`async_runtime::spawn_blocking(` exactly once (mutation: inline
+render → red, verified) and the `install_update_with` REGION (not the
+whole module, round-1 P3-3) exactly once for the install hop
+(mutation: inline install → red, verified); the dialog scenario in
+its deterministic no-timing form — a witness installer signals entry
+and parks on a channel (the fake open dialog), an async ping/pong
+round trip through a spawned relay task completes while it is parked,
+release lets the install complete (`Installed`, witness run once). The
+test's name is the survivability claim its oracle can see —
+`a_parked_install_keeps_scheduling_live_and_completes_on_release`
+(round-1 P2-3: the earlier name asserted "does not block the async
+workers", which this rendezvous cannot prove). Oracle boundary,
+stated honestly: the parked-witness test cannot distinguish an inline
+install on a spare worker from a blocking-pool install (tokio has
+multiple async workers) — the mechanism half is carried by the source
+pins, which the mutations above prove mutation-sensitive; the
+rendezvous test proves the parked state is survivable and scheduling
+stays live through it (a runtime-wedging install would hang the
+rendezvous, not silently pass).
+
+Zone note: the diffs outside the card's declared frozen zones
+(commands.rs markdown_preview region + updater.rs + their tests +
+DECISIONS.md + docs) are three, all recorded here: the `logging.rs`
+edge (unclaimed module; the mechanical §10 consequence of the new
+reachable `Err`), core's one-word `pub` on the cap constant (fork 2's
+single-spelling decision), and the regenerated `src/bindings.ts` (the
+standard specta consequence — the command's doc comment rides the TS
+export; the signature is byte-identical). The round-1 review also
+reached the two frontend consumers' contract comments and the editor
+Preview tab (below); those files are unclaimed territory too.
+
+Known consequence (round-1 review P1-1) — RESOLVED by owner ruling
+2026-12-12 (variant 1, the cap-exempt seam for File-preview; the
+escalation card is closed):
+
+`markdown_preview` has a second consumer besides the editor — the
+MAIN-033 File-preview modal renders `project_build_preview`'s text
+through this command. That text is composed server-side from
+already-capped stored fields, and its bound is the assignment count,
+not DB-006, so a large project's build text can legitimately exceed
+262,144 code points. The cap as originally landed turned that
+legitimate aggregate into a typed `E_VALIDATION`.
+
+THE SEAM'S FORM (decided per the readings, before the code): the
+boundary-discipline shape — a private, framework-free render half
+plus a thin command shell — combined with the owner's second-named
+option, a typed parameter flag:
+
+(1) `preview_render(text: String) -> MarkdownPreview` is the private
+render half: the two-pass pipeline, NO cap, no framework types —
+the pure function the shell calls (SYS-001's blocking body, shared
+by BOTH surfaces in one `spawn_blocking` hop).
+(2) The command grows ONE typed, closed flag —
+`source: Option<PreviewSource>`, `PreviewSource { draft,
+build_preview }` (serde snake_case; specta `Type`). `None`/`draft` —
+the editor's live draft and every other arbitrary-user-text surface:
+the §6.9 IPC cap applies as before, and those callers' CONTRACT
+does not change (only the mechanical new argument). `build_preview`
+— the MAIN-033 surface: no IPC cap, because its input is already
+store-capped per field at save time (a different threat model from
+arbitrary IPC text).
+(3) "Do not extend the wire contract of arbitrary text": the flag is
+an enum, not a string — it adds no free-text vocabulary, and the
+cap-bearing draft surface keeps its exact old contract. The flag's
+only legitimate sender is the File-preview dialog.
+(4) Threat record, stated honestly: the flag is forgeable by an IPC
+client, and grants no privilege worth guarding — the render already
+runs on the blocking pool (the worker-refusal failure mode is gone
+with SYS-001's hop), any parse already paid its transport and
+deserialization cost before the cap could fire, and the only IPC
+client is the app's own webview (main-only capabilities, the audit's
+verified-clean set). The draft cap is boundary hygiene for the
+unbounded-IPC surface, not a security boundary.
+
+THE SEAM'S CEILING (the arithmetic, as ruled): the build text is at
+most the sum of the composed fields' caps plus fixed literals — each
+variant or custom text ≤ 262,144 code points (DB-006/§6.9, enforced
+by the save validators), each heading name ≤ 200 (§6.9), the scheme-B
+marker lines are the constant ALG-032 literals, and no instruction
+names enter (ALG-022). So
+`build_text ≤ Σ(262,144 per composed field) + Σ(200 per heading) + O(literals)`,
+linear in the matrix size, NOT a constant. A sum check that REFUSES
+above some aggregate would re-create the very refusal the ruling
+removes, so none is added (the "if cheap" answer: it is not — the
+boundary of the aggregate stays the per-field save-time caps, which
+is the threat model the seam exists for). The File-preview pin
+renders an aggregate of two at-cap fields past 262,144 to prove the
+seam; the mutation that restores the cap on both surfaces reddens
+it.
+
+The round-1 review's P1-2 half — the two frontend contract comments
+still claiming "the pipeline is total" and the editor's
+stale-render-on-refusal — WAS fixed in that round (the comments
+reworded, `EditorTextTabs.refreshPreview` clears the stale render on
+the cap refusal, and the IPC mock mirrors the cap shape so the
+surface is pinnable); the Help window's catch arm stays a
+transport-class record (its bundled corpus cannot reach the cap).
+With the ruling landed, the editor's draft cap keeps its meaning
+(the Preview tab clears on a refused over-cap draft) while the
+File-preview surface renders its aggregate whole.

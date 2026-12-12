@@ -243,8 +243,12 @@ const VARIANT_NAME_LIMIT: usize = 100;
 
 /// The character limit of variant text (DB-006: "Variant text is up
 /// to 262,144 characters"; the §6.2 `content` CHECK
-/// `length(content) <= 262144`).
-const VARIANT_TEXT_LIMIT: usize = 262_144;
+/// `length(content) <= 262144`). `pub` since T-627: the validator owns
+/// the cap, and the `markdown_preview` command imports this constant
+/// instead of re-spelling the number — one spelling for the cap the
+/// storage CHECK, the save validators and the preview command share
+/// (the D-039 single-validation-path reading).
+pub const VARIANT_TEXT_LIMIT: usize = 262_144;
 
 /// A library field that failed its §6.9 rule: which field, and what
 /// is wrong with it.

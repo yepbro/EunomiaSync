@@ -94,7 +94,11 @@ const settled = ref(false)
 onMounted(async () => {
   try {
     const build = await ipc.commands.projectBuildPreview(payload.value.projectId)
-    const preview = await ipc.commands.markdownPreview(build.text)
+    // The MAIN-033 surface rides the D-558 seam: the build text is a
+    // store-composed aggregate (each field capped at save time), so it
+    // renders through `build_preview` — exempt from the §6.9 IPC cap
+    // that gates arbitrary user text.
+    const preview = await ipc.commands.markdownPreview(build.text, 'build_preview')
     targetPath.value = build.target_path
     buildText.value = build.text
     rendered.value = preview

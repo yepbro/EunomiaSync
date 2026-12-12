@@ -333,7 +333,7 @@ describe('HelpDialog — the D-15 warnings stay out of the window', () => {
     const corpus = makeFencedCorpus()
     // The honest fixture check: the mock DOES detect the warning —
     // the suppression (not a clean corpus) is what hides the block.
-    const probe = await ipc.commands.markdownPreview(corpus[0]!.markdown)
+    const probe = await ipc.commands.markdownPreview(corpus[0]!.markdown, null)
     expect(probe.warnings.length).toBeGreaterThan(0)
     const wrapper = await mountSettled(corpus)
     expect(wrapper.find('.ie-warnings').exists()).toBe(false)

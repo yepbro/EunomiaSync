@@ -3234,6 +3234,7 @@ describe('markdownPreview', () => {
   it('renders paragraphs and escapes raw HTML (SEC-005)', async () => {
     const preview = await commands.markdownPreview(
       'Line one\n<script>alert(1)</script>\n\nLine two',
+      null,
     )
     expect(preview.html).not.toContain('<script')
     expect(preview.html).toContain('&lt;script&gt;')
@@ -3242,13 +3243,16 @@ describe('markdownPreview', () => {
   })
 
   it('renders fenced code blocks', async () => {
-    const preview = await commands.markdownPreview('Intro\n\n```bash\npnpm test\n```\n\nOutro')
+    const preview = await commands.markdownPreview(
+      'Intro\n\n```bash\npnpm test\n```\n\nOutro',
+      null,
+    )
     expect(preview.html).toContain('<pre><code>pnpm test</code></pre>')
     expect(preview.warnings).toEqual([])
   })
 
   it('warns about an unclosed code fence at its opening line (D-15)', async () => {
-    const preview = await commands.markdownPreview('First\n\n```ts\nconst x = 1')
+    const preview = await commands.markdownPreview('First\n\n```ts\nconst x = 1', null)
     expect(preview.warnings).toEqual([{ kind: 'unclosed_code_fence', line: 3 }])
     // Everything after the opening fence renders as code.
     expect(preview.html).toContain('const x = 1')

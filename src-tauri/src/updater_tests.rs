@@ -2065,20 +2065,27 @@ fn a_valid_signature_delivers_verified_bytes_to_the_installer() {
     // vector, and the installer witness sees exactly those verified
     // bytes. No OS installer runs.
     let (_temp, _app, feed, update) = install_update_fixture(SIGNED_PAYLOAD, SIGNED_SIGNATURE);
-    let mut installed = Vec::new();
+    let installed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let witness_installed = Arc::clone(&installed);
 
     let result = tauri::async_runtime::block_on(install_update_with(
         update,
         TEST_ARTIFACT_TIMEOUT,
-        |_, bytes| {
-            installed.extend_from_slice(bytes);
+        move |_, bytes| {
+            witness_installed
+                .lock()
+                .expect("the witness byte buffer must not be poisoned")
+                .extend_from_slice(bytes);
             Ok(())
         },
     ));
 
     assert!(result.is_ok(), "the valid signed artifact must install");
     assert_eq!(
-        installed, SIGNED_PAYLOAD,
+        *installed
+            .lock()
+            .expect("the witness byte buffer must not be poisoned"),
+        SIGNED_PAYLOAD,
         "the installer gets the verified bytes"
     );
     assert_eq!(
@@ -2101,14 +2108,15 @@ fn the_artifact_timeout_bounds_a_stalled_download_and_skips_the_installer() {
     let update = tauri::async_runtime::block_on(updater.check())
         .expect("the manifest must parse")
         .expect("the manifest must announce an update");
-    let mut install_calls = 0;
+    let install_calls = Arc::new(AtomicUsize::new(0));
+    let witness_calls = Arc::clone(&install_calls);
     let started = Instant::now();
 
     let error = tauri::async_runtime::block_on(install_update_with(
         update,
         Duration::from_millis(500),
-        |_, _| {
-            install_calls += 1;
+        move |_, _| {
+            witness_calls.fetch_add(1, Ordering::SeqCst);
             Ok(())
         },
     ))
@@ -2120,7 +2128,8 @@ fn the_artifact_timeout_bounds_a_stalled_download_and_skips_the_installer() {
     );
     expect_update_failed(error);
     assert_eq!(
-        install_calls, 0,
+        install_calls.load(Ordering::SeqCst),
+        0,
         "a timed-out download never reaches the installer"
     );
     assert_eq!(
@@ -2138,17 +2147,25 @@ fn a_confirmed_release_install_reports_installed_after_verified_bytes() {
     let (_temp, app) = check_app();
     let feed = LoopbackFeed::serving_install(SIGNED_PAYLOAD, SIGNED_SIGNATURE);
     let updater = substituted_updater_with_pubkey(&app, &feed.endpoint(), Some(SIGNED_PUBLIC_KEY));
-    let mut installed = Vec::new();
+    let installed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let witness_installed = Arc::clone(&installed);
 
-    let outcome = tauri::async_runtime::block_on(install_release_with(&updater, |_, bytes| {
-        installed.extend_from_slice(bytes);
-        Ok(())
-    }))
-    .expect("the valid signed release must install");
+    let outcome =
+        tauri::async_runtime::block_on(install_release_with(&updater, move |_, bytes| {
+            witness_installed
+                .lock()
+                .expect("the witness byte buffer must not be poisoned")
+                .extend_from_slice(bytes);
+            Ok(())
+        }))
+        .expect("the valid signed release must install");
 
     assert_eq!(outcome, UpdateInstallOutcome::Installed);
     assert_eq!(
-        installed, SIGNED_PAYLOAD,
+        *installed
+            .lock()
+            .expect("the witness byte buffer must not be poisoned"),
+        SIGNED_PAYLOAD,
         "the witness gets the verified artifact"
     );
     assert_eq!(feed.hits(), 2, "one re-check and one artifact request");
@@ -2161,13 +2178,14 @@ fn a_tampered_artifact_is_rejected_before_the_installer_runs() {
     // real plugin verifier refuses it; the installer witness must stay
     // at zero, and the command-facing seam answers E_UPDATE_FAILED.
     let (_temp, _app, feed, update) = install_update_fixture(b"tampered", SIGNED_SIGNATURE);
-    let mut install_calls = 0;
+    let install_calls = Arc::new(AtomicUsize::new(0));
+    let witness_calls = Arc::clone(&install_calls);
 
     let error = tauri::async_runtime::block_on(install_update_with(
         update,
         TEST_ARTIFACT_TIMEOUT,
-        |_, _| {
-            install_calls += 1;
+        move |_, _| {
+            witness_calls.fetch_add(1, Ordering::SeqCst);
             Ok(())
         },
     ))
@@ -2175,7 +2193,8 @@ fn a_tampered_artifact_is_rejected_before_the_installer_runs() {
 
     expect_update_failed(error);
     assert_eq!(
-        install_calls, 0,
+        install_calls.load(Ordering::SeqCst),
+        0,
         "unverified bytes never reach the installer"
     );
     assert_eq!(
@@ -2191,20 +2210,21 @@ fn a_malformed_signature_is_rejected_before_the_installer_runs() {
     // the decoded text is not a minisign signature. Verification still
     // happens after the fetch, and the installer is likewise untouched.
     let (_temp, _app, feed, update) = install_update_fixture(SIGNED_PAYLOAD, "invalid signature");
-    let mut install_calls = 0;
+    let install_calls = Arc::new(AtomicUsize::new(0));
+    let witness_calls = Arc::clone(&install_calls);
 
     let error = tauri::async_runtime::block_on(install_update_with(
         update,
         TEST_ARTIFACT_TIMEOUT,
-        |_, _| {
-            install_calls += 1;
+        move |_, _| {
+            witness_calls.fetch_add(1, Ordering::SeqCst);
             Ok(())
         },
     ))
     .expect_err("malformed minisign text must be refused");
 
     expect_update_failed(error);
-    assert_eq!(install_calls, 0);
+    assert_eq!(install_calls.load(Ordering::SeqCst), 0);
     assert_eq!(feed.hits(), 2);
 }
 
@@ -2224,20 +2244,21 @@ fn a_dead_artifact_endpoint_fails_without_invoking_the_installer() {
     let update = tauri::async_runtime::block_on(updater.check())
         .expect("the manifest must parse")
         .expect("the manifest must announce an update");
-    let mut install_calls = 0;
+    let install_calls = Arc::new(AtomicUsize::new(0));
+    let witness_calls = Arc::clone(&install_calls);
 
     let error = tauri::async_runtime::block_on(install_update_with(
         update,
         TEST_ARTIFACT_TIMEOUT,
-        |_, _| {
-            install_calls += 1;
+        move |_, _| {
+            witness_calls.fetch_add(1, Ordering::SeqCst);
             Ok(())
         },
     ))
     .expect_err("a refused artifact connection must fail the install");
 
     expect_update_failed(error);
-    assert_eq!(install_calls, 0);
+    assert_eq!(install_calls.load(Ordering::SeqCst), 0);
     assert_eq!(feed.hits(), 1, "only the manifest request reached the feed");
 }
 
@@ -2248,13 +2269,14 @@ fn an_installer_failure_uses_the_update_failed_envelope_after_verification() {
     // and nothing is swallowed. This is the production `Update::install`
     // error shape without replacing the executable.
     let (_temp, _app, feed, update) = install_update_fixture(SIGNED_PAYLOAD, SIGNED_SIGNATURE);
-    let mut install_calls = 0;
+    let install_calls = Arc::new(AtomicUsize::new(0));
+    let witness_calls = Arc::clone(&install_calls);
 
     let error = tauri::async_runtime::block_on(install_update_with(
         update,
         TEST_ARTIFACT_TIMEOUT,
-        |_, bytes| {
-            install_calls += 1;
+        move |_, bytes| {
+            witness_calls.fetch_add(1, Ordering::SeqCst);
             assert_eq!(bytes, SIGNED_PAYLOAD, "the installer sees verified bytes");
             Err(tauri_plugin_updater::Error::Network(
                 "installer refused the verified artifact".to_owned(),
@@ -2264,7 +2286,7 @@ fn an_installer_failure_uses_the_update_failed_envelope_after_verification() {
     .expect_err("the installer failure must be returned");
 
     expect_update_failed(error);
-    assert_eq!(install_calls, 1);
+    assert_eq!(install_calls.load(Ordering::SeqCst), 1);
     assert_eq!(feed.hits(), 2);
 }
 
@@ -2333,5 +2355,118 @@ fn the_install_command_wires_the_gate_confirmation_timeout_and_installer() {
     assert!(
         module.contains(".inspect_err(logging::update_install_failed)"),
         "every update_install failure must cross the one logging facade edge"
+    );
+    // The install hop's region pin (the db_tests.rs D-034 source-pin
+    // form, the commands.rs region shape): the install seam itself —
+    // not merely somewhere in the module — must route through
+    // `tauri::async_runtime::spawn_blocking` exactly once, so a true
+    // revert to the inline install reddens at 0 while an unrelated
+    // second hop elsewhere in updater.rs does not false-red this pin.
+    let start = module
+        .find("async fn install_update_with")
+        .expect("the install seam must exist");
+    let end = module[start..]
+        .find("async fn install_release_with")
+        .expect("the release composition must follow the install seam")
+        + start;
+    let region = &module[start..end];
+    assert_eq!(
+        region.matches("async_runtime::spawn_blocking(").count(),
+        1,
+        "the install seam must run the platform install on the \
+         blocking pool exactly once (SYS-001, T-627): the installer is \
+         blocking work of unbounded duration — the deb path waits out a \
+         pkexec/zenity/sudo privilege dialog — never an async worker"
+    );
+}
+
+#[test]
+fn a_parked_install_keeps_scheduling_live_and_completes_on_release() {
+    // T-627's dialog scenario in its deterministic form — a FAKE open
+    // dialog: the installer witness signals its entry and then parks on
+    // a channel until the test releases it. The rendezvous is the
+    // whole oracle (no timings): while the install sits parked, an
+    // async round trip through a spawned relay task must complete, and
+    // the release lets the install finish with its witness run once.
+    // The name is the SURVIVABILITY claim this oracle can actually
+    // see: a wedged runtime would hang the rendezvous, never silently
+    // pass. What it cannot distinguish — an inline install parked on a
+    // spare async worker also leaves other workers schedulable — is
+    // the D-558 oracle boundary, and the mechanism half (which pool
+    // the witness runs on) is the source pin above.
+    let (_temp, _app, _feed, update) = install_update_fixture(SIGNED_PAYLOAD, SIGNED_SIGNATURE);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let install_calls = Arc::new(AtomicUsize::new(0));
+    let witness_calls = Arc::clone(&install_calls);
+    let witness = move |_: &tauri_plugin_updater::Update,
+                        bytes: &[u8]|
+          -> Result<(), tauri_plugin_updater::Error> {
+        witness_calls.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(
+            bytes, SIGNED_PAYLOAD,
+            "the parked witness must see the verified bytes"
+        );
+        entered_tx
+            .send(())
+            .expect("the test must still be waiting for the entry signal");
+        release_rx
+            .recv()
+            .expect("the test must release the parked install");
+        Ok(())
+    };
+
+    let installed =
+        tauri::async_runtime::spawn(install_update_with(update, TEST_ARTIFACT_TIMEOUT, witness));
+    entered_rx
+        .recv()
+        .expect("the witness must reach the install seam");
+    assert_eq!(
+        install_calls.load(Ordering::SeqCst),
+        1,
+        "the witness must have entered the install seam exactly once"
+    );
+
+    // While parked: the ping/pong round trip (the db_tests.rs probe
+    // shape) — the relay task must be schedulable while the install
+    // holds its dialog open.
+    let (ping_sender, mut ping_receiver) = tauri::async_runtime::channel::<()>(1);
+    let (pong_sender, mut pong_receiver) = tauri::async_runtime::channel::<()>(1);
+    tauri::async_runtime::spawn(async move {
+        ping_receiver
+            .recv()
+            .await
+            .expect("the probe ping must be deliverable while the install is parked");
+        pong_sender
+            .send(())
+            .await
+            .expect("the probe pong must be sendable while the install is parked");
+    });
+    tauri::async_runtime::block_on(async {
+        ping_sender
+            .send(())
+            .await
+            .expect("the probe ping must be deliverable while the install is parked");
+        pong_receiver
+            .recv()
+            .await
+            .expect("the probe pong must arrive while the install is parked");
+    });
+
+    // Release the dialog; the install completes with its witness run
+    // exactly once.
+    release_tx
+        .send(())
+        .expect("the parked witness must take the release");
+    let result =
+        tauri::async_runtime::block_on(installed).expect("the install task must not panic");
+    assert!(
+        result.is_ok(),
+        "the released install must complete: {result:?}"
+    );
+    assert_eq!(
+        install_calls.load(Ordering::SeqCst),
+        1,
+        "the witness must run exactly once across the parked install"
     );
 }

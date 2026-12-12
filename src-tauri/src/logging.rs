@@ -2734,6 +2734,25 @@ pub(crate) fn variant_update_failed(error: &AppError) {
     );
 }
 
+/// The `markdown_preview` command failed (T-627, §10's every-error
+/// rule): the payload is the error's own §7.10 vocabulary, in the
+/// `library_get_failed` shape over the Library target. The only
+/// reachable failure is the §6.9 length refusal (`E_VALIDATION` —
+/// field, reason and measured length, class-only params; the
+/// overflowing text never rides the envelope), so this line is the
+/// caller's record of a refused preview render, not a data hazard.
+pub(crate) fn markdown_preview_failed(error: &AppError) {
+    tracing::error!(
+        target: "eunomia::library",
+        code = error.code.as_str(),
+        params = ?error.params,
+        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
+        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
+        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+        "rendering the markdown preview failed"
+    );
+}
+
 /// The `variant_set_main` command failed (T-329, §10's every-error
 /// rule).
 pub(crate) fn variant_set_main_failed(error: &AppError) {

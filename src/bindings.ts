@@ -264,27 +264,52 @@ export const commands = {
 	 *  the D-009 name registry; SEC-005, D-15, §7.3 LIB-002/009…016).
 	 * 
 	 *  Stateless and **non-database**: it reads no managed state and does
-	 *  no I/O, so there is nothing to route through [`Db::run`], and
-	 *  SYS-001's executor policy is not triggered either — its
-	 *  `spawn_blocking` list is DB, files, scan and sync (blocking *I/O*),
-	 *  while this render is pure CPU with no lock and no `.await` inside,
-	 *  and realistic inputs stay in the milliseconds range: the editor's
-	 *  §6.9 text ceiling (DB-006: 262,144 characters) bounds what the UI
-	 *  sends, though the command itself does not enforce that ceiling
-	 *  (see the validation note below). It answers in any mode, recovery
-	 *  included. There is no §6.9 validation here on purpose: this is the
-	 *  editor's live preview of whatever the field currently holds, and
-	 *  the save path (the validating constructors of the
-	 *  instruction/variant tasks) is where text length and reserved
-	 *  markers are enforced. The warnings follow the same reading — they
-	 *  observe the draft as-is (D-15: "warnings only … does not block
-	 *  writing") and are computed in the same single parse pass as the
-	 *  HTML. The `Result` shape is §7.10's uniform command contract, not a
-	 *  claim of fallibility: the pipeline is total, so no `Err` is
-	 *  reachable today — and there is no log edge for the same reason
-	 *  (§10 logs errors; none can occur).
+	 *  no I/O, so there is nothing to route through [`Db::run`] — but the
+	 *  render IS executor-disciplined work (SYS-001, T-627): the two-pass
+	 *  pipeline (pulldown-cmark, then html5ever) is CPU work of
+	 *  input-proportional duration over `text`, so the whole body runs in
+	 *  ONE [`tauri::async_runtime::spawn_blocking`] hop on the blocking
+	 *  pool — the cap check included, so even the linear length count
+	 *  never runs on an async worker. This supersedes D-083's inline
+	 *  reading (its premise priced the render against the editor's
+	 *  caller-side ceiling, which nothing enforces on the wire). It
+	 *  answers in any mode, recovery included.
+	 * 
+	 *  Two surfaces, one cap rule (D-558, the owner ruling of 2026-12-12):
+	 *  `source` names the caller's surface, and the §6.9 LENGTH cap binds
+	 *  only the arbitrary-user-text one. `None`/`draft` — the editor's
+	 *  live draft and every other unbounded IPC surface: text over the
+	 *  stored cap ([`VARIANT_TEXT_LIMIT`], the same constant the save
+	 *  validators and migration 0001's `length(content) <= 262144` CHECK
+	 *  share) is refused with the typed `E_VALIDATION` naming `text` and
+	 *  the measured `length` (rule 6/8: class-only params, the overflowing
+	 *  content never rides the envelope). `build_preview` — the MAIN-033
+	 *  File-preview surface, whose input is `project_build_preview`'s
+	 *  store-composed aggregate: each composed field was capped at save
+	 *  time by the same validators, so the aggregate's boundary is the
+	 *  per-field caps plus fixed literals (the D-558 arithmetic), and the
+	 *  IPC cap does not apply — a cap here would refuse a legitimate
+	 *  render of a large project. The flag is a closed enum, not text: it
+	 *  extends no wire contract for arbitrary text, and the draft
+	 *  surface's contract is byte-for-byte the one T-627 landed.
+	 * 
+	 *  Everything else stays D-083's as-is reading on purpose: this is the
+	 *  preview of whatever text the surface holds, and the save path (the
+	 *  validating constructors of the instruction/variant tasks) is where
+	 *  NUL and reserved markers are enforced — the preview renders the
+	 *  text, it does not validate it. The warnings follow that same
+	 *  reading (D-15: "warnings only … does not block writing"), computed
+	 *  in the same single parse pass as the HTML. Every failure crosses
+	 *  [`logging::markdown_preview_failed`] (§10's every-error rule).
+	 * 
+	 *  # Errors
+	 * 
+	 *  `E_VALIDATION` for `draft`-surface text over the stored cap; the
+	 *  blocking pool's join failure maps through
+	 *  [`db::join_failure_to_app_error`] (the panic/cancellation fallback
+	 *  — the pipeline itself is total).
 	 */
-	markdownPreview: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<MarkdownPreview>("markdown_preview", { text }, options),
+	markdownPreview: (text: string, source: PreviewSource | null, options?: InvokeOptions) => __TAURI_INVOKE<MarkdownPreview>("markdown_preview", { text, source }, options),
 	/**
 	 *  Registers the folder the user picked in the system dialog as a
 	 *  project (§7.10 Projects module `project_add_manual`, the D-009
@@ -3394,6 +3419,30 @@ id: string } |
  *  2 (LIB-032/ALG-062).
  */
 { mode: "root" };
+
+/**
+ *  The caller surfaces of [`markdown_preview`] (D-558, the owner
+ *  ruling of 2026-12-12): which side sends the text decides whether
+ *  the §6.9 IPC cap applies. A closed enum — never a string — so the
+ *  wire gains no free-text vocabulary, and the flag's only legitimate
+ *  sender is the File-preview dialog.
+ */
+export type PreviewSource = 
+/**
+ *  The editor's live draft (and every other arbitrary-user-text
+ *  surface): the §6.9 IPC cap applies. The `None` spelling of the
+ *  argument answers `draft` — T-627's original, unchanged
+ *  contract.
+ */
+"draft" | 
+/**
+ *  The MAIN-033 File-preview surface: the text is
+ *  `project_build_preview`'s store-composed aggregate, each
+ *  composed field capped at save time, so the IPC cap does not
+ *  apply (the D-558 arithmetic — the aggregate's bound is the
+ *  per-field caps plus fixed literals).
+ */
+"build_preview";
 
 /**
  *  The `project_add_manual` response: a typed outcome string plus the

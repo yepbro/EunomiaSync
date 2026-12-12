@@ -128,6 +128,7 @@ use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 use eunomia_store::settings::{self, SettingKey};
 
 use crate::commands::{managed_db, reject_during_sync, settings_cell_to_app_error};
+use crate::db::join_failure_to_app_error;
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::logging;
 
@@ -616,18 +617,33 @@ pub(crate) async fn check_release<R: Runtime>(
 /// consumed here (D-245). The returned buffer has passed verification;
 /// the production installer verifies it once more inside the plugin.
 ///
+/// What runs where: the download is async network I/O (the plugin's
+/// reqwest future) on the async workers; the INSTALL call is blocking
+/// work of unbounded duration and runs in ONE
+/// [`tauri::async_runtime::spawn_blocking`] hop on the blocking pool
+/// (SYS-001, T-627) — the AppImage arm is a rename plus a write, and
+/// the deb arm escalates through `pkexec`/`zenity`/`sudo`, waiting out
+/// a privilege dialog for as long as the user keeps it open (2.14.1
+/// `updater.rs:1375-1412`), so the caller's async worker would be
+/// parked for that whole span. That is why the witness bound carries
+/// `Send + 'static`: the witness (like the plugin's installer) moves
+/// onto the blocking pool, and the borrowed captures the test battery
+/// used before T-627 became owned ones.
+///
 /// # Errors
 ///
 /// Maps a transport, signature or installer failure to the §10
-/// `E_UPDATE_FAILED` envelope. The installer is not called when download
-/// or verification fails.
+/// `E_UPDATE_FAILED` envelope; the blocking hop's join failure maps
+/// through [`db::join_failure_to_app_error`] (the panic/cancellation
+/// fallback). The installer is not called when download or
+/// verification fails.
 pub(crate) async fn install_update_with<F>(
     mut update: Update,
     timeout: Duration,
     install: F,
 ) -> Result<(), AppError>
 where
-    F: FnOnce(&Update, &[u8]) -> Result<(), tauri_plugin_updater::Error>,
+    F: FnOnce(&Update, &[u8]) -> Result<(), tauri_plugin_updater::Error> + Send + 'static,
 {
     // `UpdaterBuilder::timeout` currently does not propagate into the
     // `Update` returned by `check` (2.14.1 `update_from_release` stores
@@ -637,7 +653,10 @@ where
         .download(|_, _| {}, || {})
         .await
         .map_err(|error| updater_error_to_app_error(&error))?;
-    install(&update, &bytes).map_err(|error| updater_error_to_app_error(&error))
+    tauri::async_runtime::spawn_blocking(move || install(&update, &bytes))
+        .await
+        .map_err(join_failure_to_app_error)?
+        .map_err(|error| updater_error_to_app_error(&error))
 }
 
 /// The confirmed install half over one already-built [`Updater`]: a
@@ -653,13 +672,15 @@ where
 /// # Errors
 ///
 /// Returns `E_UPDATE_FAILED` for a failed check, download, signature
-/// verification or platform installation.
+/// verification or platform installation; the blocking hop's join
+/// failure maps through [`join_failure_to_app_error`] (the
+/// panic/cancellation fallback).
 pub(crate) async fn install_release_with<F>(
     updater: &Updater,
     install: F,
 ) -> Result<UpdateInstallOutcome, AppError>
 where
-    F: FnOnce(&Update, &[u8]) -> Result<(), tauri_plugin_updater::Error>,
+    F: FnOnce(&Update, &[u8]) -> Result<(), tauri_plugin_updater::Error> + Send + 'static,
 {
     let Some(update) = updater
         .check()
@@ -673,7 +694,9 @@ where
 }
 
 /// Production's installer adapter: the plugin verifies the downloaded
-/// bytes again and performs the platform installation.
+/// bytes again and performs the platform installation. The installer
+/// itself runs on the blocking pool ([`install_update_with`]'s
+/// spawn_blocking hop — SYS-001, T-627), never on an async worker.
 pub(crate) async fn install_release(updater: &Updater) -> Result<UpdateInstallOutcome, AppError> {
     install_release_with(updater, |update, bytes| update.install(bytes)).await
 }

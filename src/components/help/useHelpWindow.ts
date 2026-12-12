@@ -94,7 +94,7 @@ export function useHelpWindow(
     state.batch = Promise.all(
       todo.map(async ({ article, index }) => {
         try {
-          const answer = await ipc.commands.markdownPreview(article.markdown)
+          const answer = await ipc.commands.markdownPreview(article.markdown, null)
           const next = new Map(state.renders.value)
           next.set(index, {
             html: answer.html,
@@ -103,8 +103,11 @@ export function useHelpWindow(
           })
           state.renders.value = next
         } catch {
-          // Unreachable per the command's contract (the pipeline is
-          // total — no Err is reachable today): the article stays
+          // The command is fallible per contract on the §6.9 length
+          // cap only (T-627/D-558: text over 262,144 code points is
+          // the typed `E_VALIDATION` refusal), and the help corpus is
+          // bundled app text — kilobytes, far under the cap — so this
+          // arm stays a transport-class record: the article stays
           // unrendered, the pane claims nothing about its content,
           // and the gate stays honest about what landed (reading 7).
         }

@@ -5120,14 +5120,29 @@ fn the_update_install_command_is_registered_with_the_specta_builder() {
 // ---------------------------------------------------------------------------
 
 /// Invokes `markdown_preview` over the app's `main` webview,
-/// deserializing the success payload into the typed DTO.
+/// deserializing the success payload into the typed DTO. The default
+/// draft spelling: the `source` argument rides as `null` (`None`).
 fn invoke_markdown_preview(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     text: &str,
 ) -> Result<crate::commands::MarkdownPreview, serde_json::Value> {
+    invoke_markdown_preview_source(webview, text, None)
+}
+
+/// Invokes `markdown_preview` with the caller's `source` argument —
+/// `None` for the draft spelling, `Some("build_preview")` for the
+/// MAIN-033 File-preview seam (the D-558 wire flag).
+fn invoke_markdown_preview_source(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    text: &str,
+    source: Option<&str>,
+) -> Result<crate::commands::MarkdownPreview, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
-        invoke_request("markdown_preview", serde_json::json!({ "text": text })),
+        invoke_request(
+            "markdown_preview",
+            serde_json::json!({ "text": text, "source": source }),
+        ),
     );
     match response {
         Ok(payload) => Ok(payload
@@ -5315,6 +5330,145 @@ fn markdown_preview_returns_no_warnings_for_clean_text_over_ipc() {
     assert!(
         preview.html.contains("<h1>Guide</h1>") && preview.html.contains("<pre><code>"),
         "the ordinary render is intact: {}",
+        preview.html
+    );
+    drop(app);
+}
+
+#[test]
+fn markdown_preview_refuses_text_over_the_stored_cap() {
+    // T-627: the command renders the editor's live draft, and its
+    // `text` is unbounded IPC input — the stored cap (DB-006 /
+    // migration 0001's `length(content) <= 262144` CHECK, the §6.9
+    // variant-text row) now bounds the command too. The off-by-one
+    // pair: text at exactly the stored cap renders whole, one code
+    // point more is the typed `E_VALIDATION` refusal.
+    let app = markdown_preview_app();
+    let webview = main_webview(&app);
+
+    // The at-limit arm: exactly the stored cap renders whole (every one
+    // of the 262,144 characters survives into the HTML — a truncating
+    // render would fail this count, not just a missing substring).
+    let at_limit = "a".repeat(262_144);
+    let preview =
+        invoke_markdown_preview(&webview, &at_limit).expect("text at the stored cap must render");
+    assert_eq!(
+        preview.html.matches('a').count(),
+        262_144,
+        "the at-limit text renders whole: {}",
+        preview.html
+    );
+
+    // The over-limit arm: one code point past the stored cap is
+    // refused. The marker lets the echo assertion prove the overflowing
+    // content never rides the refusal (rule 6/8: class-only params).
+    let marker = "PASTE-MARKER";
+    let text = format!("{}{}", marker, "x".repeat(262_145 - marker.len()));
+    assert_eq!(text.chars().count(), 262_145);
+    let error = invoke_markdown_preview(&webview, &text)
+        .err()
+        .unwrap_or_else(|| {
+            panic!("text one code point over the stored cap must be refused, not rendered")
+        });
+    assert_eq!(error["code"], serde_json::json!("E_VALIDATION"));
+    assert_eq!(error["params"]["field"], serde_json::json!("text"));
+    assert_eq!(
+        error["params"]["length"],
+        serde_json::json!("262145"),
+        "the refusal carries the measured length, the §6.9 number plus one"
+    );
+    assert!(
+        error["params"]["reason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()),
+        "the refusal names the rule: {:?}",
+        error["params"]
+    );
+    let wire = serde_json::to_string(&error).expect("the envelope must serialize");
+    assert!(
+        !wire.contains(marker),
+        "the refusal must not echo the overflowing content: {wire}"
+    );
+
+    // The cap counts CODE POINTS, not bytes (D-558 fork 1 — the
+    // migration's `length()` and the store validator's `chars().count()`
+    // semantics): a two-byte-per-character text of exactly 262,144 code
+    // points is 524,288 bytes and must RENDER, while one more code point
+    // is refused with the measured code-point length. Without this arm a
+    // `text.len()` mutant survives both ASCII cases above.
+    let wide_at_limit = "é".repeat(262_144);
+    invoke_markdown_preview(&webview, &wide_at_limit)
+        .expect("a two-byte-char text at the code-point cap must render");
+    let wide_error = invoke_markdown_preview(&webview, &"é".repeat(262_145))
+        .err()
+        .unwrap_or_else(|| panic!("one wide code point past the cap must be refused"));
+    assert_eq!(wide_error["code"], serde_json::json!("E_VALIDATION"));
+    assert_eq!(wide_error["params"]["length"], serde_json::json!("262145"));
+    drop(app);
+}
+
+#[test]
+fn the_markdown_preview_command_renders_on_the_blocking_pool() {
+    // T-627 (SYS-001): the two-pass render (pulldown-cmark, then
+    // html5ever) over an unbounded IPC input is blocking work — it runs
+    // on the blocking pool, never on an async worker. Compile-time pin
+    // in the db_tests.rs form: the command's own region must route
+    // through `tauri::async_runtime::spawn_blocking` exactly once, so
+    // reverting to the inline render (D-083's superseded reading) turns
+    // this red first, at review speed.
+    let module = crate::config_tests::strip_comments(include_str!("commands.rs"));
+    let start = module
+        .find("async fn markdown_preview")
+        .expect("the markdown_preview command must exist");
+    let end = module[start..]
+        .find("const APP_IDENTIFIER")
+        .expect("the app_info section must follow the markdown_preview command")
+        + start;
+    let region = &module[start..end];
+    assert_eq!(
+        region.matches("async_runtime::spawn_blocking(").count(),
+        1,
+        "the markdown_preview command must run its render on the \
+         blocking pool exactly once (SYS-001, T-627)"
+    );
+}
+
+#[test]
+fn markdown_preview_serves_the_file_preview_aggregate_over_the_cap() {
+    // The D-558 seam (owner ruling 2026-12-12, variant 1): the MAIN-033
+    // File-preview surface renders `project_build_preview`'s
+    // store-composed aggregate, whose composed fields are each capped
+    // at save time — two at-cap fields join into a text legitimately
+    // past the IPC cap. The `build_preview` source renders it whole;
+    // the same aggregate over the DRAFT surface stays refused — the
+    // cap survives exactly where the ruling keeps it.
+    let app = markdown_preview_app();
+    let webview = main_webview(&app);
+
+    // Two at-cap fields joined by one blank line: every composed field
+    // within its own §6.9 cap, the sum past it (the D-558 arithmetic).
+    let field_a = "a".repeat(262_144);
+    let field_b = "b".repeat(262_144);
+    let aggregate = format!("{field_a}\n\n{field_b}");
+    assert_eq!(aggregate.chars().count(), 262_144 * 2 + 2);
+
+    let error = invoke_markdown_preview_source(&webview, &aggregate, None)
+        .err()
+        .unwrap_or_else(|| panic!("the aggregate must stay refused over the draft surface"));
+    assert_eq!(error["code"], serde_json::json!("E_VALIDATION"));
+
+    let preview = invoke_markdown_preview_source(&webview, &aggregate, Some("build_preview"))
+        .expect("the File-preview aggregate must render through the seam");
+    assert_eq!(
+        preview.html.matches('a').count(),
+        262_144,
+        "field A renders whole: {}",
+        preview.html
+    );
+    assert_eq!(
+        preview.html.matches('b').count(),
+        262_144,
+        "field B renders whole: {}",
         preview.html
     );
     drop(app);

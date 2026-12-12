@@ -150,7 +150,7 @@ describe('the file-preview window (T-359, MAIN-033)', () => {
     seedVariantAssignment(projectId, instructionId, main.id)
 
     const build = await ipc.commands.projectBuildPreview(projectId)
-    const preview = await ipc.commands.markdownPreview(build.text)
+    const preview = await ipc.commands.markdownPreview(build.text, 'build_preview')
     // The precondition is the fixture's honesty: a non-empty build
     // (the content arm, never the note arm).
     expect(build.text).not.toBe('')
@@ -262,6 +262,7 @@ describe('the file-preview window (T-359, MAIN-033)', () => {
 
     const preview = await ipc.commands.markdownPreview(
       (await ipc.commands.projectBuildPreview(projectId)).text,
+      'build_preview',
     )
     // The precondition: the world really warns (a silent world would
     // make the pin vacuous).

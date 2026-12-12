@@ -123,7 +123,7 @@ use crate::sync_running;
 use eunomia_core::gaps::heading_level_gaps;
 use eunomia_core::library::{InstructionState, LibraryItem as CoreLibraryItem};
 use eunomia_core::library_validators::{
-    LibraryFieldError, validate_instruction_title, validate_variant_text,
+    LibraryFieldError, VARIANT_TEXT_LIMIT, validate_instruction_title, validate_variant_text,
 };
 use eunomia_core::markers::{BEGIN_MARKER, END_MARKER, MarkerLine};
 use eunomia_core::project::{Color, ProjectId};
@@ -5690,33 +5690,121 @@ pub(crate) fn library_store_to_app_error(error: eunomia_store::library::LibraryE
 /// the D-009 name registry; SEC-005, D-15, §7.3 LIB-002/009…016).
 ///
 /// Stateless and **non-database**: it reads no managed state and does
-/// no I/O, so there is nothing to route through [`Db::run`], and
-/// SYS-001's executor policy is not triggered either — its
-/// `spawn_blocking` list is DB, files, scan and sync (blocking *I/O*),
-/// while this render is pure CPU with no lock and no `.await` inside,
-/// and realistic inputs stay in the milliseconds range: the editor's
-/// §6.9 text ceiling (DB-006: 262,144 characters) bounds what the UI
-/// sends, though the command itself does not enforce that ceiling
-/// (see the validation note below). It answers in any mode, recovery
-/// included. There is no §6.9 validation here on purpose: this is the
-/// editor's live preview of whatever the field currently holds, and
-/// the save path (the validating constructors of the
-/// instruction/variant tasks) is where text length and reserved
-/// markers are enforced. The warnings follow the same reading — they
-/// observe the draft as-is (D-15: "warnings only … does not block
-/// writing") and are computed in the same single parse pass as the
-/// HTML. The `Result` shape is §7.10's uniform command contract, not a
-/// claim of fallibility: the pipeline is total, so no `Err` is
-/// reachable today — and there is no log edge for the same reason
-/// (§10 logs errors; none can occur).
+/// no I/O, so there is nothing to route through [`Db::run`] — but the
+/// render IS executor-disciplined work (SYS-001, T-627): the two-pass
+/// pipeline (pulldown-cmark, then html5ever) is CPU work of
+/// input-proportional duration over `text`, so the whole body runs in
+/// ONE [`tauri::async_runtime::spawn_blocking`] hop on the blocking
+/// pool — the cap check included, so even the linear length count
+/// never runs on an async worker. This supersedes D-083's inline
+/// reading (its premise priced the render against the editor's
+/// caller-side ceiling, which nothing enforces on the wire). It
+/// answers in any mode, recovery included.
+///
+/// Two surfaces, one cap rule (D-558, the owner ruling of 2026-12-12):
+/// `source` names the caller's surface, and the §6.9 LENGTH cap binds
+/// only the arbitrary-user-text one. `None`/`draft` — the editor's
+/// live draft and every other unbounded IPC surface: text over the
+/// stored cap ([`VARIANT_TEXT_LIMIT`], the same constant the save
+/// validators and migration 0001's `length(content) <= 262144` CHECK
+/// share) is refused with the typed `E_VALIDATION` naming `text` and
+/// the measured `length` (rule 6/8: class-only params, the overflowing
+/// content never rides the envelope). `build_preview` — the MAIN-033
+/// File-preview surface, whose input is `project_build_preview`'s
+/// store-composed aggregate: each composed field was capped at save
+/// time by the same validators, so the aggregate's boundary is the
+/// per-field caps plus fixed literals (the D-558 arithmetic), and the
+/// IPC cap does not apply — a cap here would refuse a legitimate
+/// render of a large project. The flag is a closed enum, not text: it
+/// extends no wire contract for arbitrary text, and the draft
+/// surface's contract is byte-for-byte the one T-627 landed.
+///
+/// Everything else stays D-083's as-is reading on purpose: this is the
+/// preview of whatever text the surface holds, and the save path (the
+/// validating constructors of the instruction/variant tasks) is where
+/// NUL and reserved markers are enforced — the preview renders the
+/// text, it does not validate it. The warnings follow that same
+/// reading (D-15: "warnings only … does not block writing"), computed
+/// in the same single parse pass as the HTML. Every failure crosses
+/// [`logging::markdown_preview_failed`] (§10's every-error rule).
+///
+/// # Errors
+///
+/// `E_VALIDATION` for `draft`-surface text over the stored cap; the
+/// blocking pool's join failure maps through
+/// [`db::join_failure_to_app_error`] (the panic/cancellation fallback
+/// — the pipeline itself is total).
 #[tauri::command]
 #[specta::specta]
-pub(crate) async fn markdown_preview(text: String) -> Result<MarkdownPreview, AppError> {
+pub(crate) async fn markdown_preview(
+    text: String,
+    source: Option<PreviewSource>,
+) -> Result<MarkdownPreview, AppError> {
+    let exempt = source == Some(PreviewSource::BuildPreview);
+    let joined = tauri::async_runtime::spawn_blocking(move || {
+        if !exempt {
+            let length = text.chars().count();
+            if length > VARIANT_TEXT_LIMIT {
+                return Err(preview_text_too_long(length));
+            }
+        }
+        Ok(preview_render(text))
+    })
+    .await;
+    joined
+        .map_err(db::join_failure_to_app_error)
+        .and_then(|rendered| rendered)
+        .inspect_err(logging::markdown_preview_failed)
+}
+
+/// The caller surfaces of [`markdown_preview`] (D-558, the owner
+/// ruling of 2026-12-12): which side sends the text decides whether
+/// the §6.9 IPC cap applies. A closed enum — never a string — so the
+/// wire gains no free-text vocabulary, and the flag's only legitimate
+/// sender is the File-preview dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PreviewSource {
+    /// The editor's live draft (and every other arbitrary-user-text
+    /// surface): the §6.9 IPC cap applies. The `None` spelling of the
+    /// argument answers `draft` — T-627's original, unchanged
+    /// contract.
+    Draft,
+    /// The MAIN-033 File-preview surface: the text is
+    /// `project_build_preview`'s store-composed aggregate, each
+    /// composed field capped at save time, so the IPC cap does not
+    /// apply (the D-558 arithmetic — the aggregate's bound is the
+    /// per-field caps plus fixed literals).
+    BuildPreview,
+}
+
+/// The private render half of [`markdown_preview`] — the two-pass
+/// pipeline with NO cap: the pure function the command shell calls
+/// inside its blocking hop (the boundary-discipline shape; the cap is
+/// the shell's boundary rule over the `draft` surface, and
+/// `build_preview` rides this half exempt).
+fn preview_render(text: String) -> MarkdownPreview {
     let preview = markdown::preview(&text);
-    Ok(MarkdownPreview {
+    MarkdownPreview {
         html: preview.html,
         warnings: preview.warnings,
-    })
+    }
+}
+
+/// The `markdown_preview` cap refusal: the `E_VALIDATION` shape of the
+/// store's `VariantTextTooLong` mapper — the field, the rule and the
+/// measured number, NO value echo (the overflowing text is exactly the
+/// unbounded caller input rule 6/8 keeps off the wire and the log; the
+/// D-115/D-553 echo discipline for unbounded content).
+fn preview_text_too_long(length: usize) -> AppError {
+    let mut error = AppError::new(ErrorCode::Validation);
+    error.params.insert("field".to_owned(), "text".to_owned());
+    error.params.insert(
+        "reason".to_owned(),
+        format!("preview text is at most {VARIANT_TEXT_LIMIT} characters"),
+    );
+    error.params.insert("length".to_owned(), length.to_string());
+    error
 }
 
 // ---------------------------------------------------------------------------
