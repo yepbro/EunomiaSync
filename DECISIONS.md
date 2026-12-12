@@ -39100,7 +39100,10 @@ Readings chosen (Rule 1, recorded before implementation):
   exactly one instruction served, the tree is exactly that row; the
   unreachable arms are reasoned panics with constant, class-only
   messages (the `assemble_library_tree` precedent; rule 8 — a served
-  title is user text, never a diagnostic).
+  title is user text, never a diagnostic). (Pointer 2026-12-12,
+  T-630/D-560: the panics this bullet describes are superseded — the
+  arms answer the typed `LibraryCorrupt` D-037 fallback now; the
+  bullet stands as the T-379 landing's history.)
 - **(2) The post-state item is the store mutator's own return; the
   no-ops answer the current row.** `update_item`/`hide_item`/
   `restore_item` each return the updated [`LibraryItem`], so the
@@ -90509,3 +90512,75 @@ Adjudicated:
   post-change clean as orphans and were deleted by hand once. Harmless
   (cargo ignores unknown artifacts) — recorded as an operational note for
   one-time crate-type migrations.
+
+### D-560 — T-630: the library commands' stored-data arms answer the typed `LibraryCorrupt` fallback instead of panicking; the D-187 addendum's declined-`Result` ruling and D-543's keep-the-panic clause are superseded for `commands.rs` — 2026-12-12
+
+Source: the 2026-12-10 backend audit, part-4 P3-data-state-panics-in-a-command-under-abort.
+Five `panic!` arms on stored-data invariants sat in `commands.rs`'s library half while the
+module's house style for the same class of cells is the typed `*Corrupt` D-037 fallback; the
+release profile runs `panic = "abort"`, so a damaged database that slips past the schema
+constraints (FK + CHECK + same-transaction reads — the arms are unreachable through the API)
+kills the process from a pure read (`library_get`) instead of answering the D-037 envelope.
+At the base (`fb351e9`) four of the five survive: the audit's row-level arm ("a heading row
+carries its
+level") was merged away by T-594's zip refactor (D-543 — the decode now lives once in the
+store's `core_items`), leaving commands.rs:5482 (an assignment's project missing from the same
+snapshot's active list), :5531 (a decoded heading level outside the core range), :6536/:6538
+(the one-instruction read assembled to a heading row / an empty tree) — the base's line
+numbers, this commit's arms answer from other lines. The store's own
+`expect` inside `core_items` (a NULL heading level on a heading row) is the store zone's
+decision, not this task's — reported as a follow-up.
+
+Resolutions:
+
+1. **The type label is `LibraryCorrupt` for all four arms** — `library_store_to_app_error`'s
+   `Member` arm's own family label for the library tables; the envelope is the D-037 fallback
+   (`E_DB_LOCKED`, `errors.db_locked`, empty `params`, class-only `os_kind`/`os_message`).
+2. **The messages are fixed class-only sentences** (rule 8): the assignment arm keeps its
+   existing sentence verbatim, the level arm names the range ("a stored heading level is
+   outside the core range (6.2)" — no stored value, not even the numeric level), the
+   single-row arms keep their invariant sentences. No stored text, no row content, no ids.
+3. **The delivery shape is `Result`**: `assemble_library_tree` returns
+   `Result<Vec<LibraryTreeItem>, AppError>` and `single_instruction_row` returns
+   `Result<LibraryInstructionEntry, AppError>` — the only way a pure assembly can deliver a
+   typed refusal. The four callers (`library_get_impl` and the three id commands' impls)
+   thread it through their existing `?` plumbing; the per-command logging edges already cover
+   every failure path, so no logging surface changes.
+4. **D-187's 2026-11-24 round-1 addendum is superseded** on the one point where it declined
+   the Result-returning assembly ("the invariant arms are unreachable by construction and an
+   untestable error arm is exactly the dead defense the project does not add"): the audit's
+   process argument outweighs that ground — under `panic = "abort"` the unreachable arm is
+   not dead defense, it is the read command's abort-on-damage path; and the arms are not
+   untestable (below). D-543's clause 5 ("the two former panic sites keep their reasoned
+   panic") is superseded for the `commands.rs` site by this record; the `headings.rs` site's
+   shape is unaffected. D-283's clause-1 sentence ("the unreachable arms are reasoned panics
+   with constant, class-only messages" — the ruling that landed the two
+   `single_instruction_row` arms) is superseded the same way, with the date-marked pointer
+   standing in D-283 itself.
+5. **Reachability and oracles, stated per arm** (the card's falsifiability rule): the
+   tamper-reachability of the level cell is FULL-STACK pinned through the mock webview
+   (`library_tests.rs`, the corrupt-cell sibling of the `kind`-cell test) — the
+   `ignore_check_constraints` seam (the recorded test seam of `ipc_tests.rs`/`library_tests.rs`)
+   plants `heading_level = 9` past the §6.2 CHECK, and the read answers the `LibraryCorrupt`
+   envelope, never the aborting panic. The store's row decoder mirrors the §6.2 matrix on the
+   read and refuses the planted cell FIRST (the `Member { column: "heading_level" }` arm — the
+   same `LibraryCorrupt` family envelope through `library_store_to_app_error`), so the
+   assembly's own `core_items` level arm is the SECOND belt, unreachable through the API and
+   pinned at the pure-mapping seam; the tamper test pins the wire answer a tampered database
+   gets either way. The other three arms are unreachable even under raw-SQL tampering: the
+   assignments query INNER JOINs the active projects inside the one snapshot, so an orphan
+   assignment never enters the read; `instruction_of` refuses heading rows before the one-row
+   read; and the read carries exactly one instruction item whose every row yields an entry —
+   so they are pinned at the PURE-MAPPING seam (the `commands.rs` test module's recorded
+   precedent for pure mappings) with hand-built broken `LibraryRead` fixtures.
+6. **Falsifiability is proven by mutation, per oracle**: one scratch pass reverted the four
+   arms to `panic!` AND `library_store_to_app_error`'s `Member` arm together — all five tests
+   reddened (the seam tests panic in-process; the tamper test observed the panicked command's
+   `OperationPanicked` wire response) — and the fix was restored, the diff hash compared
+   byte-identical. The per-arm mapping: the four arms redden ONLY the four seam tests (they
+   cannot even compile against the old `Vec`-returning signatures), while the tamper test
+   stays green under them — the decoder's `Member` arm answers the planted cell first, so the
+   tamper test's witness is the `Member` arm's mutation. The red is observed, not assumed.
+
+Acceptance (the card's): `grep panic!` over `commands.rs`'s production half (everything
+before `#[cfg(test)] mod tests`) returns nothing; the check chain stays green.

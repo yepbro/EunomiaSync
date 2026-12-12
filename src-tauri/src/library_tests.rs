@@ -1004,6 +1004,65 @@ fn a_corrupt_library_cell_answers_the_fallback_envelope_not_validation() {
 }
 
 #[test]
+fn a_corrupt_heading_level_answers_the_fallback_envelope() {
+    // A WIRE-CONTRACT pin, not the fix's own regression witness (D-560):
+    // a tampered heading level outside the core range (6.2) is
+    // corruption, NOT caller input — the read fails with the D-037
+    // fallback, a `LibraryCorrupt` diagnostic, empty params, and a
+    // class-only `os_message`; the release profile runs
+    // `panic = "abort"`, so the former panic here aborted the process
+    // from a pure read. The store's row decoder mirrors the §6.2
+    // matrix on the read and refuses the cell first (the `Member`
+    // arm — "a stored heading_level cell is outside its vocabulary"),
+    // so the assembly's own level arm is the second belt; this test
+    // pins the WIRE answer the tampered database gets either way, and
+    // the arm itself is witnessed by the seam test
+    // `a_level_outside_the_core_range_maps_to_the_library_corrupt_fallback`
+    // (its arm mutation reddens that test, not this one).
+    // Written through the `ignore_check_constraints` seam — the
+    // schema CHECKs make such a cell unreachable through the API.
+    let (temp, app) = library_app();
+    let database = app.state::<crate::db::Db>().inner().clone();
+    seed_heading(&database, "Poisoned", 2);
+    tauri::async_runtime::block_on(database.run(|tx| {
+        tx.execute_batch(
+            "PRAGMA ignore_check_constraints = 1;\n\
+             UPDATE library_items SET heading_level = 9 WHERE kind = 'heading';\n\
+             PRAGMA ignore_check_constraints = 0;",
+        )
+        .map_err(crate::db::sqlite_error_to_app_error)?;
+        Ok(())
+    }))
+    .expect("tampering the heading level through the executor must work");
+
+    // Act: the default read decodes the level cell (no state filter
+    // shields the column).
+    let webview = main_webview(&app);
+    let error = invoke_library_get(&webview, serde_json::Value::Null)
+        .expect_err("a corrupt heading level must fail the read");
+
+    // Assert
+    assert_eq!(error["code"], serde_json::json!("E_DB_LOCKED"));
+    assert_eq!(error["message_key"], serde_json::json!("errors.db_locked"));
+    assert_eq!(
+        error["params"],
+        serde_json::json!({}),
+        "no raw cell travels"
+    );
+    assert_eq!(
+        error["details"]["os_kind"],
+        serde_json::json!("LibraryCorrupt")
+    );
+    assert_eq!(
+        error["details"]["os_message"],
+        serde_json::json!("a stored heading_level cell is outside its vocabulary")
+    );
+
+    drop(app);
+    drop(temp);
+}
+
+#[test]
 fn the_library_get_command_is_registered_with_the_specta_builder() {
     // The §7.10 Library-module name, registered exactly once — the
     // D-034 wiring-pin rationale: without this pin, dropping the

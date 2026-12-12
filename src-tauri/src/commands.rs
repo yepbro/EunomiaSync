@@ -5422,8 +5422,9 @@ async fn library_get_impl<R: Runtime>(
         })
         .await?;
     let (read, hidden_count) = read;
+    let tree = assemble_library_tree(read)?;
     Ok(LibraryGetResult {
-        tree: assemble_library_tree(read),
+        tree,
         // The wire bound's saturation (the `variant_count`
         // precedent): the COUNT is i64, the wire is u32.
         hidden_count: u32::try_from(hidden_count).unwrap_or(u32::MAX),
@@ -5442,7 +5443,18 @@ async fn library_get_impl<R: Runtime>(
 ///
 /// D-200: the answer also carries `hidden_count` — the read's fifth
 /// fact, the same transaction's hidden-scope count.
-fn assemble_library_tree(read: LibraryRead) -> Vec<LibraryTreeItem> {
+///
+/// # Errors
+///
+/// The two stored-data invariants the assembly leans on answer the
+/// D-037 corrupt fallback (D-560): an assignment whose project is
+/// missing from the same snapshot's active list, and a stored heading
+/// level outside the core range. The first is unreachable through the
+/// API (the same-transaction INNER JOIN); the second is unreachable
+/// even past a constraint bypass (the store's row decoder mirrors the
+/// §6.2 CHECK matrix and refuses the cell first) — a damaged database
+/// refuses at the store decoder or here, and neither aborts the read.
+fn assemble_library_tree(read: LibraryRead) -> Result<Vec<LibraryTreeItem>, AppError> {
     // The active variants grouped per instruction — the read's own
     // order (`instruction_id, created_at, id`) already groups them,
     // and within one instruction it is the creation order.
@@ -5469,18 +5481,23 @@ fn assemble_library_tree(read: LibraryRead) -> Vec<LibraryTreeItem> {
     let mut labels_by_instruction: std::collections::HashMap<&str, Vec<ProjectLabelEntry>> =
         std::collections::HashMap::with_capacity(read.assignments.len());
     for assignment in &read.assignments {
-        // Unreachable by construction: both reads — the projects list
+        // Unreachable through the API: both reads — the projects list
         // and the assignments query — apply the same
         // `p.state = 'active'` predicate inside the one `Db::run`
-        // snapshot, so every assignment's project is in the map (the
-        // round-1 review verified this reachability before accepting
-        // the panic; a reasoned panic, never a silent skip, if the
-        // invariant ever breaks).
+        // snapshot (the query's INNER JOIN never serves an orphan),
+        // so every assignment's project is in the map. A database
+        // that bypassed the constraints still gets the typed refusal
+        // — the D-037 corrupt fallback, never the aborting panic the
+        // audit flagged (D-560); the sentence is fixed and class-only,
+        // no stored id travels (rule 8).
         let project = projects_by_id
             .get(assignment.project_id.as_str())
-            .unwrap_or_else(|| {
-                panic!("an assignment's project is missing from the same snapshot's active list")
-            });
+            .ok_or_else(|| {
+                d037_fallback(
+                    "LibraryCorrupt",
+                    "an assignment's project is missing from the same snapshot's active list",
+                )
+            })?;
         labels_by_instruction
             .entry(assignment.instruction_id.as_str())
             .or_default()
@@ -5516,19 +5533,21 @@ fn assemble_library_tree(read: LibraryRead) -> Vec<LibraryTreeItem> {
     // row→core mapping (D-543) turns the rows into the domain values
     // the gaps module reads (instructions with an empty variant
     // vector — the walk reads headings only), and the reports'
-    // `to_index` addresses this very collection. The mapping's two
-    // refusals (a heading row without its level, a level outside the
-    // core range) are both unreachable through the store's decoder —
-    // it mirrors the §6.2 CHECK matrix on the read — so a reasoned
-    // panic instead of a lie (the house precedent for broken
-    // invariants; round-1 P3-3's deeper suggestion — returning
-    // `Result` from this pure assembly — is declined: the branch is
-    // unreachable by construction, and an untestable error arm is
-    // exactly the dead defense the project does not add. The one
-    // decode this pass performs is reused by the tree pass below
-    // through the zip).
-    let core_items = eunomia_store::library::core_items(&read.items)
-        .unwrap_or_else(|error| panic!("a decoded heading level must be a core level: {error}"));
+    // `to_index` addresses this very collection. The mapping's level
+    // refusal (a stored heading level outside the core range) is the
+    // SECOND belt: the store's row decoder already mirrors the §6.2
+    // CHECK matrix on the read and refuses the cell first, so this
+    // arm is unreachable through the API — and it answers the D-037
+    // corrupt fallback like every other stored-data arm in the module
+    // (D-560): a damaged database that bypassed both belts refuses,
+    // it does not abort the read. The one decode this pass performs
+    // is reused by the tree pass below through the zip.
+    let core_items = eunomia_store::library::core_items(&read.items).map_err(|_| {
+        d037_fallback(
+            "LibraryCorrupt",
+            "a stored heading level is outside the core range (6.2)",
+        )
+    })?;
     // One gaps pass, one fact container (D-199): the map is keyed by
     // the gap's `to_index`, so its key set IS the skip set —
     // `level_skipped` and `from_level` cannot disagree, because they
@@ -5595,7 +5614,7 @@ fn assemble_library_tree(read: LibraryRead) -> Vec<LibraryTreeItem> {
             }
         }
     }
-    tree
+    Ok(tree)
 }
 
 /// Normalizes a [`eunomia_store::library::LibraryError`] into the
@@ -6363,7 +6382,7 @@ async fn instruction_update_impl<R: Runtime>(
             instruction_row_read(transaction, updated)
         })
         .await?;
-    Ok(single_instruction_row(read))
+    single_instruction_row(read)
 }
 
 /// The `instruction_hide` command (§7.10 Library module, LIB-005,
@@ -6415,7 +6434,7 @@ async fn instruction_hide_impl<R: Runtime>(
             instruction_row_read(transaction, hidden)
         })
         .await?;
-    Ok(single_instruction_row(read))
+    single_instruction_row(read)
 }
 
 /// The `instruction_restore` command (§7.10 Library module,
@@ -6478,7 +6497,7 @@ async fn instruction_restore_impl<R: Runtime>(
             instruction_row_read(transaction, restored)
         })
         .await?;
-    Ok(single_instruction_row(read))
+    single_instruction_row(read)
 }
 
 // ---- The shared helpers of the four instruction commands (T-328) ----
@@ -6523,19 +6542,24 @@ fn instruction_row_read(
 /// Extracts the single row from the assembly of a one-instruction
 /// read: [`assemble_library_tree`] — `library_get`'s OWN mapping, not
 /// a fork — builds the tree, and with exactly one instruction served
-/// the tree is exactly that row. The arms below are unreachable by
-/// construction (the read carries exactly the one instruction item,
-/// and instructions are transparent to the skip walk); a reasoned
-/// panic names the broken invariant instead of serving a lie (the
-/// `assemble_library_tree` precedent). The messages carry no row
-/// content — a served title is user text, never a diagnostic (rule 8).
-fn single_instruction_row(read: LibraryRead) -> LibraryInstructionEntry {
-    match assemble_library_tree(read).into_iter().next() {
-        Some(LibraryTreeItem::Instruction(entry)) => entry,
-        Some(LibraryTreeItem::Heading(_)) => {
-            panic!("the one-instruction read assembled to a heading row")
-        }
-        None => panic!("the one-instruction read assembled to an empty tree"),
+/// the tree is exactly that row. The two arms below are unreachable
+/// through the API (`instruction_of` refuses a heading row, and the
+/// read carries exactly the one instruction item whose every row
+/// yields an entry); a database that bypassed the constraints gets
+/// the D-037 corrupt fallback instead of the aborting panic (D-560).
+/// The messages carry no row content — a served title is user text,
+/// never a diagnostic (rule 8).
+fn single_instruction_row(read: LibraryRead) -> Result<LibraryInstructionEntry, AppError> {
+    match assemble_library_tree(read)?.into_iter().next() {
+        Some(LibraryTreeItem::Instruction(entry)) => Ok(entry),
+        Some(LibraryTreeItem::Heading(_)) => Err(d037_fallback(
+            "LibraryCorrupt",
+            "the one-instruction read assembled to a heading row",
+        )),
+        None => Err(d037_fallback(
+            "LibraryCorrupt",
+            "the one-instruction read assembled to an empty tree",
+        )),
     }
 }
 
@@ -8562,5 +8586,156 @@ mod tests {
             "the wait returned only after the in-flight unit completed"
         );
         assert!(gate.is_quiet(), "the wait observed the unit's completion");
+    }
+
+    // ---- The stored-data arms' corrupt fallback (D-560) ----
+
+    /// The D-037 corrupt envelope the four stored-data arms answer:
+    /// `E_DB_LOCKED` with its default key, empty params (no raw cell
+    /// travels, rule 8), and the family label plus the arm's own
+    /// fixed sentence in the class-only details — literal oracles.
+    fn assert_library_corrupt_envelope(error: &AppError, message: &str) {
+        assert_eq!(error.code, ErrorCode::DbLocked);
+        assert_eq!(error.message_key, "errors.db_locked");
+        assert!(error.params.is_empty(), "no raw cell travels");
+        let details = error.details.as_ref().expect("the refusal carries details");
+        assert_eq!(details.os_code, None);
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
+        assert_eq!(details.os_message.as_deref(), Some(message));
+    }
+
+    /// The four-list carrier with the given items and everything else
+    /// empty — the minimal broken-snapshot fixture for the corrupt-arm
+    /// seam tests (D-560); each test adds its own arm's poison.
+    fn corrupt_arm_read(
+        items: Vec<eunomia_store::library::LibraryItem>,
+        assignments: Vec<eunomia_store::library::Assignment>,
+    ) -> LibraryRead {
+        LibraryRead {
+            items,
+            variants: Vec::new(),
+            projects: Vec::new(),
+            assignments,
+        }
+    }
+
+    /// One instruction row in the fixture shape (the §6.2 matrix: no
+    /// heading level), built by hand — the store's constructors cannot
+    /// produce the broken invariants these tests exercise.
+    fn instruction_item() -> eunomia_store::library::LibraryItem {
+        eunomia_store::library::LibraryItem {
+            id: "item-instruction".to_owned(),
+            kind: ItemKind::Instruction,
+            position: 1,
+            heading_level: None,
+            title: "Instruction".to_owned(),
+            state: ItemState::Active,
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+            hidden_at: None,
+        }
+    }
+
+    /// One heading row with the given stored level — the fixture's
+    /// poison rides the level cell (`Some(9)` is outside the §6.2
+    /// core range; `None` is the decoder-drift cell — the store's
+    /// `expect` belt answers it, never a valid heading row).
+    fn heading_item(level: Option<u8>) -> eunomia_store::library::LibraryItem {
+        eunomia_store::library::LibraryItem {
+            id: "item-heading".to_owned(),
+            kind: ItemKind::Heading,
+            position: 1,
+            heading_level: level,
+            title: "Heading".to_owned(),
+            state: ItemState::Active,
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+            hidden_at: None,
+        }
+    }
+
+    #[test]
+    fn an_orphan_assignment_maps_to_the_library_corrupt_fallback() {
+        // The label-join invariant arm's seam oracle (D-560): the
+        // assignments query INNER JOINs the active projects inside the
+        // one snapshot, so an orphan assignment never enters a real
+        // read — the broken snapshot is built here by hand, and the
+        // arm must answer the typed refusal, not the aborting panic.
+        let orphan = eunomia_store::library::Assignment {
+            project_id: "project-missing".to_owned(),
+            instruction_id: "item-instruction".to_owned(),
+            target: eunomia_store::library::AssignmentTarget::Custom("text".to_owned()),
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        };
+        let read = corrupt_arm_read(vec![instruction_item()], vec![orphan]);
+
+        // Act
+        let error = assemble_library_tree(read)
+            .expect_err("an assignment without its project must refuse the assembly");
+
+        // Assert
+        assert_library_corrupt_envelope(
+            &error,
+            "an assignment's project is missing from the same snapshot's active list",
+        );
+    }
+
+    #[test]
+    fn a_level_outside_the_core_range_maps_to_the_library_corrupt_fallback() {
+        // The level arm's seam oracle (D-560): the §6.2 CHECK matrix
+        // keeps the stored level inside 2..=6, so the arm answers only
+        // a database that bypassed the constraints — the typed refusal,
+        // never the aborting panic (the full-stack twin rides the
+        // `ignore_check_constraints` tamper seam in `library_tests.rs`).
+        let read = corrupt_arm_read(vec![heading_item(Some(9))], Vec::new());
+
+        // Act
+        let error = assemble_library_tree(read)
+            .expect_err("a heading level outside the core range must refuse the assembly");
+
+        // Assert
+        assert_library_corrupt_envelope(
+            &error,
+            "a stored heading level is outside the core range (6.2)",
+        );
+    }
+
+    #[test]
+    fn a_heading_item_in_the_one_row_read_maps_to_the_library_corrupt_fallback() {
+        // The one-row read's heading arm (D-560): `instruction_of`
+        // refuses a heading before the read happens, so the arm is
+        // unreachable through the API — the broken snapshot is built
+        // here by hand and the arm answers the typed refusal.
+        let read = corrupt_arm_read(vec![heading_item(Some(2))], Vec::new());
+
+        // Act
+        let error = single_instruction_row(read)
+            .expect_err("a heading item in the one-row read must refuse");
+
+        // Assert
+        assert_library_corrupt_envelope(
+            &error,
+            "the one-instruction read assembled to a heading row",
+        );
+    }
+
+    #[test]
+    fn an_empty_one_row_read_maps_to_the_library_corrupt_fallback() {
+        // The one-row read's empty-tree arm (D-560): the read always
+        // carries exactly the one item in hand, so the arm is
+        // unreachable through the API — the broken snapshot is built
+        // here by hand and the arm answers the typed refusal.
+        let read = corrupt_arm_read(Vec::new(), Vec::new());
+
+        // Act
+        let error = single_instruction_row(read)
+            .expect_err("an empty tree in the one-row read must refuse");
+
+        // Assert
+        assert_library_corrupt_envelope(
+            &error,
+            "the one-instruction read assembled to an empty tree",
+        );
     }
 }
