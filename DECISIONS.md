@@ -87067,6 +87067,18 @@ Follow-ups for the board (the orchestrator cards them):
   this task): `DataLayoutError`'s chmod arm and `RecoveryError::Io`
   op "secure" are exercised only through the mode pins' happy paths.
 
+Addendum (2026-12-12, T-657/D-568): the store→fs ruling was given
+(T-610, recorded in D-557 — the edge is a REQUIRED entry of the
+layering pin and the contract bullet names it), and the store's site
+this entry kept local (reading 1) has migrated: `storage.rs`'s
+cfg-gated `set_owner_only_mode` and its Windows twin are deleted, and
+its three callers — the `open_db` file mode, the best-effort sidecar
+repair, the staged copy's pre-publish re-assertion — ride
+`eunomia_fs::perms::set_owner_only` with their error mappings
+unchanged (D-568). The entry's "After" grep state now holds without
+the store exception: production raw owner-only modes exist only in
+`perms.rs`.
+
 ### D-541 — T-619: the stale-tmp sweep's refusals reach the log as class-only warns and the unread diagnostics lose their unread halves — the five readings taken before the code — 2026-12-11
 
 Problem: the 2026-12-10 audit (part-5 P3 stale-tmp-sweep, part-2 P3-6
@@ -91685,3 +91697,146 @@ passed); `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0;
 `CARGO_BUILD_JOBS=2 cargo check --workspace` 0. The review phase
 ends here (two rounds, no third); the round-2 record rides the same
 amended commit.
+
+### D-568 — T-657: the store's SEC-007 chmods fold onto the fs mode primitive (`perms::set_owner_only`) — the last of the five audit sites migrates now that the layering edge is active; the cfg-gated helper and its Windows twin are deleted — 2026-12-12
+
+Problem: the 2026-12-12 DRAFT triage's follow-up of T-597 (source:
+D-540's deferred store migration; the owner accepted it as this flash
+task). `crates/eunomia-store/src/storage.rs` carried the audit's
+fifth SEC-007 site — the cfg-gated `set_owner_only_mode` (`0600`, a
+Windows no-op twin beside it) called by `open_db`'s file-mode step,
+the best-effort sidecar repair and the staged copy's pre-publish
+re-assertion. T-598 migrated the other four sites onto the `perms`
+primitive — three through `set_owner_only`, backup.rs's creation site
+through `OwnerOnlyMode::Directory.raw_mode()`; the store's site needed the
+store→fs dependency edge, which the then-fresh Layering pin forbade
+(D-540 reading 1), so the fold was deferred pending the owner's
+ruling. The T-610 ruling (2026-12-11, recorded in D-557) permitted
+the one-directional edge for the storage artifacts' file primitives,
+and T-597's commit wired it in (a REQUIRED manifest edge, the source
+needle dropped, the contract bullet rewritten) — the site's blocker
+was gone and the local helper was the last production raw-mode
+spelling outside `perms.rs`.
+
+Readings fixed before code (rule 1):
+
+1. **Error mapping stays at the call sites, unchanged.** The deleted
+   helper's own doc states the pattern ("Returns the raw
+   `io::Error` so each call site maps it into its own error shape"),
+   and the primitive inherits it verbatim (`perms.rs`: the callers
+   own their error mapping). So: `StorageError::Permissions` on the
+   open path; `StorageError::Backup` over `BackupError::Io` naming
+   the FINAL copy path at the staged copy (the scheme's error
+   contract names the artifact, never the staging file — the staging
+   file is guard-removed on this failure path); the best-effort
+   `let _ =` at the sidecar repair. No mapper code changes.
+2. **The Windows twin is deleted, not preserved.** The non-Unix
+   no-op semantics live in the primitive (its `#[cfg(not(unix))]`
+   arm, its doc, and the no-op test that runs on CI's Windows leg —
+   the D-048/REL-001 split). `repair_sidecar_mode` loses its own cfg
+   split too: one platform-independent body — on Windows the
+   primitive answers `Ok(())` and the swallow discards it, which is
+   observably the deleted twin's behavior.
+3. **Call spelling: fully-qualified, per the T-598 shape.** The
+   T-598 call sites that spell the chmod (`data_dirs.rs`, `recovery.rs`
+   twice) write `eunomia_fs::perms::set_owner_only(path,
+eunomia_fs::perms::OwnerOnlyMode::File)` inline — backup.rs's
+   creation site rides the same primitive's `raw_mode()` instead —
+   which keeps every delegation site greppable by one needle across
+   all three crates; `storage.rs` follows suit (no new `use` import —
+   its existing `eunomia_fs::atomic` import stays untouched).
+4. **The sidecar-repair pin is strengthened to the exact `0o600`.**
+   `a_loosened_pre_existing_wal_sibling_is_repaired_on_the_next_open`
+   asserted `mode & 0o077 == 0` — the security half only — which a
+   `Directory`-mode mutant (`0700`) satisfies, so the card's
+   File→Directory mutation would be invisible at that call site and
+   the mutation record would carry a declared gap. The repair is the
+   project's own exact-mode chmod (the primitive's contract — a
+   plain overwrite), unlike the creation-time copy where the owner
+   bits are SQLite's mode-copy choice (that sibling's own pin keeps
+   its looseness rationale), so the exact value is ours to pin. A
+   test tightened, none loosened.
+5. **Rule-11 doc truth rides the same diff.** `perms.rs`'s module
+   doc sentence "the store's post-copy re-assertion stays its own
+   helper" becomes false with this commit and is rewritten: the mode
+   primitive serves the store's chmods (the open-time file mode, the
+   sidecar repair, the post-copy re-assertion), while the
+   enforcement policy — which chmod runs, and which failure aborts —
+   stays the store's. Nothing else names the store's helper outside
+   DECISIONS.md history (grep verified): ARCHITECTURE.md's Layering
+   bullet already sanctions the routing ("store→fs is allowed for
+   the storage artifacts' file primitives"), and the
+   store-keeps-its-own-artifact-I/O statements (`open_db`, the
+   retention deletes) remain true — the I/O and the policy stay; the
+   primitive call is delegated.
+
+Implementation (one commit with this entry):
+
+- `crates/eunomia-store/src/storage.rs`: `set_owner_only_mode` (both
+  cfg arms) deleted; `repair_sidecar_mode`'s cfg pair replaced by one
+  delegating body (`let _ =`); `open_db` and `stage_and_link_copy`
+  call the primitive with the unchanged mappings (reading 1); the
+  strengthened sidecar pin (reading 4).
+- `crates/eunomia-fs/src/perms.rs`: the module-doc rewrite
+  (reading 5).
+- `DECISIONS.md`: the D-540 addendum (the follow-up's resolution)
+  and this entry.
+
+Testing:
+
+- The unchanged pins stay green: the `open_db`
+  create/repair exact pins, the WAL-siblings creation pin (the
+  `& 0o077` half — SQLite's mode copy, unchanged), the pre-migration
+  copy pin, the daily-copy pin, the staged-copy watcher pin (every
+  observation `0o600`), the published-copy pin.
+- Grep acceptance (the card's oracle): `rg -n 'set_owner_only_mode'
+crates/eunomia-store/src` → 0 matches; the three callers spell
+  `eunomia_fs::perms::set_owner_only(…, OwnerOnlyMode::File)`. By
+  D-540's classification method, production raw owner-only modes now
+  exist only in `perms.rs` — the P3-11 machine-pin follow-up, if
+  ever taken, no longer needs the store exception clause.
+
+Mutation record (rule 4; each mutant verified red, then the restored
+tree green — `OwnerOnlyMode::File` → `Directory`, one call site at a
+time):
+
+- M1 — `open_db`'s call: reddens
+  `open_db_creates_the_database_file_owner_only` and
+  `open_db_repairs_a_loosened_database_file_mode` (`0o700` against
+  the exact-`0o600` pins).
+- M2 — `stage_and_link_copy`'s call: reddens
+  `a_pre_migration_copy_is_owner_only`,
+  `the_staged_copy_is_owner_only_while_vacuum_into_writes_it`, and
+  `a_daily_copy_is_owner_only` (the daily scheme shares the seam
+  through `stage_and_link_copy`).
+- M3 — `repair_sidecar_mode`'s call: reddens the strengthened
+  `a_loosened_pre_existing_wal_sibling_is_repaired_on_the_next_open`
+  (the pre-strengthening pin could not see this mutant — reading 4).
+
+Checks: the card's seven-run chain, all exit-code gated, green on the
+committed tree — `cargo fmt --all --check`; `cargo clippy --workspace
+--all-targets -- -D warnings`; `cargo nextest run --no-fail-fast
+--test-threads=4` (2432 passed); `cargo test --doc --workspace`;
+`cargo deny check`; `pnpm run format:check`; `cargo check --workspace`.
+
+Out of scope (the card's exclusions stand): the store's other fs
+twins (the D-122 tails) stay next-touch; the core-`OwnerOnlyMode`
+variant (D-540 option (d)) stays rejected by the edge choice.
+Recorded debt (review round 1 P3-4, pre-existing): the staged copy's
+post-copy re-assertion is a belt — the staging file is already born
+owner-only, so its outright removal is invisible to the suite
+(alongside D-540's P3-13 mapping-coverage debt).
+
+Review rounds (both findings folded into this entry's records, the
+amended commit re-verified):
+
+- Round 1 (`opencode-go/deepseek-v4.1-flash`, verdict "approve",
+  P0/P1/P2 — none): P3-1 — the daily-copy pin added to the testing
+  inventory and M2's reddening list; P3-2 — the T-598 sentence
+  corrected (the creation site rides `raw_mode`, not
+  `set_owner_only`); P3-3 — the `Checks` and `Out of scope`
+  paragraphs added; P3-4 — the belt debt recorded above.
+- Round 2 (`opencode-go/hy4-flash`, verdict "approve", P0/P1/P2 —
+  none): P3 — reading 3's "four migrated sites" phrasing corrected
+  to the three `set_owner_only` call sites plus the `raw_mode`
+  creation site (the same record-accuracy class as round 1's P3-2).

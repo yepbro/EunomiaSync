@@ -361,33 +361,6 @@ fn open_failed(path: &Path, source: rusqlite::Error) -> StorageError {
     }
 }
 
-/// Sets owner-only permissions (`0600`) on `path` — SEC-007's Unix
-/// requirement for the database file and every backup copy of it (the
-/// copies hold the same data, so they share the file's sensitivity).
-/// The mode is a plain overwrite, not masked by the process umask, and
-/// is re-applied on every call: a file that drifted — restored from a
-/// copy, moved in with wider bits — converges back the next time its
-/// owner opens or rewrites it. On non-Unix platforms (Windows) the
-/// rights are inherited from the user profile (SEC-007) and this is
-/// deliberately a no-op.
-///
-/// Returns the raw [`io::Error`] so each call site maps it into its own
-/// error shape: [`StorageError::Permissions`] on the open path,
-/// [`BackupError::Io`] around a staged copy.
-#[cfg(unix)]
-fn set_owner_only_mode(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    const OWNER_ONLY_FILE: u32 = 0o600;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(OWNER_ONLY_FILE))
-}
-
-/// The non-Unix half of [`set_owner_only_mode`]: SEC-007 inherits the
-/// user profile's rights on Windows, so nothing is chmod'ed.
-#[cfg(not(unix))]
-fn set_owner_only_mode(_path: &Path) -> io::Result<()> {
-    Ok(())
-}
-
 /// Whether `path` addresses a database SQLite keeps in a real file —
 /// the SEC-007 mode step applies to those only. The two non-file
 /// spellings of [`open_db`]'s path: `":memory:"` (an in-memory
@@ -397,25 +370,23 @@ fn is_file_backed(path: &Path) -> bool {
     !path.as_os_str().is_empty() && path != Path::new(":memory:")
 }
 
-/// Best-effort [`set_owner_only_mode`] on one of the database file's
+/// Best-effort SEC-007 owner-only mode on one of the database file's
 /// sidecars (`suffix` is `"-wal"` or `"-shm"`), repairing a sidecar
 /// that pre-dates this open and was therefore created without the
 /// creation-time mode copy (a crash leftover, a restored data
-/// directory). Errors — including the sidecar not existing — are
-/// deliberately ignored: this is extra coverage on top of the main
-/// file's mode, not a load-bearing guarantee (see [`open_db`]). On
-/// non-Unix platforms (Windows) the profile's rights stand and this is
-/// a no-op.
-#[cfg(unix)]
+/// directory). The chmod rides the fs crate's shared mode primitive
+/// ([`eunomia_fs::perms::set_owner_only`], DECISIONS.md D-540's
+/// consolidation, completed here for the store's sites); errors —
+/// including the sidecar not existing — are deliberately ignored:
+/// this is extra coverage on top of the main file's mode, not a
+/// load-bearing guarantee (see [`open_db`]). On non-Unix platforms
+/// (Windows) the profile's rights stand and the primitive is a no-op.
 fn repair_sidecar_mode(db_path: &Path, suffix: &str) {
     let mut name = db_path.as_os_str().to_os_string();
     name.push(suffix);
-    let _ = set_owner_only_mode(Path::new(&name));
+    let _ =
+        eunomia_fs::perms::set_owner_only(Path::new(&name), eunomia_fs::perms::OwnerOnlyMode::File);
 }
-
-/// The non-Unix half of [`repair_sidecar_mode`] (see there).
-#[cfg(not(unix))]
-fn repair_sidecar_mode(_db_path: &Path, _suffix: &str) {}
 
 /// Opens the SQLite database file at `path` with the required pragma set.
 ///
@@ -473,10 +444,12 @@ pub fn open_db(path: &Path) -> Result<Connection, StorageError> {
     // databases (an empty path) have no file to protect, so the mode
     // step — and its failure — does not apply to them.
     if is_file_backed(path) {
-        set_owner_only_mode(path).map_err(|source| StorageError::Permissions {
-            path: path.to_owned(),
-            source,
-        })?;
+        eunomia_fs::perms::set_owner_only(path, eunomia_fs::perms::OwnerOnlyMode::File).map_err(
+            |source| StorageError::Permissions {
+                path: path.to_owned(),
+                source,
+            },
+        )?;
     }
 
     conn.busy_timeout(BUSY_TIMEOUT)
@@ -922,10 +895,11 @@ fn stage_and_link_copy(
     // `BackupError::Io` rather than `StorageError::Permissions`; the
     // staged temporary is removed by its guard, so a chmod-rejecting
     // filesystem does not leave a copy of the database behind.
-    set_owner_only_mode(staging.path()).map_err(|source| StorageError::Backup {
-        path: final_path.to_owned(),
-        source: BackupError::Io(source),
-    })?;
+    eunomia_fs::perms::set_owner_only(staging.path(), eunomia_fs::perms::OwnerOnlyMode::File)
+        .map_err(|source| StorageError::Backup {
+            path: final_path.to_owned(),
+            source: BackupError::Io(source),
+        })?;
     match staging
         .publish_no_clobber(final_path)
         .map_err(|error| backup_write_failure(error, final_path))?
@@ -2889,7 +2863,10 @@ mod tests {
         // here loosened by hand while the first connection keeps it
         // alive) is reused untouched, so `open_db` repairs it
         // best-effort: the second open must converge it back even
-        // though nothing recreates it.
+        // though nothing recreates it. The repair is the project's own
+        // exact-mode chmod (the `eunomia_fs::perms` primitive), so the
+        // exact `0600` is pinned — unlike the creation-time copy above,
+        // where the owner bits are SQLite's mode-copy choice.
         use std::os::unix::fs::PermissionsExt;
 
         let dir = temp_dir("mode-sidecar-repair");
@@ -2908,10 +2885,10 @@ mod tests {
         drop(open_db(&db_path).expect("the second open must succeed"));
 
         assert_eq!(
-            file_mode(&wal) & 0o077,
-            0,
-            "a pre-existing loosened `-wal` must be re-tightened on the \
-             next open (SEC-007)"
+            file_mode(&wal),
+            0o600,
+            "a pre-existing loosened `-wal` must be re-tightened to the \
+             exact owner-only file mode on the next open (SEC-007)"
         );
 
         // Windows: close the handles before removing the directory.

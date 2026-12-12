@@ -14,14 +14,16 @@
 //! own their error mapping (the helper returns the raw
 //! [`io::Result`]).
 //!
-//! The store's own artifacts keep their enforcement in the store (the
-//! database file through `open_db`, the retention deletes) — but its
-//! backup copies' staging is born owner-only through this module since
-//! the T-610/D-557 edge opened: `atomic::StagingFile::create_owner_only`
-//! creates them at [`OwnerOnlyMode::File`] and converges them here,
-//! while the store's post-copy re-assertion stays its own helper (the
-//! one-directional store→fs edge — the Layering contract,
-//! ARCHITECTURE.md).
+//! The store's own artifacts keep their enforcement policy in the
+//! store (the database file through `open_db`, the retention deletes)
+//! — which chmod runs, and which failure aborts — but the mode
+//! primitive itself serves the store too since the T-610/D-557 edge
+//! opened: `atomic::StagingFile::create_owner_only` creates the
+//! backup copies' staging at [`OwnerOnlyMode::File`], and T-657 moved
+//! the store's remaining chmods onto [`set_owner_only`] (the
+//! open-time file mode, its sidecar repair, the post-copy
+//! re-assertion before the no-clobber publish) — the one-directional
+//! store→fs edge, the Layering contract (ARCHITECTURE.md).
 //!
 //! # Testing plan
 //!
