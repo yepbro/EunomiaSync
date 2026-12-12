@@ -568,7 +568,13 @@ Rust commands are registered through `tauri-specta`:
    the managed `sync::state::SyncWriteGate` (phase 3's per-project
    guard announces each §9.5 write unit — the write AND its
    verdict/stamp transaction — on it; the wait is the condvar under
-   the gate's mutex on the blocking pool, never a poll), then exits
+   the gate's mutex on the blocking pool, never a poll), bounded by
+   the confirm flow's 15-second wait budget (T-605/D-575: §9.5 bounds
+   its retry ladder's attempts, never a hung syscall's duration, so a
+   write stuck on a dead mount would otherwise park the confirmed
+   exit forever; past the budget the exit lands without the write and
+   one warn line through the logging facade is the only diagnostic),
+   then exits
    through the injected `ConfirmExitSeams::exit` seam (production
    `AppHandle::exit`); a repeat call converges, a confirm with no
    run live exits at once, and the command mutates nothing, reads no

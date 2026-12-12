@@ -198,6 +198,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tracing::Subscriber;
 use tracing_appender::non_blocking::WorkerGuard;
@@ -2311,6 +2312,33 @@ pub(crate) fn sync_confirm_exit_failed(error: &AppError) {
         os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
         os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
         "confirming the sync close exit failed"
+    );
+}
+
+/// The confirmed exit's write-wait budget expired (T-605, D-219
+/// point 5's clarified reading): the write unit's wait ran past the
+/// budget (the
+/// [`CONFIRM_EXIT_WAIT_BUDGET`](crate::sync::close::CONFIRM_EXIT_WAIT_BUDGET)
+/// the confirm flow arms) — the stuck-mount world (D-156's
+/// motivating case), where §9.5's bounded retry attempts say nothing
+/// about a hung syscall's duration — and the exit the user confirmed
+/// stops waiting and proceeds. `warn`, not `error`: the exit is the
+/// confirmed intent landing, not a failure, and the mid-write death
+/// arm is the machinery §9.4 itself defines — §9.5's old-or-new
+/// atomicity plus the startup `interrupted` sweep that records the
+/// corpse run row through its own line
+/// ([`sync_runs_interrupted`]). The budget's milliseconds are the
+/// whole payload — a number, never user content (SEC-008's
+/// class-only posture). One honest boundary, carried from the
+/// module's own record (`std::process::exit` ends the loop, so lines
+/// queued in the process's final moments can be lost): this line is
+/// the degrade's only trace, and even it rides that window.
+pub(crate) fn sync_confirm_exit_wait_expired(budget: Duration) {
+    tracing::warn!(
+        target: "eunomia::sync",
+        budget_ms = budget.as_millis(),
+        "the confirmed exit's write wait exceeded its budget; the exit stops \
+         waiting and proceeds"
     );
 }
 
@@ -5680,6 +5708,41 @@ mod tests {
                 && log.contains("SyncCloseStateMissing"),
             "the failure line is ERROR and carries its message, the §10 code and the \
              class-only diagnostic, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn the_confirm_exit_wait_expiry_line_is_a_warn_with_the_budget() {
+        // T-605 (D-219 point 5's clarified reading): the budget expiry
+        // is the confirmed exit landing with a degraded wait — WARN,
+        // not ERROR (the exit is the user's confirmed intent; the
+        // mid-write death arm is §9.4's own recovery machinery, whose
+        // corpse line `sync_runs_interrupted` records separately), the
+        // budget's milliseconds the whole payload (class-only: a
+        // number, never user content or paths). The value driven here
+        // is the test's OWN, not the production constant: the
+        // assertion proves the field is the PASSED budget, so a
+        // hard-coded implementation constant cannot fake the pin.
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Warn)
+            .expect("building the subscriber must work");
+
+        tracing::subscriber::with_default(subscriber, || {
+            sync_confirm_exit_wait_expired(Duration::from_secs(9));
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains(" WARN ")
+                && log.contains(
+                    "the confirmed exit's write wait exceeded its budget; the exit \
+                     stops waiting and proceeds"
+                )
+                && log.contains("budget_ms=9000"),
+            "the expiry line is WARN and carries its message and the passed budget in \
+             milliseconds, got: {log}"
         );
         drop(temp);
     }

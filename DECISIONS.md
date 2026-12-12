@@ -28026,8 +28026,11 @@ the implementation (the rule-1 discipline).
    through `wait_quiet` — the condvar under the mutex, so no wakeup
    can be missed and NO polling or fixed sleep exists anywhere near
    it (D-140) — inside `tauri::async_runtime::spawn_blocking`
-   (SYS-001: a blocking wait belongs off the async threads; the wait
-   is bounded by one write's duration, §9.5's own bounded retries).
+   (SYS-001: a blocking wait belongs off the async threads; the
+   wait's bound is the confirm flow's EXPLICIT budget — T-605/D-575,
+   the addendum below — within which it is bounded by the write
+   unit's completion; §9.5 bounds the rename ladder's ATTEMPTS and
+   their pauses, never a hung syscall's duration).
    The gate lives in `commands.rs` beside `SyncCancelSlot` (the
    pipeline-resident posture — phase 3 already imports
    `crate::commands` for `managed_db`, so the pipeline→command-region
@@ -28339,6 +28342,20 @@ The full chain was re-run green after the round-1 fixes and stands
 for the commit; this addendum is the commit's only delta after it
 (doc-only, the pre-commit hook's four checks re-run green on the
 amend).
+
+T-605 addendum (D-219, 2026-12-12 — the sanctioned point-5
+clarification; D-575 owns the landed change): the point-5 claim "the
+wait is bounded by one write's duration, §9.5's own bounded retries"
+read as a budget, but §9.5 bounds the rename ladder's ATTEMPTS
+(three tries with 100/300/900 ms pauses), never a syscall's duration
+— a write parked on a dead mount (D-156's world) never completes,
+and the audit's part-5 P2 named the consequence: the confirmed exit
+never fired, every later close/quit gesture stayed silently absorbed
+(point 7), and the window could not be closed short of killing the
+process. The wait is now bounded by the confirm flow's own budget
+(`sync::close::CONFIRM_EXIT_WAIT_BUDGET`, 15 s) — the reading, the
+mechanism and the tests are D-575's; this entry's other
+formulations are untouched.
 
 ### D-221 — the styles re-partition by owner — the stylesheets moved next to their components, the shared primitives stay in src/styles; a pure move (427 rules), the rest state identical — 2026-11-26
 
@@ -92599,3 +92616,264 @@ alphabet-pin precedent). All four P3s taken (this amended commit):
 - P3-4 — the reading-4 clause quotes the alphabet-pin TEST's own
   comment and keeps D-039 for the independent-oracle posture, not
   as the quote's source.
+
+### D-575 — T-605: the confirmed exit's write wait carries a budget — the stuck-mount hang the audit's part-5 P2 named closes; D-219 point 5's bounded-retries claim is clarified — 2026-12-12
+
+Problem: the 2026-12-10 audit (REPORT.md §3.2, part-5 P2).
+`sync_confirm_exit_with` waited for the current write unit through
+the managed `SyncWriteGate`'s condvar with NO budget of its own:
+§9.5 bounds the rename ladder's ATTEMPTS (three tries with
+100/300/900 ms pauses), never a hung syscall's duration, so a write
+parked on a dead mount (D-156's motivating case) never completed —
+the confirmed exit never fired, every later close/quit gesture
+stayed silently absorbed by the pending-exit arm (D-219 point 7),
+and the window could not be closed short of killing the process.
+D-219 point 5's parenthetical "the wait is bounded by one write's
+duration, §9.5's own bounded retries" read as a budget the code did
+not have — the sanctioned clarification lands with this task.
+
+Readings fixed before code (rule 1):
+
+1. **The budget: `CONFIRM_EXIT_WAIT_BUDGET = Duration::from_secs(15)`
+   — a named constant in `sync/close.rs`, not a config key** (the
+   §5.8/D-129 ruling, the `MUTATION_REFRESH_BUDGET` precedent). The
+   value is a POLICY constant inside the interactive-patience band,
+   not a proven bound over every healthy unit: what it covers with
+   headroom is every DESIGNED pause term — §9.5's rename ladder
+   (1.3 s) plus the verdict transaction's busy-retry pauses
+   (100/300/900 ms, `db.rs`) = 2.6 s, ≈6× above — and the common
+   healthy unit's whole duration (a local write plus its verdict
+   transaction is milliseconds to tens of milliseconds). Two designed
+   DURATION terms sit deliberately ABOVE it and are abandoned on
+   expiry (the round-1 F1 finding, verified in the code): the
+   transaction's busy_timeout waits — `1 + 3` attempts × 5 s
+   (DB-001) + 1.3 s of pauses ≈ 21.3 s against an EXTERNAL SQLite
+   locker, a world the single-instance app reaches only through an
+   outside tool holding the write lock — and the payload's O(size)
+   I/O on a slow mount (§9.5's write, fsync and verify read-back are
+   unbounded in size; the managed block aggregates every assigned
+   variant). In those worlds the budget EXPIRES and abandons a
+   healthy-but-slow unit BY DESIGN: the user's confirmed exit
+   outranks a completion not observable within the patience band,
+   the abandoned unit walks the same mid-write death arm as a crash
+   (§9.5's old-or-new atomicity plus the startup `interrupted`
+   sweep), and the idempotent next run re-syncs.
+2. **The mechanism: `tokio::time::timeout` over the WHOLE
+   spawn-and-join region — the D-156 twin.** The timer is the
+   already-present tokio `time` feature (D-054; no new dependency
+   crosses rule 9), and bounding the whole region — not just the
+   join — means a blocking pool slow to START the wait degrades at
+   the same budget a parked one does (D-156's whole-region
+   argument). The parked blocking task is NOT cancelled on expiry:
+   a condvar wait has no cancel seam, the dropped `JoinHandle`
+   detaches it (tokio's spawn_blocking semantics), and the thread is
+   released by the process exit — the very next act. That release
+   rides on a fact worth pinning here (the round-1 F7 note): tokio's
+   runtime shutdown WAITS indefinitely for started `spawn_blocking`
+   tasks, so "the process exit releases the thread" holds only
+   because tauri's event loop ends in `std::process::exit` (the
+   `logging.rs` module's own record of the final-moment boundary) —
+   a future graceful-shutdown change that drops the runtime instead
+   would reintroduce the hang this budget exists to close, and must
+   revisit this arm with it.
+3. **On expiry: the exit proceeds through the SAME
+   `ConfirmExitSeams::exit` seam, and ONE warn line through the
+   facade is the only diagnostic.** The command's answer stays
+   `Ok(())` — D-219 point 3's one-behavior reading (nothing branches
+   on the answer; the exit IS the behavior). The mid-write death arm
+   is the machinery §9.4 itself defines: §9.5's old-or-new atomicity
+   plus the startup `interrupted` sweep (D-219 point 5's boundary
+   (a)) — the same arm a mid-write crash walks, and the corpse run
+   row records at the next startup through
+   `sync_runs_interrupted`'s own line. WARN, not error (the
+   `sync_runs_interrupted` twin reasoning): the exit is the
+   confirmed intent landing, not a failure. The payload is the
+   budget's milliseconds — a number, never user content (SEC-008's
+   class-only posture, rule 8). The message states what the expiry
+   KNOWS (the wait exceeded its budget; the exit stops waiting and
+   proceeds) — not that a write was in flight, which the whole-region
+   wrap cannot prove (the pool-slow-to-start world has none). One
+   honest boundary, stated per the round-1 F7 note: the line rides
+   the module's own final-moment loss window (`std::process::exit`
+   ends the loop, so lines queued in the process's final moments can
+   be lost) — the degrade's only trace, and even it is best-effort.
+4. **The knob: `ConfirmExitSeams::wait_budget: Duration`.** The
+   D-156 `mutation_budget`/`with_budget` shape carried on the
+   module's existing injection bundle (the struct is the
+   `sync_confirm_exit_with` seam family); production is the named
+   constant, the tests inject a 100 ms window so the expiry arm is
+   reachable without fifteen real seconds.
+5. **The silent absorption of later close/quit gestures is
+   UNCHANGED (D-219 point 7).** The card names the defect as the
+   exit never LANDING, not as the absorption itself: the pending
+   exit still owns the ending — the budget only guarantees it lands.
+   A close or quit arriving during the (now bounded) wait is still
+   `ExitPending`, still silently prevented.
+
+Implementation (one commit with this entry):
+
+- `src-tauri/src/sync/close.rs`: the constant; the seams field (with
+  `production()` wiring); the timeout match in
+  `sync_confirm_exit_with`'s body (the quiet arm keeps the join's
+  `expect`, the expiry arm logs and falls through to the same exit
+  seam); the module docs' confirmed-exit bullet and the `_with`
+  doc's boundedness sentence rewritten (rule 11); the battery — the
+  literal pin, the production-seam pin and the expiry oracle.
+- `src-tauri/src/logging.rs`: the `sync_confirm_exit_wait_expired`
+  edge (warn, `budget_ms`) plus its pin.
+- `src-tauri/src/ipc_tests.rs`: the two `ConfirmExitSeams`
+  construction sites gain the production budget — the DoD battery's
+  waits complete through rendezvous far inside it, so the expiry arm
+  never trips there.
+- `src-tauri/src/sync/state.rs`: `wait_quiet`'s own doc claim
+  ("Bounded by one write unit's duration (§9.5's own bounded
+  retries)") — the same false sentence — now states the wait carries
+  no bound of its own and names the caller's budget (rule 11; the
+  gate's behavior is unchanged, so none of its tests moves).
+- Docs: ARCHITECTURE.md's `sync_confirm_exit` sentence and
+  manual-smoke.md's confirm sentence gain the budget clause;
+  CHANGELOG.md's Fixed line (D-572's practice); DECISIONS.md's
+  D-219 point-5 parenthetical clarified plus the T-605 addendum —
+  that entry's other formulations are untouched (the card's
+  sanction).
+- `docs/spec.md` deliberately NOT edited: §9.4's closing paragraph
+  ("The app finishes the current atomic write and then exits") and
+  §7.10's command-notes sentence state the contract's ideal, and the
+  budget expiry is a deliberate bounded DEGRADE of that ideal,
+  recorded here and in D-219's T-605 addendum. The round-1 F2 note
+  is right that this is a weaker analogue than first recorded —
+  D-219's boundary (a) is an unavoidable race, this is a designed
+  cap, and D-156's budget bounded an internal wait no spec sentence
+  promised — so the spec-untouched decision goes to the orchestrator
+  as a follow-up: the owner either sanctions a one-sentence spec
+  clause ("or after the confirm flow's bounded wait when the write
+  cannot complete") or signs off on the contract sentence staying
+  looser than the code.
+
+Tests, as landed: `sync/close.rs` — the expiry oracle
+`an_expired_wait_budget_exits_and_logs_without_the_write`: the gate
+HELD for the whole drive (the honest hung-mount world over the
+production condvar wait), the seams' 100 ms budget, the drive on a
+watchdog thread (`block_on` polls the future on the calling thread,
+so the thread-local capture subscriber sees the facade line); the
+asserts pin the body RETURNED, the exit recorder fired exactly once,
+the gate is STILL not quiet (the exit did not wait for the write),
+and the WARN line with `budget_ms=100` was captured; the drive ends
+by dropping the held guard, which wakes the parked waiter so no
+thread leaks past the test. The round-1 F6 twin beside it:
+`a_quiet_wait_within_the_budget_exits_without_the_degrade_line` —
+the same drive over a QUIET gate asserts the capture is EMPTY, so an
+unconditional or premature emission of the degrade line reddens (the
+`warn_capture_subscriber` house pattern). Plus the literal pin (15 s)
+and the production-seams pin. `logging.rs` — the expiry line's pin
+(WARN + message + `budget_ms=9000`, the value the TEST passes, so a
+hard-coded implementation constant cannot fake the field).
+
+Two D-219 formulations this change makes conditional, reconciled
+here (the round-1 F5 note; the entry's own text stays untouched per
+the card's sanction): point 10's "every wait in the battery is a
+channel rendezvous … nothing ever samples a clock" now has exactly
+one bounded-wait MECHANISM in two drives — the D-156 knob's small
+injected budget (100 ms) — with the expiry oracle's OUTCOME still
+timing-independent (the gate is held for the whole drive, so the
+expiry is certain; the timer bounds, it never decides) and the
+silence twin's outcome resting on the quiet-gate wait returning at
+once (a ~100× margin; a spurious expiry would fail its own
+empty-capture assert, so the clock cannot silently decide it
+either); and boundary (a)'s "the wait covers the write in flight
+WHEN THE WAIT BEGINS" reads "within the budget" since T-605.
+
+Mutation, red-then-reverted (the surgical edit/undo — never `git
+checkout`, the D-202 process note): M1 the budget removed (the
+timeout replaced with the bare join await — the unbounded wait
+restored) → the expiry oracle reddens at its own watchdog (the
+`recv_timeout(60 s)` panics, naming the regression by name). The red
+was observed BEFORE the implementation landed (the test against the
+budget-less body — the scaffolding carried the seams field, the body
+ignored it) and re-observed on the finished code after the revert;
+no other suite moved (the DoD battery's waits complete through
+rendezvous far inside the production budget).
+
+Checks (real exit codes, after the implementation): `CARGO_BUILD_JOBS=2
+cargo fmt` (one pass, then `cargo fmt --check` green);
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --
+-D warnings` green; `CARGO_BUILD_JOBS=2 cargo nextest run
+--no-fail-fast --test-threads=4` — 2443/2443 (five new: the expiry
+oracle, the literal pin, the production-seams pin, the logging
+line's pin, and the round-1 F6 silence twin); `cargo test --doc
+--workspace` green; `cargo deny check` green (advisories, bans,
+licenses, sources); `pnpm format:check` green; `CARGO_BUILD_JOBS=2
+cargo check --workspace` green. The whole chain was re-run green
+after each review round's fixes, before the amend that carries
+them. No existing test was deleted, skipped or loosened; the test
+diff is addition-only.
+
+Round-1 review addendum (D-575, same task; report
+`/tmp/opencode/review-t-605-r1.md`, opencode-go/deepseek-v4.1-flash
+— VERDICT: REQUEST CHANGES; 1×P2, 6×P3): findings processed here —
+
+- F1 (P2, taken): reading 1's ×10 derivation counted only §9.5's
+  ladder, but the budget bounds D-219 point 5's WHOLE region — the
+  write AND the verdict/stamp transaction — and the transaction
+  carries its own designed duration ladder: `1 + 3` busy attempts
+  × 5 s `busy_timeout` (DB-001, `storage.rs`) + 100/300/900 ms
+  pauses (`db.rs`) ≈ 21.3 s, ABOVE the 15 s budget, with the
+  payload's O(size) I/O unbounded above that. The "cannot
+  false-trip" sentence was unsupported. Closed by the re-derivation
+  above (a POLICY constant naming what it covers with headroom and
+  the two designed terms it deliberately abandons), mirrored in the
+  constant's doc and the literal pin's comment; the constant itself
+  is unchanged (15 s stays inside the interactive-patience band,
+  and the abandoned-world consequence is the recorded trade-off).
+- F2 (P3, taken): the spec-untouched sentence overstated the
+  boundary-(a) analogy; reworded above and reported to the
+  orchestrator as a follow-up for the owner's ruling.
+- F3 (P3, taken): the manual-smoke re-punctuation had moved the
+  "run row becomes `interrupted`" fact into the degraded branch
+  only — but the exit always lands mid-run before phase 4, so the
+  next-startup interruption holds on the healthy path too. The
+  sentence now says "either way" for both arms.
+- F4 (P3, taken): the CHANGELOG line said "unkillable"; the app was
+  killable-but-unclosable. Reworded to "the window impossible to
+  close".
+- F5 (P3, taken): the D-219 point-10 / boundary-(a) reconciliation
+  sentence added above (one bounded-wait exception, outcome still
+  timing-independent; "within the budget").
+- F6 (P3, taken): the healthy arm's SILENCE had no pin — a
+  mutation emitting the degrade line unconditionally or before the
+  budget check was green everywhere. Closed by
+  `a_quiet_wait_within_the_budget_exits_without_the_degrade_line`
+  (the empty-capture twin).
+- F7 (P3, taken): three honest-boundary notes folded in — the
+  final-moment log-loss window on the "only diagnostic" claim
+  (reading 3 and the facade's doc), the message re-worded to state
+  only what the expiry knows ("the exit stops waiting and
+  proceeds", no in-flight claim), and the abrupt-exit fact pinned
+  in reading 2 (tokio's shutdown waits for `spawn_blocking`; the
+  release rides on `std::process::exit`).
+
+Round-2 review addendum (D-575, same task; report
+`/tmp/opencode/review-t-605-r2.md`, opencode-go/hy4-flash —
+VERDICT: APPROVE; 0×P0/P1/P2, 2×P3): the round verified the
+round-1 fixes at their anchors (all seven present and
+discriminating), re-diffed D-219 against the parent (exactly three
+hunks — the point-5 parenthetical, the T-605 addendum, D-575),
+re-derived both ladders from the cited sources, and confirmed the
+mechanics (the whole-region timeout, the detach, the
+single-exit-seam fall-through, the untouched latch/repeat/ask
+semantics, the ipc DoD battery's rendezvous waits inside the
+production budget). Its two non-blocking P3 notes, both taken:
+
+- P3-1 (taken): the recorded "×6 headroom" is ≈5.8× (15 / 2.6) — a
+  rounding-up in three places. Corrected to "≈6×" with the exact
+  quotient named (the D entry, the constant's doc, the literal
+  pin's comment).
+- P3-2 (taken): the F5 reconciliation said "exactly ONE
+  bounded-wait exception" while the silence twin injects the same
+  100 ms knob — two clock-sampling drives, one mechanism. The
+  sentence now names both drives and the twin's timing margin, and
+  notes that a spurious expiry in the twin fails its own
+  empty-capture assert (the clock cannot silently decide it).
+
+The review phase closes with this round (no third round); the
+wording fixes ride the same amended commit.

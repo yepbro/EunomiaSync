@@ -101,7 +101,14 @@
 //!   stamped/verdict recorded" observable), and then exits through
 //!   [`ConfirmExitSeams::exit`] — production
 //!   [`AppHandle::exit`](tauri::AppHandle::exit), the event-loop
-//!   exit path. A repeat call converges (one exit); a confirm with
+//!   exit path. The wait is BUDGETED (T-605,
+//!   [`CONFIRM_EXIT_WAIT_BUDGET`]): §9.5 bounds its ladder's
+//!   attempts, not a hung syscall's duration, so a write stuck on a
+//!   dead mount (D-156's world) would otherwise park the confirmed
+//!   exit forever — past the budget the exit lands without the
+//!   write, one warn line through the facade the only diagnostic,
+//!   and the mid-write death arm is §9.4's own recovery machinery.
+//!   A repeat call converges (one exit); a confirm with
 //!   no sync running exits immediately (the user's standing intent —
 //!   D-219 point 4): nothing is in flight, so the wait is instant.
 //!
@@ -141,6 +148,7 @@
 //! it, which is why its battery lives here beside the exit road's.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -468,6 +476,38 @@ fn confirmation_decision<R: Runtime>(app: &AppHandle<R>) -> CloseDecision {
     CloseDecision::ConfirmationRequested
 }
 
+/// The confirmed exit's wait budget (T-605, D-219 point 5's clarified
+/// reading): the longest [`sync_confirm_exit_with`] waits for the
+/// current write unit before the exit stops waiting and proceeds
+/// without it. The stuck-mount world (D-156's motivating case, the
+/// audit's part-5 P2): §9.5 bounds the rename ladder's ATTEMPTS
+/// (three tries with 100/300/900 ms pauses), never a hung syscall's
+/// DURATION, so a write parked on a dead mount never completes — and
+/// the unbounded wait left the confirmed exit, and with it every
+/// later close or quit gesture (absorbed silently by D-219 point 7),
+/// unable to land short of killing the process.
+///
+/// The value is a POLICY constant inside the interactive-patience
+/// band (the `MUTATION_REFRESH_BUDGET` shape, D-156), not a proven
+/// bound over every healthy unit — two designed duration terms sit
+/// above it and are deliberately abandoned on expiry: the verdict
+/// transaction's busy_timeout waits (up to `1 + 3` attempts × 5 s
+/// plus 1.3 s of pauses ≈ 21.3 s against an EXTERNAL SQLite locker —
+/// a world the single-instance app reaches only through an outside
+/// tool holding the write lock) and the payload's O(size) I/O on a
+/// slow mount (§9.5's write, fsync and verify read-back are unbounded
+/// in size). What 15 s does cover, with headroom: every DESIGNED
+/// pause term (§9.5's rename ladder 1.3 s + the busy ladder's 1.3 s —
+/// ≈6× above, 15 / 2.6 ≈ 5.8), and the common healthy unit's whole
+/// duration (a local
+/// write plus its transaction is milliseconds to tens of
+/// milliseconds — orders of magnitude below). A healthy-but-slow unit
+/// abandoned at the budget walks the same mid-write death arm as a
+/// crash: §9.5's old-or-new atomicity plus the startup `interrupted`
+/// sweep, and the idempotent next run re-syncs. A named constant, not
+/// a config key (§5.8/D-129's ruling for this class).
+pub(crate) const CONFIRM_EXIT_WAIT_BUDGET: Duration = Duration::from_secs(15);
+
 /// The injected exit operation of [`sync_confirm_exit_with`] (the
 /// seam struct's alias — the `SyncRunSeams` `WriteOp`/`AbortClock`
 /// shape, generic over the runtime).
@@ -501,7 +541,9 @@ type WaitOp = std::sync::Arc<dyn Fn(&SyncWriteGate) + Send + Sync>;
 /// proves the confirm reached its wait while the write is still in
 /// flight — and a recorder instead of the real exit, which is
 /// impossible under the mock harness: its `request_exit` is
-/// `unimplemented!()`).
+/// `unimplemented!()`), and shrink the wait's budget so the expiry
+/// arm is reachable without the production constant's real seconds
+/// (T-605, the D-156 `with_budget` knob posture).
 pub(crate) struct ConfirmExitSeams<R: Runtime> {
     /// The exit operation: invoked once, after the wait, with the
     /// app's handle.
@@ -512,18 +554,28 @@ pub(crate) struct ConfirmExitSeams<R: Runtime> {
     /// D-089 injector pattern — the fault/rendezvous points are the
     /// caller's).
     pub(crate) wait: WaitOp,
+    /// The wait's BUDGET (T-605, the D-156 `mutation_budget` knob
+    /// shape): the longest the confirm's wait may run before the
+    /// exit lands without the in-flight write. Production is
+    /// [`CONFIRM_EXIT_WAIT_BUDGET`]; the tests inject a short window —
+    /// the knob exists only so the expiry is reachable without
+    /// fifteen real seconds (the `MUTATION_REFRESH_BUDGET` posture).
+    pub(crate) wait_budget: Duration,
 }
 
 impl<R: Runtime> ConfirmExitSeams<R> {
     /// The production seams: the gate's own condvar wait, and
     /// [`AppHandle::exit`] with code 0 — the graceful path
     /// (`RunEvent::ExitRequested` → `RunEvent::Exit`, the event
-    /// loop's own cleanup, tauri 2.12.6 `app.rs`), the same operation
-    /// [`production_exit`] spells for the quit-menu road (T-402).
+    /// loop's own cleanup, tauri 2.12.6 `app.rs`) — under the
+    /// recorded budget ([`CONFIRM_EXIT_WAIT_BUDGET`], T-605), the
+    /// same operation [`production_exit`] spells for the quit-menu
+    /// road (T-402).
     pub(crate) fn production() -> Self {
         Self {
             exit: production_exit(),
             wait: std::sync::Arc::new(|gate: &SyncWriteGate| gate.wait_quiet()),
+            wait_budget: CONFIRM_EXIT_WAIT_BUDGET,
         }
     }
 }
@@ -569,12 +621,21 @@ pub(crate) async fn sync_confirm_exit<R: Runtime>(app: AppHandle<R>) -> Result<(
 /// gate's mutex, so no wakeup can be missed and NO polling or fixed
 /// sleep exists anywhere near it (D-140) — inside
 /// `tauri::async_runtime::spawn_blocking` (SYS-001: a blocking wait
-/// belongs off the async threads; the wait is bounded by one write's
-/// duration, §9.5's own bounded retries). The gate's region is
-/// phase 3's whole per-project unit (the §9.5 write AND its
-/// verdict/stamp transaction, D-219 point 5), so the exit observed
-/// after the wait provably follows the DoD's "the file stamped/
-/// verdict recorded" moment.
+/// belongs off the async threads). The wait is BUDGETED (T-605): the
+/// whole spawn-and-join region runs under
+/// [`ConfirmExitSeams::wait_budget`] (production
+/// [`CONFIRM_EXIT_WAIT_BUDGET`]), because §9.5 bounds its ladder's
+/// ATTEMPTS, never a hung syscall's duration — a write parked on a
+/// dead mount (D-156's world) never completes, and the unbounded wait
+/// left the confirmed exit — and every close and quit gesture after
+/// it, absorbed silently by the latch — unable to land. On expiry the
+/// exit proceeds through the same seam with one warn line through the
+/// facade; the mid-write death arm is §9.4's own machinery (§9.5's
+/// old-or-new atomicity plus the startup `interrupted` sweep). The
+/// gate's region is phase 3's whole per-project unit (the §9.5 write
+/// AND its verdict/stamp transaction, D-219 point 5), so the exit
+/// observed after the wait provably follows the DoD's "the file
+/// stamped/verdict recorded" moment.
 pub(crate) async fn sync_confirm_exit_with<R: Runtime>(
     app: AppHandle<R>,
     seams: ConfirmExitSeams<R>,
@@ -597,12 +658,38 @@ pub(crate) async fn sync_confirm_exit_with<R: Runtime>(
     // which parks the thread until a guard's drop notifies it; no
     // polling, no fixed sleep, D-140). The gate is managed beside
     // the latch in every mode; the panicking lookup is the
-    // wiring-bug-must-be-loud posture.
+    // wiring-bug-must-be-loud posture. The wait is BUDGETED (T-605):
+    // one `tokio::time::timeout` wraps the WHOLE spawn-and-join
+    // region, so a blocking pool slow to START the wait degrades at
+    // the same budget a parked one does (the D-156 whole-region
+    // argument); inside the budget the wait is bounded by the write
+    // unit's completion alone.
     let gate = app.state::<SyncWriteGate>().inner().clone();
     let wait = std::sync::Arc::clone(&seams.wait);
-    tauri::async_runtime::spawn_blocking(move || wait(&gate))
-        .await
-        .expect("the write-gate wait task must join (the condvar wait is infallible)");
+    let joined = tauri::async_runtime::spawn_blocking(move || wait(&gate));
+    match tokio::time::timeout(seams.wait_budget, joined).await {
+        // The quiet path: the write unit completed, and the join is
+        // the condvar wait's own infallibility — an Err here is a
+        // runtime bug that must be loud.
+        Ok(joined) => {
+            joined.expect("the write-gate wait task must join (the condvar wait is infallible)");
+        }
+        // The budget path (T-605, the stuck-mount world D-156
+        // recorded): §9.5 bounds its rename ladder's attempts, not a
+        // hung syscall's duration, so a write unit still in flight
+        // past the budget is one that never completes on its own.
+        // The exit proceeds — the user's confirmed intent outranks
+        // the wait — through the SAME seam, with ONE warn line
+        // through the facade as the only diagnostic (the command's
+        // answer stays the exit's own `Ok`). The parked blocking
+        // task is left parked: a condvar wait has no cancel seam,
+        // the dropped handle detaches it, and the process exit
+        // releases the thread. The mid-write death arm is the
+        // machinery §9.4 itself defines — §9.5's old-or-new
+        // atomicity plus the startup `interrupted` sweep (D-219
+        // point 5's boundary (a)).
+        Err(_expired) => logging::sync_confirm_exit_wait_expired(seams.wait_budget),
+    }
     // The exit — through the seam (production: the event-loop exit
     // path; the tests: the recorder the DoD's ordering assert reads).
     (seams.exit)(&app);
@@ -813,6 +900,181 @@ mod tests {
             "a fresh app has no pending exit"
         );
         drop(app);
+    }
+
+    // -- The confirmed exit's wait budget (T-605): the expiry arm.
+
+    #[test]
+    fn the_confirm_exit_wait_budget_is_the_recorded_literal() {
+        // The literal pin (the `MUTATION_REFRESH_BUDGET` shape): the
+        // value is the D entry's recorded POLICY derivation — inside
+        // the interactive-patience band, ≈6× above every designed
+        // pause term, deliberately below the transaction's
+        // busy_timeout worst case (see the constant's doc) — and the
+        // pin forces any future change to touch this line and the
+        // record together.
+        assert_eq!(
+            CONFIRM_EXIT_WAIT_BUDGET,
+            Duration::from_secs(15),
+            "the budget (T-605): the recorded policy value (D-575)"
+        );
+    }
+
+    #[test]
+    fn the_production_confirm_exit_seams_carry_the_wait_budget() {
+        // The knob wiring (the `FileWatchState::new` delegation pin,
+        // D-156): production must carry the NAMED constant, so the
+        // deployed budget is the recorded one and only the tests
+        // shrink it — a production seam built from a literal would
+        // drift from the constant the D entry records.
+        assert_eq!(
+            ConfirmExitSeams::<tauri::test::MockRuntime>::production().wait_budget,
+            CONFIRM_EXIT_WAIT_BUDGET,
+            "the production wait budget is the named constant (T-605)"
+        );
+    }
+
+    #[test]
+    fn an_expired_wait_budget_exits_and_logs_without_the_write() {
+        // The T-605 oracle (the audit's part-5 P2): the write unit is
+        // in flight and NEVER completes — the gate is held for the
+        // whole drive and the production condvar wait parks on it —
+        // the stuck-mount world (D-156's motivating case; §9.5 bounds
+        // its ladder's attempts, never a hung syscall's duration). The
+        // injected budget is the seam's tiny knob; on expiry the
+        // confirm body must RETURN, fire the exit seam exactly once,
+        // leave the gate STILL held (the exit did not wait for the
+        // write — the mid-write death arm is §9.4's own recovery
+        // machinery), and record the degradation through the facade.
+        // The watchdog (the `sync_phase1_tests` precedent) is the
+        // mutation oracle: a regression that drops the budget and
+        // restores the unbounded wait hangs the drive, and THIS test
+        // fails by name instead of hanging the harness.
+        let (app, _asks) = close_app();
+        // The hung write: one in-flight unit, never released while
+        // the confirm waits.
+        let held = app.state::<SyncWriteGate>().enter();
+        assert!(
+            !app.state::<SyncWriteGate>().is_quiet(),
+            "the fixture holds a write unit in flight"
+        );
+        let (exit, calls) = counting_exit();
+        let seams = ConfirmExitSeams {
+            exit,
+            wait: std::sync::Arc::new(|gate: &SyncWriteGate| gate.wait_quiet()),
+            wait_budget: Duration::from_millis(100),
+        };
+        let handle = app.handle().clone();
+        let (settled, watchdog) = std::sync::mpsc::channel::<(bool, String)>();
+        let worker = std::thread::spawn(move || {
+            // The capture rides the DRIVE thread (`with_default` is
+            // thread-local and `block_on` polls the future on the
+            // calling thread, so the facade call lands under the
+            // subscriber).
+            let capture = crate::ipc_tests::WarnCapture::new();
+            let subscriber = crate::ipc_tests::warn_capture_subscriber(&capture);
+            let answered = tracing::subscriber::with_default(subscriber, || {
+                tauri::async_runtime::block_on(sync_confirm_exit_with(handle, seams)).is_ok()
+            });
+            let _ = settled.send((answered, capture.text()));
+        });
+        let (answered, log) = match watchdog.recv_timeout(Duration::from_secs(60)) {
+            Ok(driven) => driven,
+            Err(_) => panic!(
+                "the confirm body never returned: the wait budget regressed to an \
+                 unbounded wait — the hung-mount drive is stuck on the condvar"
+            ),
+        };
+        assert!(
+            answered,
+            "the confirm answers Ok — the exit is the one behavior (D-219 point 3)"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "the exit seam fired exactly once — the confirmed exit landed WITHOUT the write"
+        );
+        assert!(
+            !app.state::<SyncWriteGate>().is_quiet(),
+            "the write unit is still in flight — the exit did not wait for it"
+        );
+        assert!(
+            log.contains(" WARN ")
+                && log.contains(
+                    "the confirmed exit's write wait exceeded its budget; the exit \
+                     stops waiting and proceeds"
+                ),
+            "the expiry is recorded through the facade as a WARN, got: {log}"
+        );
+        assert!(
+            log.contains("budget_ms=100"),
+            "the line carries the injected budget's milliseconds, got: {log}"
+        );
+        // Release the parked waiter: the guard's drop notifies the
+        // condvar, the detached blocking task wakes and finishes — the
+        // drive leaves no permanently parked thread behind.
+        drop(held);
+        drop(app);
+        worker.join().expect("the drive worker must not panic");
+    }
+
+    #[test]
+    fn a_quiet_wait_within_the_budget_exits_without_the_degrade_line() {
+        // The expiry line's SILENCE twin (the round-1 F6 fix, the
+        // `warn_capture_subscriber` house pattern — "the healthy
+        // world's silence then asserts an EMPTY capture"): a confirm
+        // over a QUIET gate returns through the wait (nothing is in
+        // flight, so the condvar wait is instant) and must emit NO
+        // warn line — a mutation that emits the degrade
+        // unconditionally, or ahead of the budget check, reddens
+        // HERE. The healthy arm's wait-then-exit ordering itself is
+        // the ipc DoD battery's (ipc_tests.rs, the production budget
+        // far above its rendezvous waits); what only this pin owns is
+        // the line's absence.
+        let (app, _asks) = close_app();
+        assert!(
+            app.state::<SyncWriteGate>().is_quiet(),
+            "the fixture starts quiet — nothing is in flight"
+        );
+        let (exit, calls) = counting_exit();
+        let seams = ConfirmExitSeams {
+            exit,
+            wait: std::sync::Arc::new(|gate: &SyncWriteGate| gate.wait_quiet()),
+            wait_budget: Duration::from_millis(100),
+        };
+        let handle = app.handle().clone();
+        let (settled, watchdog) = std::sync::mpsc::channel::<(bool, String)>();
+        let worker = std::thread::spawn(move || {
+            let capture = crate::ipc_tests::WarnCapture::new();
+            let subscriber = crate::ipc_tests::warn_capture_subscriber(&capture);
+            let answered = tracing::subscriber::with_default(subscriber, || {
+                tauri::async_runtime::block_on(sync_confirm_exit_with(handle, seams)).is_ok()
+            });
+            let _ = settled.send((answered, capture.text()));
+        });
+        let (answered, log) = match watchdog.recv_timeout(Duration::from_secs(60)) {
+            Ok(driven) => driven,
+            Err(_) => panic!(
+                "the confirm body never returned: the quiet wait must complete \
+                 instantly (a regression bound the gate-free wait too)"
+            ),
+        };
+        assert!(
+            answered,
+            "the confirm answers Ok — the exit is the one behavior"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "the exit seam fired exactly once — the quiet wait exited through it"
+        );
+        assert!(
+            log.is_empty(),
+            "the healthy arm stays SILENT — no warn line exists without an expiry, \
+             got: {log}"
+        );
+        drop(app);
+        worker.join().expect("the drive worker must not panic");
     }
 
     // -- The system-exit road (T-387): the same table, code-driven.

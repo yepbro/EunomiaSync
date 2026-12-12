@@ -2233,7 +2233,11 @@ order), so the flow is exercisable end-to-end by hand: start a sync
 over a slow volume (or a large project), close the window mid-run —
 the close is intercepted and the dialog appears; confirm — the app
 exits only after the current project's file and its row are written
-(the run row becomes `interrupted` at the next startup, §9.4's
+(or, if the write is stuck past the confirm flow's 15-second wait
+budget — a dead mount, T-605/D-575 — after the budget, with a WARN
+line recording the degraded wait); either way the exit lands mid-run
+before phase 4, so the run row becomes `interrupted` at the next
+startup (§9.4's
 recovery paragraph); cancel — the window stays and the run finishes.
 With no sync running, closing the window exits the app as usual (no
 dialog).

@@ -13,4 +13,5 @@ release workflow consumes them.
 
 ### Fixed
 
+- Confirming the exit dialog during a sync no longer leaves the window impossible to close when the current write hangs on an unresponsive mount: the exit now stops waiting after a fixed budget, records the abandoned wait in the log, and exits anyway.
 - Scheme B no longer keeps a project permanently changed when the file's own text contains a marker-shaped line after the end marker: the comparison covers only the managed block, so such a file stops being rewritten on every sync.

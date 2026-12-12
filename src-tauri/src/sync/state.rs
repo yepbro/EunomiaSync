@@ -399,8 +399,11 @@ impl SyncWriteGate {
     /// caller runs this on the blocking pool (SYS-001; the confirm
     /// command's `spawn_blocking`) and NO polling or fixed sleep
     /// exists anywhere near the wait (D-140 — the wait's return IS
-    /// the rendezvous). Bounded by one write unit's duration (§9.5's
-    /// own bounded retries).
+    /// the rendezvous). The wait carries NO bound of its own: §9.5
+    /// bounds its ladder's attempts, never a hung syscall's
+    /// duration, so the bound is the CALLER's — the confirm flow
+    /// arms its budget around this wait (T-605,
+    /// `crate::sync::close::CONFIRM_EXIT_WAIT_BUDGET`).
     pub(crate) fn wait_quiet(&self) {
         let mut in_flight = self
             .inner

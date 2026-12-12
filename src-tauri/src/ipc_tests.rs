@@ -16542,7 +16542,10 @@ fn listen_sync_close_confirmation(
 /// The confirm body's recording exit seam: pushes `marker` into the
 /// shared ordered log instead of exiting — the observable the DoD's
 /// ordering assert reads (a real exit is impossible under the mock
-/// harness, D-219 point 6). The wait is the production condvar wait.
+/// harness, D-219 point 6). The wait is the production condvar wait,
+/// and the wait budget is the production constant: the DoD's waits
+/// complete through rendezvous far inside it, so the expiry arm
+/// (T-605) never trips here — its own test drives a tiny budget.
 fn recording_exit_seams(
     log: &std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
 ) -> crate::sync::close::ConfirmExitSeams<tauri::test::MockRuntime> {
@@ -16554,6 +16557,7 @@ fn recording_exit_seams(
                 .push("exit");
         }),
         wait: std::sync::Arc::new(|gate: &crate::sync::state::SyncWriteGate| gate.wait_quiet()),
+        wait_budget: crate::sync::close::CONFIRM_EXIT_WAIT_BUDGET,
     }
 }
 
@@ -16770,6 +16774,10 @@ fn confirming_the_close_waits_for_the_current_write_and_exits_after_it() {
                     .expect("the test must live to receive the wait's arrival");
                 gate.wait_quiet();
             }),
+            // The production budget: this DoD's wait completes through
+            // the release rendezvous far inside it (the T-605 expiry
+            // arm has its own battery in the close module).
+            wait_budget: crate::sync::close::CONFIRM_EXIT_WAIT_BUDGET,
         };
         tauri::async_runtime::spawn(async move {
             crate::sync::close::sync_confirm_exit_with(app, seams).await
