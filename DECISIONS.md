@@ -89071,6 +89071,16 @@ behavior change — so no existing pin could redden; their teeth are
 the new pin's mutation (M6), the reproducing numbers above, and
 this record (the D-537 docs-only precedent).
 
+Addendum (2026-12-12, T-649): the P2-2 escalation above is ruled on
+and closed — the owner reads the "≥150" criterion as eliminated
+duplication measured on the gross deletion: 224 lines removed ≥ 150,
+the criterion is met. The −36 net stays in the line accounting above
+as the honest measured number, and no line catch-up is required. The
+ruling lands through the channel that paragraph records — the
+executor's report put both numbers to the orchestrator, and the
+owner's gross-reading decision came back on the escalation accepted
+as T-649.
+
 ### D-551 — T-642: the part-5 minor cluster lands — the `backup_save` export verifies by streaming, `assignments_bulk` bounds its deduplicated product, `project_update` takes a `deny_unknown_fields` patch DTO, and `WindowEventReaction::Recheck` carries no handle in production — 2026-12-11
 
 The task (audit 2026-12-10, part-5 minor notes): four small findings
