@@ -27,10 +27,10 @@
 //! allocations — measured at twice the budget in release). The
 //! middle: **scoped mini-snapshots of [`MINI_SNAPSHOT_PROJECTS`]
 //! projects** — the same items, only the chunk's assignments — so
-//! `selected_variants`' internal project filter meets a mostly-scoped
+//! `selected_targets`' internal project filter meets a mostly-scoped
 //! list and both costs land in the flat middle. The scoping is
 //! body-equivalent by construction: filtering the assignment list by
-//! the project id is exactly what `selected_variants` does inside, so
+//! the project id is exactly what `selected_targets` does inside, so
 //! every project's built bytes are the full snapshot's bytes (pinned
 //! by the crossing-wires test and the full-snapshot equivalence test
 //! below).

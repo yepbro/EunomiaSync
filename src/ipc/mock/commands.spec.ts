@@ -112,13 +112,14 @@ const unknownColorDisplay = (() => {
 //      pass-through pins in src-tauri/src/project_update_tests.rs),
 //      so THIS mock's copy is the class's only second spelling site;
 //      the oracle is the core Display read from the .rs source;
-//   2. the file-name class — the core Display
-//      (`ProjectFieldError::UnknownFileName`) is unwired on the real
-//      side (`parse_base_name` never calls the validator, D-358's
-//      recorded posture), so the class's two production spelling
-//      sites are the src-tauri command literal and this mock's twin
-//      of it; the oracle is that command literal read from the .rs
-//      source.
+//   2. the file-name class — since D-543 the class has no core
+//      Display wording (its `ProjectFieldError` variant is gone):
+//      core owns the one `BaseName::try_from` parse, and the wire
+//      wording is the command layer's (`parse_base_name`'s
+//      refusal literal, `src-tauri/src/project_update.rs`), so the
+//      class's two production spelling sites are the src-tauri command
+//      literal and this mock's twin of it; the oracle is that command
+//      literal read from the .rs source.
 //
 // The oracle form is T-505's: the literal is READ from the owning
 // .rs source, never copied into this spec, and a missed match fails
@@ -2000,10 +2001,10 @@ describe('projectUpdate', () => {
   })
 
   it('keeps the file-name refusal at the command literal wording (T-506)', async () => {
-    // The file-name class's own sentence — the card's UnknownFileName
-    // example. The core Display never reaches the wire (`parse_base_name`
-    // re-spells the class in the command layer, D-358's recorded
-    // posture), so the class's two production spelling sites are the
+    // The file-name class's own sentence. Since D-543 the class has no
+    // core Display: core owns the one `BaseName::try_from` parse, and
+    // `parse_base_name` shapes the refusal in the command layer, so the
+    // class's two production spelling sites are the
     // src-tauri command literal (pinned by the Rust battery's own
     // reason oracle) and THIS mock's twin of it. The oracle here is
     // the command literal read from project_update.rs

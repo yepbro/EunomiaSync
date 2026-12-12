@@ -361,9 +361,14 @@ describe('toSettings — the key set', () => {
     )
   })
 
-  it('walks large unbounded inputs in a single linear pass (rule 6)', () => {
-    // `scan.exclude_names` and `ui.language` are stored, unbounded
-    // user-shaped text: the mapper's walk is linear, and this pin's
+  it('walks large inputs in a single linear pass (rule 6)', () => {
+    // `scan.exclude_names` and `ui.language` are stored user-shaped
+    // text, bounded by the store (D-531: StrList 1,000 × 256 chars,
+    // `Str` ≤ 64 — `ui.language` a member of its shipped set); the
+    // mapper still walks ANY wire text — a tampered or stale answer is
+    // not the store's validation domain — so this pin's samples sit
+    // deliberately far beyond those caps. The mapper's walk is linear,
+    // and this pin's
     // scale is chosen so an accidental quadratic (an `includes` inside
     // the loop) EXCEEDS vitest's 5 s default timeout while the linear
     // walk stays trivial — measured on this machine: the quadratic

@@ -2,7 +2,7 @@
 
 EunomiaSync keeps `AGENTS.md` files consistent across many projects. This
 document describes how the codebase is laid out and how the pieces talk to
-each other. Everything marked **planned** is not implemented yet.
+each other.
 
 ## Overview
 
@@ -44,9 +44,6 @@ crates/
     src/snapshot.rs            #   Immutable build snapshot, ALG-001 (working)
     src/target_file.rs         #   ALG-030 managed text seam + whole-file content for A/C (working)
     src/version_snapshot.rs    #   ALG-070 version snapshots of instructions/variants + SHA-256 (working)
-    markdown                   #   Markdown processing (planned)
-    diff                       #   Text diffing (planned)
-    sync                       #   AGENTS.md sync engine (planned)
   eunomia-fs/                  # File-system layer (scan/preflight/backup/atomic/watcher), no Tauri dependency
     src/atomic.rs              #   Atomic writes with retries (working)
     src/backup.rs              #   Backup copies before writes (working)
@@ -75,7 +72,7 @@ crates/
     src/values.rs              #   UUIDv7 ids, ISO-8601 UTC times (working)
     migrations/                #   Embedded SQL migration files
 benches/
-  eunomia-load/           # §12.2 load benchmarks (criterion; local tool — CI runs its tests, never the benches)
+  eunomia-load/           # §12.2 load benchmarks (criterion; local tool — ci.yml runs its tests, perf.yml runs the benches on manual dispatch, D-527)
     src/lib.rs            #   Fixtures (TempRepos + data_sets) + the reads + the parallel bench substrate + the assignment toggle + the composed §9.4 sync pass + the scan tree
     benches/              #   project_build, dirty_recalc, assignment_toggle, sync_pipeline, scan_walk (the five §12.2 budget rows)
 scripts/
@@ -106,19 +103,20 @@ src-tauri/
   src/project_update.rs    # project_update command: PRJ-008/PRJ-012 patch + project.changed journal + mutation-seam watch refresh (working)
   src/recovery.rs          # Recovery-screen file mechanics       (working)
   src/revisions.rs         # revisions_list / revision_get: History reads (working)
-  src/retention.rs         # LOG-006 retention task: journal/runs prune daily (working)
+  src/retention.rs         # LOG-006 retention task: journal/runs prune daily + the T-253 protective-copy age rule (working)
   src/project_register.rs # The new-project rules both add flows share: §6.9/DB-042/D-29 derivations, register_project (T-593) (working)
   src/library_tree.rs     # The library tree read: library_get DTOs, the one-transaction read, the tree assembly (T-593) (working)
   src/instructions.rs     # The instruction lifecycle bodies + helpers; the thin commands stay in commands.rs (T-593) (working)
   src/scan.rs              # scan_start/scan_cancel/scan_commit commands, scan://progress (working)
   src/session_paths.rs     # SEC-003 session allowlist + UI path check (working)
   src/single_instance.rs   # Single-instance handoff: restore + focus (SYS-006) (working)
+  src/updater.rs           # The updater's app half: update_check / update_install / update_cancel + the startup check (working)
   src/sync/                # The sync pipeline folder (T-593/D-565): one module per seam (working)
   src/sync/state.rs        # Cancel token/slot/lease, the write-in-flight gate, begin_sync — moved from commands.rs (T-593) (working)
   src/sync/progress.rs     # The rate-bounded sync://progress reporter + wire DTOs — moved from commands.rs (T-593) (working)
   src/sync/run.rs          # The sync_run_with driver, stop/abort journaling, summary, SyncRunSeams — moved from commands.rs (T-593) (working)
   src/sync/cancel.rs       # sync_cancel command: the slot's token latch + three-state answer (working)
-  src/sync/close.rs        # §9.4 close-during-sync: close seam, sync://close-confirmation, sync_confirm_exit (working)
+  src/sync/close.rs        # §9.4 close-during-sync: the three termination roads (window close, system exit, macOS Quit menu), sync://close-confirmation, sync_confirm_exit (working)
   src/sync/reads.rs        # sync_status / sync_last_result commands: the panel's two reads (working)
   src/sync/phase0.rs       # Sync phase 0: flag, run record, built content, the run-start journal (working)
   src/sync/phase1.rs       # Sync phase 1 preflight: ready/unchanged/skipped, the free-space abort + its journal entry (working)
@@ -165,12 +163,14 @@ src/                      # Frontend
                            # no-database recovery screen (T-219) or the too-new/migration message
                            # screens (T-220); otherwise root warning, the §5.5 fresh-database
                            # notice (T-221), toolbar + matrix frame + sync panel (working)
-  stores/                  # Pinia stores                     (planned)
+  stores/                  # Pinia stores: library, matrix, projects, settings, sync (working)
 ```
 
-`eunomia-core` is deliberately independent of Tauri so that markdown,
-diff, and sync logic can be tested without a UI layer (see
-DECISIONS.md D-006); it is also free of database dependencies, so the
+`eunomia-core` is deliberately independent of Tauri so that its pure
+logic can be tested without a UI layer (see DECISIONS.md D-006;
+D-017's allow-list keeps I/O out of core — the markdown renderer, the
+sync engine and the watch service live in the shell); it is also free of
+database dependencies, so the
 "core = pure logic, no I/O" rule holds at the dependency level. The
 domain vocabulary now lives here (T-033, DECISIONS.md D-042): the
 project write settings (scheme A/B/C, base name, extra files), the
@@ -210,11 +210,10 @@ dirty recalc, retention).
 
 ## Layering contract
 
-The crate graph has one contract, stated in this section. Of the
-member roots, the fs crate's and the bench's docs point here; the
-store's "owns everything SQLite" and the core's "file-system access
-lives in `eunomia-fs`" are known near-miss glosses recorded as
-follow-ups in DECISIONS.md D-536 — this section, not they, is the
+The crate graph has one contract, stated in this section. The member
+roots point here — the fs crate's and the bench's docs since D-536,
+the store's and core's since their D-536-recorded follow-up glosses
+were rewritten true (T-608) — and this section, not they, is the
 contract. `crate_layer_boundaries_hold`
 (`src-tauri/src/layering_tests.rs`, the `config_tests.rs` pin family)
 machine-checks both halves — the member manifests' tracked dependency
@@ -961,8 +960,9 @@ file that became newer mid-open is classified from the version fact
 the same way (the app layer's mapping of the store's
 `DatabaseTooFarAhead`, D-038). As the **second** step, the integrity
 gate (spec §6.3, DECISIONS.md D-045) runs `PRAGMA quick_check` on an
-existing, non-empty file — still on a bare, read-only connection,
-still before `open_db`, so a damaged database is rejected as the
+existing, non-empty file — still on the bare `Connection::open`
+connection (reads only), still before `open_db`, so a damaged database
+is rejected as the
 typed `DbInitError::Corrupt` (wire form `E_DB_CORRUPT` with the path
 and SQLite's own finding as params) with the file byte-identical
 (T-F11's damaged-DB half); a missing or 0-byte file skips the check
@@ -1707,6 +1707,28 @@ present; the gate fails in seconds otherwise). What the workflow proves
 locally (actionlint + the scripts' unit tests) versus what only a real
 tag run in CI proves is documented in the workflow file.
 
+A third workflow, `.github/workflows/perf.yml` (T-237, D-527), is the
+manual pre-release measurement: a `workflow_dispatch` run of §12.2's
+five `cargo bench -p eunomia-load` rows plus the `matrix-scroll-perf`
+e2e spec, assembled into one report artifact (the two manual §12.2
+rows — startup, memory — are reported as unconfirmed-pending-manual-
+verdict, never runner-fabricated). There is no push or tag
+trigger on purpose — a measurement run is not a build gate; the run
+reddens when a measured row is over budget, and its runner-measured
+rows are marked indicative (runner-class): the §12.2 verdict stays the
+reference machine's manual run (the workflow header owns this honesty
+shape).
+
+A fourth workflow, `.github/workflows/ci-rerun.yml` (T-242, D-078),
+auto-heals infrastructure-cancelled CI legs: a `workflow_run` trigger
+on a completed CI run of `main` re-runs that run when the strict
+cancelled-only discriminator passes — every non-success job has the
+`cancelled` conclusion, with one excused case (the `test` roll-up
+gate's failure derived from cancelled matrix legs) and a cap of two
+auto-reruns per head SHA; real red is never healed. The decision
+policy lives in the unit-tested `.github/scripts/ci-rerun/decide.py`,
+and `workflow_dispatch` is the manual drill.
+
 ## Platform notes
 
 - **Linux:** requires `webkit2gtk-4.1` and other GTK packages
@@ -1734,8 +1756,3 @@ tag run in CI proves is documented in the workflow file.
   (D-074), so a manifest regression that breaks process startup is
   caught by the `test-matrix` leg, not only by the manual smoke.
 - **macOS:** requires the Xcode Command Line Tools for the Rust/TKG build.
-
-## Pending decisions
-
-The rules model, managed blocks format, and conflict policy are not
-decided yet — see DECISIONS.md for settled decisions and follow-up tasks.

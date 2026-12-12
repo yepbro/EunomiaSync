@@ -520,7 +520,8 @@ pub fn run() {
     // buffer before returning it) — and the one endpoint of the app's
     // single update channel, the stable GitHub Releases feed (REL-004;
     // D-023's EmptyEndpoints stub is gone, `updater()` builds). The
-    // dev-grade key and the release task's swap path: D-229; the
+    // production key since D-484 (D-229's dev-grade pair retired;
+    // docs/release-keys.md owns the runbook); the
     // request-content and module-isolation posture
     // (NFR-012/NFR-013): `updater.rs` module docs.
     let tauri_builder = tauri_builder.plugin(tauri_plugin_updater::Builder::new().build());

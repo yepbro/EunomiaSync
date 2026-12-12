@@ -86520,7 +86520,7 @@ read rights") while the module's own contract and the spec promise
 broken link. The hand-copied numbers are also a rule-3 violation kept true
 by reading headers, where each platform's own constant exists.
 
-Verified facts (rule 2, installed sources; the ТЗ's "check the Win32
+Verified facts (rule 2, installed sources; the brief's "check the Win32
 number against the header" instruction earned its keep):
 
 - `ERROR_CANT_RESOLVE_FILENAME` is **1921**, not the plausible-looking 192
@@ -86556,7 +86556,7 @@ ERROR_CANT_RESOLVE_FILENAME: WIN32_ERROR = 1921u32`). std 1.99.1
 
 Forks, decided before code (rule 1):
 
-1. **One platform-neutral classifier with cfg-gated arms** (the ТЗ's
+1. **One platform-neutral classifier with cfg-gated arms** (the brief's
    "cfg structure that compiles on both platforms"): `is_filesystem_loop`
    keeps its signature and its one call site (`resolve_link`); the Unix
    arm compares against `rustix::io::Errno::LOOP.raw_os_error()`, the
@@ -86592,7 +86592,7 @@ Forks, decided before code (rule 1):
    `Errno::LOOP.raw_os_error() == 40` agree there, so the new tests are
    born green on this platform. The changed-platform proof is smoke item
    19; the tests' teeth are proven by mutation instead (the record below),
-   which is the posture the ТЗ names for the mutation check ("revert to
+   which is the posture the brief names for the mutation check ("revert to
    the NotReadable classification → the test goes red"). A revert to the
    hand-copied numbers is behaviorally identical on Linux by definition —
    it is a rule-3 discipline violation caught by review, not by a runtime

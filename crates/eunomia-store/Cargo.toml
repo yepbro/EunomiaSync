@@ -26,9 +26,11 @@ uuid = { version = "1", features = ["v7"] }
 # UTC wall clock for ISO-8601 timestamps (spec DB-002, §5.3; DECISIONS.md
 # D-031 for the helpers' contract, D-035 for the chrono → jiff migration).
 # Minimal feature set: `std` covers `Timestamp::now()` and `strftime`
-# formatting; the IANA tz features (`tz-system`, `tzdb-*`) are deliberately
-# off until the creation-marker task needs local time — jiff then covers
-# that natively, without the separate iana-time-zone crate (D-035).
+# formatting. The IANA tz features (`tz-system`, `tzdb-*`) stayed off
+# here for good: the creation-marker task (D-104) landed and took its
+# local-time need to `eunomia-core`'s own jiff edge (tz features on
+# there), so this crate never needed them — jiff covers that natively,
+# without the separate iana-time-zone crate (D-035).
 jiff = { version = "1", default-features = false, features = ["std"] }
 # JSON encoding of setting values in the `settings` table (spec §6.5;
 # DECISIONS.md D-039). No `serde` derive: values are parsed from
@@ -42,7 +44,9 @@ serde_json = "1"
 # snapshot read (T-100, DECISIONS.md D-105): `build_snapshot` maps the
 # repositories' TEXT rows into `eunomia_core::snapshot::BuildSnapshot`.
 # Path-only, no version to align; the repositories stay TEXT in/out
-# (D-093/D-097) — the mapping lives in that one module.
+# (D-093/D-097) — this crate's mapping lives in that one module (the
+# command families' own row→wire conversions live beside their
+# commands in the shell).
 eunomia-core = { path = "../eunomia-core" }
 # The §9.5 file primitives of the storage artifacts (D-557): the
 # backup copies' stage-and-publish (`StagingFile`,

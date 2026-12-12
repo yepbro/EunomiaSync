@@ -389,8 +389,9 @@ pub(crate) async fn record_run<R: Runtime>(
 /// rejects a non-UTF-8 path before the row exists) — and the file
 /// name joined onto it is one of four static ASCII literals, so the
 /// joined path is valid UTF-8 on every platform this app builds for.
-/// A `None` here names a broken invariant of that chain, the
-/// reasoned-panic posture (D-061) — never a lossy `to_string_lossy`
+/// A failure here names a broken invariant of that chain, surfaced as
+/// the typed `TargetPathNotUtf8` fallback (the D-037 corrupt-arm
+/// posture, class-only diagnostic) — never a lossy `to_string_lossy`
 /// that would silently rewrite the stored path. `pub(crate)`: the
 /// preview command reads the same spelling the run row records.
 pub(crate) fn target_path_text(path: &std::path::Path) -> Result<String, AppError> {

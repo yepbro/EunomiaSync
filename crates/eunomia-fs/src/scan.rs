@@ -18,8 +18,8 @@
 //!
 //! This is the folder traversal of ALG-050..054 and nothing else. It is
 //! the walker only: the per-found-path `path_key` and classification
-//! into `new`/`known`/`archived`/`excluded` (ALG-053) is a later task;
-//! the throttled progress events (SYS-003's `scan://progress`, no more
+//! into `new`/`known`/`archived`/`excluded` live in [`scan_classify`]
+//! (ALG-053); the throttled progress events (SYS-003's `scan://progress`, no more
 //! than 10 per second) are the command layer's. Depth and the excluded
 //! names are FUNCTION PARAMETERS ([`ScanOptions`]) — this module never
 //! reads `config.toml`, the settings table, or the database; the command
@@ -131,8 +131,10 @@
 //! rule (PRJ-002: cancelling a scan adds no projects). The token is
 //! [`Clone`] so the command layer can hold one in its state and hand a
 //! clone to every scan it starts; SYS-003 gives SYNC the same
-//! primitive, and the sync task is expected to reuse this type or
-//! relocate it — not to grow a second one.
+//! primitive, and the sync task grew its own separate latch by
+//! decision (D-153: "the sync token stays a separate latch" —
+//! `src-tauri/src/sync/state.rs`'s own `CancelToken`), so this type
+//! stays the scan walker's.
 //!
 //! # Ordering
 //!
@@ -221,8 +223,9 @@ const MAX_WALK_THREADS: usize = 4;
 /// (the `scan_cancel` command flipping the token the running scan
 /// holds through the managed slot); this type is the primitive that
 /// plumbing uses. The sync pipeline's cancellation (SYS-003 covers
-/// both) should reuse this type or relocate it, not grow a second
-/// one.
+/// both) is a separate latch by decision (D-153 — "the sync token
+/// stays a separate latch", `src-tauri/src/sync/state.rs`'s own
+/// `CancelToken`), not a second spelling of this one.
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken {
     cancelled: Arc<AtomicBool>,

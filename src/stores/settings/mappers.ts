@@ -118,7 +118,9 @@ function stringList(value: unknown): string[] {
   return value
 }
 
-/** Any string (`ui.language` — the §6.5 table names no range). */
+/** Any string. The bounds are the store's, not the mapper's (D-531:
+ * `Str` ≤ 64 chars, `ui.language` a member of the shipped set — spec
+ * §6.5 records both); the mapper still walks any wire text. */
 const plainString: Validator<string> = (value) => {
   if (!isString(value)) throw new Error(`expected string, found ${jsonKind(value)}`)
   return value

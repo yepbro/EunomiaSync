@@ -110,10 +110,14 @@
 //! the module's cleanup runs while the process lives, so a kill or
 //! power loss mid-copy can leave a partial file under a final backup
 //! name. That debris is INERT — no record was inserted for it (the
-//! record follows a verified copy), so nothing references it — and its
-//! sweeping belongs to the run-level/retention work of the store
-//! tasks, the same relationship §9.5's staging files have to
-//! `temp_files`. Durability: the copy's bytes are `sync_all`-ed before
+//! record follows a verified copy), so nothing references it — and it
+//! is never swept: the owner's D-190 ruling is report, never delete.
+//! The read-only orphan report (`src-tauri/src/backup_orphans.rs`)
+//! counts unreferenced `.bak` files once at the end of every
+//! successful `Db::open`, and the user
+//! removes them by hand — a no-row copy may be the only surviving
+//! evidence of a file, exactly the abort window D-091 records.
+//! Durability: the copy's bytes are `sync_all`-ed before
 //! the check, but the project folder's directory entry is not fsynced
 //! (§9.5 pins a directory fsync for the write phase's rename only, and
 //! the platform APIs for opening a directory are not portable through

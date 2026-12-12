@@ -187,12 +187,14 @@
 //! the pass-failure error (`file_watch_pass_failed`, §10's
 //! every-error rule — logged by the service loop for the
 //! FIRE-AND-FORGET triggers (startup, the lost-events signal, and the
-//! after-sync seam's permit since T-589/D-532); an awaited seam
-//! failure's durable half is the caller's own line, so every failure
-//! logs exactly once — the add flow's awaited seam stays T-278's
-//! line and logs nowhere until that card lands; the mutation twin's
-//! budget expiry is a third class beside the refused seam and the
-//! pass failure, its boundary recorded in D-156),
+//! after-sync seam's permit since T-589/D-532); an awaited mutation
+//! seam failure's durable half is the caller's own line, so every
+//! failure logs exactly once — the callers' degrade warn
+//! (`file_watch_mutation_refresh_degraded`, T-278, landed) covers the
+//! three awaited classes: the gone service, the pass's §10 failure,
+//! and the budget expiry (the D-156 boundary — a pass failure the
+//! budget outlives answers the timeout at the caller and is logged
+//! nowhere else),
 //! the emit warn (`file_watch_emit_failed`, a missed UI update —
 //! the at-least-once retry contract) and the refused-watch warn
 //! (`file_watch_refused`, once per degradation episode over the
@@ -1534,8 +1536,9 @@ pub(crate) fn spawn_service<R: Runtime>(
                     // lost-events signal, and — since T-589/D-532 —
                     // the after-sync seam's permit): an awaited
                     // failure's durable half is the CALLER's (the
-                    // add flow's line is T-278's card), so every
-                    // failure is logged exactly once (D-155).
+                    // `file_watch_mutation_refresh_degraded` warn,
+                    // T-278), so every failure is logged exactly
+                    // once (D-155).
                     if let (Err(error), None) = (&result, done.as_ref()) {
                         logging::file_watch_pass_failed(error);
                     }
@@ -1810,9 +1813,10 @@ fn send_error() -> AppError {
 /// D-037 class-only shape with its own discriminable kind: the
 /// service exists, the pass simply did not answer within the
 /// budget (the stuck-mount world; T-280/D-156). Never logged by
-/// this seam: the add flow degrades silently and the refresh-refused
-/// warn line is T-278's card — whether that line also covers this
-/// timeout class is that card's decision (D-156's boundary).
+/// this seam: the caller degrades with its own
+/// `file_watch_mutation_refresh_degraded` warn (T-278, landed —
+/// the gone service, the pass failure and this timeout are that
+/// line's three classes; the D-156 boundary's recorded window).
 fn mutation_refresh_timeout() -> AppError {
     d037_fallback(
         "FileWatchTimeout",

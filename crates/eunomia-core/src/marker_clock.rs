@@ -240,18 +240,23 @@ impl MarkerClock {
     ///
     /// # Panics
     ///
-    /// Inherits [`creation_marker_line`]'s broken-invariant panics. Of
-    /// those only the `±24:00` offset bound is reachable through this
-    /// type: real IANA zones stay within `±14:00`, but jiff's
+    /// Inherits [`creation_marker_line`]'s broken-invariant panics.
+    /// Two of them are reachable through this type. The `±24:00`
+    /// offset bound: real IANA zones stay within `±14:00`, but jiff's
     /// fixed-offset and POSIX-rule zones reach `±25:59` — and a POSIX
     /// rule is not synthetic in the relevant sense, since `TZ` can
     /// hand one to the system zone. [`now_marker_clock`] guards that
     /// path (an out-of-domain capture degrades to the nameless UTC
-    /// form instead of panicking), so the panic is reachable only
-    /// through `from_instant` called with a zone beyond the marker's
-    /// domain — marker.rs's posture that an offset outside the
-    /// template's own domain is a broken invariant, not a data
-    /// condition.
+    /// form instead of panicking), so the offset panic is reachable
+    /// only through `from_instant` called with a zone beyond the
+    /// marker's domain. The civil-year bound is the second: jiff's
+    /// `Timestamp` range spans years −9999…9999 (`Timestamp::MIN` is
+    /// year −9999), so `from_instant` accepts an instant whose local
+    /// civil year lies outside the template's `1..=9999` —
+    /// `from_instant` itself cannot panic (the year fits `i16`), and
+    /// the assert fires here, at format time. Both are marker.rs's
+    /// posture: a value outside the template's own domain is a broken
+    /// invariant, not a data condition.
     #[must_use]
     pub fn marker_line(&self) -> String {
         creation_marker_line(self.time, self.iana_zone.as_deref(), self.offset_minutes)

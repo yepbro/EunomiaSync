@@ -56,8 +56,9 @@
 //!   [`build_hash`](crate::hash::build_hash) (D-064); the predicate
 //!   compares it opaquely and never inspects its shape;
 //! - **build_text** — the markerless managed text, the same string
-//!   the current hash was computed over (D-064's seam; today that is
-//!   [`build_body`](crate::body::build_body)'s output). "Not empty"
+//!   the current hash was computed over (D-064's seam; the assembled
+//!   managed block [`build_one`](crate::content_build::build_one)
+//!   passes to [`build_hash`](crate::hash::build_hash)). "Not empty"
 //!   is `""` exactly: the build has already normalized its texts, no
 //!   whitespace rounding happens here;
 //! - **has_assignments** — whether the project currently has at least

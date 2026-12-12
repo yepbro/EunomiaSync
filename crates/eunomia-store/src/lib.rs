@@ -8,10 +8,15 @@
 
 //! Database layer for EunomiaSync.
 //!
-//! This crate owns everything SQLite: the schema migrations and the
-//! storage/repository code on top of them. It intentionally has no
-//! dependency on Tauri so that database logic can be developed and
-//! tested independently of the UI layer (see DECISIONS.md D-010).
+//! This crate owns the SQLite schema, its migrations and the
+//! storage/repository code on top of them — the build shape's single
+//! declaration point (D-010), intentionally with no dependency on
+//! Tauri so that database logic can be developed and tested
+//! independently of the UI layer. The sanctioned SQL outside this
+//! crate — the shell's startup-gate pragmas and the `db_verify`
+//! sweeps over the one `Db` connection (D-037/D-536) — is the
+//! Layering contract's recorded exception (ARCHITECTURE.md, the
+//! section this gloss points at).
 
 pub mod action_log;
 pub mod backup_records;

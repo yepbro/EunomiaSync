@@ -19,12 +19,12 @@
 //!
 //! [`build_hash`] takes the managed text WITHOUT the marker and has no
 //! time, zone or marker parameter at all — the run time physically
-//! cannot reach the hash. Today the markerless managed text is
-//! [`build_body`](crate::body::build_body)'s output (the §9.2 body
-//! never contains the marker, DECISIONS.md D-053); when the ALG-030
-//! file assembly joins the extra-file reading lines around the body,
-//! its `managed` string (still without the marker) is what gets passed
-//! here. The unit tests prove the property end to end: full contents
+//! cannot reach the hash. The markerless managed text is the ASSEMBLED
+//! managed block `content_build::build_one` passes here: the §9.2
+//! body (which never contains the marker, DECISIONS.md D-053) with
+//! the scheme-A extra-file reading lines around it (ALG-030's
+//! `managed_text`), still without the marker. The unit tests prove the
+//! property end to end: full contents
 //! that differ only in their marker line hash identically.
 //!
 //! # The byte stream (what exactly is hashed)
@@ -707,8 +707,10 @@ mod tests {
 
     /// A minimal test-local mirror of ALG-033's drop rule — the last
     /// non-empty line that starts with `<!-- Created by EunomiaSync `
-    /// and ends with ` -->`. The production scanner is a later task's
-    /// module; this copy exists only to prove the hash-side exclusion.
+    /// and ends with ` -->`. The production scanner is this crate's
+    /// own ([`markers::parse`](crate::markers::parse) finds the pair,
+    /// `assembly_b::markerless_block` and `compare` do the dropping);
+    /// this copy exists only to prove the hash-side exclusion.
     fn strip_last_marker_line(content: &str) -> String {
         const PREFIX: &str = "<!-- Created by EunomiaSync ";
         const SUFFIX: &str = " -->";

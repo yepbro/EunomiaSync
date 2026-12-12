@@ -17,12 +17,16 @@
 //! `scan_walk` bench — its walk half; the row's "UI input response no
 //! more than 100 ms" half is about the UI thread and stays with the
 //! e2e scripts). The
-//! benchmarks are a **local tool**: CI compiles the bench targets and
-//! runs this crate's pin tests like any member's (no `cargo bench`
-//! step exists in `.github/workflows/ci.yml`), but the benchmarks
-//! themselves run only where `cargo bench -p eunomia-load` is
-//! invoked, and §12.2's "reference machine" is therefore honestly
-//! read as *the machine running `cargo bench`* — the numbers travel
+//! benchmarks are a local tool with one CI path: `ci.yml` compiles the
+//! bench targets and runs this crate's pin tests like any member's (no
+//! `cargo bench` step exists there), and the benches themselves run in
+//! CI only on the manual `workflow_dispatch` of `perf.yml` (T-237,
+//! D-527 — the owner's pre-release timing; the run reddens on a budget
+//! overrun, its runner-measured rows marked indicative). The §12.2
+//! "reference machine" is therefore still honestly
+//! read as *the machine running `cargo bench`* — the runner rows are
+//! indicative evidence, the verdict stays the reference machine's
+//! manual run, and the numbers travel
 //! with the DECISIONS.md entry of this task, they are not a CI gate.
 //!
 //! # Why a crate of its own
@@ -56,8 +60,10 @@
 //! before through its mirrored copy it measures now through the same
 //! code production runs). The third row is a **write**: the
 //! `assignment_toggle` bench measures the store's own
-//! `library::reassign` save directly (no production pass exists to
-//! mirror — the `assignment_set` command, T-097, is not landed).
+//! `library::reassign` save directly (the `assignment_set` command,
+//! T-097, has landed — `src-tauri/src/assignments.rs`; the bench keeps
+//! measuring the store half, cutting the command wrapper's journal
+//! entry and event emit the same way D-135 cut the read rows' IPC).
 //! The fourth row composes the sync pipeline's measurable core: the
 //! src-tauri phases orchestrate store transactions and app state
 //! around per-step work that lives in `eunomia-fs`/`eunomia-core`,

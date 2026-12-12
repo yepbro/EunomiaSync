@@ -51,11 +51,15 @@
 //! `Update::download` verifies the fully assembled buffer before
 //! returning it — but the download progress callback observes chunks
 //! BEFORE verification, so callback bytes must be treated as
-//! unverified until the buffer passes (round-1 P3-3). The current key
-//! is dev-grade, passwordless, and replaceable by the release task
-//! without compatibility constraints (nothing is signed yet —
-//! DECISIONS.md D-229 records the ruling and the swap path; the
-//! private key lives outside the repository, SEC-011).
+//! unverified until the buffer passes (round-1 P3-3). The embedded key
+//! is the production pair since D-484 (2026-12-04): password-protected,
+//! key id `98F2F4FF312CEA01` — the decoded minisign comment of
+//! `tauri.conf.json`'s `pubkey`, cross-checked by the release-key pins.
+//! D-229's original dev-grade passwordless pair is retired (nothing
+//! was ever signed with it). The private half and its password live
+//! outside the repository (SEC-011) — the release workflow's secrets
+//! and the owner's offline backup; `docs/release-keys.md` is the
+//! runbook.
 //!
 //! T-133 wired the plugin, the key, the endpoint and the channel;
 //! T-134 landed the CHECK half — the `update_check` command (§7.10

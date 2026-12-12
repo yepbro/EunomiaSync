@@ -145,7 +145,9 @@ impl BaseName {
 
     /// The stem without extension (spec §2: "The stem is `AGENTS` or
     /// `CLAUDE`"). Scheme C derives `<STEM>.project.md` and
-    /// `<STEM>.local.md` from it (spec D-20).
+    /// `<STEM>.local.md` from it (spec D-20); the `.project.md`
+    /// literal's single owner is [`BaseName::project_file_name`]
+    /// (`backup_name.rs`, T-614/D-547).
     #[must_use]
     pub const fn stem(self) -> &'static str {
         match self {

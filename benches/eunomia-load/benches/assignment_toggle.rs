@@ -9,8 +9,10 @@
 //! over the fixture's WAL/`synchronous=FULL` connection (the
 //! production DB-001 commit semantics, NFR-007's fsync included).
 //! That function is §7.10 `assignment_set`'s store half (MAIN-005);
-//! the command's `action_log` entry and event emit belong to the IPC
-//! layer (not landed) and are cut here, the same seam D-135 cut for
+//! the command's `action_log` entry and event emit belong to the
+//! command wrapper (landed: `assignment_set`, T-097,
+//! `src-tauri/src/assignments.rs`) and are cut here, the same seam
+//! D-135 cut for
 //! the two read-side rows. The alternation
 //! ([`AssignmentToggle::save`]) keeps every iteration a real write:
 //! A→B, B→A, … — the no-op path is never measured by this bench.

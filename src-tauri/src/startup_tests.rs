@@ -640,8 +640,9 @@ fn the_open_gates_precede_the_data_touching_steps() {
     // The open's internal order (§6.3, DB-004, T-F11), pinned as an
     // ordered source scan of `db.rs`: the too-new gate → the
     // quick_check gate → the pragma open → the migrations. Both
-    // gates run on bare, read-only connections BEFORE `open_db`:
-    // the DB-001 pragma set *writes* to the file (the
+    // gates run on bare `Connection::open` connections, reading only
+    // (the D-040 boundary — the open flags are read-write) BEFORE
+    // `open_db`: the DB-001 pragma set *writes* to the file (the
     // `journal_mode=WAL` switch rewrites the header of a
     // rollback-journal database), so §10's effects — `E_DB_TOO_NEW`:
     // "The app does not change the database"; `E_DB_CORRUPT`: the

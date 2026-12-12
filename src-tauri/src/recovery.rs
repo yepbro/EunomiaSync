@@ -7,9 +7,10 @@
 //! in managed state and no connection to run anything through — so these
 //! operations deliberately do **not** use the `Db::run` executor (the
 //! boundary D-037 drew: the executor serves commands over a *working*
-//! database). Recovery is plain filesystem work plus the same bare,
-//! read-only startup gates the open chain runs (`reject_too_new`,
-//! `reject_corrupt` — re-used, not re-implemented: one detection
+//! database). Recovery is plain filesystem work plus the same bare
+//! startup gates the open chain runs (`reject_too_new`,
+//! `reject_corrupt` — reads-only over a read-write `Connection::open`
+//! handle, the D-040 boundary; re-used, not re-implemented: one detection
 //! mechanic for the live file and for the copies it may be replaced
 //! from), all over paths derived from the data root the `setup` hook
 //! resolved and published ([`crate::data_dirs::DataRoot`]).
@@ -462,9 +463,10 @@ where
 /// BYO as the card requires): a copy this app cannot open must never
 /// replace the live file — the preserve step of the restore is
 /// destructive-adjacent, so validation completes before anything is
-/// staged or moved. The gates open bare, read-only connections and
-/// skip missing/0-byte files (a 0-byte daily copy of a fresh database
-/// is a valid empty database — D-046's recorded case).
+/// staged or moved. The gates run on bare `Connection::open`
+/// connections — read-write flags, reads only (the D-040 boundary) —
+/// and skip missing/0-byte files (a 0-byte daily copy of a fresh
+/// database is a valid empty database — D-046's recorded case).
 ///
 /// # Errors
 ///

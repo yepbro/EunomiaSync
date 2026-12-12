@@ -10,11 +10,17 @@
 //!
 //! Pure application logic with no application input or output of its
 //! own: the domain vocabulary of the app and the immutable build
-//! snapshot live here, and the markdown, diff, sync, and watch logic
-//! will join them in later tasks. This crate knows neither SQLite nor
+//! snapshot live here, alongside the pure halves the later tasks
+//! landed in this crate (the build, the comparison, the marker
+//! machinery). The I/O halves of D-006's original sketch — markdown
+//! rendering, the sync engine, watching — live in the shell (D-017
+//! keeps I/O out of core; ARCHITECTURE.md's Layering contract is the
+//! full statement). This crate knows neither SQLite nor
 //! the file system nor Tauri (spec §5.2; DECISIONS.md D-006, D-010):
 //! database access lives in `eunomia-store`, file-system access in
-//! `eunomia-fs`, and the Tauri command layer in `src-tauri`. The store
+//! `eunomia-fs`, and the Tauri command layer in `src-tauri`, with the
+//! contract's sanctioned exceptions recorded in that same section.
+//! The store
 //! layer assembles [`snapshot::BuildSnapshot`] (spec §9.1, ALG-001)
 //! in one read transaction and hands it over for building. One
 //! environment read exists by decision (D-104, an exemption to §5.2's

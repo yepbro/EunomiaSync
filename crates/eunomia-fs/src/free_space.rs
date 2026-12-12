@@ -6,8 +6,11 @@
 //! `aborted` with `E_DISK_FULL`." The backups live in the data directory
 //! (spec 7.6, BKP-001), so the volume that must be checked is the data
 //! directory's — not the projects' volume (the §10 `E_DISK_FULL` row
-//! names the project-volume variant too, but that half belongs to the
-//! write phase, a later task). The `E_DISK_FULL` wire mapping itself
+//! names the project-volume variant too; that half is the write
+//! phase's, landed — §9.5's mid-write classification maps a full
+//! projects volume to the same code through `atomic`'s `DiskFull`
+//! arm, while this module owns the phase-1 closing check). The
+//! `E_DISK_FULL` wire mapping itself
 //! belongs to the command layer and stays out of this module, exactly
 //! like every other code mapping (the D-062 posture).
 //!
@@ -18,7 +21,8 @@
 //!   constant, no settings read).
 //! - [`check_space`] — the pure decision: is there at least that much
 //!   free space. No I/O, no clock, no configuration.
-//! - [`check_backup_space`] — the seam the sync pipeline will call: the
+//! - [`check_backup_space`] — the seam the sync pipeline calls (phase
+//!   1's closing rule, `src-tauri/src/sync/phase1.rs`): the
 //!   caller supplies the free-space source as a closure, so tests (and
 //!   the card's acceptance test) substitute a fake without touching a
 //!   filesystem, while production passes `free_bytes` over the data

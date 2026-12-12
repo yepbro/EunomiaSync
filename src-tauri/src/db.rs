@@ -14,7 +14,11 @@
 //!   anything can touch the file (NFR-010, `E_DB_TOO_NEW`), and an
 //!   integrity gate runs `PRAGMA quick_check` as the second step
 //!   (spec §6.3, `E_DB_CORRUPT`, T-F11's damaged-DB half) — both on
-//!   bare, read-only connections, because every later step writes.
+//!   bare `Connection::open` connections: read-write flags (a missing
+//!   file gains a 0-byte one, the D-040 recorded boundary), but the
+//!   gates themselves only READ — they run first because every later
+//!   step writes, and the byte-identity guarantee is "no SQLite write
+//!   happens here", not a read-only flag.
 //!   The app shell applies no SQLite flags or pragmas itself beyond
 //!   the gates' read-only `busy_timeout`, and the store crate stays
 //!   the only schema owner (D-010/D-017).
@@ -275,7 +279,8 @@ impl Db {
     /// database" (T-F11: the file stays byte-identical). As the
     /// **second** step, the integrity gate ([`reject_corrupt`]) runs
     /// `PRAGMA quick_check` (spec §6.3) on an existing, non-empty file
-    /// — still on a bare, read-only connection, still before
+    /// — still on the bare `Connection::open` connection (reads only),
+    /// still before
     /// `open_db`, for the same reason: a damaged database is rejected
     /// as the typed `E_DB_CORRUPT` §10 situation with the file
     /// byte-identical (T-F11's damaged-DB half). Only then does
@@ -971,7 +976,9 @@ pub(crate) fn reject_too_new(db_path: &Path) -> Result<(), DbInitError> {
 ///
 /// The check runs on a **bare** connection — no DB-001 pragma set, the
 /// same D-037/D-040 shape as the too-new gate; src-tauri owning
-/// `Connection` directly for a read-only startup gate. The recovery
+/// `Connection` directly for a read-only startup gate (read-only in
+/// what it issues: the `Connection::open` flags are read-write, the
+/// D-040 boundary). The recovery
 /// commands (`recovery.rs`, T-024) re-run this very gate over a chosen
 /// `db-backups/` copy before applying it — one detection mechanic for
 /// the startup file and the copies it may be replaced from. `quick_check`
