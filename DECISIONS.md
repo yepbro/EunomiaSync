@@ -90584,3 +90584,78 @@ Resolutions:
 
 Acceptance (the card's): `grep panic!` over `commands.rs`'s production half (everything
 before `#[cfg(test)] mod tests`) returns nothing; the check chain stays green.
+
+### D-563 — CI 48962195582: the windows §12.2 startup-budget assert red at the bound's edge — runner noise over an eroded margin, not a batch regression — 2026-12-12
+
+The fb351e9 batch push (11 task commits, `d752f0a..fb351e9`) failed one
+substantive leg: test-matrix (windows-latest),
+`startup_tests::startup_on_set_l_fits_the_ci_budget_bound` — the
+backend's synchronous share took 4.0224842 s against the 4.0 s CI bound
+(§12.2's 2 s row × `CI_TOLERANCE` 2), a 22.5 ms (0.56 %) overshoot. The
+aggregate `test` gate fell on the same leg (its only failed step); the
+other 15 jobs stayed green, including test-matrix on ubuntu ×2 /
+macos ×2, where the same test passed. The healer's auto-rerun (run 48963896231) retried nothing — real failures get no retry — so the
+verdict below rests on measurement, not on a re-roll.
+
+Diagnosis (the CI-fix worktree `ci-fix-startup-budget`, no code change;
+`next_id` issued 563 here — 561/562 are the parallel in-flight sessions'
+numbers, landing with their commits):
+
+- **The batch's local delta is zero.** The same test, dev box (Linux,
+  debug, `--test-threads=1`), interleaved blocks per side (10 + 10
+  runs): base `d752f0a` 1.0087, 1.0107, 1.0843, 1.1404, 1.2246, 1.3758,
+  1.3965, 1.4145, 1.5231, 1.5832 (median 1.300, σ ≈ 0.21 s); batch
+  `fb351e9` 1.0606, 1.0675, 1.1645, 1.1983, 1.2698, 1.2834, 1.3104,
+  1.3639, 1.5907, 1.8026 (median 1.277) — a −24 ms median. The
+  unmeasured set-L generation took 40.0 s on the failed runner, inside
+  the local 32–54 s band — a coarse control (insert throughput, not the
+  share's fsync/read mix), but the runner was not anomalous at it.
+- **The Windows-visible share of the batch is bounded and ruled.** A
+  diff over the synchronous path (the config first-run write, logging
+  init, `Db::open`, the session tail) finds T-597 the only source of
+  new synchronous I/O — the config first-run durability gain (D-557
+  reading 7): one `FlushFileBuffers` of the 259-byte default config, one
+  `MoveFileExW(WRITE_THROUGH)` rename, a staging create, a debris
+  `read_dir` — O(10–100 ms). The daily-copy publication gained no
+  Windows fsync: a hard link has no write-through flag, and §9.5 step
+  5's parent fsync is `cfg(unix)`-only (`atomic.rs:1350–1363`,
+  `1906–1923`). The rest of the batch is ruled out of the path: T-601's
+  logging/sync_runs/retention changes are facade and error typing,
+  T-595/T-634 touch only the spawned background phases, T-618 is a
+  same-behavior fs-seam merge, T-627/T-636/T-642/T-643 live in the
+  command and sync-pipeline surfaces, T-646/T-647 are Cargo manifest
+  and lint attributes. `startup_tests.rs` itself is untouched by the
+  batch.
+- **The margin moved before the batch.** D-239 (2026-11-28) measured
+  this share at 916 ms (of it: open 180 + VACUUM 182 + sweep 541;
+  D-241's fresh-process re-measurement 896–963 ms); at the batch BASE
+  (`d752f0a`) the dev-box median is already 1.300 s — a +42 % drift
+  from pre-batch commits. The composition of the growth was not
+  re-measured; D-239's breakdown names the candidates (the open-time
+  passes, the §6.3 sweep). The failing runner's 4.02 s is ×2.2–3.8 the
+  batch's dev-box run endpoints; the windows legs' `src-tauri`
+  lib-suite durations swung 149.1/149.6/219.9 s across the three prior
+  runs (1121–1124 tests — the slowest run had the fewest tests), and
+  the failing run took 182.1 s over 1150 tests — per-test +19 % over
+  the prior greens.
+- **Verdict: a mix, runner noise dominant.** The "borderline" reading
+  is inferred, not observed — no green windows run ever printed the
+  share (libtest captures the test's `eprintln`), and scaling the
+  failing runner's 4.02 s by that +19 % per-test slowdown puts a
+  prior-green-class runner near ~3.4 s, a ~15 % margin under the 4 s
+  bound. On that margin the batch's bounded, ruling-backed gain
+  (≤ 0.1 s on Windows by diff analysis, measured 0 locally) cannot be
+  excluded as the last straw, but it is not a regression and there is
+  nothing to revert.
+
+No fix lands with this record: the remedies are owner decisions — (a)
+recalibrate the assert's windows margin (`CI_TOLERANCE`; §12.2's 2 s
+row itself stays the release gate's, D-239's reading), (b) trim the
+synchronous share per D-239 follow-up (3)'s recorded options (the
+DB-016 prefilter; the sweep off the tail), (c) accept a windows flake
+rate. Verification: the next push's windows leg — a green under 4 s
+confirms the noise reading, a repeat at ~4.0 s escalates to (a). A
+candidate noted for the same ruling: the test's `eprintln` is captured
+by libtest on green runs, so no per-runner history accumulates (none
+exists in any prior windows log) — a `--nocapture` channel for this
+one test would give the margin an observable series.
