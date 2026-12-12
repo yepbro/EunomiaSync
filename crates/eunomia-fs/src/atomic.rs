@@ -2136,9 +2136,9 @@ fn abort(
 /// an exhausted quota is §10's "No space … on the project volume
 /// during the write" exactly as much as an exhausted volume, so the
 /// kind-level check is portable and needs no cfg gate. Recovery's
-/// own classifier carries the same set (its delegation to this
-/// predicate is a recorded follow-up, D-554 reading 2).
-fn is_no_space(kind: io::ErrorKind) -> bool {
+/// wire classification delegates to this predicate (D-554 reading
+/// 2's follow-up, T-652) — the set is spelled here, once.
+pub fn is_no_space(kind: io::ErrorKind) -> bool {
     matches!(
         kind,
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded

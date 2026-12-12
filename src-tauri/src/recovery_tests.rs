@@ -19,9 +19,11 @@
 //! Everything else pins the mechanics those two depend on: the
 //! listing's DTO and order, the name validation (escape attempts), the
 //! gate rejections over the chosen copy, sibling preservation, the
-//! uniqueness of preserve names, the staging discipline, and the
-//! wiring pins that keep the commands and the `setup` hook from
-//! silently unwiring (the `config_tests.rs` style).
+//! uniqueness of preserve names, the staging discipline, the
+//! `RecoveryError` wire classification (the no-space pair's
+//! `E_DISK_FULL` and the fallback shoulders), and the wiring pins that
+//! keep the commands and the `setup` hook from silently unwiring (the
+//! `config_tests.rs` style).
 
 use std::path::{Path, PathBuf};
 
@@ -522,6 +524,8 @@ fn a_copy_from_a_newer_app_is_rejected_as_too_new() {
     drop(temp);
 }
 
+// ---- RecoveryError's wire classification (the app_error mapper) -------------
+
 #[test]
 fn a_generic_init_failure_answers_the_d037_fallback_with_its_own_text() {
     // The `DbInit` arm's generic half (D-423's fold target, until now
@@ -567,6 +571,77 @@ fn a_generic_init_failure_answers_the_d037_fallback_with_its_own_text() {
     assert!(
         diagnostic.contains("unable to open the reopened database"),
         "the underlying failure's text travels inside it, got: {diagnostic}"
+    );
+}
+
+#[test]
+fn the_io_wire_classification_answers_disk_full_for_both_no_space_kinds() {
+    // The no-space shoulder of the `Io` arm's §10 wire classification
+    // (D-554's follow-up, T-652): a mid-copy volume exhaustion and its
+    // quota twin — an exhausted per-user/project quota — both answer
+    // `E_DISK_FULL`, the kind set spelled once by the fs helper the
+    // arm delegates to (`eunomia_fs::atomic::is_no_space`). Driven at
+    // the mapper directly, like the generic-init test above: a real
+    // ENOSPC/EDQUOT from a live recovery copy cannot be staged
+    // portably in CI, and the synthetic kinds are std's portable
+    // vocabulary (the raw errno constants stay in the fs suite's
+    // per-OS quota test, rule 3). Falsifiability: narrowing the
+    // helper's set (dropping `QuotaExceeded`) reddens this test —
+    // that mutation is the delegation pin.
+    for (kind, os_kind) in [
+        (std::io::ErrorKind::StorageFull, "StorageFull"),
+        (std::io::ErrorKind::QuotaExceeded, "QuotaExceeded"),
+    ] {
+        let error = RecoveryError::Io {
+            op: "copy",
+            path: PathBuf::from("/data/eunomiasync/db/eunomiasync.sqlite3"),
+            source: std::io::Error::from(kind),
+        };
+
+        let wire = serde_json::to_value(error.app_error()).expect("the error must serialize");
+        assert_eq!(
+            wire["code"],
+            serde_json::json!("E_DISK_FULL"),
+            "for {kind:?}"
+        );
+        assert_eq!(
+            wire["params"]["op"],
+            serde_json::json!("copy"),
+            "for {kind:?}"
+        );
+        assert_eq!(
+            wire["params"]["path"],
+            serde_json::json!("/data/eunomiasync/db/eunomiasync.sqlite3"),
+            "for {kind:?}"
+        );
+        assert_eq!(
+            wire["details"]["os_kind"],
+            serde_json::json!(os_kind),
+            "the source kind must travel as the OS fact, for {kind:?}"
+        );
+    }
+
+    // The fallback shoulder completes the arm's table: a kind in
+    // neither named class (here `Other`, the synthetic stand-in for
+    // every unwritten §10 class) answers the recorded D-037
+    // fallback — and this is the case that reddens under a helper
+    // mutant answering true for everything, because the named
+    // `PermissionDenied` arm above precedes the guard and is immune
+    // to helper verdicts by construction (the permission verdict
+    // itself is pinned end-to-end, through a real sealed directory,
+    // by `a_failed_stage_leaves_the_live_file_in_place`).
+    let error = RecoveryError::Io {
+        op: "copy",
+        path: PathBuf::from("/data/eunomiasync/db/eunomiasync.sqlite3"),
+        source: std::io::Error::from(std::io::ErrorKind::Other),
+    };
+
+    let wire = serde_json::to_value(error.app_error()).expect("the error must serialize");
+    assert_eq!(wire["code"], serde_json::json!("E_DB_LOCKED"));
+    assert_eq!(
+        wire["details"]["os_kind"],
+        serde_json::json!("Other"),
+        "the fallback still reports the kind it fell through on"
     );
 }
 

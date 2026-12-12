@@ -60,7 +60,9 @@
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use eunomia_fs::atomic::{AtomicWriteError, FileLockedFailure, StagingFile, WriteFailed};
+use eunomia_fs::atomic::{
+    AtomicWriteError, FileLockedFailure, StagingFile, WriteFailed, is_no_space,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -185,10 +187,12 @@ pub(crate) enum RecoveryError {
     },
     /// A filesystem operation of the preserve/replace mechanics failed.
     /// The wire code is contextual on the OS cause: permission failures
-    /// are `E_NO_WRITE_ACCESS`, a full volume `E_DISK_FULL`, and
-    /// everything else lands on the recorded D-037 fallback
-    /// (`E_DB_LOCKED`, "operation rejected, retry") with the true
-    /// reason in `details` — the §10 registry has no generic I/O code.
+    /// are `E_NO_WRITE_ACCESS`, a no-space refusal (`StorageFull` or
+    /// the quota twin `QuotaExceeded` — the fs `is_no_space` set, which
+    /// this arm delegates to, D-554) is `E_DISK_FULL`, and everything
+    /// else lands on the recorded D-037 fallback (`E_DB_LOCKED`,
+    /// "operation rejected, retry") with the true reason in `details` —
+    /// the §10 registry has no generic I/O code.
     Io {
         /// The step that failed ("secure", "preserve", "copy", …).
         op: &'static str,
@@ -238,11 +242,13 @@ impl RecoveryError {
                 error
             }
             RecoveryError::Io { op, path, source } => {
+                // The §10 code choice is contextual (the D-034 policy);
+                // the no-space arm delegates to the fs pipeline's own
+                // predicate (D-554 reading 2, T-652) — one spelling of
+                // the kind set, quota twin included.
                 let code = match source.kind() {
                     io::ErrorKind::PermissionDenied => ErrorCode::NoWriteAccess,
-                    io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
-                        ErrorCode::DiskFull
-                    }
+                    kind if is_no_space(kind) => ErrorCode::DiskFull,
                     _ => ErrorCode::DbLocked,
                 };
                 let mut error = AppError::new(code);

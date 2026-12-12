@@ -91286,3 +91286,96 @@ passed); `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0;
 `CARGO_BUILD_JOBS=2 cargo check --workspace` 0. The review phase
 ends here (two rounds, no third); the round-2 record rides the same
 amended commit.
+
+### D-567 — T-652: recovery's no-space classification delegates to the fs helper — `is_no_space` goes `pub` beside the pipeline it serves, and the shell's `Io` arm stops carrying its own copy of the kind set (D-554 reading 2's follow-up) — 2026-12-12
+
+Source: the T-643 follow-up card (D-554 reading 2: "consolidation-by-follow-up", owner ruling 2026-12-11; D-554's review round 1 P3 rides with this diff). The divergence D-554 closed at the fs site remained on the recovery side: `recovery.rs`'s `RecoveryError::Io` wire classification kept its own `StorageFull | QuotaExceeded` arm while the pipeline classifies through the fs helper. The T-601 frozen zone that blocked the delegation then is merged (8c6ac67).
+
+Readings, fixed before any code (rule 1):
+
+1. **The widened visibility is `pub` on the helper in `atomic.rs`, no
+   `lib.rs` re-export.** The consumer imports the full module path
+   (`eunomia_fs::atomic::is_no_space`), the pattern D-562's
+   `retry_transient_holds` set for shell-side consumers of fs helpers;
+   a root re-export would add a second public path to the same item —
+   exactly the API-surface growth D-554 reading 3 warned about, now
+   without its justification (the follow-up's external caller exists,
+   so the dead-public-API objection dissolves). Placement stays
+   beside the pipeline (D-554 reading 1's home).
+2. **The delegation pin is a mapper-level wire test in
+   `recovery_tests.rs`, not a source-scan wiring pin and not a
+   real-disk fixture.** `RecoveryError::Io.app_error()` is the
+   classifier under change; the test drives it directly with
+   synthetic `io::Error::from(ErrorKind)` values — std's portable
+   vocabulary, no cfg gates (rule 3: the per-OS errno constants stay
+   in the fs suite's quota test, D-554). A real ENOSPC/EDQUOT from a
+   live recovery copy cannot be staged portably in CI, and a
+   source-scan pin would couple to the arm's text rather than its
+   behavior. The wire literals (`E_DISK_FULL`, `op`/`path` params,
+   the `os_kind` detail) are the oracle. Falsifiability, both
+   directions verified before the record: mutating the delegation's
+   INPUT — narrowing recovery's own pre-change arm by dropping
+   `QuotaExceeded` — reddens the new test (it pins recovery's
+   classification, not the helper's internals); and the task
+   brief's mutation — narrowing the HELPER after the delegation —
+   reddens it again (the delegation is the behavior under pin),
+   together with D-554's fs quota test, as that record claims. The
+   permission verdict is pinned end-to-end by the existing EACCES
+   test (`a_failed_stage_leaves_the_live_file_in_place`: a sealed
+   `db/` directory answers `E_NO_WRITE_ACCESS`, not `E_DISK_FULL`,
+   through a real permission failure) — and, because the named
+   `PermissionDenied` arm precedes the guard, that verdict is immune
+   to any helper verdict by construction; the arm's fallback
+   shoulder (`_` → the D-037 fallback) is pinned by an
+   `io::ErrorKind::Other` case in the same mapper test — the case
+   that reddens under a mutant answering true for everything. The
+   helper's own false arm is guarded at the fs site, by D-554's
+   EACCES classification test through `abort`.
+
+Implementation: `is_no_space` is `pub fn` (its docs drop the
+"recorded follow-up" future tense — rule 11); the `Io` arm's
+classification becomes a guard arm (`kind if is_no_space(kind)`),
+the kind set and the wire codes byte-identical (the §10 verdicts
+`E_NO_WRITE_ACCESS` / `E_DISK_FULL` / the D-037 fallback are
+unchanged); the variant docs and the module comment name the
+delegation and the quota twin. Rule 11 in the same diff: the two
+`fault_injection.rs` texts that said a no-space fault is `ENOSPC`
+alone (the module's points list and `AtomicFault::Fail`'s doc) now
+name the quota twin — the D-554 round-1 P3 that was declined as
+comment-only now rides with the code it describes.
+
+Out of scope (D-554 reading 4 stands): `EFBIG`/`FileTooLarge`
+(a possible future ruling) and every other recovery arm's code
+choice — the D-034 contextual mapping is deliberate.
+
+Tests: the new pin
+(`the_io_wire_classification_answers_disk_full_for_both_no_space_kinds`),
+the existing EACCES permission-verdict guard, and the fs suite's
+ENOSPC/quota pair — all green after the delegation, both mutations
+red as above.
+
+Review round 1 (deepseek-v4.1-flash) — APPROVED, 0×P0/P1/P2, two P3s,
+both taken:
+
+- **P3-1, accepted — the record overstated the EACCES claim and the
+  fallback shoulder was unpinned.** The reviewer showed a
+  true-for-everything helper mutant cannot affect the recovery
+  EACCES path (the `PermissionDenied` arm precedes the guard), so
+  "the false arm stays guarded by the EACCES test" was not true as
+  a mutation claim at the recovery site, and no recovery test
+  constructed an `Io` error of a third class. Closed by the
+  `io::ErrorKind::Other → E_DB_LOCKED` case in the pin (executed
+  mutation: the mutant reddens exactly that case; the permission
+  assertions stay green, as the immunity predicts) and by the
+  reworded claim above; the commit body's wording fixed in the same
+  amended commit.
+- **P3-2, accepted — placement and inventory.** The pin sat under
+  the selection-validation section header though it is a
+  mapper-level classification test, and the module doc's inventory
+  missed the wire-classification pins. A dedicated section header
+  now opens the mapper block (the generic-init fallback test moves
+  under it with the new pin — the same pre-existing looseness the
+  reviewer noted) and the inventory names the wire classification.
+
+Post-round-1 check chain re-run (all exit-code gated) rides the
+amended commit.

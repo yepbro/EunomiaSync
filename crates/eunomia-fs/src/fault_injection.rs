@@ -73,8 +73,9 @@
 //! - **Out of space** — [`arm_free_space_override`] replaces what
 //!   the pre-write probe OBSERVES (the decision stays
 //!   `free_space::check_space`'s), and
-//!   [`AtomicFault::Fail`] with an `ENOSPC` error on any write-path
-//!   step produces the mid-write verdict.
+//!   [`AtomicFault::Fail`] with an `ENOSPC` error (or its quota twin
+//!   `EDQUOT` — D-554) on any write-path step produces the mid-write
+//!   verdict.
 //! - **Read-only file** — the write-rights gate
 //!   ([`crate::write_access::check_write_access`]) answers a real
 //!   read-only mark by design, so its point is fixture-driven, not
@@ -176,9 +177,9 @@ pub enum AtomicStep {
 pub enum AtomicFault {
     /// Refuse the given step once, with this error — the error
     /// enters the step's production classification exactly where an
-    /// OS refusal would (`ENOSPC` becomes the write-time
-    /// `E_DISK_FULL`, `EACCES`/`EROFS` stay `E_WRITE_FAILED`, and so
-    /// on).
+    /// OS refusal would (`ENOSPC` and its quota twin `EDQUOT` become
+    /// the write-time `E_DISK_FULL` — D-554, `EACCES`/`EROFS` stay
+    /// `E_WRITE_FAILED`, and so on).
     Fail(AtomicStep, io::Error),
     /// Refuse the given step with EACCES after making the target
     /// folder read-only-execute — so the §9.5 step-7 staging removal
