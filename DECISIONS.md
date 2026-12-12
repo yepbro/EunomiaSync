@@ -91977,3 +91977,63 @@ is broader than the `Member` class it carries — a structural rule-8
 refinement for a future refactor), P3-8 (the seam test's assert
 message). The full check chain re-ran green after the fixes; the
 fixes ride this same amended commit.
+
+### D-572 — T-668: the CHANGELOG practice ruling: a user-visible fix carries its CHANGELOG.md line in the same merge, with the user-visibility trigger named in the brief or the review — 2026-12-12
+
+Problem: D-550's round-1 review closed with an informational follow-up
+(recorded in D-550's own round-1 addendum as "reported, not taken" at
+the time; accepted for work by the owner as T-668 on
+2026-12-12 — the owner's decision: keep the records). The changelog
+mechanism is built (T-233 — Keep a Changelog 1.1.0 plus SemVer, the
+rules in CONTRIBUTING.md's "Maintaining CHANGELOG.md" section), but
+the practice is not kept: the [Unreleased] section sat empty while
+a user-visible fix had landed. The concrete loss: the scheme-B fix
+that moved the comparison into the managed region (T-595, commit
+96ea54e, D-550) is user-visible — a marker-shaped line in the user's
+own text after the end marker used to keep a project forever
+"changed" (every sync rewrote the file with a fresh marker stamp, one
+extra backup copy and journal row per run, the watcher answering
+ExternallyModified) — and the release notes carried no line for it.
+
+Ruling (owner, 2026-12-12; the practice is mandatory from this date):
+
+- A user-visible fix receives its CHANGELOG.md line in the same merge:
+  the executor adds the entry under [Unreleased] before the task's
+  commit is finalized (review fixes amend the same commit). A separate
+  "add the changelog line later" follow-up is the failure mode this
+  ruling removes.
+- The user-visibility trigger is fixed explicitly, in one of two
+  places: the task brief states it (the observable behavior named), or
+  the review flags it. An executor never decides user-visibility
+  silently.
+- If CONTRIBUTING.md's changelog section does not cover a trigger
+  aspect, a pointer note is added there in the same change (done in
+  this task: the section now states the same-merge practice and points
+  at this ruling).
+
+Out of scope (the brief's exclusions): retrospective backfill of older
+fixes — any released section stays frozen per CONTRIBUTING.md's "a
+released section is never rewritten" rule — and release versioning
+itself.
+
+Verification: the diff of this task is Markdown-only (CHANGELOG.md,
+DECISIONS.md, CONTRIBUTING.md), so the test suites are NOT run (the
+AGENTS.local.md md-only ruling; stated per discipline);
+pnpm run format:check is green.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`): approve, no
+P0/P1/P2 — the round verified all five checklist items against the
+files (the CHANGELOG placement and entry rules, the ruling record,
+the CONTRIBUTING pointer, the diff shape, the factual match to D-550
+and commit 96ea54e) and re-ran prettier green itself. Taken (the
+record-accuracy and wrap fixes ride this amended commit):
+P3-1 — the Problem's first sentence now quotes D-550's addendum
+verbatim ("reported, not taken" at the time) instead of the
+contradicting "taken into D-550" phrasing; P3-2 — the header carries
+the T-668 prefix, the dominant recent style; P3-3 — "fixes have
+landed" is now singular, the one fix this entry documents;
+P3-4 — the CONTRIBUTING paragraph is re-wrapped flush with the
+section's measure; P3-5 — "the shipped sections stay frozen" is
+reworded to the policy form "any released section stays frozen".
+The md-only discipline waives the second round (AGENTS.local.md,
+owner ruling 2026-11-22), so the review phase ends here.

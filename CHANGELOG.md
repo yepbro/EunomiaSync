@@ -10,3 +10,7 @@ release workflow consumes them.
 
 <!-- Add entries as single-line "- <summary>" bullets under one of the six
      change-type headings listed in CONTRIBUTING.md. -->
+
+### Fixed
+
+- Scheme B no longer keeps a project permanently changed when the file's own text contains a marker-shaped line after the end marker: the comparison covers only the managed block, so such a file stops being rewritten on every sync.

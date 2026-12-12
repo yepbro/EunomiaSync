@@ -167,8 +167,10 @@ version is `0`, MINOR is used for features and PATCH for fixes, as SemVer permit
 ### Maintaining `CHANGELOG.md`
 
 `CHANGELOG.md` is the single source of release notes. Contributors add entries under
-`## [Unreleased]` as their changes land; a release replaces that heading with a
-version section and starts a fresh, empty `Unreleased`. The format is
+`## [Unreleased]` as their changes land — every user-visible fix carries its entry
+in the same merge, with the user-visibility trigger named in the task brief or the
+review (DECISIONS.md D-572); a release replaces that heading with a version
+section and starts a fresh, empty `Unreleased`. The format is
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) with these rules:
 
 - `## [Unreleased]` is present immediately below the file's title and introduction
