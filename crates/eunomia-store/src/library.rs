@@ -405,6 +405,18 @@ impl ItemRow {
     }
 }
 
+/// The decoder's and the mapping's shared corrupt-cell refusal for the
+/// `heading_level` column — ONE construction of the class (the column
+/// name and the found-literal spelling live here), so the read path's
+/// two belts cannot drift apart (D-569). The found text is class-only:
+/// the literal `NULL` or the numeric level, never row content (rule 8).
+fn heading_level_member(cell: Option<i64>) -> LibraryError {
+    LibraryError::Member {
+        column: "heading_level",
+        found: cell.map_or_else(|| String::from("NULL"), |level| level.to_string()),
+    }
+}
+
 /// Decodes `heading_level` against the item's kind: an instruction
 /// carries `NULL`, a heading a level in `2..=6` — the §6.2 CHECK
 /// matrix, mirrored on the read so a corrupt cell fails loudly
@@ -412,21 +424,62 @@ impl ItemRow {
 fn decode_heading_level(kind: ItemKind, cell: Option<i64>) -> Result<Option<u8>, LibraryError> {
     match (kind, cell) {
         (ItemKind::Instruction, None) => Ok(None),
-        (ItemKind::Instruction, Some(level)) => Err(LibraryError::Member {
-            column: "heading_level",
-            found: level.to_string(),
-        }),
+        (ItemKind::Instruction, Some(level)) => Err(heading_level_member(Some(level))),
         (ItemKind::Heading, Some(level)) if (2..=6).contains(&level) => {
             Ok(Some(u8::try_from(level).expect("a level in 2..=6 fits u8")))
         }
-        (ItemKind::Heading, cell) => Err(LibraryError::Member {
-            column: "heading_level",
-            found: cell.map_or_else(|| String::from("NULL"), |level| level.to_string()),
-        }),
+        (ItemKind::Heading, cell) => Err(heading_level_member(cell)),
     }
 }
 
 // ---- The core view of the rows ----------------------------------------------
+
+/// Why [`core_items`] refused a row — the D-543 one conversion's two
+/// level refusals:
+///
+/// * [`CoreItemsError::Level`] passes core's own typed refusal through
+///   for a decoded level outside `2..=6` — the type every consumer
+///   already maps (the snapshot's `HeadingLevel` variant, the wire's
+///   `LibraryCorrupt` range sentence).
+/// * [`CoreItemsError::Missing`] is the §6.2 matrix's NULL arm: a
+///   heading row without its decoded level. It answers the decoder's
+///   OWN corrupt-cell class for the same broken cell —
+///   [`LibraryError::Member`] with the literal `"NULL"` (class-only:
+///   no row content, no ids) — instead of a panic: the release profile
+///   runs `panic = "abort"`, and a caller the decoder cannot see (a
+///   hand-built row set, a future read path, a decoder drift) must
+///   surface the broken cell, not abort from a pure mapping (the
+///   D-560 pose, store-side; D-569).
+///
+/// Display and [`std::error::Error`] are hand-rolled passthroughs —
+/// no `thiserror` enters this crate (the D-017/D-093 store rule).
+#[derive(Debug)]
+pub enum CoreItemsError {
+    /// A heading row decoded to a level outside core's `2..=6` —
+    /// [`InvalidHeadingLevel`]'s own refusal, passed through.
+    Level(InvalidHeadingLevel),
+    /// A heading row decoded without its level; carries the decoder's
+    /// [`LibraryError::Member`] refusal for the same broken cell.
+    Missing(LibraryError),
+}
+
+impl fmt::Display for CoreItemsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CoreItemsError::Level(err) => write!(f, "{err}"),
+            CoreItemsError::Missing(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for CoreItemsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            CoreItemsError::Level(err) => Some(err),
+            CoreItemsError::Missing(err) => Some(err),
+        }
+    }
+}
 
 /// Maps stored library rows to core's domain items — the ONE
 /// row-to-item conversion (D-543): `build_snapshot`, the heading
@@ -441,29 +494,36 @@ fn decode_heading_level(kind: ItemKind, cell: Option<i64>) -> Result<Option<u8>,
 /// the returned items itself — the dummy `Vec::new()` the tree walk
 /// used to fabricate is now stated once, here.
 ///
-/// A heading row without its decoded level panics — unreachable
-/// through this module's decoder (a heading always decodes with a
-/// level in `2..=6`, the §6.2 CHECK matrix mirrored on the read), so
-/// the panic names a decoder/map drift, not a data state. A level
-/// outside core's `2..=6` is the typed
-/// [`InvalidHeadingLevel`] refusal for the same reason: the caller
-/// that can surface it (`build_snapshot`) propagates, the callers
-/// that cannot (the heading operations, the tree walk) expect it
-/// away with the same reasoning.
+/// A heading row without its decoded level is the §6.2 matrix's NULL
+/// arm: refused as the typed [`CoreItemsError::Missing`] — the
+/// decoder's own corrupt-cell class ([`LibraryError::Member`], the
+/// D-039 refusal, rule 8's class-only literals) — never a fabricated
+/// level, never a panic. The arm is the second belt: the row decoder
+/// refuses the same cell FIRST on every read path, so this refusal
+/// answers the callers the decoder cannot see (D-569). A level
+/// outside core's `2..=6` rides the typed [`InvalidHeadingLevel`]
+/// through [`CoreItemsError::Level`]: the caller that can surface it
+/// (`build_snapshot`) propagates, the callers that cannot (the
+/// heading operations, the tree walk) expect it away with the same
+/// reasoning.
 ///
 /// One pass over `rows`, linear (rule 6); the only allocation is the
 /// output vector (ids and titles are cloned into it).
-pub fn core_items(rows: &[LibraryItem]) -> Result<Vec<CoreLibraryItem>, InvalidHeadingLevel> {
+pub fn core_items(rows: &[LibraryItem]) -> Result<Vec<CoreLibraryItem>, CoreItemsError> {
     rows.iter()
         .map(|row| match row.kind {
-            ItemKind::Heading => Ok(CoreLibraryItem::Heading(CoreHeading {
-                id: ItemId::new(row.id.clone()),
-                level: HeadingLevel::try_from(
+            ItemKind::Heading => {
+                let level = HeadingLevel::try_from(
                     row.heading_level
-                        .expect("a store heading row always carries its decoded level"),
-                )?,
-                title: row.title.clone(),
-            })),
+                        .ok_or_else(|| CoreItemsError::Missing(heading_level_member(None)))?,
+                )
+                .map_err(CoreItemsError::Level)?;
+                Ok(CoreLibraryItem::Heading(CoreHeading {
+                    id: ItemId::new(row.id.clone()),
+                    level,
+                    title: row.title.clone(),
+                }))
+            }
             ItemKind::Instruction => Ok(CoreLibraryItem::Instruction(CoreInstruction {
                 id: ItemId::new(row.id.clone()),
                 title: row.title.clone(),
@@ -2741,18 +2801,19 @@ mod tests {
             "Broken",
             ItemState::Active,
         )];
-        assert_eq!(
-            core_items(&rows).unwrap_err(),
-            InvalidHeadingLevel { value: 7 }
-        );
+        assert!(matches!(
+            core_items(&rows),
+            Err(CoreItemsError::Level(level)) if level == InvalidHeadingLevel { value: 7 }
+        ));
     }
 
     #[test]
-    #[should_panic(expected = "a store heading row always carries its decoded level")]
     fn core_items_refuses_a_heading_row_without_its_level() {
         // Unreachable through this module's decoder (a heading row
-        // always decodes with its level); the refusal is loud rather
-        // than a fabricated level.
+        // always decodes with its level — the §6.2 matrix's NULL arm
+        // dies at the decoder's belt); the mapping refuses with the
+        // decoder's own corrupt-cell class instead of a fabricated
+        // level or a panic (D-569).
         let rows = vec![row(
             "i-1",
             ItemKind::Heading,
@@ -2760,7 +2821,13 @@ mod tests {
             "Broken",
             ItemState::Active,
         )];
-        let _ = core_items(&rows);
+        assert!(matches!(
+            core_items(&rows),
+            Err(CoreItemsError::Missing(LibraryError::Member {
+                column: "heading_level",
+                found
+            })) if found == "NULL"
+        ));
     }
 
     /// The re-serialization of every enum this module stores must

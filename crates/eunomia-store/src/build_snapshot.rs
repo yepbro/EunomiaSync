@@ -103,7 +103,7 @@ use eunomia_core::project::ProjectId;
 use eunomia_core::project::ProjectWriteSettings;
 use eunomia_core::snapshot::{BuildSnapshot, SnapshotError, SnapshotProject};
 
-use crate::library::{self, LibraryError};
+use crate::library::{self, CoreItemsError, LibraryError};
 use crate::projects::{self, ListScope, ProjectsError};
 use crate::storage::assert_joins_caller_transaction;
 
@@ -220,9 +220,16 @@ pub fn read(conn: &Connection) -> Result<BuildSnapshot, BuildSnapshotError> {
     // The ONE row-to-item mapping (D-543): the store's
     // `library::core_items` maps kind, state, level, title and id;
     // the real variants are attached right after, here — the only
-    // variant-holding consumer of the conversion.
-    let mut snapshot_items =
-        library::core_items(&items).map_err(BuildSnapshotError::HeadingLevel)?;
+    // variant-holding consumer of the conversion. The mapping's two
+    // level refusals land in their existing arms (D-569): the
+    // out-of-range level in `HeadingLevel` (wire unchanged), a
+    // heading row without its level in `Library` — the decoder's own
+    // `Member` class, the D-039 `LibraryCorrupt` family the wire
+    // already answers for a planted NULL cell.
+    let mut snapshot_items = library::core_items(&items).map_err(|error| match error {
+        CoreItemsError::Level(level) => BuildSnapshotError::HeadingLevel(level),
+        CoreItemsError::Missing(member) => BuildSnapshotError::Library(member),
+    })?;
     for item in &mut snapshot_items {
         if let CoreLibraryItem::Instruction(instruction) = item {
             instruction.variants = variants_by_instruction

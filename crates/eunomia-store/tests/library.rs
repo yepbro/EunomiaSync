@@ -2571,6 +2571,59 @@ fn a_corrupt_vocabulary_cell_fails_the_reads_as_typed_member() {
     );
 }
 
+/// A heading row stripped of its level fails every read as the typed
+/// `Member` refusal naming the literal NULL cell — surfaced, never a
+/// panic, never a fabricated level. The seam is the only way to plant
+/// the cell (the v1 CHECK's explicit `heading_level IS NOT NULL` arm
+/// blocks the NULL otherwise), and the mapping behind the decoder
+/// refuses the same broken cell with the same class (D-569) — a
+/// damaged database answers the typed corruption, it does not abort
+/// the read.
+#[test]
+fn a_heading_row_without_its_level_fails_the_reads_as_typed_member() {
+    let (conn, _dir) = library_db("heading-level-null");
+    let heading = create_item(
+        &conn,
+        &NewLibraryItem::Heading {
+            title: "Section",
+            level: 2,
+        },
+    )
+    .expect("heading creates");
+
+    corrupt_cell(
+        &conn,
+        &format!(
+            "UPDATE library_items SET heading_level = NULL WHERE id = '{}'",
+            sql_literal(&heading.id)
+        ),
+    );
+    let by_id = get_item(&conn, &heading.id)
+        .expect_err("a heading row without its level must fail the read");
+    assert!(
+        matches!(
+            &by_id,
+            LibraryError::Member {
+                column: "heading_level",
+                found,
+            } if *found == "NULL"
+        ),
+        "expected Member(heading_level, NULL), got {by_id:?}"
+    );
+    let listed = list_items(&conn, ItemScope::All)
+        .expect_err("list_items must fail on the level-less heading too");
+    assert!(
+        matches!(
+            &listed,
+            LibraryError::Member {
+                column: "heading_level",
+                found,
+            } if *found == "NULL"
+        ),
+        "every read path rejects the level-less heading, got {listed:?}"
+    );
+}
+
 #[test]
 fn update_item_refuses_before_writing_when_a_vocabulary_cell_is_corrupt() {
     // D-539's corrupt-cell reading: update_item reads the row FIRST,

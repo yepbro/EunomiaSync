@@ -90561,7 +90561,7 @@ snapshot's active list), :5531 (a decoded heading level outside the core range),
 (the one-instruction read assembled to a heading row / an empty tree) — the base's line
 numbers, this commit's arms answer from other lines. The store's own
 `expect` inside `core_items` (a NULL heading level on a heading row) is the store zone's
-decision, not this task's — reported as a follow-up.
+decision, not this task's — reported as a follow-up (closed by D-569, 2026-12-12).
 
 Resolutions:
 
@@ -91850,3 +91850,130 @@ amended commit re-verified):
   none): P3 — reading 3's "four migrated sites" phrasing corrected
   to the three `set_owner_only` call sites plus the `raw_mode`
   creation site (the same record-accuracy class as round 1's P3-2).
+
+### D-569 — T-659: the store mapping's missing-level `expect` becomes the typed sibling refusal `CoreItemsError` — the readings taken before the code, D-560's store-side follow-up closes — 2026-12-12
+
+Source: T-659, the follow-up D-560 deferred at its close ("the store's
+own `expect` inside `core_items` (a NULL heading level on a heading row)
+is the store zone's decision, not this task's"). The `expect` sat in
+`library::core_items`'s heading arm (`crates/eunomia-store/src/library.rs`,
+the D-543 one row-to-core conversion) while the module's house style for
+the same class of stored-data states is the typed refusal: under
+`panic = "abort"` a decoder-bypassing caller (a hand-built row set, a
+future read path, a decoder drift) aborts the process from the mapping
+instead of surfacing the broken cell. Reachability, stated honestly: on
+today's read paths the planted cell never reaches the mapping — the row
+decoder `decode_heading_level` mirrors the §6.2 matrix on the read and
+refuses a NULL/out-of-range cell FIRST with
+`LibraryError::Member { column: "heading_level", ... }` (belt one), so
+the mapping arm is the second belt, unreachable through the API — the
+same two-belt structure D-560's clause 5 recorded for the app layer's
+`commands.rs` arm. The belt-two caller set is empty on today's read
+paths — every `core_items` call site feeds it rows the decoder has
+already seen; the refusal exists because `core_items` is a public pure
+mapping whose contract must not abort (the D-560 pose), and a future
+read path, a hand-built row set or a decoder drift would be a caller
+the decoder cannot see.
+
+Resolutions (readings taken before the code):
+
+1. **The refusal's type is a store-local sibling enum
+   `CoreItemsError`, not a new arm on core's `InvalidHeadingLevel`.**
+   `InvalidHeadingLevel` lives in `eunomia-core` (outside this task's
+   zone) and is a `{ value: u8 }` struct — a missing level has no honest
+   `value` to report, and enum-ifying the type ripples through its
+   exact-type consumers: `BuildSnapshotError::HeadingLevel`'s payload,
+   `store_errors.rs`'s mapper arm and `store_errors_tests.rs`'s literal
+   construction (`src-tauri`, frozen by the parallel t-593). The
+   wrapper's naming follows the `BuildSnapshotError` precedent (the
+   function-derived error name); it derives `Debug` only —
+   `LibraryError` itself derives neither `Clone` nor `PartialEq`, so
+   the wrapper cannot derive them either, and the tests pin the
+   variants by `matches!` guards, not by whole-value equality.
+   Display/Error impls
+   are hand-rolled and passthrough (no `thiserror` enters this crate —
+   the D-017/D-093 store rule `build_snapshot.rs` documents).
+2. **The variants ride the two existing refusal families, spelled
+   once.** `CoreItemsError::Level(InvalidHeadingLevel)` passes core's
+   own typed range refusal through unchanged — every existing consumer
+   keeps its exact type and wire text (`BuildSnapshotError::HeadingLevel`
+   and `store_errors.rs`'s "outside 2..=6" `LibraryCorrupt` message,
+   `commands.rs:5406`'s `|_|` arm, `headings.rs`'s five expect-aways).
+   `CoreItemsError::Missing(LibraryError)` carries the decoder's OWN
+   corrupt-cell class for the same broken cell —
+   `Member { column: "heading_level", found: "NULL" }`, the literal
+   `decode_heading_level`'s NULL arm already answers (rule 8: the
+   literal "NULL", no row content, no ids) — constructed once, in the
+   shared `heading_level_member` helper beside the decoder: both the
+   decoder's Err arms and the mapping's NULL arm route through it, so
+   the read path's two belts cannot drift apart on the class literal.
+3. **The one forced deviation (rule 10): `build_snapshot.rs`'s map
+   site.** `core_items`'s error type widens, so its only
+   error-typed consumer's `map_err(BuildSnapshotError::HeadingLevel)`
+   becomes the wrapper match: `Level` lands in `HeadingLevel` (wire
+   unchanged), `Missing` lands in `Library` — the `Member` payload
+   rides `library_to_app_error`'s own `Member` arm, which is the
+   `LibraryCorrupt` family envelope (D-560 clause 1) — the same wire
+   class the decoder answers for a planted NULL. The file is owned by
+   no parallel task (t-593: `src-tauri`; t-657: `storage.rs` + fs);
+   the deviation is this entry's.
+4. **Test placement, two belts per the T-630 образец.** The mapping-seam
+   pin stays in the module's own `#[cfg(test)]` block (the D-560
+   pure-mapping precedent: hand-built broken fixtures at the mapping
+   seam) — the former `#[should_panic]` test converts to the literal
+   typed assertion. The DB tamper test goes to
+   `crates/eunomia-store/tests/library.rs` (the brief's place), through
+   the suite's `corrupt_cell` seam — the v1 CHECK's explicit
+   `heading_level IS NOT NULL` arm (`0001_init.sql:97`) blocks the NULL
+   otherwise — asserting `get_item` and `list_items` answer the typed
+   `Member` refusal, never a panic.
+
+Oracle and falsifiability (rule 4): the seam test's oracle is the
+literal typed class (`CoreItemsError::Missing` carrying
+`Member { column: "heading_level", found == "NULL" }`), not a mirror of
+the implementation; the red-first run against the pre-fix code failed
+BY PANIC (the restored-shape `expect` firing inside the test's own
+`core_items` call), the fix turned it green. Mutation (the card's
+oracle — the panic itself as the form difference): restoring the
+`expect` in the heading arm redds the seam test BY PANIC again, while
+the tamper test stays green under it (the decoder answers the planted
+cell first — the two-belt mapping above, declared per the card). The
+fix was restored, the diff compared byte-identical. Observed: the
+red-first run (`is_err` form against the pre-fix code) failed with
+"panicked at crates/eunomia-store/src/library.rs:463: a store heading
+row always carries its decoded level", exit 101; after the fix the
+seam and range tests went green (the store lib suite 100/100); the
+mutation pass recompiled with the restored `expect` and redden the
+seam test BY PANIC (exit 101) while the tamper test stayed green
+(exit 0); the fix was restored and both tests passed again. The
+tamper test's own reddening mutation (observed the same way, after
+the review): `decode_heading_level`'s heading-NULL arm relaxed to
+`Ok(None)` redden the tamper test on the `Ok` answer — the decoder
+decoded the planted cell instead of refusing it, so `expect_err`
+failed (exit 101) — while the seam tests stayed green (the mapping
+belt still refuses the None row, exit 0); the decoder was restored
+and both tests passed again.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`): request changes,
+no P0/P1 — the code fix judged correct, minimal and honestly
+structured; the pose and the two-belt mapping verified against the
+actual call sites; the four-check test audit passed. Taken:
+P2-1 — the derive sentence above now names the real derives
+(`Debug` only; the original claimed a `Clone` the code never had);
+P2-2 — the tamper test's own reddening mutation is observed and
+recorded above; P3-1 — the belt-two premise is reworded (the caller
+set is empty today; the refusal exists for the public mapping's
+contract, not because callers exist); P3-2 — the class construction
+is consolidated into the shared `heading_level_member` helper, which
+makes clause 2's single-spelling claim true (the review's suggested
+fix); P3-5 — D-560's follow-up sentence carries the closing pointer.
+Not taken (informational, out of this task's zone or optional nits):
+P3-3 (the `build_snapshot.rs` routing match is unpinned — a seam test
+would widen the forced deviation for a statically exhaustive
+two-arm match), P3-4/P3-6 (the `commands.rs` class sentence and the
+`headings.rs` unwrap sites live in `src-tauri`, frozen by t-593 —
+follow-up card material), P3-7 (the `Missing(LibraryError)` payload
+is broader than the `Member` class it carries — a structural rule-8
+refinement for a future refactor), P3-8 (the seam test's assert
+message). The full check chain re-ran green after the fixes; the
+fixes ride this same amended commit.
