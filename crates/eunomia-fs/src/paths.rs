@@ -1151,6 +1151,21 @@ impl TargetPath {
 ///   [`io::Error`] — "could not check" is not any of §9.4's verdicts
 ///   (the D-090 ruling's negative-lookup/refusal split).
 ///
+/// One limit of the loop classification is accepted BY RULING (the
+/// T-604 follow-up, T-672; DECISIONS.md D-574): the loop probe is a
+/// single-component one — `is_filesystem_loop` runs only where the
+/// FINAL component's link chain resolves (`resolve_link`), so an
+/// ELOOP raised by an intermediate component of a multi-component
+/// name lands in the plain-probe refusal arms as
+/// [`TargetPathError::NotReadable`], not BrokenLink (a swap racing
+/// the probes is the honest-race case the "Races are honest" section
+/// covers). The case is unreachable through the pipeline — the
+/// target file's name is an enum-sourced single component (§5.7), so
+/// the only link chain a contract name can carry is the final one —
+/// and the limitation is deliberate: widening the refusal arms to
+/// re-classify intermediate ELOOP was rejected (the ruling is to
+/// document the limit, not extend the arms).
+///
 /// # The containment check's platform posture
 ///
 /// Both sides of the check are canonical (the root by the caller's

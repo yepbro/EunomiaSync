@@ -92405,3 +92405,31 @@ amended commit, re-verified):
   the honest "goes to the orchestrator in the task report for its
   board card". Every round-1 disposition verified in place; the
   API citations re-checked against the installed sources.
+
+### D-574 — T-672: the D-538 P3-6 follow-up lands as the owner ruling intended — the resolve contract documents the single-component loop limit, the refusal arms stay unwidened — 2026-12-12
+
+Problem: D-538's review round 1 P3-6 (rejected as a fix there, the
+follow-up carded; D-538 itself landed with e48abfd) — `resolve_target_path`'s loop
+classification is a single-component probe (`is_filesystem_loop`'s one
+call site is `resolve_link`, the final component's chain), so an ELOOP
+raised by an intermediate component of a multi-component name lands in
+the plain-probe refusal arms as `NotReadable`, not `BrokenLink`. The
+pipeline cannot reach the case (the target file's name is an
+enum-sourced single component, §5.7), but the contract did not state
+the limit.
+
+Ruling (the 2026-12-12 DRAFT triage, owner decision): document the
+limitation in the contract — do not extend the refusal arms; widening
+them through the classifier stays rejected, other verdicts untouched.
+
+Landed (T-672, comment-only): the limit paragraph sits directly after
+the verdict list of the `resolve_target_path` contract (paths.rs, "The
+verdicts, in §9.4's own words"), stating the single-component probe,
+the intermediate-ELOOP-to-`NotReadable` mapping (with the honest-race
+qualifier for a probe-to-probe swap), the §5.7
+unreachability, and the rejected widening. Behavior unchanged; the .rs
+diff is the doc comment only, so the suites are NOT run — the
+comment-only discipline, stated explicitly; the executed gates are
+`cargo fmt --all -- --check`, `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings`, `cargo check -p eunomia-fs`
+and `pnpm run format:check`.
