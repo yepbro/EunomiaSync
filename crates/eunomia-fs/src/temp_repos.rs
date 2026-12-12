@@ -35,11 +35,14 @@
 //! generate(&mut conn, &L, &roots)?;
 //! ```
 //!
-//! (Composed in the benchmark crate — the two library crates share no
-//! dependency edge, by design: the layering contract keeps them apart
-//! (ARCHITECTURE.md; D-109's two-crate split) — the fs layer stays
-//! database-free, and the store never imports it, doing its own I/O
-//! over its own database artifacts instead — D-048/D-122/D-129.)
+//! (Composed in the benchmark crate — the two library crates are kept
+//! apart where their concerns differ, by design: the fs layer stays
+//! database-free, and the store does its own I/O over its own database
+//! artifacts instead (D-048/D-122/D-129) — with the ONE-directional
+//! exception the T-610/D-557 ruling opened: the store's backup copies
+//! draw their §9.5 staging and publication from the fs crate's
+//! primitives, while this fixture module stays store-free like the
+//! rest of the crate — ARCHITECTURE.md's Layering contract.)
 //!
 //! This module is fixture tooling, not product flow: nothing in the
 //! app registers these repositories, and nothing here writes target

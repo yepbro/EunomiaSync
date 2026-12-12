@@ -4,18 +4,20 @@
 //! side: repository scanning, path normalization and validation,
 //! target-file backup copies before writes, atomic (write-then-rename)
 //! file updates, and watching. It does NOT own every file-system
-//! interaction in the app: the store does its own I/O over its own
-//! artifacts (the database file and its `db-backups/` copies through
-//! `storage.rs`, the retention deletes under `backups/` through
+//! interaction in the app: the store keeps its own I/O over its own
+//! artifacts (the database file and its retention deletes through
 //! `backup_retention.rs` — D-048/D-122/D-129), and the shell owns its
 //! own config/log/data-directory files and its services' target reads
-//! — neither routes them through this crate, and the store and this
-//! crate never import each other (the Layering contract,
-//! ARCHITECTURE.md, pinned by `crate_layer_boundaries_hold` in
-//! `src-tauri/src/layering_tests.rs`), with one exception: the SEC-007
-//! mode step of the shell's layout and recovery paths goes through
-//! this crate's [`perms::set_owner_only`] (DECISIONS.md D-540). The
-//! crate has no dependency on Tauri
+//! — but BOTH layers route their shared §9.5 write mechanics through
+//! this crate now (D-557): the shell's config first-run write and
+//! recovery restore stage and publish through [`atomic`]'s streaming
+//! primitive, its SEC-007 mode step through [`perms::set_owner_only`]
+//! (D-540), and the store's backup copies stage and publish through
+//! the same primitive — the store→fs edge the owner's T-610 ruling
+//! opened for exactly that (one-directional: this crate never imports
+//! `eunomia-store` — the Layering contract, ARCHITECTURE.md, pinned by
+//! `crate_layer_boundaries_hold` in `src-tauri/src/layering_tests.rs`).
+//! The crate has no dependency on Tauri
 //! so that file-system logic can be developed and tested independently
 //! of the UI layer, and it keeps the "touch real files" side effects
 //! out of the pure-logic `eunomia-core` (see DECISIONS.md D-010).

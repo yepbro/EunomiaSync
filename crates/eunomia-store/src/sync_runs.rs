@@ -354,9 +354,10 @@ impl From<rusqlite::Error> for SyncRunsError {
 /// line carries. The app layer converts its typed filesystem/core
 /// verdicts into this vocabulary (phase 1's skip table, phase 3's
 /// write-failure table); the mirroring of the fs crate's own
-/// sentence shapes is the price of the layering rule (the store
-/// cannot depend on `eunomia-fs`), accepted once here so the channel
-/// itself is closed. Not `Clone` — `io::Error` is not, and the
+/// sentence shapes stays deliberate — the store's open edge to
+/// `eunomia-fs` (T-610, D-557) serves the §9.5 file primitives of its
+/// artifacts, not error-text sharing, so this channel keeps its own
+/// closed vocabulary. Not `Clone` — `io::Error` is not, and the
 /// producers move their verdicts into the writer call.
 #[derive(Debug)]
 pub enum VerdictMessage {

@@ -31,9 +31,12 @@
 //! for the needles that would violate that member's edge set: core
 //! forbids `eunomia_fs`/`eunomia_store`/`rusqlite`/
 //! `rusqlite_migration`/`tauri`; fs forbids `eunomia_store`/
-//! `rusqlite`/`rusqlite_migration`/`tauri`; store forbids `eunomia_fs`/
-//! `tauri` (`rusqlite` and `rusqlite_migration` are the store's own
-//! stack). String and char literal contents are kept verbatim by the
+//! `rusqlite`/`rusqlite_migration`/`tauri`; the store forbids `tauri`
+//! alone (`rusqlite` and `rusqlite_migration` are the store's own
+//! stack, and `eunomia_fs` is its sanctioned §9.5-file-primitives edge
+//! since the T-610 ruling — D-557; the reverse direction stays a
+//! violation through the fs crate's own needles and the manifest
+//! half). String and char literal contents are kept verbatim by the
 //! stripper — a needle
 //! inside a literal is a red pin and a conscious edit, the documented
 //! over-detection direction. Upward imports (a library crate naming
@@ -66,7 +69,13 @@
 //! adding `rusqlite_migration` to the shell's manifest reddens the
 //! SQL rule's migrations edge; aliasing `rusqlite` behind
 //! `package = "rusqlite"` in the fs manifest reddens the rename
-//! resolution.
+//! resolution. The T-610 edge's DIRECTION is falsifiable the same way
+//! (verified red at D-557's landing, then reverted): a
+//! `eunomia_store` string planted in an fs source reddens the source
+//! half's reverse needle, and the fs manifest declaring
+//! `eunomia-store` reddens the manifest half — the store's own new
+//! `eunomia-fs` edge, by contrast, is REQUIRED (a missing edge is as
+//! red as an extra one).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -94,17 +103,23 @@ const TRACKED_NAMES: [&str; 8] = [
 
 /// The five workspace members, in workspace order, with the tracked
 /// dependency set the Layering contract (ARCHITECTURE.md) allows each:
-/// core → ∅; fs → core; store → core (+ its own SQLite stack); the
-/// shell (`eunomia-sync`) → core+fs+store plus its direct `rusqlite`
-/// edge (the `Db` executor, D-037) and `tauri`; the bench
-/// (`eunomia-load`) → core+fs+store plus `rusqlite` (the fixture's
-/// standalone connection, D-109).
+/// core → ∅; fs → core; store → core + fs (the storage artifacts' §9.5
+/// file primitives — the owner's T-610 ruling, one-directional, D-557)
+/// plus its own SQLite stack; the shell (`eunomia-sync`) →
+/// core+fs+store plus its direct `rusqlite` edge (the `Db` executor,
+/// D-037) and `tauri`; the bench (`eunomia-load`) → core+fs+store plus
+/// `rusqlite` (the fixture's standalone connection, D-109).
 const EXPECTED_EDGES: [(&str, &[&str]); 5] = [
     ("eunomia-core", &[]),
     ("eunomia-fs", &["eunomia-core"]),
     (
         "eunomia-store",
-        &["eunomia-core", "rusqlite", "rusqlite_migration"],
+        &[
+            "eunomia-core",
+            "eunomia-fs",
+            "rusqlite",
+            "rusqlite_migration",
+        ],
     ),
     (
         "eunomia-sync",
@@ -126,7 +141,12 @@ const EXPECTED_EDGES: [(&str, &[&str]); 5] = [
 /// names whose presence in that member's production sources violates
 /// its edge set. `rusqlite` and `rusqlite_migration` in the store and
 /// `eunomia_fs` in the fs crate itself are their own stack/crate —
-/// not violations.
+/// not violations. The store's `eunomia_fs` references are sanctioned
+/// by the T-610 ruling (D-557): the store→fs edge is open, so the
+/// store's needles are `tauri` alone; the REVERSE edge stays
+/// machine-checked — the fs crate's own needle set keeps
+/// `eunomia_store`, and the manifest half still forbids fs depending
+/// on the store.
 const SOURCE_NEEDLES: [(&str, &[&str]); 3] = [
     (
         "eunomia-core",
@@ -142,7 +162,7 @@ const SOURCE_NEEDLES: [(&str, &[&str]); 3] = [
         "eunomia-fs",
         &["eunomia_store", "rusqlite", "rusqlite_migration", "tauri"],
     ),
-    ("eunomia-store", &["eunomia_fs", "tauri"]),
+    ("eunomia-store", &["tauri"]),
 ];
 
 /// The five member manifests, `include_str!`-embedded at compile time

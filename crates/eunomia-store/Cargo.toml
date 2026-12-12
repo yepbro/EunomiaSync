@@ -44,3 +44,13 @@ serde_json = "1"
 # Path-only, no version to align; the repositories stay TEXT in/out
 # (D-093/D-097) — the mapping lives in that one module.
 eunomia-core = { path = "../eunomia-core" }
+# The §9.5 file primitives of the storage artifacts (D-557): the
+# backup copies' stage-and-publish (`StagingFile`,
+# `publish_no_clobber`) and the staging-grammar debris sweep draw from
+# the fs crate — the store→fs edge the owner's T-610 ruling (2026-12-11)
+# opened for exactly this, one-directional (fs→store stays machine-
+# forbidden, ARCHITECTURE.md's Layering contract,
+# `crate_layer_boundaries_hold`). Path-only: the crate is already
+# workspace-resolved through the shell and the bench, so this adds no
+# new entry to the dependency graph (cargo-deny unchanged).
+eunomia-fs = { path = "../eunomia-fs" }

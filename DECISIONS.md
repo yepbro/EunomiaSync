@@ -89874,3 +89874,389 @@ own facts. The mutation-verification claim was assessed "consistent
 with the code" (not re-executed — the review is read-only and ran no
 builds); the mutation itself was executed and reverted byte-identical
 in this task's session, as the falsifiability paragraph records.
+
+### D-557 — T-597: the stage-and-rename skeleton consolidates onto eunomia-fs streaming primitives (`StagingFile`, `publish_by_rename`, `publish_no_clobber`) and the store→fs edge is activated by its first consumer — the T-610 ruling recorded, the pin and the contract updated in the same commit — 2026-12-11
+
+Problem: the 2026-12-10 audit, part-2 P2-6 (row 4): the §9.5
+"stage → cleanup on error → publish → sync folder" skeleton is typed
+again in three modules outside the crate that owns atomic writes —
+`src-tauri/src/config.rs` (the first-run `config.toml` write: no
+fsync at all), `src-tauri/src/recovery.rs` (the restore's staged
+copy: content fsync through a write handle, parent fsync best-effort
+through `File::open(parent)` — a no-op arm on Windows), and
+`crates/eunomia-store/src/storage.rs` (the backup copies: a
+fixed-name `.tmp` staged beside the final name and published by
+`hard_link`) — three different durability sets, so a durability fix
+made in `atomic.rs` (the anchored handle, the parent fsync, the
+converged cleanup) reaches none of them. The same task carries the
+owner ruling of 2026-12-11 (card T-610, variant (b)): the
+store→fs dependency edge is permitted, one-directional — and this
+task's commit is the edge's first consumer, so the activation (the
+`eunomia-store` manifest edge, the `crate_layer_boundaries_hold` pin
+update, the ARCHITECTURE.md Layering bullet rewrite) rides in the
+same change.
+
+Readings fixed before code (rule 1):
+
+1. **The T-610 ruling is an input, not a decision of this task.** The
+   store→fs edge is permitted for "file primitives of storage
+   artifacts (§9.5)"; fs→store stays forbidden. This entry records
+   the ruling as accepted input; the activation obligations are
+   named in the implementation list below and are not optional: (a)
+   `eunomia-fs` joins `crates/eunomia-store/Cargo.toml`
+   `[dependencies]` (path-only, no version to align — the same
+   spelling the shell and the bench use); (b)
+   `src-tauri/src/layering_tests.rs`: `EXPECTED_EDGES` for
+   `eunomia-store` gains `"eunomia-fs"` (a missing edge is red, so
+   the pin now DEMANDS the edge, not merely permits it) and
+   `SOURCE_NEEDLES` for the store drops the `eunomia_fs` needle
+   (the reverse needle — `eunomia_store` in the fs crate's sources —
+   stays, and the manifest half still forbids fs→store: the pin
+   keeps the edge one-directional); (c) the ARCHITECTURE.md
+   "Layering contract" bullet "Store and fs never import each
+   other" is rewritten to the ruling's shape (store→fs allowed for
+   the storage artifacts' file primitives, §9.5, ruling T-610,
+   recorded here; the reverse forbidden) with the D-references
+   updated; (d) this record exists before the code (this section).
+2. **`write_target_file` stays the whole-buffer front, not a client
+   of the new primitives.** The audit's "keep `write_target_file` as
+   the whole-buffer front" is read as: the public whole-buffer entry
+   and its anchored pipeline (the D-364 fd-relative steps, the fault
+   points, the verify pass, the cleanup-reporting error contract)
+   remain as they are; the new primitives serve the PATHNAME sites
+   the pipeline was never able to serve (a streamed copy, a
+   clobber-refusing publication, an external writer such as
+   SQLite's `VACUUM INTO`). What the primitives and the pipeline
+   genuinely share, they share through the module's existing pieces:
+   `stage_with_token_budget` (the token-collision loop — the
+   primitive's create calls it with a pathname `create_new`
+   closure), `sync_parent_folder` (the §9.5 step-5 fsync and its
+   fault point), `replace_target`/`replace_with_lock_retries` (the
+   Windows replace arm with the §9.5 lock schedule),
+   `not_found_is_converged` and the D-088 grammar. Re-typing the
+   anchored pipeline over pathname primitives would undo D-364's
+   binding for no caller and re-pin a hundred fault tests.
+3. **`StagingFile`'s shape.** RAII with a `Drop` that removes the
+   staged file best-effort when no publish disarmed it
+   (NotFound-tolerant through `not_found_is_converged` — a file that
+   raced away is converged; a refused removal is the sweep's to
+   retry, the same posture the three sites' `let _ =` cleanups have
+   today); a unique name under the sweep's grammar
+   (`temp_files::tmp_file_name` + the single `fresh_token` generator
+   behind `next_token`, inside `stage_with_token_budget`'s
+   TOKEN_ATTEMPTS budget — D-530/D-088 answer the brief's "fresh_token
+   from temp_files?" question: yes, through the budget the pipeline
+   already runs); created in the destination folder derived from the
+   target path (the same folder/no-file-name shape refusals
+   `write_with_anchor` makes, ahead of any syscall); holding the
+   OPEN WRITE HANDLE (the sites' writes and `sync_all` ride it —
+   D-074's write-handle fsync discipline), with `close_handle()`
+   releasing the handle without disarming the guard (SQLite's
+   `VACUUM INTO` owns the content from there — the store's arm) and
+   `write_all`/`sync_all` panicking after it (a documented
+   `# Panics` invariant: the three flows never write after closing;
+   write-after-close is a caller bug, the D-061 reasoned-panic
+   posture). Two creation arms: `create` (the pipeline's own default
+   create posture) and `create_owner_only` (Unix: created at `0600`
+   through `OpenOptions::mode` — the umask can only narrow it — then
+   converged by `perms::set_owner_only`; non-Unix: the plain
+   create, SEC-007's inherited-rights answer). The owner-only arm is
+   D-545's mechanism moving house, not a new policy: the store's
+   `create_owner_only_temporary` is deleted, its mutation-verified
+   guarantee ("owner-only from the moment it exists") and its test
+   move with it; on Windows the pre-create now exists where D-545
+   reading 3 had none, because the NAME is now ours (a hidden empty
+   file at default rights — observably identical to SQLite creating
+   it). The `mode` literal is `perms::OwnerOnlyMode::File`'s own
+   `raw_mode()`, so the store's local literal does not reappear.
+4. **`publish_by_rename` is §9.5 steps 4+5 for pathname sites, with
+   the parent fsync a REPORTED step.** Unix: `rename(2)` by
+   pathname, then the parent-folder fsync through a pathname
+   `File::open(parent)` riding `sync_parent_folder` (the DirSync
+   fault point fires, keyed on the target — the durability seam is
+   shared even though the handle is not the anchored one; the
+   pathname open at publish time is the honest documented race, the
+   module's "races are honest" posture — the D-364 binding serves
+   verified PROJECT trees, and these three sites write app-owned
+   directories). A failed parent fsync is an `Err`
+   (WriteFailed{DirSync}) — the rename already landed and the error
+   says so honestly; recovery's old "best-effort, an exotic
+   filesystem must not fail a completed replacement" arm is
+   deliberately DROPPED as the exact divergence the audit names (the
+   atomic pipeline reports DirSync failures; after this task all
+   four publishers do). Windows: the primitive delegates to the
+   module's `replace_target` — `MoveFileExW` with
+   `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` — wrapped in
+   the §9.5 lock-retry schedule: the config
+   and recovery publishes GAIN the write-through flag and the lock
+   retries they never had (the §9.5 step-4 semantics reaching them
+   is the point of the task). On a publish failure the staging file
+   is removed explicitly so the cleanup outcome rides in the error's
+   `cleanup` field (the `Drop` converges no-op after).
+5. **`publish_no_clobber` keeps the store's link discipline.**
+   `hard_link` (refuses an occupied name — the no-clobber contract
+   the card says to preserve), `AlreadyExists` mapped to a
+   `NameTaken` verdict with the staged file removed by the guard;
+   the link attempt rides the §9.5 lock-retry schedule on Windows
+   (`replace_with_lock_retries`) and is a bare link on Unix (§10
+   pins the lock row to Windows; this retires the store site's
+   un-gated raw 32/5 link retries — the rule-3 half of audit P2-5
+   that this row touches; the store's `retry_transient_hold` stays
+   for its other sites, P2-5's own scope); after a successful link
+   the staged name is a second link to the published inode — pure
+   debris, removed best-effort, the sweep owns a survivor. The
+   store's `CopyPublication` enum stays (its variants carry the
+   schemes' meaning) and maps from the primitive's
+   `PublishOutcome { Published, NameTaken }`.
+6. **The fixed `.tmp` names die; every site sweeps its own grammar
+   debris plus the legacy spelling.** A unique staging name cannot
+   collide with a crashed run's debris, so the remove-first steps
+   (`stage_copy`'s stale sweep, `stage_and_link_copy`'s
+   `.tmp`-sibling removal) lose their reason and go; crash debris is
+   claimed by each site's own sweep keyed on the grammar (the fs
+   crate's `is_app_tmp_file` for the fixed-name sites — config's
+   `config.toml`, recovery's `eunomiasync.sqlite3`; the new inverse
+   parser `temp_files::tmp_file_target_name` for the store, whose
+   debris targets are a NAME FAMILY), and each sweep ALSO claims the
+   pre-T-597 fixed spelling (`.config.toml.tmp`,
+   `eunomiasync.sqlite3.tmp`, `pre-migration-v*.sqlite3.tmp`,
+   `daily-*.sqlite3.tmp`) so a crashed run of an older build does
+   not leave permanent debris under a spelling the new sweep no
+   longer matches. The sweeps are best-effort at the point of use
+   (debris is never a blocker now that names cannot collide);
+   storage's run-start sweeps (`sweep_stale_temporaries`) keep
+   their read-dir failure contract.
+7. **The three migrations and their deliberate behavior changes.**
+   _config_: the first-run write stages through
+   `StagingFile::create`, `write_all`, `sync_all`, and
+   `publish_by_rename` — the write GAINS §9.5 step 3 (content
+   fsync), step 5 (Unix parent fsync) and the Windows
+   write-through/lock-retry replace it never had. Observability of
+   the change (the brief's required reading): one extra fsync pair
+   (content + folder) on a once-per-installation write of ~200
+   bytes; the error contract is unchanged in shape (`ConfigError`
+   still wraps the OS failure and the failing path — a create
+   failure now names the token-unique staging path instead of the
+   fixed `.config.toml.tmp`, and the failure window widens to
+   include the settle and folder-sync steps); no read-path change.
+   _recovery_: `stage_copy` returns the armed `StagingFile` (the
+   guard now spans stage → preserve → publish, so a preserve
+   failure removes the staged copy immediately instead of leaving
+   it for the next attempt's lazy sweep), `publish_copy` takes it
+   and publishes through `publish_by_rename` (gains: the Unix
+   parent fsync is real and reported — see reading 4; Windows gains
+   write-through and lock retries); the staged copy's own fsync
+   still rides the creation handle (D-074 unchanged, now one handle
+   fewer); stage failures clean up immediately (RAII) instead of
+   leaving partial debris. The occupied-target refusal stays at the
+   site (the preserve contract is the site's).
+   _storage_: `stage_and_link_copy` stages through
+   `create_owner_only`, closes the handle, lets `VACUUM INTO` write
+   the staged path, re-asserts the mode, publishes through
+   `publish_no_clobber`; the fixed `<final>.sqlite3.tmp` name dies
+   (reading 6), the pre-create mode discipline is the primitive's
+   (reading 3), and the name-search/attempt-cap/NameTaken loop is
+   untouched (final names are unchanged — only the staging spelling
+   moves).
+8. **The primitive's error surface is `AtomicWriteError`** (the
+   module's own vocabulary: `NameFailed` for the shape contract,
+   `WriteFailed{step, path, source, cleanup}` for step refusals,
+   `FileLocked` for the Windows exhausted lock) — and each site
+   maps it by destructuring into ITS own error shape
+   (`ConfigError`, `RecoveryError::Io`, `BackupError::Io`), all of
+   which need an OWNED `io::Error` (recovery's §10 mapping is
+   kind-based on it); the paths ride where the sites' contracts
+   want them (config and recovery carry the failing step's path,
+   the store its final path, exactly as today).
+
+Implementation (one commit with this entry):
+
+- `crates/eunomia-fs/src/atomic.rs`: `StagingFile` (fields: the
+  optional write handle, the path, the published flag; `Drop`),
+  `PublishOutcome`, `StagingFile::create`/`create_owner_only`
+  (through `stage_with_token_budget` with a pathname `create_new`
+  closure; the owner-only arm's chmod failure cleans up the created
+  file), `write_all`/`sync_all`/`close_handle`/`path`,
+  `publish_by_rename` (Unix rename + `sync_parent_folder` through a
+  pathname parent open; Windows `replace_target`), `publish_no_clobber`
+  (Unix bare `hard_link`; Windows the link inside
+  `replace_with_lock_retries`), the shared `lock_retry_pause` closure
+  extracted beside `replace_target`'s, the module-doc section for the
+  streaming primitive, and the `Replace` fault point firing in the
+  primitive's Unix rename arm (the Windows arm fires it inside
+  `replace_target`, as today).
+- `crates/eunomia-fs/src/temp_files.rs`: `tmp_file_target_name`
+  (the inverse grammar parser: leading dot, trailing `.tmp`, the
+  LAST `.eunomia-` marker with a valid 8-hex token after it) with
+  its near-miss battery.
+- `crates/eunomia-fs/src/lib.rs`: the root doc's store↔fs sentence
+  rewritten to the open one-directional edge (rule 11).
+- `src-tauri/src/config.rs`: the missing-file arm through the
+  primitives with the debris sweep (grammar + legacy) ahead of it;
+  `CONFIG_TMP_NAME` replaced by the legacy literal of the sweep;
+  the staging-failure mapping; docs and tests updated (the Windows
+  create-arm path pin now matches the grammar name's shape).
+- `src-tauri/src/recovery.rs`: `stage_copy` → armed `StagingFile`
+  (sweep first, copy by path, `secure_owner_only`, `sync_all`
+  through the creation handle), `publish_copy` →
+  `publish_by_rename` behind the occupied-target refusal; docs.
+- `crates/eunomia-store/src/storage.rs`: `stage_and_link_copy` on
+  the primitives; `create_owner_only_temporary` deleted; the sweep
+  predicates claim grammar + legacy debris; docs.
+- `crates/eunomia-store/Cargo.toml`: `eunomia-fs = { path =
+"../eunomia-fs" }` (no new dependency in the graph — the crate
+  and its version are already workspace-resolved through the shell
+  and the bench; cargo-deny sees no new entry).
+- `src-tauri/src/layering_tests.rs`: the pin tables and module docs
+  per reading 1.
+- `ARCHITECTURE.md`: the Layering bullet per reading 1.
+- `crates/eunomia-store/src/sync_runs.rs`: the one "the store
+  cannot depend on `eunomia-fs`" sentence rewritten true (rule 11;
+  the file is outside this task's named zone but has no parallel
+  owner — the statement this change falsifies is updated in the
+  same change, per the rule).
+- D-122's placement record: superseded for the stage/publish
+  skeleton by this entry (the retention deletes, the database file
+  itself and its mode steps stay in the store — the "half
+  migrates" the brief names); D-540's deferred store-mode-helper
+  consolidation stays deferred (its own follow-up, untouched here:
+  the store's `set_owner_only_mode` keeps serving `open_db`, the
+  sidecar repair and the post-`VACUUM` re-assert).
+
+Testing (the primitive's battery in `atomic.rs`'s tests, the
+grammar parser's in `temp_files`' tests, the sites' suites updated
+to the deliberate changes):
+
+- The fault-injection atomicity extension the card asks for: the
+  stage→drop window (a `StagingFile` dropped unpublished removes
+  the staged file and leaves the target untouched — verified red
+  under the Drop-neuter mutation), the injected `TempCreate`
+  refusal (nothing exists after), the injected `Replace` refusal
+  (staging removed, target untouched, `WriteFailed{Replace}`), and
+  the injected `DirSync` refusal (Unix: the rename already landed —
+  the target holds the new content — and the failure is reported
+  with the DirSync step; the durability verdict shape).
+- The no-clobber arm: `NameTaken` leaves the occupied target's
+  bytes untouched and removes the staged file; the free name links
+  the staged bytes; the error arm (an externally removed staged
+  file → `NotFound`) classifies `WriteFailed{Replace}` with a
+  converged cleanup.
+- The owner-only arm: the staged file is `0600` at creation (Unix);
+  the moved D-545 watcher test pins it THROUGH `VACUUM INTO`.
+- The uniqueness pin: two stagings for one target coexist under
+  distinct tokens.
+- The sites: config's first-run suite unchanged plus the
+  crashed-debris sweep pin; recovery's replace-mechanics tests
+  rewritten to the grammar debris and the new
+  `stage_copy`/`publish_copy` signatures; storage's stale-debris,
+  sweep and watcher tests rewritten to the grammar debris with the
+  legacy spellings still claimed; the layering pin green with the
+  new tables, and its reverse edge re-verified red by a temporary
+  reverse import (reverted — the mutation below).
+
+Mutations performed (rule 4, all reverted):
+
+- `StagingFile`'s `Drop` cleanup neutered (the removal removed from
+  the guard): three primitive tests redden — the stage→drop window
+  pin, the no-clobber `NameTaken` cleanup pin, and the drop-both
+  uniqueness pin — so the RAII cleanup is falsifiably load-bearing in
+  every flow that relies on the guard rather than an explicit
+  failure-path removal.
+- The reverse edge planted for the layering pin: an `eunomia_store`
+  string literal in an fs source (the pin's documented literal
+  over-detection direction) reddens
+  `crate_layer_boundaries_hold` with the reverse-needle message;
+  reverted, the pin is green again. The forward edge's REQUIRED half
+  is the pin's own `assert_eq!` (a store manifest without the
+  `eunomia-fs` key is as red as one with an extra edge).
+
+Checks (all green, real exit codes, CARGO_BUILD_JOBS=2): `cargo fmt
+--all -- --check`; `cargo clippy --workspace --all-targets -- -D
+warnings`; `cargo nextest run --no-fail-fast --test-threads=4` (2420
+tests); `cargo test --doc --workspace` (D-195); `cargo-deny check`
+(no new ignores — the store→fs edge is a path-only manifest edit over
+an already-resolved crate); `pnpm run format:check`; `cargo check
+--workspace` and `cargo check -p eunomia-store`; `cargo check -p
+eunomia-fs --target x86_64-pc-windows-msvc` (the primitives' Windows
+arms — the brief's named cross-check). Environment limits, recorded:
+cross-checking the shell and the store for the Windows target fails
+on this machine in the `ring` and `libsqlite3-sys` build scripts
+(no Windows cross-cc) — not this change's code; CI's native Windows
+leg owns those, including the config test's `#[cfg(windows)]` arm
+(desk-checked here: the arm matches the grammar prefix and the
+backquoted path's `.tmp` tail).
+
+Review round 1 (2026-12-12, `opencode-go/deepseek-v4.1-flash`,
+`/tmp/opencode/review-t-597-r1.md`), verdict FIX-THEN-APPROVE — every
+finding verified against the code and taken:
+
+- **P1-1 (the link arm's Windows lock classification collapsed):**
+  `publish_no_clobber` mapped `ReplaceRefusal::Locked` into a plain
+  `io::Error` before classifying, so the documented
+  `E_FILE_LOCKED`-shaped variant was unreachable for a link held
+  through the whole §9.5 schedule. Fixed structurally: the refusal
+  type stays whole through the match — `AlreadyExists` is peeled off
+  for the `NameTaken` verdict, everything else (a Windows exhausted
+  lock included) classifies through `failed` with its `FileLocked`
+  arm reachable again.
+- **P1-2 (the rule-11 truth-fix was incomplete):** three more module
+  docs still asserted the store and fs never import each other
+  (`perms.rs`, `temp_repos.rs`, `benches/eunomia-load/src/lib.rs` —
+  the last two outside the task's named zone, no parallel owner, the
+  same rule-11-forced one-sentence class as `sync_runs.rs`), and the
+  rewritten fs `lib.rs` root doc omitted the shell's two new §9.5
+  sites from its exception list. All four rewritten to the open
+  one-directional edge.
+- **P2-1 (recovery's staged copy sat at the default mode for the
+  whole copy):** pre-existing, not a regression — but
+  `create_owner_only` exists for exactly this shape, and the staged
+  copy is database data at rest (D-048). `stage_copy` now uses the
+  owner-only creation arm; `secure_owner_only` stays as the belt
+  (reading 7 amended by this paragraph).
+- **P2-2 (a reported DirSync refusal surfaces as `E_DB_LOCKED`):**
+  recorded here deliberately instead of widening the wire mapping —
+  the restore's kind-based `io::Error` classification (reading 8)
+  sends a post-transition parent-fsync refusal (typically `EIO`) to
+  the D-037 fallback with `op=publish`; the restore has in fact
+  completed (the rename landed), a restart opens the healthy
+  database, and the in-session retry's cost is one spurious preserve
+  of the already-restored file. Rare, honest at the log line, and
+  uniform with every other `RecoveryError::Io` cause.
+- **P2-3 (the "all four publishers" sentence overstated the link
+  arm):** fixed the strong way — `publish_no_clobber` now runs §9.5
+  step 5 on Unix (the link's directory entry, reported like the
+  rename arm's post-transition refusal; Windows has no write-through
+  flag for `CreateHardLinkW` — the honest platform fact, behind the
+  gate), so the module doc's sentence is true and a durability fix
+  to the shared step reaches the store's copies too (reading 5
+  amended by this paragraph; the store's failure classes are its
+  existing ones — D-038's abort for a failed pre-migration copy,
+  ERR-001's logged degradation for a failed daily copy).
+- **P3-1/P3-2 (two rewritten storage tests lost their own premises):**
+  the stale-debris test now asserts the debris SURVIVES the stage
+  level (the division of labor is falsifiable), and the
+  unwritable-directory daily test's debris claim filters `.tmp` tails
+  (the grammar names are invisible to `daily_names`).
+- **P3-3/P3-4 (word split, stale config comments):** joined and
+  rewritten; `ConfigError`'s and `staging_failure`'s path docs now
+  name the parent-fsync (folder) case.
+- **P3-5 (two untested invariants):** added — the no-parent-folder
+  refusal (`WriteFailed{TempCreate, InvalidInput}`) and the
+  write-after-`close_handle` `#[should_panic]` pin of the documented
+  invariant.
+- **P3-6 (spec §5.2's dependency cell for `eunomia-store`):** left
+  unchanged DELIBERATELY — `docs/spec.md` is the owner's behavioral
+  truth document and sits outside this task's zone; the living edge
+  truth is the Layering contract (ARCHITECTURE.md) plus this record.
+  Reported as a follow-up for the orchestrator (a spec-table row edit
+  is the owner's call).
+
+The declined list is empty. The check chain re-ran green after the
+fixes (the full list above, same eight items).
+
+Round-2 review (2026-12-12, `opencode-go/hy4-flash`,
+`/tmp/opencode/review-t-597-r2.md`): every round-1 fix verified landed
+against the code (the table is the report's), the T-610 checkpoint's
+four obligations confirmed present, the test audit clean — no new
+findings at any priority, verdict APPROVE. The review phase ends here
+(two rounds, no third); the commit stands amended once, after round 1.

@@ -15,10 +15,13 @@
 //! [`io::Result`]).
 //!
 //! The store's own artifacts keep their enforcement in the store (the
-//! database file and its copies, through the store's `storage.rs`):
-//! store and this crate never import each other, and this module is
-//! the project-target-side and shell-side primitive only (the
-//! Layering contract, ARCHITECTURE.md).
+//! database file through `open_db`, the retention deletes) — but its
+//! backup copies' staging is born owner-only through this module since
+//! the T-610/D-557 edge opened: `atomic::StagingFile::create_owner_only`
+//! creates them at [`OwnerOnlyMode::File`] and converges them here,
+//! while the store's post-copy re-assertion stays its own helper (the
+//! one-directional store→fs edge — the Layering contract,
+//! ARCHITECTURE.md).
 //!
 //! # Testing plan
 //!

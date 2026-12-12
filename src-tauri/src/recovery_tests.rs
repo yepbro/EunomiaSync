@@ -765,28 +765,56 @@ fn a_missing_database_file_is_preserved_as_nothing() {
 // ---- The replace mechanics -------------------------------------------------
 
 #[test]
-fn the_replacement_leaves_no_staging_file_and_survives_a_stale_one() {
-    // Arrange: stale staging debris of an earlier crashed run, plus a
-    // valid copy to restore. The live file can be absent here: the
+fn the_replacement_leaves_no_staging_file_and_sweeps_crashed_run_debris() {
+    // Arrange: stale staging debris of an earlier crashed run — both
+    // spellings: the grammar name of the D-557 primitive and the
+    // legacy fixed `<db>.tmp` a pre-T-597 build left — plus a valid
+    // copy to restore. The live file can be absent here: the
     // stage+publish pair's contract is about the copy → path step,
     // and the restore runs it right after a preserve that found
     // nothing.
     let (temp, root) = data_root();
     let db_path = db_path_of(&root);
-    let staging = db_path.with_file_name("eunomiasync.sqlite3.tmp");
-    std::fs::write(&staging, b"stale staging debris").expect("writing stale staging must work");
+    let db_dir = db_path.parent().expect("the fixture db path has a folder");
+    let grammar_debris = db_dir.join(".eunomiasync.sqlite3.eunomia-deadbeef.tmp");
+    std::fs::write(&grammar_debris, b"stale staging debris")
+        .expect("writing grammar staging debris must work");
+    let legacy_debris = db_dir.join("eunomiasync.sqlite3.tmp");
+    std::fs::write(&legacy_debris, b"legacy staging debris")
+        .expect("writing legacy staging debris must work");
     write_valid_backup(&root, "daily-20261117.sqlite3", "stale-marker");
     let backup = backups_dir_of(&root).join("daily-20261117.sqlite3");
-    recovery::stage_copy(&backup, &db_path).expect("the copy must be staged");
-    recovery::publish_copy(&db_path).expect("the staged copy must be published");
 
-    // Assert: the debris was swept, the database is the copy's bytes,
-    // and no `.tmp` remains.
-    assert!(!staging.exists(), "staging debris must be swept");
+    // Act: the stage takes the armed staging file, the publish spends
+    // it.
+    let staged = recovery::stage_copy(&backup, &db_path).expect("the copy must be staged");
+    recovery::publish_copy(staged, &db_path).expect("the staged copy must be published");
+
+    // Assert: both debris spellings were swept ahead of the stage, the
+    // database is the copy's bytes, and no staging file remains.
+    assert!(
+        !grammar_debris.exists() && !legacy_debris.exists(),
+        "crashed-run debris of both spellings must be swept"
+    );
     assert_eq!(
         std::fs::read(&db_path).expect("the database must be readable"),
         std::fs::read(&backup).expect("the copy must be readable"),
         "the database is a byte copy of the chosen backup"
+    );
+    let leftovers: Vec<String> = std::fs::read_dir(db_dir)
+        .expect("the db folder must be readable")
+        .map(|entry| {
+            entry
+                .expect("each entry must be readable")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "no staging file of either spelling remains: {leftovers:?}"
     );
     drop(temp);
 }

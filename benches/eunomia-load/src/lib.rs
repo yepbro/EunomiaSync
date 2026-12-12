@@ -27,12 +27,14 @@
 //!
 //! # Why a crate of its own
 //!
-//! The two library halves of a fixture refuse to know each other — the
-//! store and the fs crate never import each other (the layering
-//! contract, ARCHITECTURE.md; D-109's two-crate split): the fs layer
-//! stays database-free, and the store never imports it (it does its
-//! own I/O over its own database artifacts — D-048/D-122/D-129 —
-//! rather than calling the fs crate). The composition the benchmarks
+//! The two library halves of a fixture stay strangers — the fs layer
+//! stays database-free, and the store does its own I/O over its own
+//! database artifacts (D-048/D-122/D-129) rather than calling the fs
+//! crate for them — with the ONE-directional exception the T-610/D-557
+//! ruling opened: the store's backup copies draw their §9.5 staging
+//! and publication from the fs crate's primitives (the layering
+//! contract, ARCHITECTURE.md; D-109's two-crate split, so amended).
+//! The composition the benchmarks
 //! need — temporary Git roots from `eunomia_fs::temp_repos` feeding
 //! `eunomia_store::data_sets::generate` — therefore cannot live in
 //! either. That entry already named this place: "composed in the

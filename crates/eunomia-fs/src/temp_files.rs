@@ -338,6 +338,37 @@ pub fn is_app_tmp_file(name: &str, target_name: &str) -> bool {
     is_valid_tmp_token(token)
 }
 
+/// The target name a staging-file name was built from — the inverse
+/// of [`tmp_file_name`]: `Some(target)` exactly when `name` is a
+/// grammar-conforming staging name (leading dot, the target, the
+/// marker, a valid 8-character token, the `.tmp` tail), `None` for
+/// every near-miss. This is the family-sweeper's half of the grammar
+/// (D-557): a sweeper that owns many target names (the store's
+/// backup schemes) parses the candidate and applies its own
+/// predicate to the target, so it can never claim a foreign file the
+/// exact matcher [`is_app_tmp_file`] would refuse — the parser
+/// accepts only names the builder itself could have produced.
+///
+/// A target that itself contains the marker's text is recovered
+/// whole: the parser splits at the LAST `.eunomia-`, and only a
+/// valid token after it completes a match (the token half of a
+/// grammar name never contains the marker).
+///
+/// Total and pure: it reads nothing but the string.
+#[must_use = "an ignored parse claims nothing"]
+pub fn tmp_file_target_name(name: &str) -> Option<&str> {
+    let body = name
+        .strip_prefix(TMP_LEADING_DOT)?
+        .strip_suffix(TMP_SUFFIX)?;
+    let marker = body.rfind(TMP_MARKER)?;
+    let (target, tail) = body.split_at(marker);
+    let token = tail.strip_prefix(TMP_MARKER)?;
+    if !is_plain_file_name(target) || !is_valid_tmp_token(token) {
+        return None;
+    }
+    Some(target)
+}
+
 /// What one sweep pass did — the counts the caller's class-only warn
 /// carries (D-541): `deleted` staging files removed by this pass,
 /// `failed` matched stale files that could not be removed (or
@@ -929,6 +960,69 @@ mod tests {
             tmp_file_name("AGENTS.md", "short").unwrap_err().to_string(),
             "the tmp token must be exactly 8 lowercase hexadecimal characters"
         );
+    }
+
+    // ---- the inverse parser (the family sweeper's half, D-557) --------
+
+    #[test]
+    fn the_parser_round_trips_the_builder() {
+        // Every name the builder produces parses back to its own target
+        // — the property a family sweeper's claim rests on.
+        for (target, token) in [
+            ("AGENTS.md", "abcd1234"),
+            ("demo.project.md", "0f1e2d3c"),
+            ("pre-migration-v1-20261211T101500123Z.sqlite3", "deadbeef"),
+            ("daily-20261211.sqlite3", "01234567"),
+        ] {
+            let name = tmp_file_name(target, token).expect("valid inputs must build");
+            assert_eq!(
+                tmp_file_target_name(&name),
+                Some(target),
+                "{name} must parse back to {target:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_parser_recovers_a_target_that_contains_the_marker_text() {
+        // A target may itself contain `.eunomia-`; the builder is
+        // allowed to produce such a name, so the parser must split at
+        // the LAST marker (the token half never contains one) and
+        // recover the target whole.
+        let name = tmp_file_name("a.eunomia-12345678", "abcd1234")
+            .expect("a marker-bearing target still builds");
+        assert_eq!(name, ".a.eunomia-12345678.eunomia-abcd1234.tmp");
+        assert_eq!(
+            tmp_file_target_name(&name),
+            Some("a.eunomia-12345678"),
+            "the parser must split at the last marker"
+        );
+    }
+
+    #[test]
+    fn the_parser_rejects_every_near_miss() {
+        // The family sweeper's safety: only names the builder itself
+        // could have produced parse — everything else is foreign and
+        // stays untouched, exactly like the exact matcher.
+        for foreign in [
+            "AGENTS.md.eunomia-abcd1234.tmp",   // no leading dot
+            ".AGENTS.md.eunomia-abcd1234",      // no .tmp tail
+            ".AGENTS.md.eunomia-abcd1234.tmp2", // text after the tail
+            ".AGENTS.md.eunomia-abcd123.tmp",   // 7-character token
+            ".AGENTS.md.eunomia-ABCD1234.tmp",  // uppercase token
+            ".AGENTS.md.eunomia-abcd123g.tmp",  // non-hex token
+            ".AGENTS.md.tmp",                   // no marker
+            ".eunomia-abcd1234.tmp",            // empty target
+            "..eunomia-abcd1234.tmp",           // dot target
+            ".a/b.eunomia-abcd1234.tmp",        // separator target
+            "AGENTS.md",                        // no grammar at all
+        ] {
+            assert_eq!(
+                tmp_file_target_name(foreign),
+                None,
+                "{foreign:?} must parse to nothing"
+            );
+        }
     }
 
     // ---- the sweep: real folders ---------------------------------------

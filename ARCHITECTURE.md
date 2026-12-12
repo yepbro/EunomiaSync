@@ -220,8 +220,8 @@ both a red pin:
   pure logic, the dependency allow-list of D-017.
 - **`eunomia-fs` → `eunomia-core`** — the file-system vocabulary of the
   project-target side.
-- **`eunomia-store` → `eunomia-core`**, plus its own SQLite stack
-  (`rusqlite`, `rusqlite_migration`) — the schema and the
+- **`eunomia-store` → `eunomia-core` + `eunomia-fs`**, plus its own
+  SQLite stack (`rusqlite`, `rusqlite_migration`) — the schema and the
   repositories. The project write-settings vocabulary is
   re-exported from core under the store's historical names (D-543) —
   `Scheme`, `BaseName`, `ExtraFile` verbatim, core's
@@ -238,25 +238,34 @@ both a red pin:
 
 Two finer rules complete the graph:
 
-- **Store and fs never import each other.** File-system work splits by
-  _whose files they are_: `eunomia-fs` owns the project-target side —
-  repository scanning, path normalization and validation, target-file
-  backup copies, atomic writes, watching. The store does its own I/O
-  over its own artifacts instead of calling the fs crate — the
-  database file and its `db-backups/` copies through `storage.rs`, the
-  retention deletes under `backups/` through `backup_retention.rs` —
-  a recorded exception, not an oversight: D-048 (the layer that
-  creates the artifact enforces its mode), D-122 (retention as a store
-  service: delete-first marking, best-effort deletes reported, not
-  raised) and D-129 (the protective-copy age rule) all place that I/O
-  in the store on purpose. The shell likewise touches the file system
-  directly for its own files — `config.toml`, the log tree, the
-  data-directory layout, the recovery copies — and for the target
-  reads its services own (the watch pass, phase 1's existing-file
-  read, the backups export); it does not route that I/O through
-  `eunomia-fs`, with one exception: the SEC-007 mode step of the
-  data-directory layout and the recovery paths goes through fs's
-  `perms::set_owner_only` (DECISIONS.md D-540).
+- **Store → fs is allowed for the storage artifacts' file primitives;
+  the reverse is forbidden.** File-system work splits by _whose files
+  they are_: `eunomia-fs` owns the project-target side — repository
+  scanning, path normalization and validation, target-file backup
+  copies, atomic writes, watching. The store's backup copies (the
+  `VACUUM INTO` staging and their no-clobber publication, §9.5) draw
+  from the fs crate's staging/publish primitives — the store→fs edge
+  the owner's T-610 ruling (2026-12-11) opened for exactly that
+  ("file primitives of storage artifacts", recorded as D-557 and
+  machine-checked as a REQUIRED edge by the pin below). The store's
+  remaining own-artifact I/O stays in the store on purpose — the
+  database file itself through `open_db`, the retention deletes under
+  `backups/` through `backup_retention.rs` — a recorded exception,
+  not an oversight: D-048 (the layer that creates the artifact
+  enforces its mode), D-122 (retention as a store service:
+  delete-first marking, best-effort deletes reported, not raised) and
+  D-129 (the protective-copy age rule) all place that I/O in the store
+  deliberately. fs→store stays forbidden in both halves of the pin
+  (the manifest edge and the source needle). The shell likewise
+  touches the file system directly for its own files — `config.toml`,
+  the log tree, the data-directory layout, the recovery copies — and
+  for the target reads its services own (the watch pass, phase 1's
+  existing-file read, the backups export), routing through
+  `eunomia-fs` only for the shared §9.5 primitives of its own writes
+  (the config first-run write and the recovery restore's stage and
+  publish, D-557) and the SEC-007 mode step of the data-directory
+  layout and the recovery paths (`perms::set_owner_only`,
+  DECISIONS.md D-540).
 - **SQL lives in the store.** All schema and statement text — the
   embedded migrations and every repository — is `eunomia-store`'s; the
   only other `rusqlite` edges are the shell's executor and the bench's

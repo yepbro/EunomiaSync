@@ -6,7 +6,12 @@
 //! preflight-verified entry — the sync write's, D-364; see "The
 //! anchor" below). Either entry replaces a target file's content so
 //! that a reader (or a crash, OUT-007) only ever sees the whole old
-//! file or the whole new one, never a partial mix. The pipeline is
+//! file or the whole new one, never a partial mix. Beside them, the
+//! streaming primitives of D-557 ([`StagingFile`] and its two
+//! publish arms — see "The streaming primitive" below) serve the
+//! pathname sites a whole-buffer entry cannot: a streamed or
+//! externally written staging file, and a clobber-refusing
+//! publication. The pipeline is
 //! spec 9.5 verbatim:
 //!
 //! 1. **Resolve the target path** — the CALLER's step (§9.5 step 1,
@@ -135,6 +140,37 @@
 //! the next token, never corruption, and the sweep recognizes any
 //! grammar-conforming name). A collision retries with a fresh token,
 //! at most [`TOKEN_ATTEMPTS`] times, then fails typed.
+//!
+//! # The streaming primitive (the audit's P2-6, D-557)
+//!
+//! The pipeline above is the whole-buffer entry: the bytes arrive as
+//! one `&[u8]` and every step rides the anchored parent handle. Three
+//! production writers cannot use it: the shell's config write and
+//! recovery restore publish by plain pathname, and the store's backup
+//! copies stage a file SQLite itself writes (`VACUUM INTO`) and
+//! publish by a clobber-refusing link — until D-557 they re-typed the
+//! §9.5 skeleton with three different durability sets (the audit's
+//! finding), and now they draw it from this module instead:
+//! [`StagingFile`] (a staging file in the target's OWN folder under
+//! the sweep's grammar, a fresh token per run so a crashed run's
+//! debris cannot collide, the open write handle, and RAII cleanup —
+//! §9.5 step 7 without the caller spelling it) plus the two publish
+//! arms: [`StagingFile::publish_by_rename`] (§9.5 steps 4 and 5: a
+//! Unix rename with the parent fsync as a REPORTED step, Windows the
+//! module's own write-through replace with the §9.5 lock schedule)
+//! and [`StagingFile::publish_no_clobber`] (the hard-link publication
+//! that refuses an occupied name — the store's no-clobber contract).
+//! `write_target_file` stays the whole-buffer front: the anchored
+//! pipeline and the primitives share what is genuinely shared (the
+//! token budget, the step-5 helper and its fault point, the Windows
+//! replace arm, the converged-removal classification), and the
+//! pathname sites keep pathname mechanics — the D-364 binding serves
+//! preflight-verified project trees, while these sites write
+//! app-owned directories, so a publish's parent fsync rides a
+//! pathname open of the folder (the honest race of a pathname site,
+//! "Races are honest" above). Durability fixes made to the shared
+//! steps now reach all four publishers at once — the divergence the
+//! audit row exists for.
 //!
 //! # The anchor (D-364)
 //!
@@ -274,7 +310,13 @@
 //! (the typed `E_FILE_LOCKED` refusal, the staging cleanup and the
 //! intact original run on the Linux legs), and one real Windows test
 //! holding the target open without `FILE_SHARE_DELETE` (T-F8's
-//! editor shape, on the CI Windows leg).
+//! editor shape, on the CI Windows leg). The streaming primitive's
+//! battery (D-557): the stage→drop window (an unpublished
+//! `StagingFile` removes its file and leaves the target untouched),
+//! the injected `TempCreate`/`Replace`/`DirSync` refusals through
+//! the SAME fault points the pipeline uses, the no-clobber arm's
+//! `NameTaken`/`Published`/failure verdicts, the owner-only
+//! creation arm's mode pin, and the token-uniqueness pin.
 
 use std::fmt;
 use std::fs::File;
@@ -1037,6 +1079,506 @@ fn create_staging_file(
     .map(|(file, _name, path)| (file, path))
 }
 
+// ---- the streaming primitive (the audit's P2-6, D-557) ---------------------
+//
+// StagingFile + the two publish arms: the §9.5 skeleton the three
+// pathname sites (the shell's config write, the recovery restore, the
+// store's backup copies) draw from this module instead of re-typing
+// it — see the module docs' "The streaming primitive" section.
+
+/// What [`StagingFile::publish_no_clobber`] found at the target: the
+/// staged file is the target's content now, or the name was already
+/// occupied and nothing was overwritten.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PublishOutcome {
+    /// The staged file is published under the target's name and the
+    /// staging name is gone (or its removal is the site sweep's to
+    /// retry).
+    Published,
+    /// The target name was already occupied: the publication refused
+    /// to overwrite it — each site decides what an occupied name
+    /// means for its scheme (the store's copies take the next name).
+    NameTaken,
+}
+
+/// A §9.5 staging file for a pathname site (D-557; see the module
+/// docs' "The streaming primitive" section): created in the TARGET's
+/// own folder under the sweep's grammar with a fresh token (a crashed
+/// run's debris cannot collide with it), holding the open write
+/// handle, and removing itself on every failure path — §9.5 step 7 as
+/// a guard, so a site that errors between stage and publish leaves no
+/// debris behind without spelling the cleanup itself.
+///
+/// The two supported write flows pick their arm and stay in it:
+///
+/// - **The handle arm** (the shell's config write, the recovery
+///   restore): [`write_all`](Self::write_all) /
+///   [`sync_all`](Self::sync_all) through this file's own open write
+///   handle — D-074's discipline (Windows' `FlushFileBuffers` needs
+///   GENERIC_WRITE) — then a publish, which closes the handle itself.
+/// - **The external-writer arm** (the store's `VACUUM INTO`):
+///   [`close_handle`](Self::close_handle) releases the handle, the
+///   external writer owns the path's content, then a publish.
+///
+/// Writing after [`close_handle`](Self::close_handle) is a caller bug
+/// and panics (see the method docs) — no supported flow mixes the
+/// arms.
+///
+/// # Errors
+///
+/// [`StagingFile::create`] and [`StagingFile::create_owner_only`]
+/// answer with the pipeline's own vocabulary: [`AtomicWriteError::NameFailed`]
+/// for a target whose file name cannot shape a staging name (nothing
+/// was created), [`AtomicWriteError::WriteFailed`] with
+/// [`WriteStep::TempCreate`] for the create's OS refusal (including
+/// a missing parent folder and an exhausted token budget).
+#[derive(Debug)]
+#[must_use = "dropping an unpublished staging file aborts the write and removes the staged file"]
+pub struct StagingFile {
+    /// The open write handle until `close_handle` or a publish
+    /// releases it.
+    file: Option<File>,
+    /// The staged file's path: the label diagnostics carry and the
+    /// arm an external writer (`VACUUM INTO ?1`) addresses.
+    path: PathBuf,
+    /// Whether a publish succeeded — the `Drop` cleanup is armed
+    /// until then.
+    published: bool,
+}
+
+impl StagingFile {
+    /// Creates the staging file beside `target` (§9.5 step 2's
+    /// placement and grammar, the pipeline's own default create
+    /// posture: std's create-default mode on Unix, the platform
+    /// default elsewhere) — the D-557 primitive the whole-buffer
+    /// pipeline's pathname sites stage through.
+    ///
+    /// `target` is the path the site will publish onto; the staging
+    /// file is `<folder>/.<name>.eunomia-<token>.tmp` — its name is
+    /// unique per run (the token budget retries a collision under a
+    /// fresh token), so a crashed run's debris never blocks the next
+    /// attempt and the site's sweep owns the debris instead of a
+    /// remove-first step.
+    pub fn create(target: &Path) -> Result<StagingFile, AtomicWriteError> {
+        stage_staging_file(target, create_default)
+    }
+
+    /// The owner-only creation arm — D-545's mechanism, moved from the
+    /// store's deleted helper: on Unix the staging file is CREATED at
+    /// `0600` (a creation mode the umask can only narrow, never widen)
+    /// and immediately converged by [`crate::perms::set_owner_only`],
+    /// so it is owner-only from the moment it exists — the guarantee
+    /// an external writer (SQLite's `VACUUM INTO`, which never changes
+    /// an existing file's mode) writes its bytes into. On other
+    /// platforms the arm is the plain create: SEC-007 inherits the
+    /// user profile's rights there, and there is no mode to enforce
+    /// (the platform fact stays behind the `cfg` — rule 3).
+    pub fn create_owner_only(target: &Path) -> Result<StagingFile, AtomicWriteError> {
+        #[cfg(unix)]
+        let create = create_owner_only_mode;
+        #[cfg(not(unix))]
+        let create = create_default;
+        stage_staging_file(target, create)
+    }
+
+    /// The staged file's path — the label the site's diagnostics
+    /// carry and the address an external writer writes.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Writes `contents` through the staging file's open handle — the
+    /// handle arm's whole-buffer convenience (a streamed site writes
+    /// through the same handle with its own reader loop).
+    ///
+    /// # Panics
+    ///
+    /// If [`close_handle`](Self::close_handle) already released the
+    /// handle. The handle arm writes before any publish, the
+    /// external-writer arm never writes: mixing them is a caller bug,
+    /// and the panic is the loud failure (D-061's posture).
+    pub fn write_all(&mut self, contents: &[u8]) -> io::Result<()> {
+        self.open_handle().write_all(contents)
+    }
+
+    /// `sync_all` through the staging file's open write handle — §9.5
+    /// step 3's settle for the handle arm: the write handle is the
+    /// D-074 arm (a read-only handle fails the flush on Windows).
+    ///
+    /// # Panics
+    ///
+    /// Same invariant as [`write_all`](Self::write_all).
+    pub fn sync_all(&mut self) -> io::Result<()> {
+        self.open_handle().sync_all()
+    }
+
+    /// The open-handle invariant of the write arm (see the method
+    /// docs' `# Panics` sections).
+    fn open_handle(&mut self) -> &mut File {
+        self.file
+            .as_mut()
+            .expect("the staging handle is open until close_handle() or a publish releases it")
+    }
+
+    /// Releases the write handle while keeping the staged file and its
+    /// cleanup guard — the external-writer arm: the writer (SQLite's
+    /// `VACUUM INTO` opens the path itself) owns the file's content
+    /// from here on. Nothing is written or removed; the handle simply
+    /// closes, because an open handle is a Windows sharing violation
+    /// waiting to happen at the later rename or link (the module's
+    /// standing discipline). Idempotent.
+    pub fn close_handle(&mut self) {
+        self.file = None;
+    }
+
+    /// Publishes the staged file by renaming it onto `target` — §9.5
+    /// steps 4 and 5 for a pathname site. Unix: one `rename(2)` by
+    /// pathname, then the parent-folder fsync as a REPORTED step (the
+    /// pipeline's own DirSync refusal — the rename has already landed
+    /// when it fires, and the error says so). Windows: the module's
+    /// own `replace_target` — `MoveFileExW` with
+    /// `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` and the
+    /// §9.5 lock-retry schedule around it (a locked target is retried
+    /// after 100, 300 and 900 ms, then fails typed).
+    ///
+    /// Consumes the staging file: on success the cleanup guard is
+    /// disarmed (the staging path is the target's now); on failure the
+    /// staged file is removed — explicitly, with the outcome riding in
+    /// the error's `cleanup` field — and the target keeps its old
+    /// content whole for every refusal up to and including the rename.
+    /// The one step after the atomic transition is the Unix parent
+    /// fsync: its failure reports [`WriteStep::DirSync`] with the
+    /// target already holding the new content — the honest durability
+    /// verdict, never a silent best-effort swallow (the divergence the
+    /// audit's P2-6 row names).
+    ///
+    /// # Errors
+    ///
+    /// [`AtomicWriteError::WriteFailed`] with [`WriteStep::Replace`]
+    /// (the rename refused) or [`WriteStep::DirSync`] (Unix only: the
+    /// parent fsync refused, after the rename landed);
+    /// [`AtomicWriteError::FileLocked`] on Windows when the target
+    /// stayed locked through the whole §9.5 schedule. The vocabulary
+    /// is the pipeline's own — each site maps it into its error shape.
+    pub fn publish_by_rename(mut self, target: &Path) -> Result<(), AtomicWriteError> {
+        // The handle closes before the rename: an open handle is a
+        // Windows sharing violation waiting to happen.
+        self.file = None;
+        match replace_staged_by_rename(&self.path, target) {
+            Ok(()) => {
+                self.published = true;
+                // §9.5 step 5 (Unix): the rename's directory entry must
+                // survive a crash with the file — a reported step, not a
+                // best-effort one. The fsync rides the module's step-5
+                // helper (the DirSync fault point included) through a
+                // pathname open of the target's parent: the honest
+                // pathname-site arm of the anchored pipeline's handle
+                // step (the module docs' platform note).
+                #[cfg(unix)]
+                if let Err(source) = sync_parent_of(target) {
+                    return Err(AtomicWriteError::WriteFailed(WriteFailed {
+                        step: WriteStep::DirSync,
+                        path: parent_folder_label(target),
+                        source,
+                        // The rename landed and consumed the staging
+                        // path: nothing is left to clean (the converged
+                        // verdict).
+                        cleanup: None,
+                    }));
+                }
+                Ok(())
+            }
+            Err(refusal) => Err(self.failed(refusal, target)),
+        }
+    }
+
+    /// Publishes the staged file under `target`'s name WITHOUT
+    /// clobbering: a hard link, which refuses an occupied name on
+    /// every supported platform (unlike a rename, which silently
+    /// replaces) — the store's no-clobber contract preserved (D-557).
+    /// After a successful link the staged name is a second link to
+    /// the published inode — pure debris — and is removed
+    /// best-effort (a scanner-held survivor is the site sweep's to
+    /// collect; the copy is complete). Unix then runs §9.5 step 5 —
+    /// the parent-folder fsync, reported like the rename arm's, so a
+    /// durability fix to the shared step reaches this publisher too
+    /// (a post-transition refusal: the copy is already published);
+    /// Windows has no write-through flag for a hard link — the honest
+    /// platform fact. The link attempt itself rides the §9.5
+    /// lock-retry schedule on Windows (a fresh file a scanner briefly
+    /// holds); Unix links bare — §10 pins the lock row to Windows, and
+    /// a Unix link has no sharing violations to retry.
+    ///
+    /// # Errors
+    ///
+    /// [`AtomicWriteError::WriteFailed`] with [`WriteStep::Replace`]
+    /// when the link refused for any other reason (the staged file
+    /// was removed unless the removal was refused, `cleanup`), or with
+    /// [`WriteStep::DirSync`] on Unix when the parent fsync refused
+    /// after the link landed; on Windows an exhausted lock schedule is
+    /// [`AtomicWriteError::FileLocked`]. An occupied target name is
+    /// NOT an error: it answers [`PublishOutcome::NameTaken`] with
+    /// nothing overwritten and the staged file removed.
+    pub fn publish_no_clobber(mut self, target: &Path) -> Result<PublishOutcome, AtomicWriteError> {
+        self.file = None;
+        // The link attempt: the platform's retry discipline, the
+        // module's own seam (rule 3 — the platform fact lives in the
+        // cfg arms). The refusal type stays whole through the match so
+        // the Windows lock-exhaustion classifies as `FileLocked`, not
+        // as a collapsed plain OS error.
+        #[cfg(windows)]
+        let link =
+            replace_with_lock_retries(|| std::fs::hard_link(&self.path, target), lock_retry_pause);
+        #[cfg(unix)]
+        let link: Result<(), ReplaceRefusal> =
+            std::fs::hard_link(&self.path, target).map_err(ReplaceRefusal::Os);
+        match link {
+            Ok(()) => {
+                self.published = true;
+                // The staged name is the published inode's second link:
+                // debris. Best-effort removal — a held link must not
+                // fail a completed copy (the site's sweep collects the
+                // leftover, the store's own posture).
+                let _ = self.remove_staged();
+                // §9.5 step 5 (Unix): the link's directory entry must
+                // survive a crash with the file — the same reported
+                // step the rename arm carries, so a durability fix to
+                // it reaches THIS publisher too (the fourth publisher
+                // joins, D-557 round 1). A failure here is
+                // post-transition: the copy is published, the refusal
+                // is the honest report, and a leftover staged name is
+                // the sweep's. Windows has no write-through flag for a
+                // hard link (`CreateHardLinkW` offers nothing a
+                // rename's `MOVEFILE_WRITE_THROUGH` gives) — the honest
+                // platform fact, behind the gate.
+                #[cfg(unix)]
+                if let Err(source) = sync_parent_of(target) {
+                    let cleanup = self.remove_staged();
+                    return Err(AtomicWriteError::WriteFailed(WriteFailed {
+                        step: WriteStep::DirSync,
+                        path: parent_folder_label(target),
+                        source,
+                        cleanup,
+                    }));
+                }
+                Ok(PublishOutcome::Published)
+            }
+            Err(refusal) => {
+                // The name was taken in the window between the caller's
+                // check and the link: the verdict is the site's to
+                // answer (the next name, the same-day answer); the
+                // staged file's removal is the guard's (converged if it
+                // raced away). Anything else — a Windows lock that
+                // outlasted the §9.5 schedule included — classifies
+                // through `failed` with the refusal type whole.
+                if matches!(
+                    &refusal,
+                    ReplaceRefusal::Os(source) if source.kind() == io::ErrorKind::AlreadyExists
+                ) {
+                    return Ok(PublishOutcome::NameTaken);
+                }
+                Err(self.failed(refusal, target))
+            }
+        }
+    }
+
+    /// The failure path shared by both publishes: removes the staged
+    /// file explicitly so the outcome rides in the error's `cleanup`
+    /// field (the `Drop` after this is a converged no-op), then
+    /// classifies the refusal into the pipeline's own vocabulary.
+    fn failed(self, refusal: ReplaceRefusal, target: &Path) -> AtomicWriteError {
+        let cleanup = self.remove_staged();
+        match refusal {
+            ReplaceRefusal::Os(source) => AtomicWriteError::WriteFailed(WriteFailed {
+                step: WriteStep::Replace,
+                path: target.to_owned(),
+                source,
+                cleanup,
+            }),
+            #[cfg(any(windows, test, feature = "fault-injection"))]
+            ReplaceRefusal::Locked { source } => AtomicWriteError::FileLocked(FileLockedFailure {
+                path: target.to_owned(),
+                source,
+                cleanup,
+            }),
+        }
+    }
+
+    /// §9.5 step 7's removal for the guard and the failure paths: a
+    /// file that raced away is converged; a refused removal is
+    /// returned so the error's `cleanup` field carries it.
+    fn remove_staged(&self) -> Option<io::Error> {
+        not_found_is_converged(std::fs::remove_file(&self.path))
+    }
+}
+
+impl Drop for StagingFile {
+    /// §9.5 step 7 as a guard: an unpublished staging file is a failed
+    /// write's debris and removes itself — best-effort, because a
+    /// `Drop` cannot report (a refused removal is the site sweep's to
+    /// retry; a raced-away file is converged). The handle closes
+    /// first: an open handle is a Windows sharing violation waiting to
+    /// happen at the removal.
+    fn drop(&mut self) {
+        if self.published {
+            return;
+        }
+        self.file = None;
+        let _ = self.remove_staged();
+    }
+}
+
+/// The default create closure of [`StagingFile::create`]: std's own
+/// create-default posture (mode `0o666` before the umask on Unix),
+/// `create_new` so a name collision is a typed error under the next
+/// token, never a clobber.
+fn create_default(path: &Path) -> io::Result<File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+}
+
+/// The owner-only create closure of
+/// [`StagingFile::create_owner_only`] (Unix only; see that method's
+/// docs for the mechanism and D-545): the creation mode is
+/// [`crate::perms::OwnerOnlyMode::File`]'s own raw value — the one
+/// owner of the literal — and the convergence chmod's failure cleans
+/// up the created file rather than leaving a half-armed staging name.
+#[cfg(unix)]
+fn create_owner_only_mode(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(crate::perms::OwnerOnlyMode::File.raw_mode())
+        .open(path)?;
+    if let Err(source) = crate::perms::set_owner_only(path, crate::perms::OwnerOnlyMode::File) {
+        drop(file);
+        let _ = not_found_is_converged(std::fs::remove_file(path));
+        return Err(source);
+    }
+    Ok(file)
+}
+
+/// [`StagingFile`]'s creation body: the same shape refusals
+/// `write_with_anchor` makes ahead of any syscall (a bare relative
+/// name has no folder to stage in; a nameless target cannot shape a
+/// staging name), then the pipeline's shared token-collision loop
+/// with a pathname `create_new` closure — the budget, the collision
+/// classification, the exhaustion and the `TempCreate` fault point
+/// are the loop's, shared with the whole-buffer pipeline.
+fn stage_staging_file(
+    target: &Path,
+    create: fn(&Path) -> io::Result<File>,
+) -> Result<StagingFile, AtomicWriteError> {
+    let Some(folder) = target.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return Err(AtomicWriteError::WriteFailed(WriteFailed {
+            step: WriteStep::TempCreate,
+            path: target.to_owned(),
+            source: io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the target path has no parent folder to stage in",
+            ),
+            cleanup: None,
+        }));
+    };
+    let file_name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    // The grammar validates before anything touches the filesystem
+    // (the module's standing rule): the probe token is grammar-valid
+    // and the name checks are token-independent.
+    if let Some(name) = file_name.as_deref() {
+        tmp_file_name(name, "00000000")
+            .map_err(|source| AtomicWriteError::NameFailed { source })?;
+    }
+    let (file, _staging_name, path) =
+        stage_with_token_budget(folder, file_name.as_deref(), target, |_name, path| {
+            create(path)
+        })?;
+    Ok(StagingFile {
+        file: Some(file),
+        path,
+        published: false,
+    })
+}
+
+/// §9.5 step 4 for the rename publish: Unix one `rename(2)` by
+/// pathname (with the module's `Replace` fault point — the same seam
+/// the whole-buffer pipeline's arms use); Windows the module's own
+/// [`replace_target`] — the full `MoveFileExW` write-through arm with
+/// the §9.5 lock schedule. The refusal vocabulary is
+/// [`replace_target`]'s.
+fn replace_staged_by_rename(staging_path: &Path, target: &Path) -> Result<(), ReplaceRefusal> {
+    #[cfg(unix)]
+    {
+        #[cfg(any(test, feature = "fault-injection"))]
+        if let Some(source) =
+            fault_injection::inject_atomic(fault_injection::AtomicStep::Replace, target)
+        {
+            return Err(ReplaceRefusal::Os(source));
+        }
+        std::fs::rename(staging_path, target).map_err(ReplaceRefusal::Os)
+    }
+    #[cfg(windows)]
+    {
+        replace_target(staging_path, target)
+    }
+}
+
+/// §9.5 step 5 through a pathname open of the target's parent — the
+/// streaming primitive's arm of the anchored pipeline's handle step
+/// (see the module docs): the fsync itself rides the shared
+/// [`sync_parent_folder`], DirSync fault point included. The open
+/// follows today's pathname semantics, so the honest race of a
+/// pathname site applies — a parent swapped between the rename and
+/// this open syncs the entry at the new pathname ("Races are
+/// honest"); the D-364 binding serves preflight-verified project
+/// trees, which these sites' app-owned directories are not.
+#[cfg(unix)]
+fn sync_parent_of(target: &Path) -> io::Result<()> {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the target path has no parent folder to sync",
+            )
+        })?;
+    let directory = File::open(parent)?;
+    sync_parent_folder(&directory, target)
+}
+
+/// The parent-folder label of a DirSync refusal — the folder the
+/// step was syncing (the target itself for the bare-name shape the
+/// create already refuses; the label is for the error text only).
+#[cfg(unix)]
+fn parent_folder_label(target: &Path) -> PathBuf {
+    target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_owned)
+        .unwrap_or_else(|| target.to_owned())
+}
+
+/// The §9.5 retry loop's pause arm, shared by the Windows replace
+/// schedule and the no-clobber link schedule: production sleeps the
+/// calling thread; a test build's armed recorder consumes the pause
+/// instead (the mock clock — the seam `replace_target` used to spell
+/// inline). Windows-only, like every production caller of the
+/// schedule's real loop (the Unix test channel records directly).
+#[cfg(windows)]
+fn lock_retry_pause(pause: std::time::Duration) {
+    #[cfg(any(test, feature = "fault-injection"))]
+    if fault_injection::record_lock_pause_if_armed(pause) {
+        return;
+    }
+    std::thread::sleep(pause);
+}
+
 /// Step 3: write every byte and `sync_all` — the bytes the later
 /// verification judges must be bytes the disk has accepted, not page
 /// cache promises.
@@ -1214,16 +1756,7 @@ fn replace_target(staging_path: &Path, target: &Path) -> Result<(), ReplaceRefus
     {
         return Err(ReplaceRefusal::Os(source));
     }
-    replace_with_lock_retries(
-        || perform_replace(staging_path, target),
-        |pause| {
-            #[cfg(any(test, feature = "fault-injection"))]
-            if fault_injection::record_lock_pause_if_armed(pause) {
-                return;
-            }
-            std::thread::sleep(pause);
-        },
-    )
+    replace_with_lock_retries(|| perform_replace(staging_path, target), lock_retry_pause)
 }
 
 /// §9.5 step 4's retry schedule: the pause before each of the three
@@ -3066,6 +3599,391 @@ mod tests {
             fs::read(&colliding).expect("the foreign file must never be touched"),
             b"foreign debris"
         );
+    }
+
+    // ---- the streaming primitive (D-557) ---------------------------------
+
+    #[test]
+    fn a_dropped_staging_file_cleans_up_and_leaves_the_target_untouched() {
+        // The stage→publish window's error path, as the guard the
+        // sites get for free: a staging file that never reaches a
+        // publish (a failure anywhere in the site's own steps — the
+        // kill-between-stage-and-publish shape at unit granularity)
+        // removes itself and touches nothing else. The Drop-cleanup
+        // mutation (neutering the guard's removal) redden exactly this
+        // test.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"untouched");
+
+        {
+            let mut staging = StagingFile::create(&target).expect("the stage must succeed");
+            staging
+                .write_all(b"half-written")
+                .expect("writing through the handle must work");
+            staging
+                .sync_all()
+                .expect("settling through the handle must work");
+        }
+
+        assert_eq!(
+            entry_names(dir.path()),
+            ["AGENTS.md"],
+            "an unpublished staging file must leave no debris and touch \
+             nothing else"
+        );
+        assert_eq!(
+            fs::read(&target).expect("the target must survive"),
+            b"untouched"
+        );
+    }
+
+    #[test]
+    fn a_staged_publish_lands_the_bytes_and_removes_the_staging_name() {
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"old content");
+
+        let mut staging = StagingFile::create(&target).expect("the stage must succeed");
+        staging
+            .write_all(b"the new content")
+            .expect("writing through the handle must work");
+        staging
+            .sync_all()
+            .expect("settling through the handle must work");
+        staging
+            .publish_by_rename(&target)
+            .expect("the publish must succeed");
+
+        assert_eq!(
+            fs::read(&target).expect("the target must hold the new bytes"),
+            b"the new content"
+        );
+        assert_eq!(
+            entry_names(dir.path()),
+            ["AGENTS.md"],
+            "a successful publish leaves no staging name behind"
+        );
+    }
+
+    #[test]
+    fn two_stagings_for_one_target_coexist_under_distinct_tokens() {
+        // The unique-name half of the primitive: a crashed run's debris
+        // cannot collide with the next attempt's staging file, because
+        // two live stagings for the same target already coexist.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = dir.path().join("AGENTS.md");
+
+        let first = StagingFile::create(&target).expect("the first stage must succeed");
+        let second = StagingFile::create(&target).expect("the second stage must succeed");
+
+        assert_ne!(
+            first.path(),
+            second.path(),
+            "each staging draw gets its own token"
+        );
+        assert!(first.path().is_file() && second.path().is_file());
+        drop(first);
+        drop(second);
+        assert_eq!(
+            entry_names(dir.path()),
+            Vec::<String>::new(),
+            "dropping both stagings removes both files"
+        );
+    }
+
+    #[test]
+    fn an_injected_temp_create_refusal_leaves_nothing_behind() {
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"untouched");
+        let _fault = fault_injection::arm_atomic_fault(fault_injection::AtomicFault::Fail(
+            fault_injection::AtomicStep::TempCreate,
+            io::Error::from_raw_os_error(13),
+        ));
+
+        let err = StagingFile::create(&target)
+            .expect_err("an injected create refusal must fail the stage");
+
+        let AtomicWriteError::WriteFailed(failed) = &err else {
+            panic!("an EACCES create refusal must be WriteFailed, got: {err:?}");
+        };
+        assert_eq!(failed.step, WriteStep::TempCreate);
+        assert_eq!(err.os_code(), Some(13));
+        assert_eq!(
+            entry_names(dir.path()),
+            ["AGENTS.md"],
+            "a refused create leaves nothing behind"
+        );
+    }
+
+    #[test]
+    fn an_injected_replace_refusal_cleans_the_staging_file_and_keeps_the_target() {
+        // The atomicity pin of the publish arm: a refusal at the
+        // rename step leaves the target byte-identical and removes the
+        // staged file — the old-or-new invariant, driven through the
+        // same fault point the whole-buffer pipeline uses.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"untouched");
+        let mut staging = StagingFile::create(&target).expect("the stage must succeed");
+        staging
+            .write_all(b"abc")
+            .expect("writing through the handle must work");
+        let _fault = fault_injection::arm_atomic_fault(fault_injection::AtomicFault::Fail(
+            fault_injection::AtomicStep::Replace,
+            io::Error::from_raw_os_error(13),
+        ));
+
+        let err = staging
+            .publish_by_rename(&target)
+            .expect_err("an injected replace refusal must fail the publish");
+
+        let AtomicWriteError::WriteFailed(failed) = &err else {
+            panic!("an EACCES replace refusal must be WriteFailed, got: {err:?}");
+        };
+        assert_eq!(failed.step, WriteStep::Replace);
+        assert_eq!(err.os_code(), Some(13));
+        assert!(
+            failed.cleanup.is_none(),
+            "the staged file was removed before the error was built"
+        );
+        assert_eq!(
+            fs::read(&target).expect("the target must survive"),
+            b"untouched"
+        );
+        assert_eq!(
+            entry_names(dir.path()),
+            ["AGENTS.md"],
+            "a failed publish removes the staging file"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_injected_dir_sync_refusal_reports_after_the_rename_landed() {
+        // The durability verdict's honest shape: the parent fsync is a
+        // REPORTED step (the audit's finding was the best-effort arm
+        // recovery had) — and it is the one step AFTER the atomic
+        // transition, so its failure leaves the target wholly the new
+        // content while still answering Err.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"old content");
+        let mut staging = StagingFile::create(&target).expect("the stage must succeed");
+        staging
+            .write_all(b"abc")
+            .expect("writing through the handle must work");
+        staging
+            .sync_all()
+            .expect("settling through the handle must work");
+        let _fault = fault_injection::arm_atomic_fault(fault_injection::AtomicFault::Fail(
+            fault_injection::AtomicStep::DirSync,
+            io::Error::from_raw_os_error(5),
+        ));
+
+        let err = staging
+            .publish_by_rename(&target)
+            .expect_err("an injected parent-fsync refusal must fail the publish");
+
+        let AtomicWriteError::WriteFailed(failed) = &err else {
+            panic!("a parent-fsync refusal must be WriteFailed, got: {err:?}");
+        };
+        assert_eq!(failed.step, WriteStep::DirSync);
+        assert_eq!(
+            failed.path,
+            dir.path(),
+            "the DirSync refusal names the folder it was syncing"
+        );
+        assert_eq!(
+            fs::read(&target).expect("the target holds the new content"),
+            b"abc",
+            "the rename already landed — the failure is the honest \
+             post-transition report"
+        );
+        assert_eq!(
+            entry_names(dir.path()),
+            ["AGENTS.md"],
+            "the consumed staging name is gone (converged cleanup)"
+        );
+    }
+
+    #[test]
+    fn a_no_clobber_publish_refuses_to_overwrite_an_occupied_target() {
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"the incumbent");
+        let mut staging = StagingFile::create(&target).expect("the stage must succeed");
+        staging
+            .write_all(b"the challenger")
+            .expect("writing through the handle must work");
+
+        let outcome = staging
+            .publish_no_clobber(&target)
+            .expect("an occupied name is a verdict, not an error");
+
+        assert_eq!(outcome, PublishOutcome::NameTaken);
+        assert_eq!(
+            fs::read(&target).expect("the incumbent must be untouched"),
+            b"the incumbent",
+            "the link refuses to replace an existing name"
+        );
+        assert_eq!(
+            entry_names(dir.path()),
+            ["AGENTS.md"],
+            "the refused staging file was removed by its guard"
+        );
+    }
+
+    #[test]
+    fn a_no_clobber_publish_links_the_staged_bytes_when_the_name_is_free() {
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = dir.path().join("AGENTS.md");
+        let mut staging = StagingFile::create(&target).expect("the stage must succeed");
+        staging
+            .write_all(b"abc")
+            .expect("writing through the handle must work");
+
+        let outcome = staging
+            .publish_no_clobber(&target)
+            .expect("a free name must publish");
+
+        assert_eq!(outcome, PublishOutcome::Published);
+        assert_eq!(
+            fs::read(&target).expect("the published bytes must be there"),
+            b"abc"
+        );
+        assert_eq!(
+            entry_names(dir.path()),
+            ["AGENTS.md"],
+            "the staging name is removed after the link (debris)"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_injected_dir_sync_refusal_reports_after_the_link_landed() {
+        // The no-clobber arm carries §9.5 step 5 too (D-557 round 1:
+        // the fourth publisher joins, so a durability fix to the
+        // shared step reaches it): the refusal is post-transition —
+        // the copy is published, the error is the honest report.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = dir.path().join("copy.sqlite3");
+        let mut staging = StagingFile::create(&target).expect("the stage must succeed");
+        staging
+            .write_all(b"abc")
+            .expect("writing through the handle must work");
+        let _fault = fault_injection::arm_atomic_fault(fault_injection::AtomicFault::Fail(
+            fault_injection::AtomicStep::DirSync,
+            io::Error::from_raw_os_error(5),
+        ));
+
+        let err = staging
+            .publish_no_clobber(&target)
+            .expect_err("an injected parent-fsync refusal must fail the publish");
+
+        let AtomicWriteError::WriteFailed(failed) = &err else {
+            panic!("a parent-fsync refusal must be WriteFailed, got: {err:?}");
+        };
+        assert_eq!(failed.step, WriteStep::DirSync);
+        assert_eq!(
+            failed.path,
+            dir.path(),
+            "the DirSync refusal names the folder it was syncing"
+        );
+        assert_eq!(
+            fs::read(&target).expect("the copy is published"),
+            b"abc",
+            "the link already landed — the failure is the honest \
+             post-transition report"
+        );
+        assert_eq!(
+            entry_names(dir.path()),
+            ["copy.sqlite3"],
+            "the staged name was removed (debris, best-effort)"
+        );
+    }
+
+    #[test]
+    fn a_target_without_a_parent_folder_is_refused_before_anything_exists() {
+        // The same shape refusal `write_with_anchor` makes: a bare
+        // relative name has no folder to stage in.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let _guard = dir; // keep the fixture alive; the target names no folder
+        let target = Path::new("AGENTS.md");
+
+        let err = StagingFile::create(target).expect_err("a bare relative target must be refused");
+
+        let AtomicWriteError::WriteFailed(failed) = &err else {
+            panic!("the no-parent refusal must be WriteFailed, got: {err:?}");
+        };
+        assert_eq!(failed.step, WriteStep::TempCreate);
+        assert_eq!(failed.source.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    #[should_panic(expected = "the staging handle is open until close_handle")]
+    fn writing_after_close_handle_is_a_loud_caller_bug() {
+        // The documented `# Panics` invariant: the handle arm and the
+        // external-writer arm are mutually exclusive; mixing them
+        // fails loudly instead of silently writing nowhere.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = dir.path().join("AGENTS.md");
+        let mut staging = StagingFile::create(&target).expect("the stage must succeed");
+        staging.close_handle();
+        let _ = staging.write_all(b"abc");
+    }
+
+    #[test]
+    fn a_no_clobber_failure_classifies_the_refused_link_with_a_converged_cleanup() {
+        // The error arm of the no-clobber publish: a link that refuses
+        // for any reason other than an occupied name answers
+        // WriteFailed{Replace}, and the staged file's removal is
+        // reported through the cleanup field (here converged — the
+        // fixture removed the staged file itself, the raced-away
+        // shape).
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = dir.path().join("AGENTS.md");
+        let mut staging = StagingFile::create(&target).expect("the stage must succeed");
+        staging
+            .write_all(b"abc")
+            .expect("writing through the handle must work");
+        staging.close_handle();
+        // The staged file vanishes before the publish — the link then
+        // refuses NotFound, the non-lock non-clobber error class.
+        fs::remove_file(staging.path()).expect("the fixture must remove the staged file");
+
+        let err = staging
+            .publish_no_clobber(&target)
+            .expect_err("a vanished staged file must fail the link");
+
+        let AtomicWriteError::WriteFailed(failed) = &err else {
+            panic!("a refused link must be WriteFailed, got: {err:?}");
+        };
+        assert_eq!(failed.step, WriteStep::Replace);
+        assert_eq!(failed.source.kind(), io::ErrorKind::NotFound);
+        assert!(
+            failed.cleanup.is_none(),
+            "the raced-away staging file is converged, not a failure"
+        );
+        assert!(!target.exists(), "nothing landed at the target");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_owner_only_creation_arm_creates_the_staged_file_at_0600() {
+        // D-545's mechanism, moved house: the staged file is owner-only
+        // from the moment it exists (the mutation — creating at the
+        // default mode instead — reddens the watcher-level store test
+        // through VACUUM INTO, and this pin directly).
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = dir.path().join("copy.sqlite3");
+
+        let staging =
+            StagingFile::create_owner_only(&target).expect("the owner-only stage must succeed");
+
+        let mode = fs::metadata(staging.path())
+            .expect("the staged file must be statable")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "the staged file is owner-only at creation");
     }
 
     // ---- the Unix mode copy (§9.5 step 2) --------------------------------

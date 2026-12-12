@@ -34,16 +34,22 @@
 //!   made by a newer app answers `E_DB_TOO_NEW`, a damaged copy
 //!   answers `E_DB_CORRUPT`, *before* the live file is touched.
 //! - **The replacement is staged before the preserve and published
-//!   after it.** The copy is staged next to the final path
-//!   (`db/eunomiasync.sqlite3.tmp`, mode `0600` per D-048, fsynced)
-//!   while the live file is still in place — so the most failure-prone
-//!   step (copying bytes: a full disk, a permission, an unreadable
-//!   source) cannot leave `db/` without a database — then the preserve
-//!   runs, then one rename publishes the staged copy (§9.5's staging
-//!   pattern, parent-directory fsync included). The chosen copy in
-//!   `db-backups/` is never opened for writing, and the restore itself
-//!   never removes it (T-253's age-based retention may retire an aged
-//!   copy later, at the reopen — never while the restore is in flight).
+//!   after it.** The copy is staged next to the final path through the
+//!   shared §9.5 staging primitive of `eunomia-fs` (a unique
+//!   `.eunomiasync.sqlite3.eunomia-<token>.tmp` sibling, mode `0600`
+//!   per D-048, fsynced through the staging handle) while the live
+//!   file is still in place — so the most failure-prone step (copying
+//!   bytes: a full disk, a permission, an unreadable source) cannot
+//!   leave `db/` without a database — then the preserve runs, then one
+//!   rename publishes the staged copy with the parent-directory fsync
+//!   (§9.5's staging pattern, drawn from the fs crate since D-557, so
+//!   its durability fixes reach this path; the parent fsync is a
+//!   reported step, and the staging guard spans stage → preserve →
+//!   publish, removing the staged file on any failure between them).
+//!   The chosen copy in `db-backups/` is never opened for writing, and
+//!   the restore itself never removes it (T-253's age-based retention
+//!   may retire an aged copy later, at the reopen — never while the
+//!   restore is in flight).
 //!
 //! The commands in `commands.rs` compose these operations with
 //! `Db::open` (which re-runs the full gate chain over the replaced
@@ -54,6 +60,7 @@
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use eunomia_fs::atomic::{AtomicWriteError, FileLockedFailure, StagingFile, WriteFailed};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -436,12 +443,12 @@ where
     let source = backup_path(&backups_dir, backup_name)?;
     validate_backup(&source)?;
     let db_path = data_dirs::db_file_path(data_dir);
-    stage_copy(&source, &db_path)?;
+    let staged = stage_copy(&source, &db_path)?;
     let preserved = preserve_damaged(&db_path, &backups_dir, now)?;
     if let Some(preserved) = &preserved {
         on_preserved(preserved);
     }
-    publish_copy(&db_path)?;
+    publish_copy(staged, &db_path)?;
     Ok(preserved)
 }
 
@@ -554,10 +561,11 @@ pub(crate) fn preserve_damaged(
     // No retention pass here, deliberately (T-253, D-126): a preserve
     // inside `restore_files` runs while the user's chosen copy is still
     // the only durable source of the bytes being restored — the staged
-    // `.tmp` is debris-swept by the next attempt, so deleting an aged
-    // chosen copy at this point would make a failed publish unrecover-
-    // able. The reopen every recovery operation performs (`Db::open`)
-    // runs the pass instead, once the restore has succeeded.
+    // file is removed by its own guard when the restore fails, so
+    // deleting an aged chosen copy at this point would make a failed
+    // publish unrecoverable. The reopen every recovery operation
+    // performs (`Db::open`) runs the pass instead, once the restore
+    // has succeeded.
     Ok(Some(Preserved {
         from: db_path.to_path_buf(),
         to: target,
@@ -604,70 +612,96 @@ fn free_preserved_path(backups_dir: &Path, stamp: &str) -> Result<PathBuf, Recov
     })
 }
 
-/// Stages a copy of `source` next to `db_path` as
-/// `<db_path>.tmp` (the §9.5 staging pattern the store's copy schemes
-/// use — same directory, so the final rename is atomic): copy, enforce
-/// `0600` on the staged file (D-048: the staging name must never carry
-/// wider bits than the published one), fsync it (a crash after the
-/// publish must not expose a torn database). A stale staging file of
-/// an earlier crashed run is removed first — it is debris, never
-/// data. Staging deliberately touches nothing at `db_path` itself: it
-/// is the step that runs *before* the preserve, so its failures (a
+/// Maps the staging primitive's refusal into this module's error: the
+/// OS-level failure rides with the failing step's path, under the `op`
+/// label the stage/publish step owns (`app_error`'s wire mapping is
+/// kind-based on the `io::Error`, so permission and no-space keep
+/// their §10 codes). The name refusal is unreachable for this
+/// module's fixed database file name and surfaces as an invalid-input
+/// OS error naming the database path — a contract violation reported,
+/// never swallowed.
+fn staging_failure(error: AtomicWriteError, op: &'static str, db_path: &Path) -> RecoveryError {
+    match error {
+        AtomicWriteError::WriteFailed(WriteFailed { path, source, .. }) => {
+            RecoveryError::Io { op, path, source }
+        }
+        AtomicWriteError::FileLocked(FileLockedFailure { path, source, .. }) => {
+            RecoveryError::Io { op, path, source }
+        }
+        other => RecoveryError::Io {
+            op,
+            path: db_path.to_owned(),
+            source: io::Error::new(io::ErrorKind::InvalidInput, other.to_string()),
+        },
+    }
+}
+
+/// Stages a copy of `source` next to `db_path` through the shared §9.5
+/// staging primitive of `eunomia-fs` (D-557, the audit's P2-6): a
+/// staging file with a UNIQUE grammar name in `db/` (a fresh token per
+/// run, so a crashed run's debris cannot collide with this attempt),
+/// the copy written by path, `0600` enforced on the staged file (D-048:
+/// the staging name must never carry wider bits than the published
+/// one), and the content fsynced through the staging handle (a WRITE
+/// handle — D-074: Windows' `FlushFileBuffers` refuses the read-only
+/// handle; see `atomic`'s primitive docs). Crashed-run debris under
+/// both spellings — the grammar names of this target and the legacy
+/// fixed `<db>.tmp` a pre-T-597 build left — is swept first,
+/// best-effort (debris cannot block the write now that names cannot
+/// collide). Staging deliberately touches nothing at `db_path` itself:
+/// it is the step that runs *before* the preserve, so its failures (a
 /// full disk, a permission, an unreadable copy) leave the live file
-/// exactly where it was.
+/// exactly where it was — and the staged file is removed by its own
+/// guard on every one of those failures, not left for the next
+/// attempt's sweep.
 ///
 /// The chosen copy in `db-backups/` is only ever read: the staged
 /// bytes are a copy, not a hard link, because a link would make every
 /// later SQLite write mutate the backup it came from.
-pub(crate) fn stage_copy(source: &Path, db_path: &Path) -> Result<(), RecoveryError> {
-    let staging = staging_path(db_path);
-    if staging.exists() {
-        std::fs::remove_file(&staging).map_err(|source_error| RecoveryError::Io {
-            op: "clean staging",
-            path: staging.clone(),
-            source: source_error,
-        })?;
-    }
-    std::fs::copy(source, &staging).map_err(|source_error| RecoveryError::Io {
+///
+/// Returns the ARMED staging file: the caller hands it to
+/// [`publish_copy`] after the preserve, and the guard's cleanup spans
+/// the whole stage → preserve → publish window (a preserve failure
+/// removes the staged copy immediately).
+pub(crate) fn stage_copy(source: &Path, db_path: &Path) -> Result<StagingFile, RecoveryError> {
+    sweep_stale_staging(db_path);
+    // The owner-only creation arm (D-557 round 1, the review's P2-1):
+    // the staged copy is database data at rest from the first byte —
+    // `fs::copy` applies the SOURCE's permission bits only after the
+    // bytes land, so a default-mode staging file would sit
+    // group/other-readable for the whole copy. The staged file is
+    // born `0600` instead (Unix), and `secure_owner_only` below stays
+    // as the belt it always was.
+    let mut staging = StagingFile::create_owner_only(db_path)
+        .map_err(|error| staging_failure(error, "stage", db_path))?;
+    std::fs::copy(source, staging.path()).map_err(|source_error| RecoveryError::Io {
         op: "copy",
-        path: staging.clone(),
+        path: staging.path().to_owned(),
         source: source_error,
     })?;
-    secure_owner_only(&staging)?;
-    // The durability fsync goes through a write handle: Windows'
-    // FlushFileBuffers requires GENERIC_WRITE and fails with
-    // ERROR_ACCESS_DENIED (os error 5) on the read-only handle
-    // `File::open` yields, while Unix fsyncs read-only descriptors
-    // fine (DECISIONS.md D-074, T-241). The handle only flushes;
-    // nothing is written through it, so the staged bytes are
-    // untouched.
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&staging)
+    secure_owner_only(staging.path())?;
+    staging
+        .sync_all()
         .map_err(|source_error| RecoveryError::Io {
             op: "sync",
-            path: staging.clone(),
+            path: staging.path().to_owned(),
             source: source_error,
         })?;
-    file.sync_all().map_err(|source_error| RecoveryError::Io {
-        op: "sync",
-        path: staging.clone(),
-        source: source_error,
-    })
+    Ok(staging)
 }
 
-/// Publishes the staged copy: rename `<db_path>.tmp` into place (the
-/// atomic step), then fsync the parent directory — §9.5's step 5: on
-/// a crash the directory entry of the rename must survive with the
-/// file, or the next startup finds no database and bootstraps fresh.
-/// The parent fsync is best-effort (`File::open` of a directory is
-/// not available everywhere): an exotic filesystem that refuses it
-/// must not turn a completed replacement into a reported failure —
-/// the staged file's own fsync already ran. On Windows this arm is a
-/// de-facto no-op (a directory cannot be opened for a flushing handle
-/// this way; D-074) — the durability price is one rename whose
-/// directory entry the OS flushes on its own schedule.
-pub(crate) fn publish_copy(db_path: &Path) -> Result<(), RecoveryError> {
+/// Publishes the staged copy: one atomic rename onto `db_path` —
+/// through the fs crate's §9.5 publish primitive (D-557), so the
+/// parent-directory fsync is a REPORTED step on Unix (a crash after
+/// the rename must leave a directory entry that survives with the
+/// file, or the next startup finds no database and bootstraps fresh;
+/// the refusal is the honest post-rename report, never the old
+/// best-effort swallow the audit's P2-6 named) and the Windows arm
+/// carries `MOVEFILE_WRITE_THROUGH` with the §9.5 lock retries. A
+/// `db_path` still occupied by a live file is refused BEFORE the
+/// publish: the preserve runs first, and publishing over it would
+/// discard the file the user has not yet seen preserved.
+pub(crate) fn publish_copy(staging: StagingFile, db_path: &Path) -> Result<(), RecoveryError> {
     if db_path.exists() {
         return Err(RecoveryError::Io {
             op: "publish",
@@ -678,23 +712,44 @@ pub(crate) fn publish_copy(db_path: &Path) -> Result<(), RecoveryError> {
             ),
         });
     }
-    std::fs::rename(staging_path(db_path), db_path).map_err(|source_error| RecoveryError::Io {
-        op: "publish",
-        path: db_path.to_path_buf(),
-        source: source_error,
-    })?;
-    if let Some(parent) = db_path.parent() {
-        let _ = std::fs::File::open(parent).and_then(|directory| directory.sync_all());
-    }
-    Ok(())
+    staging
+        .publish_by_rename(db_path)
+        .map_err(|error| staging_failure(error, "publish", db_path))
 }
 
-/// The staging path of a publish: `<db_path>.tmp` (the same spelling
-/// every copy scheme's staging uses).
-fn staging_path(db_path: &Path) -> PathBuf {
-    let mut name = db_path.as_os_str().to_os_string();
-    name.push(STAGING_SUFFIX);
-    PathBuf::from(name)
+/// Sweeps this module's staging debris out of `db/` ahead of a stage:
+/// the grammar names of the database file's own staging files (a
+/// crashed earlier attempt — `db/` is app-owned and the runs are
+/// serialized, so a match can only be debris) and the legacy FIXED
+/// `<db>.tmp` spelling a pre-T-597 build's crashed run left behind
+/// (D-557 reading 6). Best-effort throughout: debris cannot block the
+/// write (a fresh token cannot collide with any of it), so a held
+/// debris file is left for the next attempt rather than failing the
+/// restore.
+fn sweep_stale_staging(db_path: &Path) {
+    let Some(folder) = db_path.parent() else {
+        return;
+    };
+    let target_name = db_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let Some(target_name) = target_name.as_deref() else {
+        return;
+    };
+    let legacy = append_suffix(db_path, STAGING_SUFFIX);
+    let _ = std::fs::remove_file(&legacy);
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if eunomia_fs::temp_files::is_app_tmp_file(name, target_name) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Renames `from` to `to` with the op/path vocabulary of

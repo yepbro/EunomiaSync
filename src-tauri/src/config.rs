@@ -14,10 +14,14 @@
 //!
 //! - **Missing file** — created with the default content
 //!   ([`DEFAULT_CONFIG_TOML`]) and the defaults are returned. This is the
-//!   only write the module ever performs, and it goes to a `.tmp` sibling
-//!   renamed into place, so a crash mid-write cannot leave a torn file
-//!   that a later run would preserve forever (a stale `.tmp` is simply
-//!   overwritten by the next attempt).
+//!   only write the module ever performs, and it goes through the
+//!   shared §9.5 staging primitive of `eunomia-fs` (a unique
+//!   `.config.toml.eunomia-<token>.tmp` sibling of the target, content
+//!   fsync, an atomic rename with the parent-folder fsync — D-557), so
+//!   a crash mid-write cannot leave a torn file a later run would
+//!   preserve forever (crash debris under the grammar — or the
+//!   pre-T-557 fixed `.config.toml.tmp` spelling — is swept by the
+//!   next attempt).
 //! - **Parseable file** — parsed with serde + `toml` (SYS-013,
 //!   DECISIONS.md D-001). Unknown top-level keys are ignored with a
 //!   warning naming the key (SYS-012); a missing `log_level` key falls
@@ -60,6 +64,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use eunomia_fs::atomic::{AtomicWriteError, FileLockedFailure, StagingFile, WriteFailed};
 use serde::{Deserialize, Serialize};
 
 /// The config file name inside the data directory (spec §5.8). Tests pin
@@ -67,13 +72,14 @@ use serde::{Deserialize, Serialize};
 /// file fails its own test.
 const CONFIG_FILE_NAME: &str = "config.toml";
 
-/// The staging name for the missing-file write: the default content is
-/// written here first and then renamed onto [`CONFIG_FILE_NAME`], so a
-/// crash mid-write leaves a stale `.tmp` (overwritten on the next
-/// attempt) instead of a torn config file the never-rewrite policy
-/// would preserve forever. Same directory as the target, so the rename
-/// stays on one filesystem and is atomic.
-const CONFIG_TMP_NAME: &str = ".config.toml.tmp";
+/// The legacy staging spelling of the missing-file write, used only by
+/// the debris sweep: pre-T-597 builds staged the default content at
+/// this FIXED sibling name (overwritten by the next attempt), so a
+/// crashed first run of an older build can leave this file behind. The
+/// write itself now stages under the sweep's grammar through
+/// `eunomia_fs::atomic::StagingFile` (D-557) — a fresh token per run,
+/// which cannot collide with any debris.
+const LEGACY_CONFIG_TMP_NAME: &str = ".config.toml.tmp";
 
 /// Every key [`AppConfig`] recognizes, used by the unknown-key diff.
 /// Keep this in sync with the struct's fields: a new field without an
@@ -160,7 +166,11 @@ pub(crate) struct AppConfig {
 /// send the user looking at the wrong thing.
 #[derive(Debug)]
 pub(crate) struct ConfigError {
-    /// The config file the OS call failed on.
+    /// The path the failing OS call worked on: the config file for a
+    /// read or publish refusal, the token-unique staging file for a
+    /// create refusal, and the data directory for a publish's
+    /// parent-fsync refusal (§9.5 step 5, D-557) — what the startup
+    /// abort's `Display` names.
     path: PathBuf,
     source: std::io::Error,
 }
@@ -193,10 +203,11 @@ impl std::error::Error for ConfigError {
 /// ever written when it does not exist.
 ///
 /// Safe to run at every startup: the missing-file write happens once
-/// (via a `.tmp` sibling renamed into place, so it cannot tear) and an
-/// existing file is never modified, whatever it contains — a second
-/// run, a broken run and a hand-edited file all leave the bytes on disk
-/// alone.
+/// (staged through the §9.5 primitive — a unique grammar name, the
+/// content fsync, the atomic rename with the parent fsync — so it
+/// cannot tear) and an existing file is never modified, whatever it
+/// contains — a second run, a broken run and a hand-edited file all
+/// leave the bytes on disk alone.
 ///
 /// The data directory itself must already exist: the layout step
 /// (`ensure_data_layout`) runs first and guarantees that — the order is
@@ -219,23 +230,35 @@ pub(crate) fn load_or_create(data_dir: &Path) -> Result<(AppConfig, Vec<String>)
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // SYS-011: the first run creates the file. The bytes are
-            // staged in a `.tmp` sibling and renamed into place so a
-            // crash mid-write cannot leave a torn config file that the
-            // never-rewrite policy would keep forever; a stale `.tmp`
-            // from such a crash is simply overwritten here.
-            let staging = data_dir.join(CONFIG_TMP_NAME);
-            if let Err(source) = std::fs::write(&staging, DEFAULT_CONFIG_TOML) {
-                let _ = std::fs::remove_file(&staging);
+            // SYS-011: the first run creates the file through the shared
+            // §9.5 staging primitive (D-557 — the audit's P2-6): stage in
+            // this folder under the sweep's grammar with a fresh token,
+            // write and `sync_all` through the handle, then the atomic
+            // rename with the parent-folder fsync. The write GAINS the
+            // settle and folder steps it never had (deliberate, D-557
+            // reading 7): a once-per-installation write of a few hundred
+            // bytes pays one fsync pair for the same crash guarantee the
+            // sync pipeline's writes carry.
+            sweep_stale_staging(data_dir);
+            let mut staging =
+                StagingFile::create(&path).map_err(|error| staging_failure(error, &path))?;
+            if let Err(source) = staging.write_all(DEFAULT_CONFIG_TOML.as_bytes()) {
                 return Err(ConfigError {
-                    path: staging,
+                    path: staging.path().to_owned(),
                     source,
                 });
             }
-            if let Err(source) = std::fs::rename(&staging, &path) {
-                let _ = std::fs::remove_file(&staging);
-                return Err(ConfigError { path, source });
+            if let Err(source) = staging.sync_all() {
+                return Err(ConfigError {
+                    path: staging.path().to_owned(),
+                    source,
+                });
             }
+            // A write/sync failure drops the staging guard, which removes
+            // the staged file (§9.5 step 7) before this arm can report.
+            staging
+                .publish_by_rename(&path)
+                .map_err(|error| staging_failure(error, &path))?;
             return Ok((AppConfig::default(), Vec::new()));
         }
         Err(source) => return Err(ConfigError { path, source }),
@@ -298,6 +321,53 @@ fn fallback_with_warning(path: &Path, reason: &str) -> (AppConfig, Vec<String>) 
             path.display()
         )],
     )
+}
+
+/// Maps the staging primitive's refusal into this module's error: the
+/// OS-level failure rides with the failing step's path (the staging
+/// path for a create refusal, the target for a replace refusal, the
+/// data directory for a publish's parent-fsync refusal — §9.5 step 5,
+/// D-557). The name refusal is unreachable for this module's literal
+/// target name and surfaces as an invalid-input OS error naming the
+/// config path — a contract violation reported, never swallowed.
+fn staging_failure(error: AtomicWriteError, config_path: &Path) -> ConfigError {
+    match error {
+        AtomicWriteError::WriteFailed(WriteFailed { path, source, .. }) => {
+            ConfigError { path, source }
+        }
+        AtomicWriteError::FileLocked(FileLockedFailure { path, source, .. }) => {
+            ConfigError { path, source }
+        }
+        other => ConfigError {
+            path: config_path.to_owned(),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidInput, other.to_string()),
+        },
+    }
+}
+
+/// Sweeps this module's staging debris out of the data directory ahead
+/// of the first-run write (best-effort — debris cannot block the
+/// write, the fresh token cannot collide with it): the grammar names
+/// of `config.toml`'s own staging files, and the legacy FIXED spelling
+/// a pre-T-597 build's crashed first run left behind (D-557 reading 6).
+/// The directory is app-owned and the write happens once per
+/// installation, so the walk is one `read_dir` of a handful of entries
+/// on the missing-file path only.
+fn sweep_stale_staging(data_dir: &Path) {
+    let legacy = data_dir.join(LEGACY_CONFIG_TMP_NAME);
+    let _ = std::fs::remove_file(&legacy);
+    let Ok(entries) = std::fs::read_dir(data_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if eunomia_fs::temp_files::is_app_tmp_file(name, CONFIG_FILE_NAME) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Re-emits each startup warning into the tracing file log as a `warn`
@@ -410,6 +480,45 @@ log_level = "info"
         let written = fs::read_to_string(&path).expect("the config file must exist");
         assert_eq!(written, EXPECTED_DEFAULT_TOML);
         assert_only_config_file(&root);
+    }
+
+    #[test]
+    fn crashed_run_staging_debris_is_swept_by_the_next_attempt() {
+        // The unique-name migration's debris story (D-557 reading 6):
+        // a crashed first run leaves a grammar-named staging file (and
+        // an older build left the fixed `.config.toml.tmp` spelling) —
+        // the next attempt sweeps both ahead of its own write, because
+        // nothing else cleans the data directory.
+        let (_temp, root) = empty_data_dir();
+        let grammar_debris = root.join(".config.toml.eunomia-deadbeef.tmp");
+        fs::write(&grammar_debris, b"half-written debris")
+            .expect("writing grammar debris must work");
+        let legacy_debris = root.join(".config.toml.tmp");
+        fs::write(&legacy_debris, b"legacy debris").expect("writing legacy debris must work");
+        // A foreign staging name (another target's grammar) and a
+        // foreign near-miss must stay untouched.
+        let foreign_target = root.join(".log.txt.eunomia-01234567.tmp");
+        fs::write(&foreign_target, b"foreign").expect("writing foreign debris must work");
+        let foreign_near_miss = root.join(".config.toml.eunomia-ABCDEF12.tmp");
+        fs::write(&foreign_near_miss, b"foreign").expect("writing foreign debris must work");
+
+        let (config, warnings) =
+            load_or_create(&root).expect("the next attempt must create the config");
+
+        assert_eq!(config, AppConfig::default());
+        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+        assert!(
+            !grammar_debris.exists() && !legacy_debris.exists(),
+            "this target's debris (both spellings) is swept"
+        );
+        assert!(
+            foreign_target.exists() && foreign_near_miss.exists(),
+            "a foreign staging name is never claimed"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("config.toml")).expect("the config must exist"),
+            EXPECTED_DEFAULT_TOML
+        );
     }
 
     #[test]
@@ -594,9 +703,9 @@ log_level = "info"
         // that reports it differs by OS (Unix reads ENOTDIR and stops
         // in the read arm; Windows reads ERROR_PATH_NOT_FOUND, which
         // is `ErrorKind::NotFound`, so the seam continues into the
-        // create arm and fails writing the `.tmp` sibling — the write
-        // arm's own failure mode is covered separately by the
-        // read-only-parent test below). The layout step would
+        // create arm and fails creating the grammar-named staging file
+        // — the write arm's own failure mode is covered separately by
+        // the read-only-parent test below). The layout step would
         // normally have aborted first; the seam still surfaces its
         // own failure instead of pretending.
         let temp = tempfile::tempdir().expect("failed to create a temp directory");
@@ -611,10 +720,11 @@ log_level = "info"
         // panic) and the message points at the data root's config
         // file — what the startup abort prints. The root + file-name
         // check states the platform-neutral intent once; each OS then
-        // pins its arm's exact, deterministic path spelling — the
-        // final `config.toml` on Unix (read arm), the
-        // `.config.toml.tmp` sibling on Windows (create arm) — so a
-        // drift onto the wrong arm or the wrong file fails loudly.
+        // pins its arm's exact, deterministic path shape — the final
+        // `config.toml` on Unix (read arm), the GRAMMAR staging name
+        // (`.config.toml.eunomia-<token>.tmp`, the D-557 primitive's
+        // unique name) on Windows (create arm) — so a drift onto the
+        // wrong arm or the wrong file fails loudly.
         let error = result.expect_err("a read under a regular file must fail");
         let expected_root = root.display().to_string();
         let message = error.to_string();
@@ -626,15 +736,26 @@ log_level = "info"
         #[cfg(unix)]
         let exact_path = root.join("config.toml").display().to_string();
         #[cfg(windows)]
-        let exact_path = root.join(".config.toml.tmp").display().to_string();
-        // Every leg of the CI matrix is unix or windows; the fallback
-        // only keeps the test compiling on any other target.
-        #[cfg(not(any(unix, windows)))]
-        let exact_path = root.join("config.toml").display().to_string();
+        let staging_shape = format!(".{CONFIG_FILE_NAME}.eunomia-");
+        #[cfg(unix)]
         assert!(
             message.contains(&exact_path),
-            "the error must name the failing arm's exact path \
+            "the error must name the read arm's exact path \
              (`{exact_path}`), got: {error}"
+        );
+        #[cfg(windows)]
+        assert!(
+            {
+                let start = message
+                    .find(&staging_shape)
+                    .expect("the create arm's staging prefix must be in the message");
+                let close = message[start..]
+                    .find('`')
+                    .expect("the failing path is backquoted in the message");
+                message[start..start + close].ends_with(".tmp")
+            },
+            "the error must name the create arm's grammar staging name \
+             (`{staging_shape}<token>.tmp`), got: {error}"
         );
         assert!(
             error.source().is_some(),

@@ -27,16 +27,23 @@
 //! ERR-001 (`daily-YYYYMMDD.sqlite3`): [`daily_backup`] writes at most
 //! one copy per UTC day and keeps the last 7, reusing the
 //! pre-migration copy mechanics (staging, publication, retries — see
-//! [`run_migrations`] and DECISIONS.md D-038).
+//! [`run_migrations`] and DECISIONS.md D-038). The stage-and-publish
+//! skeleton itself is the `eunomia-fs` §9.5 primitive's since D-557
+//! (`StagingFile` + `publish_no_clobber` — the store→fs edge the
+//! owner's T-610 ruling opened for exactly this): a unique
+//! grammar-named staging file, owner-only from the moment it exists
+//! (D-545), RAII cleanup on every failure path, the link's §9.5 lock
+//! retries behind the platform gate, and the link's §9.5 step 5 (the
+//! parent-folder fsync, reported like the rename arm's).
 //!
 //! Every file this crate creates is owner-only on Unix (spec §13
 //! SEC-007): the database file is set to `0600` in [`open_db`] before
 //! the pragma chain — so no data is written through looser modes — and
-//! each backup copy in [`stage_and_link_copy`] is `0600` before the
-//! link publishes it under its final name (the copies hold the same
+//! each backup copy is `0600` from the staged temporary onward, before
+//! the link publishes it under its final name (the copies hold the same
 //! data as the database, so they share its sensitivity; DECISIONS.md
-//! D-048). On non-Unix platforms nothing is chmod'ed: the rights are
-//! inherited from the user profile (SEC-007). The backup
+//! D-048, D-545). On non-Unix platforms nothing is chmod'ed: the rights
+//! are inherited from the user profile (SEC-007). The backup
 //! *directory's* `0700` is the app layer's to enforce — directories
 //! belong to the data-directory layout (DECISIONS.md D-027), which
 //! this crate never creates.
@@ -46,6 +53,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use eunomia_fs::atomic::{
+    AtomicWriteError, FileLockedFailure, PublishOutcome, StagingFile, WriteFailed,
+};
 use jiff::Timestamp;
 use rusqlite::Connection;
 use rusqlite_migration::{M, Migrations};
@@ -377,50 +387,6 @@ fn set_owner_only_mode(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Pre-creates the staged backup temporary as an empty, owner-only
-/// (`0600`) file at `path` (D-545). This is what makes the copy
-/// owner-only *from the moment it exists*: SQLite's own creation of the
-/// `VACUUM INTO` target would take its 0644 default masked by the
-/// umask, and the whole dump is written before any later chmod could
-/// run — a window the staged copy (SEC-007's second layer) must not
-/// have. With the file created here, SQLite accepts an existing
-/// zero-length target (bundled 3.54.1: only a non-empty one is
-/// refused, `sqlite3.c:162410-162414`) and never changes an existing
-/// file's mode, so the mode set below holds through the whole write —
-/// a crash mid-copy included, which is exactly what the sweep finds on
-/// the next run. The `create_new` mode argument cannot be widened by
-/// the umask, only narrowed; the follow-up [`set_owner_only_mode`]
-/// converges the owner bits a restrictive umask could have stripped
-/// before SQLite opens the file. The caller removes a stale
-/// `.tmp` before calling this, so `create_new`'s `AlreadyExists` would
-/// mean the name was taken in that window — unreachable under the
-/// serialized-runs assumption, and reported like any other
-/// backup-write failure.
-///
-/// # Errors
-///
-/// Returns the raw [`io::Error`] of the create or the chmod; the call
-/// site maps it into [`BackupError::Io`].
-#[cfg(unix)]
-fn create_owner_only_temporary(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    set_owner_only_mode(path)
-}
-
-/// The non-Unix half of [`create_owner_only_temporary`]: SEC-007
-/// inherits the user profile's rights on Windows, so there is no mode
-/// to enforce and nothing is pre-created — SQLite creates the staged
-/// temporary itself, exactly as before (D-545, reading 3).
-#[cfg(not(unix))]
-fn create_owner_only_temporary(_path: &Path) -> io::Result<()> {
-    Ok(())
-}
-
 /// Whether `path` addresses a database SQLite keeps in a real file —
 /// the SEC-007 mode step applies to those only. The two non-file
 /// spellings of [`open_db`]'s path: `":memory:"` (an in-memory
@@ -572,11 +538,12 @@ pub fn open_db(path: &Path) -> Result<Connection, StorageError> {
 /// * a run that starts from a fresh database (`user_version = 0`, nothing
 ///   applied yet) writes no copies at all — there is no user state to
 ///   lose — including when it applies several migrations in one run;
-/// * the copy is written to a `.tmp` sibling and linked into place with
-///   a hard link (which fails instead of replacing an existing file), so
-///   a crash can never leave a half-written file under a final name and
-///   an existing copy is never overwritten; leftover `.tmp` files of
-///   crashed runs are swept at the start of the next upgrade run.
+/// * the copy is staged under a unique grammar name beside the final
+///   name and linked into place with a hard link (which fails instead
+///   of replacing an existing file), so a crash can never leave a
+///   half-written file under a final name and an existing copy is
+///   never overwritten; staging debris of crashed runs (both
+///   spellings) is swept at the start of the next upgrade run.
 ///
 /// The backup directory is a parameter, not a global: this crate does not
 /// know the data directory. The app layer creates `db-backups/` as part
@@ -674,9 +641,7 @@ fn migrate(
         }
         // Debris of crashed earlier runs (see `sweep_stale_temporaries`);
         // safe under the serialized-runs assumption.
-        sweep_stale_temporaries(backup_dir, |name| {
-            name.starts_with("pre-migration-v") && name.ends_with(".sqlite3.tmp")
-        })?;
+        sweep_stale_temporaries(backup_dir, is_pre_migration_staging_debris)?;
     }
     for target in (start + 1)..=latest {
         // A database that already carries a schema version is backed up
@@ -701,6 +666,17 @@ fn migrate(
         current = target;
     }
     Ok(backups)
+}
+
+/// Whether `name` is stale staging debris of a crashed pre-migration
+/// write, in either spelling (D-557): the grammar staging names whose
+/// target is a pre-migration copy name (the parser guarantees the
+/// exact grammar, the predicate the scheme), or the legacy fixed
+/// `.sqlite3.tmp` tail on the same prefix.
+fn is_pre_migration_staging_debris(name: &str) -> bool {
+    eunomia_fs::temp_files::tmp_file_target_name(name)
+        .is_some_and(|target| target.starts_with("pre-migration-v") && target.ends_with(".sqlite3"))
+        || (name.starts_with("pre-migration-v") && name.ends_with(".sqlite3.tmp"))
 }
 
 /// Formats `ts` as the filesystem-safe UTC stamp of a backup file name:
@@ -730,19 +706,23 @@ fn backup_file_name(source_version: usize, stamp: &str, attempt: u32) -> String 
 const BACKUP_NAME_ATTEMPT_CAP: u32 = 1000;
 
 /// Removes leftover staging files of crashed earlier backup writes —
-/// the `.tmp` debris this scheme's names leave behind (`is_own_debris`
-/// decides what belongs to the scheme: the pre-migration copies match
-/// their prefix, the daily copies their strict name pattern).
+/// the debris this scheme's staging leaves behind, in BOTH spellings
+/// (D-557): the grammar names of this scheme's own targets (a unique
+/// `.eunomia-<token>.tmp` staging file of a crashed run — claimed
+/// through the grammar parser plus the scheme's target predicate, so
+/// a foreign grammar-shaped file is never touched) and the legacy
+/// FIXED `<name>.sqlite3.tmp` spelling a pre-T-597 build left (the
+/// old predicates, kept verbatim so an older crashed run's debris
+/// does not outlive its spelling).
 ///
-/// A crash between `VACUUM INTO` and the final link leaves a
-/// `<name>.sqlite3.tmp` file; the next run of the same kind lands
-/// on a fresh name (or finds its copy already present), so without
-/// this sweep the debris would accumulate. Foreign `.tmp` files —
-/// anything the predicate does not claim — are deliberately untouched.
-/// Runs are serialized (see [`migrate`] and [`daily_backup`]), so a
-/// `.tmp` matching the pattern can only be stale. Individual removal
-/// failures are ignored: a held file must not block the run, and the
-/// write path never reuses its exact name.
+/// A crash between `VACUUM INTO` and the final link leaves a staging
+/// file; the next run of the same kind lands on a fresh token (or
+/// finds its copy already present), so without this sweep the debris
+/// would accumulate. Foreign files — anything the predicates do not
+/// claim — are deliberately untouched. Runs are serialized (see
+/// [`migrate`] and [`daily_backup`]), so a matching name can only be
+/// stale. Individual removal failures are ignored: a held file must
+/// not block the run, and the write path never reuses its exact name.
 fn sweep_stale_temporaries(
     backup_dir: &Path,
     is_own_debris: impl Fn(&str) -> bool,
@@ -814,16 +794,16 @@ fn is_transient_hold(err: &std::io::Error) -> bool {
 
 /// Writes a `VACUUM INTO` copy of the database into `backup_dir`.
 ///
-/// The copy is staged under a `.tmp` sibling of the final name and linked
-/// into place with [`std::fs::hard_link`] (see [`stage_and_link_copy`]):
-/// unlike a rename, which silently replaces an existing destination on
-/// every supported platform, a hard link fails if the final name exists
-/// — so an existing copy is never overwritten even in the window between
-/// the name search and the link. A crash mid-copy leaves the `.tmp`
+/// The copy is staged under a unique grammar name beside the final
+/// name and linked into place (see [`stage_and_link_copy`]): unlike a
+/// rename, which silently replaces an existing destination on every
+/// supported platform, a hard link fails if the final name exists — so
+/// an existing copy is never overwritten even in the window between
+/// the name search and the link. A crash mid-copy leaves the staging
 /// file for the sweep (owner-only on Unix, where it was pre-created
 /// that way — see [`stage_and_link_copy`]; the profile's inherited
-/// rights on Windows), and the next run removes it; the final name only
-/// ever appears complete.
+/// rights on Windows), and the next run removes it; the final name
+/// only ever appears complete.
 fn vacuum_into_backup(
     conn: &Connection,
     backup_dir: &Path,
@@ -876,121 +856,118 @@ enum CopyPublication {
     NameTaken,
 }
 
-/// Stages one `VACUUM INTO` copy of `conn`'s database at
-/// `<final_path>.tmp` and links it into place — the publication
-/// mechanics both backup schemes share (the pre-migration copies,
-/// DB-004, and the daily copies, ERR-001; DECISIONS.md D-038).
+/// Stages one `VACUUM INTO` copy of `conn`'s database beside
+/// `final_path` and links it into place — the publication mechanics
+/// both backup schemes share (the pre-migration copies, DB-004, and
+/// the daily copies, ERR-001; DECISIONS.md D-038), drawn from the
+/// `eunomia-fs` §9.5 primitives since D-557 (the store→fs edge of the
+/// owner's T-610 ruling — the audit's P2-6: the stage-and-rename
+/// skeleton typed a fourth time was the finding).
 ///
-/// The staging and link discipline: the copy is written to the `.tmp`
-/// sibling, which is pre-created empty at owner-only mode (`0600`,
-/// SEC-007, Unix — see [`create_owner_only_temporary`]) *before*
-/// `VACUUM INTO` runs: a leftover `.tmp` at that exact name can only be
-/// stale debris of a crashed earlier run — the callers serialize their
-/// runs — and is removed first, SQLite accepts an existing zero-length
-/// target while refusing a non-empty one, and nothing in the copy
-/// changes the mode — so the temporary is owner-only from the moment it
-/// exists, a crash mid-copy included, and the published copy never
-/// carries wider bits. The mode is re-asserted before the link (the
-/// link shares the inode, so the published copy carries it). The link
-/// under the final name then fails rather than replaces an occupied
-/// destination, so the final name only ever appears complete and an
-/// existing copy is never overwritten. Filesystem mutations retry the
-/// spec §9.5 backoff (see [`retry_transient_hold`]); once the link is
-/// in place the temporary's removal is best-effort — the copy is
-/// complete, a file some scanner keeps holding must not fail it, and
-/// the sweep collects the leftover.
+/// The staging and link discipline: the copy is staged under a UNIQUE
+/// grammar name (`.<final name>.eunomia-<token>.tmp`, a fresh token
+/// per run, so a crashed run's debris cannot collide with this
+/// attempt — the debris is the run-start sweep's, not a remove-first
+/// step), pre-created empty at owner-only mode (`0600`, SEC-007, Unix
+/// — [`StagingFile::create_owner_only`], D-545's mechanism moved into
+/// the primitive) *before* the handle is released and `VACUUM INTO`
+/// writes the path: SQLite accepts an existing zero-length target
+/// while refusing a non-empty one, and nothing in the copy changes the
+/// mode — so the temporary is owner-only from the moment it exists, a
+/// crash mid-copy included, and the published copy never carries wider
+/// bits. The mode is re-asserted before the link (the link shares the
+/// inode, so the published copy carries it). The link under the final
+/// name then fails rather than replaces an occupied destination, so
+/// the final name only ever appears complete and an existing copy is
+/// never overwritten; its Windows lock retries and its Unix
+/// parent-folder fsync (§9.5 step 5, reported — the same durability
+/// step the rename arm carries, D-557 round 1) ride the primitive
+/// behind the platform gates. Every failure path removes
+/// the staged file through the primitive's own guard (RAII — §9.5
+/// step 7); once the link is in place the temporary's removal is
+/// best-effort — the copy is complete, a file some scanner keeps
+/// holding must not fail it, and the sweep collects the leftover.
 fn stage_and_link_copy(
     conn: &Connection,
     final_path: &Path,
 ) -> Result<CopyPublication, StorageError> {
-    let mut tmp_name = final_path.as_os_str().to_os_string();
-    tmp_name.push(".tmp");
-    let tmp_path = PathBuf::from(tmp_name);
+    // The staged copy: the fs crate's primitive, owner-only from the
+    // moment it exists (D-545's mechanism — the creation mode the
+    // umask can only narrow, converged before the external writer
+    // opens the file).
+    let mut staging = StagingFile::create_owner_only(final_path)
+        .map_err(|error| backup_write_failure(error, final_path))?;
+    // SQLite owns the path's content from here: the handle closes, the
+    // guard stays armed.
+    staging.close_handle();
 
-    if let Err(err) = retry_transient_hold(|| std::fs::remove_file(&tmp_path))
-        && err.kind() != io::ErrorKind::NotFound
-    {
-        return Err(StorageError::Backup {
+    let tmp_str = staging
+        .path()
+        .to_str()
+        .ok_or_else(|| StorageError::Backup {
             path: final_path.to_owned(),
-            source: BackupError::Io(err),
-        });
-    }
-
-    let tmp_str = tmp_path.to_str().ok_or_else(|| StorageError::Backup {
-        path: final_path.to_owned(),
-        source: BackupError::Io(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the backup path is not valid UTF-8",
-        )),
-    })?;
-
-    // SEC-007, first half (D-545): the temporary is owner-only from the
-    // moment it exists — pre-created empty at `0600` before `VACUUM
-    // INTO` writes the database into it. On non-Unix platforms nothing
-    // is pre-created and SQLite creates the file itself (the profile's
-    // inherited rights are the SEC-007 answer there).
-    if let Err(err) = create_owner_only_temporary(&tmp_path) {
-        // Best-effort cleanup; a surviving `.tmp` stays recognizable.
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(StorageError::Backup {
-            path: final_path.to_owned(),
-            source: BackupError::Io(err),
-        });
-    }
+            source: BackupError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the backup path is not valid UTF-8",
+            )),
+        })?;
 
     if let Err(err) = conn.execute("VACUUM INTO ?1", [tmp_str]) {
-        // Best-effort cleanup; a surviving `.tmp` stays recognizable.
-        let _ = std::fs::remove_file(&tmp_path);
+        // The staging guard's drop removes the (possibly partial)
+        // staged copy — the RAII cleanup, not a spelled-out removal.
         return Err(StorageError::Backup {
             path: final_path.to_owned(),
             source: BackupError::Sqlite(err),
         });
     }
     // SEC-007, second half: the mode re-asserted before publication.
-    // The temporary was created owner-only above (see
-    // [`create_owner_only_temporary`]) and nothing in the copy changed
-    // it, so this chmod is the belt, not the moment the file becomes
-    // owner-only — the link shares the inode, so the published copy
-    // carries this mode, and anything that drifted between creation
-    // and here converges anyway. Failure is a backup-write failure,
-    // not an open failure, hence `BackupError::Io` rather than
-    // `StorageError::Permissions`; the staged temporary is removed
-    // best-effort like every other failure path of this function, so
-    // a chmod-rejecting filesystem does not leave a copy of the
-    // database behind.
-    set_owner_only_mode(&tmp_path).map_err(|source| {
-        let _ = std::fs::remove_file(&tmp_path);
-        StorageError::Backup {
+    // The temporary was created owner-only above and nothing in the
+    // copy changed it, so this chmod is the belt, not the moment the
+    // file becomes owner-only — the link shares the inode, so the
+    // published copy carries this mode, and anything that drifted
+    // between creation and here converges anyway. Failure is a
+    // backup-write failure, not an open failure, hence
+    // `BackupError::Io` rather than `StorageError::Permissions`; the
+    // staged temporary is removed by its guard, so a chmod-rejecting
+    // filesystem does not leave a copy of the database behind.
+    set_owner_only_mode(staging.path()).map_err(|source| StorageError::Backup {
+        path: final_path.to_owned(),
+        source: BackupError::Io(source),
+    })?;
+    match staging
+        .publish_no_clobber(final_path)
+        .map_err(|error| backup_write_failure(error, final_path))?
+    {
+        PublishOutcome::Published => Ok(CopyPublication::Linked),
+        PublishOutcome::NameTaken => Ok(CopyPublication::NameTaken),
+    }
+}
+
+/// Maps the staging primitive's refusal into this module's backup
+/// error: the OS-level failure rides as [`BackupError::Io`] over the
+/// FINAL path (this scheme's error contract names the copy, never the
+/// staging file — the caller's log line points at the artifact). The
+/// name refusal is unreachable for this scheme's generated names and
+/// surfaces as an invalid-input OS error — a contract violation
+/// reported, never swallowed.
+fn backup_write_failure(error: AtomicWriteError, final_path: &Path) -> StorageError {
+    match error {
+        AtomicWriteError::WriteFailed(WriteFailed { source, .. }) => StorageError::Backup {
             path: final_path.to_owned(),
             source: BackupError::Io(source),
-        }
-    })?;
-    match retry_transient_hold(|| std::fs::hard_link(&tmp_path, final_path)) {
-        Ok(()) => {}
-        // A file appeared under the name in the window between the
-        // caller's check and the link. This branch is defensive — under
-        // the serialized-runs assumption nothing else creates files
-        // here — and is deliberately not covered by a test.
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Ok(CopyPublication::NameTaken);
-        }
-        Err(err) => {
-            // Best-effort cleanup of the staged temporary; a survivor
-            // stays recognizable (the sweep removes it).
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(StorageError::Backup {
-                path: final_path.to_owned(),
-                source: BackupError::Io(err),
-            });
-        }
+        },
+        AtomicWriteError::FileLocked(FileLockedFailure { source, .. }) => StorageError::Backup {
+            path: final_path.to_owned(),
+            source: BackupError::Io(source),
+        },
+        other => StorageError::Backup {
+            path: final_path.to_owned(),
+            source: BackupError::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                other.to_string(),
+            )),
+        },
     }
-    // The final name is complete now; the temporary link is pure
-    // debris, so its removal is best-effort: a file a scanner keeps
-    // holding must not fail an otherwise finished copy (the sweep
-    // removes the leftover on a later run).
-    let _ = retry_transient_hold(|| std::fs::remove_file(&tmp_path));
-    Ok(CopyPublication::Linked)
 }
 
 // ---- Daily startup copies (spec §10 ERR-001) --------------------------------
@@ -1059,9 +1036,10 @@ pub enum DailyBackupOutcome {
 ///   create a second copy. The check is the file name; the copy is
 ///   never opened.
 /// * **Publication** — the copy is staged and linked by the shared
-///   D-038 mechanics ([`stage_and_link_copy`]): `.tmp` staging,
-///   `hard_link` publication that refuses to replace an existing file,
-///   §9.5 retries, and a sweep of this scheme's stale `.tmp` debris at
+///   D-038 mechanics ([`stage_and_link_copy`]): unique grammar-name
+///   staging, `hard_link` publication that refuses to replace an
+///   existing file, the Windows lock retries behind the platform gate,
+///   and a sweep of this scheme's staging debris (both spellings) at
 ///   the start of the run (the sweep is the one thing a no-op run may
 ///   still remove — crashed-run debris, never a copy).
 /// * **Retention** — after a copy is *written*, daily copies beyond
@@ -1127,13 +1105,17 @@ pub fn daily_backup(
     }
 }
 
-/// Whether `name` is stale `.tmp` debris of a crashed daily write: the
-/// `.tmp`-stripped name is a full daily copy name of this scheme
-/// (`daily-<8 digits>.sqlite3`). Stricter than a prefix match on
-/// purpose: `daily-notes.sqlite3.tmp` is not this scheme's file and
-/// stays untouched, exactly like the retention's name policy.
+/// Whether `name` is stale `.tmp` debris of a crashed daily write, in
+/// either spelling (D-557): the grammar staging names whose target is
+/// a full daily copy name of this scheme (`daily-<8 digits>.sqlite3`
+/// — the parser guarantees the exact grammar), or the legacy fixed
+/// spelling (the `.tmp`-stripped name is a full daily name). Stricter
+/// than a prefix match on purpose: `daily-notes.sqlite3.tmp` is not
+/// this scheme's file and stays untouched, exactly like the
+/// retention's name policy.
 fn is_daily_debris(name: &str) -> bool {
-    name.strip_suffix(".tmp").is_some_and(is_daily_copy_name)
+    eunomia_fs::temp_files::tmp_file_target_name(name).is_some_and(is_daily_copy_name)
+        || name.strip_suffix(".tmp").is_some_and(is_daily_copy_name)
 }
 
 /// Removes the oldest daily copies beyond [`DAILY_BACKUPS_KEPT`],
@@ -1968,7 +1950,14 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_temp_file_is_removed_before_the_copy_is_written() {
+    fn crashed_run_staging_debris_no_longer_blocks_the_copy() {
+        // D-557's division: the staging name is unique per run (a fresh
+        // token), so a crashed run's debris — either spelling — can
+        // neither block the copy nor be collided with; the RUN-LEVEL
+        // sweep owns its removal (pinned by the sweep tests below and
+        // the daily-debris battery). The stage-level truth this test
+        // pins: the copy lands complete over a debris-laden directory,
+        // and the debris is left for the sweep, not claimed here.
         let dir = temp_dir("stale-tmp");
         let db_path = dir.join("db.sqlite3");
         let backup_dir = dir.join("db-backups");
@@ -1976,20 +1965,28 @@ mod tests {
         let conn = Connection::open(&db_path).unwrap();
         conn.execute("CREATE TABLE t (x TEXT)", []).unwrap();
 
-        // The debris of a crashed earlier run: a `.tmp` under the exact
-        // name this stamp produces.
-        let stale_tmp = backup_dir.join("pre-migration-v1-20261118T101500123Z.sqlite3.tmp");
-        fs::write(&stale_tmp, b"half-written debris").unwrap();
+        // The debris of a crashed earlier run: the grammar name a
+        // post-T-597 crash leaves, and the legacy fixed spelling an
+        // older build's crash left.
+        let grammar_stale =
+            backup_dir.join(".pre-migration-v1-20261118T101500123Z.sqlite3.eunomia-deadbeef.tmp");
+        fs::write(&grammar_stale, b"half-written debris").unwrap();
+        let legacy_stale = backup_dir.join("pre-migration-v1-20261118T101500123Z.sqlite3.tmp");
+        fs::write(&legacy_stale, b"legacy debris").unwrap();
 
         let backup = vacuum_into_backup(&conn, &backup_dir, 1, "20261118T101500123Z")
-            .expect("the stale temporary file must not block the copy");
+            .expect("the debris must not block the copy");
         assert_eq!(
             backup,
             backup_dir.join("pre-migration-v1-20261118T101500123Z.sqlite3")
         );
+        // The division of labor is falsifiable: the stage level claims
+        // NOTHING (a fresh token cannot collide, so there is nothing
+        // to remove) — the debris survives for the run-level sweep,
+        // which the sweep tests below pin.
         assert!(
-            !stale_tmp.exists(),
-            "the stale temporary file is gone after the run"
+            grammar_stale.exists() && legacy_stale.exists(),
+            "the stage level claims no debris: the run-level sweep owns it"
         );
 
         let copy = Connection::open(&backup).unwrap();
@@ -2161,12 +2158,23 @@ mod tests {
         let backup_dir = dir.join("db-backups");
         fs::create_dir(&backup_dir).unwrap();
 
-        // Debris of a crashed earlier run, plus a foreign `.tmp` the
-        // sweep must not touch (it is not this crate's naming pattern).
-        let stale = backup_dir.join("pre-migration-v1-20000101T000000000Z.sqlite3.tmp");
-        fs::write(&stale, b"half-written debris").unwrap();
+        // Debris of crashed earlier runs in BOTH spellings (D-557): the
+        // grammar staging name a post-T-597 crash leaves, the legacy
+        // fixed `.sqlite3.tmp` an older build left — plus the foreign
+        // files the sweep must not touch: a foreign `.tmp`, a grammar
+        // name of a foreign target, and a grammar near-miss whose
+        // token is not the grammar's.
+        let grammar_stale =
+            backup_dir.join(".pre-migration-v1-20000101T000000000Z.sqlite3.eunomia-0f1e2d3c.tmp");
+        fs::write(&grammar_stale, b"half-written debris").unwrap();
+        let legacy_stale = backup_dir.join("pre-migration-v1-20000101T000000000Z.sqlite3.tmp");
+        fs::write(&legacy_stale, b"legacy debris").unwrap();
         let foreign = backup_dir.join("user-notes.txt.tmp");
         fs::write(&foreign, b"user data").unwrap();
+        let foreign_grammar = backup_dir.join(".user-notes.txt.eunomia-01234567.tmp");
+        fs::write(&foreign_grammar, b"user data").unwrap();
+        let foreign_token = backup_dir.join(".pre-migration-v2-notes.sqlite3.eunomia-ABCDEF12.tmp");
+        fs::write(&foreign_token, b"user data").unwrap();
 
         let set_v1 = set_of(&["CREATE TABLE t1 (x TEXT)"]);
         {
@@ -2178,11 +2186,18 @@ mod tests {
         {
             let mut conn = Connection::open(&db_path).unwrap();
             migrate(&mut conn, &set_v2, &backup_dir)
-                .expect("the stale temporary must not block the upgrade");
+                .expect("the stale temporaries must not block the upgrade");
         }
 
-        assert!(!stale.exists(), "the crate's stale temporary is swept");
-        assert!(foreign.exists(), "a foreign .tmp file is untouched");
+        assert!(
+            !grammar_stale.exists() && !legacy_stale.exists(),
+            "the crate's staging debris is swept in both spellings"
+        );
+        assert!(
+            foreign.exists() && foreign_grammar.exists() && foreign_token.exists(),
+            "foreign files are untouched: a plain .tmp, another target's \
+             grammar name, and a grammar near-miss"
+        );
 
         let conn = Connection::open(&db_path).unwrap();
         assert_eq!(user_version(&conn), 2);
@@ -2613,16 +2628,25 @@ mod tests {
         let dir = temp_dir("daily-sweep");
         let backup_dir = dir.join("db-backups");
         fs::create_dir(&backup_dir).unwrap();
-        // Debris of a crashed daily run (a full daily name plus the
-        // staging suffix), near-miss names that must NOT be claimed
-        // (a daily-shaped word, another scheme's debris), and a
-        // finished daily copy that must not be touched.
-        let stale = backup_dir.join("daily-20260101.sqlite3.tmp");
-        fs::write(&stale, b"half-written debris").unwrap();
+        // Debris of crashed daily runs in BOTH spellings (D-557): the
+        // legacy staging suffix (a full daily name plus `.tmp`) and the
+        // grammar staging name of a full daily target. Near-miss names
+        // that must NOT be claimed: a daily-shaped word (either
+        // spelling), another scheme's debris, a grammar name of a
+        // foreign target — and a finished daily copy that must not be
+        // touched.
+        let legacy_stale = backup_dir.join("daily-20260101.sqlite3.tmp");
+        fs::write(&legacy_stale, b"half-written debris").unwrap();
+        let grammar_stale = backup_dir.join(".daily-20260101.sqlite3.eunomia-0f1e2d3c.tmp");
+        fs::write(&grammar_stale, b"half-written debris").unwrap();
         let near_miss_word = backup_dir.join("daily-notes.sqlite3.tmp");
         fs::write(&near_miss_word, b"a user file in daily clothing").unwrap();
+        let near_miss_grammar = backup_dir.join(".daily-notes.sqlite3.eunomia-0f1e2d3c.tmp");
+        fs::write(&near_miss_grammar, b"a user file in daily clothing").unwrap();
         let foreign_scheme = backup_dir.join("pre-migration-v1-20000101T000000000Z.sqlite3.tmp");
         fs::write(&foreign_scheme, b"other scheme's debris").unwrap();
+        let foreign_grammar = backup_dir.join(".user-notes.txt.eunomia-01234567.tmp");
+        fs::write(&foreign_grammar, b"a user file").unwrap();
         let existing = backup_dir.join("daily-20261118.sqlite3");
         fs::write(&existing, b"today's copy").unwrap();
         let (_db_path, writer) = database_with_marker(&dir);
@@ -2633,16 +2657,18 @@ mod tests {
             "today's copy exists: {outcome:?}"
         );
         assert!(
-            !stale.exists(),
-            "the daily run sweeps its own `.tmp` debris"
+            !legacy_stale.exists() && !grammar_stale.exists(),
+            "the daily run sweeps its own staging debris in both spellings"
         );
         assert!(
-            near_miss_word.exists(),
-            "a `.tmp` that is not a full daily name is not this scheme's to delete"
+            near_miss_word.exists() && near_miss_grammar.exists(),
+            "a name that is not a full daily target (either spelling) is \
+             not this scheme's to delete"
         );
         assert!(
-            foreign_scheme.exists(),
-            "the pre-migration scheme's `.tmp` is the migration sweep's, not the daily run's"
+            foreign_scheme.exists() && foreign_grammar.exists(),
+            "the pre-migration scheme's debris and a foreign grammar name \
+             are not the daily run's to delete"
         );
         assert_eq!(
             fs::read(&existing).unwrap(),
@@ -2650,7 +2676,7 @@ mod tests {
             "an existing copy is never replaced or removed"
         );
 
-        // Windows: close the handle before removing the directory.
+        // Windows: close the handles before removing the directory.
         drop(writer);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -2714,7 +2740,19 @@ mod tests {
         );
         assert!(
             daily_names(&backup_dir).is_empty(),
-            "no copy and no debris survive the failure"
+            "no copy survives the failure"
+        );
+        // The staging names are dot-prefixed grammar names since D-557,
+        // invisible to `daily_names` — the debris claim needs its own
+        // filter (a `.tmp` tail, either spelling).
+        let debris: Vec<String> = fs::read_dir(&backup_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(
+            debris.is_empty(),
+            "no staging debris survives the failure: {debris:?}"
         );
 
         // Windows: close the handle before removing the directory.
@@ -2935,24 +2973,27 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_staged_copy_is_owner_only_while_vacuum_into_writes_it() {
-        // The staged `.tmp` holds the database's full content *while*
+        // The staged temporary holds the database's full content *while*
         // `VACUUM INTO` writes it, so its mode must be `0600` from the
         // moment it exists — not only after the copy (D-545; the
         // audit's P3: SQLite created the file itself at its
         // `0644`-and-umask default and the copy sat wide for the whole
-        // write). The window is observed with a watcher thread: while
-        // the staging step runs on the main thread, the watcher stats
-        // the temporary in a poll loop. SQLite accepts an existing
+        // write). D-557 moved the pre-create into the fs crate's
+        // `StagingFile::create_owner_only` — the mechanism is the
+        // primitive's now, the guarantee is this test's still. The
+        // staging name is token-unique (the grammar), so the watcher
+        // scans the directory for this target's grammar name instead of
+        // statting a fixed path. SQLite accepts an existing
         // zero-length target and never changes an existing file's
         // mode, so unchanged `0600` observations bracket the window.
         // The payload below makes the copy last tens of milliseconds,
         // so the observations cover it many times over instead of
-        // depending on a lucky poll. The dropped-pre-create mutant
-        // (SQLite creates the file itself) is visible whenever the
-        // umask leaves a group or other bit — the exact-`0600`
-        // assertion fails on the mutant's `0644` observation under the
-        // usual `0022`; a maximally restrictive umask would
-        // coincidentally mask it.
+        // depending on a lucky poll. The mutant (staging at the default
+        // mode instead of owner-only — the moved D-545 mutant) is
+        // visible whenever the umask leaves a group or other bit — the
+        // exact-`0600` assertion fails on the mutant's `0644`
+        // observation under the usual `0022`; a maximally restrictive
+        // umask would coincidentally mask it.
         use std::os::unix::fs::PermissionsExt;
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
@@ -2963,7 +3004,7 @@ mod tests {
         let backup_dir = dir.join("db-backups");
         fs::create_dir(&backup_dir).unwrap();
         let final_path = backup_dir.join("copy-under-write.sqlite3");
-        let tmp_path = backup_dir.join("copy-under-write.sqlite3.tmp");
+        const TARGET_NAME: &str = "copy-under-write.sqlite3";
 
         let (_db_path, mut writer) = database_with_marker(&dir);
         // A payload big enough that the copy outlasts the watcher's
@@ -2997,11 +3038,25 @@ mod tests {
         let watcher = {
             let stop = Arc::clone(&stop);
             let observations = Arc::clone(&observations);
+            let backup_dir = backup_dir.clone();
             thread::spawn(move || {
                 loop {
-                    if let Ok(meta) = fs::metadata(&tmp_path) {
-                        let mode = meta.permissions().mode() & 0o777;
-                        observations.lock().unwrap().push((meta.len(), mode));
+                    // The staged name is token-unique: find it by the
+                    // grammar matcher for this target, not by a fixed
+                    // path.
+                    if let Ok(entries) = fs::read_dir(&backup_dir) {
+                        for entry in entries.flatten() {
+                            let name = entry.file_name();
+                            let Some(name) = name.to_str() else {
+                                continue;
+                            };
+                            if eunomia_fs::temp_files::is_app_tmp_file(name, TARGET_NAME)
+                                && let Ok(meta) = entry.metadata()
+                            {
+                                let mode = meta.permissions().mode() & 0o777;
+                                observations.lock().unwrap().push((meta.len(), mode));
+                            }
+                        }
                     }
                     if stop.load(Ordering::Acquire) {
                         return;
