@@ -518,7 +518,6 @@ fn the_success_run_stamps_finishes_journals_and_recalculates() {
 
     // §9.4 phase 4 step 3: the verdict, the counters, the finish.
     let row = run_row_of(&app, &run_id);
-    assert_eq!(outcome.run.status, SyncRunStatus::Success);
     assert_eq!(row.status, SyncRunStatus::Success);
     assert_eq!(row.finished_at.as_deref(), Some(FIRST_FINISH_AT));
     assert_eq!(row.projects_total, 2);
@@ -743,7 +742,6 @@ fn retention_applies_the_settings_limit_inside_the_finish() {
         .expect("counting the record statuses must work")
     };
     assert_eq!((pruned, ok), (1, 2));
-    assert_eq!(outcome.run.status, SyncRunStatus::Success);
     assert_eq!(run_row_of(&app, &run_id).status, SyncRunStatus::Success);
 }
 
@@ -858,7 +856,6 @@ fn a_retention_refusal_is_reported_and_never_changes_the_verdict() {
         .expect("counting the ok records must work")
     };
     assert_eq!(ok_records, 2, "both records keep their ok status");
-    assert_eq!(outcome.run.status, SyncRunStatus::Success);
     assert_eq!(run_row_of(&app, &run_id).status, SyncRunStatus::Success);
 }
 
@@ -934,7 +931,6 @@ fn a_hostile_backup_path_cell_reports_class_and_record_id_only() {
         1,
         "the refused cell is reported, exactly once"
     );
-    assert_eq!(outcome.run.status, SyncRunStatus::Success);
     assert_eq!(run_row_of(&app, &run_id).status, SyncRunStatus::Success);
 
     // The payload discipline, on both surfaces that carry the report:
@@ -999,14 +995,14 @@ fn a_partial_run_keeps_the_overall_success_time_and_restamps_the_unchanged() {
 
     // Run 1: both written, finished at the first instant.
     let (first_run, first_phase1) = chain_through_phase3(&app, temp.path());
-    let (first_outcome, first_dirty, _first_seam_saw) = run_phase4_counting(
+    let (_first_outcome, first_dirty, _first_seam_saw) = run_phase4_counting(
         &app,
         &first_phase1,
         &first_run,
         temp.path(),
         first_finish_instant(),
     );
-    assert_eq!(first_outcome.run.status, SyncRunStatus::Success);
+    assert_eq!(run_row_of(&app, &first_run).status, SyncRunStatus::Success);
     assert_eq!(first_dirty, 1);
     let first_fingerprints = fingerprints_of(&app, &first_run);
 
@@ -1030,7 +1026,7 @@ fn a_partial_run_keeps_the_overall_success_time_and_restamps_the_unchanged() {
         "the fixture's premise: exactly one skipped project"
     );
     const SECOND_FINISH_AT: &str = "2026-11-21T12:15:00.789Z";
-    let (second_outcome, second_dirty, second_seam_saw) = run_phase4_counting(
+    let (_second_outcome, second_dirty, second_seam_saw) = run_phase4_counting(
         &app,
         &second_phase1,
         &second_run,
@@ -1041,7 +1037,6 @@ fn a_partial_run_keeps_the_overall_success_time_and_restamps_the_unchanged() {
     );
 
     let row = run_row_of(&app, &second_run);
-    assert_eq!(second_outcome.run.status, SyncRunStatus::Partial);
     assert_eq!(row.status, SyncRunStatus::Partial);
     assert_eq!(row.finished_at.as_deref(), Some(SECOND_FINISH_AT));
     assert_eq!(row.projects_written, 0);
@@ -1226,7 +1221,7 @@ fn a_run_where_nobody_was_written_or_unchanged_fails() {
     .expect("phase 3 must walk past the refusals");
     drop(phase0);
 
-    let (outcome, _dirty_calls, seam_saw) = run_phase4_counting(
+    let (_outcome, _dirty_calls, seam_saw) = run_phase4_counting(
         &app,
         &phase1,
         &phase3.run_id,
@@ -1235,7 +1230,6 @@ fn a_run_where_nobody_was_written_or_unchanged_fails() {
     );
 
     let row = run_row_of(&app, &phase3.run_id);
-    assert_eq!(outcome.run.status, SyncRunStatus::Failed);
     assert_eq!(row.status, SyncRunStatus::Failed);
     assert_eq!(row.finished_at.as_deref(), Some(FIRST_FINISH_AT));
     assert_eq!(row.projects_written, 0);
@@ -1282,7 +1276,6 @@ fn the_empty_run_finishes_success_with_the_message() {
         run_phase4_counting(&app, &phase1, &run_id, temp.path(), first_finish_instant());
 
     let row = run_row_of(&app, &run_id);
-    assert_eq!(outcome.run.status, SyncRunStatus::Success);
     assert_eq!(row.status, SyncRunStatus::Success);
     assert_eq!(row.finished_at.as_deref(), Some(FIRST_FINISH_AT));
     assert_eq!(row.projects_total, 0);
@@ -1550,11 +1543,6 @@ fn a_retention_service_refusal_is_swallowed_into_the_report() {
         run_phase4_counting(&app, &phase1, &run_id, temp.path(), first_finish_instant());
 
     assert_eq!(
-        outcome.run.status,
-        SyncRunStatus::Success,
-        "the service refusal never fails the run"
-    );
-    assert_eq!(
         seam_saw,
         Some(("success".to_owned(), Some(FIRST_FINISH_AT.to_owned())))
     );
@@ -1584,7 +1572,11 @@ fn a_retention_service_refusal_is_swallowed_into_the_report() {
         .expect("counting the ok records must work")
     };
     assert_eq!(ok_records, 2, "no record was marked pruned");
-    assert_eq!(run_row_of(&app, &run_id).status, SyncRunStatus::Success);
+    assert_eq!(
+        run_row_of(&app, &run_id).status,
+        SyncRunStatus::Success,
+        "the service refusal never fails the run"
+    );
 }
 
 #[test]
@@ -1730,11 +1722,6 @@ fn an_unreadable_retention_setting_is_swallowed_into_the_report() {
     let (outcome, _dirty_calls, _seam_saw) =
         run_phase4_counting(&app, &phase1, &run_id, temp.path(), first_finish_instant());
 
-    assert_eq!(
-        outcome.run.status,
-        SyncRunStatus::Success,
-        "an unreadable limit never fails the run"
-    );
     assert_eq!(outcome.retention.pruned, 0);
     assert_eq!(outcome.retention.failures.len(), 1);
     assert!(
@@ -1745,7 +1732,11 @@ fn an_unreadable_retention_setting_is_swallowed_into_the_report() {
         "the report names the unread keep limit, class-only: {:?}",
         outcome.retention.failures[0]
     );
-    assert_eq!(run_row_of(&app, &run_id).status, SyncRunStatus::Success);
+    assert_eq!(
+        run_row_of(&app, &run_id).status,
+        SyncRunStatus::Success,
+        "an unreadable limit never fails the run"
+    );
 }
 // ---- T-324: the partial run's mirror through the real phase -----
 
@@ -1791,7 +1782,7 @@ fn a_partial_run_mirrors_its_warn_entries_exactly_once() {
     // the run's verdict `partial`.
     fs::remove_dir_all(&second_repo).expect("removing the repo folder must work");
     let (second_run, second_phase1) = chain_through_phase3(&app, temp.path());
-    let (second_outcome, _second_dirty, _second_seam) = run_phase4_counting(
+    let (_second_outcome, _second_dirty, _second_seam) = run_phase4_counting(
         &app,
         &second_phase1,
         &second_run,
@@ -1800,7 +1791,7 @@ fn a_partial_run_mirrors_its_warn_entries_exactly_once() {
             .parse()
             .expect("the second finish instant must parse"),
     );
-    assert_eq!(second_outcome.run.status, SyncRunStatus::Partial);
+    assert_eq!(run_row_of(&app, &second_run).status, SyncRunStatus::Partial);
 
     // The journal side: the run's entries exist (the mirror's
     // referents) — the warn summary, the skipped project's warn row,

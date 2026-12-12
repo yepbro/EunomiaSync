@@ -93576,3 +93576,120 @@ push per md-discipline task that misses the rule. The md-discipline
 rule lives in the owner-local AGENTS.local.md, which an executor may
 not edit: the ruling is reported to the orchestrator to card for the
 owner, the same path D-195's doc-test addendum took.
+
+### D-580 — T-655: the phase-4 outcome's unread run-row payload goes — the D-556 audit's last surviving payload `allow(dead_code)` retires, the eleven `outcome.run.status` pins re-land on the committed rows — D-556's honest churn, now prescribed — 2026-12-12
+
+Problem: D-556's residual — the one `allow(dead_code)` that task left
+standing, `Phase4Outcome::run` (D-556 cited `sync_phase4.rs:167/175/531`;
+re-located before acting, rule 2: `sync/phase4.rs:167/175/540` after
+T-593's split): the finished run row rode the outcome under an allow
+whose reason text ("both production readers read the committed row;
+tested today") was TRUE — production readers zero (the pipeline's
+`sync/run.rs:599` consumer reads `retention`/`journal`/`dirty` only;
+the verdict is read back off the committed row, D-217's ruling), test
+readers 11 sites, all `sync_phase4_tests.rs` `outcome.run.status`
+asserts. T-634's review independently verified the doc claim — and
+this task's ТЗ makes the removal the prescription D-556's "Scope —
+`Phase4Outcome::run` stays" reading deliberately deferred.
+
+Readings taken before the code:
+
+- **Migration order (D-556's pattern, the compiler the oracle):** the
+  field, its allow and its constructor element die in
+  `sync/phase4.rs` first; the transaction closure's
+  `(run, retention, journal)` tuple shrinks to `(retention, journal)`
+  (`run` — the `finish_run` result — stays a local: `run_entry_shape`
+  reads its status for the summary entry's level/result); the
+  `SyncRun` import shrinks with the field. `cargo check --all-targets`
+  reddened at exactly the 11 census sites (`sync_phase4_tests.rs`
+  521, 746, 861, 937, 1009, 1044, 1238, 1285, 1553, 1734, 1803) — no
+  other reader anywhere; no reader survived by re-adding the field or
+  widening the struct; no intermediate compilable state.
+- **The repin is honest or it is nothing.** Nine of the 11 sites had
+  a committed-row pin carrying the same fact in the same test —
+  seven adjacent (521, 746, 861, 937, 1044, 1238, 1285), two at the
+  test's end (1553, 1734) — and their outcome pin was a duplicate
+  and dies; the two refusal-class messages ("the service refusal
+  never fails the run", "an unreadable limit never fails the run")
+  move verbatim onto those row pins. Two sites (1009, 1803) had no
+  row pin at all and re-land as
+  `run_row_of(&app, <the run's id>).status` asserts. Churn count:
+  11 sites (8 duplicate outcome pins deleted, 2 messages relocated
+  onto the surviving row pins, 2 pins re-landed). Every surviving
+  pin reads the row through the suite's own `run_row_of`
+  (`eunomia_store::sync_runs::get`) — the same source production
+  reads; no assertion narrowed, no edge case lost.
+- **Doc claims rewritten in place (rule 11):** the struct doc's "the
+  finished run row and the three never-fatal reports" now says the
+  outcome carries the three reports alone and names why (the
+  committed row is the verdict's record; production reads it back off
+  the store, T-121/D-217); the field's own doc and allow die with the
+  field. No other sentence in the module, the suite or `docs/`
+  justified the field (grepped "finished run row", "Phase4Outcome").
+
+Falsifiability (rule 4, the card's mutation acceptance): the verdict
+semantics in the committed row were mutated at the store's
+`finish_run` (`crates/eunomia-store/src/sync_runs.rs:1478`, the
+all-good arm's `SyncRunStatus::Success` → `Partial`); the filtered
+run of
+`a_partial_run_keeps_the_overall_success_time_and_restamps_the_unchanged`
+reddened at exactly the re-landed pin (`sync_phase4_tests.rs:1005`,
+`left: Partial, right: Success` — the committed row's mutated verdict
+against the pinned one). The mutation was reverted byte-identical
+(sha256 `2e7c07a9…e0fb3840` re-checked) and the same filtered run
+went green.
+
+Checks: the full chain gates on exit codes — fmt 0; clippy
+`--workspace --all-targets -D warnings` 0; nextest 2446/2447 passed
+with `--no-fail-fast --test-threads=4`; doc-tests exit 0 (94+12
+across the workspace); cargo-deny green, no new ignores; prettier
+green. The one nextest red is PRE-EXISTING on main and outside this
+task's file scope: `tests::export_bindings_are_up_to_date` — commit
+`6599662` (T-608, the rule-11 doc sweep) rewrote the
+`DbViolationDetail` doc comment at `db_verify.rs:160-165`, a
+specta-exported type whose doc comments ride the TS wire, without
+regenerating `src/bindings.ts` (last committed at `2060572`, T-593);
+any full run on such a tree reddens deterministically on the first
+pass (the test regenerates the file, then compares it against the
+compile-time `include_str!` copy) and leaves `src/bindings.ts`
+rewritten — restored to HEAD after every run (the file is outside
+this task's diff scope). Follow-up for the board (source: this
+entry): regenerate `src/bindings.ts` on main via a service commit,
+plus the process question of whether a doc-only rewrite touching a
+specta-exported type must regenerate the bindings (the md-only
+test waiver is the hole this fell through). One commit
+`refactor: ... (T-655)`; grep oracle: `#[allow(dead_code)]` in
+`sync/phase4.rs` → 0.
+
+Round-1 review addendum (D-580, same task; report
+`/tmp/opencode/review-t-655-r1.md`, deepseek-v4.1-flash — CHANGES
+REQUESTED: no P0/P1, 1×P2, 3×P3; taken into the amended commit):
+
+- P2-1 (taken): the title above claimed "the last surviving
+  `allow(dead_code)` retires" — a repo-wide absolute the committed
+  tree disproves (`logging.rs` ×5, `session_paths.rs`,
+  `updater.rs` ×3 keep deliberate, owner-ruled allows). Rescoped to
+  "the D-556 audit's last surviving payload `allow(dead_code)`".
+- P3-1 (taken): "eight of the 11 sites sat immediately beside a
+  committed-row pin" overstated adjacency — 1553's and 1734's row
+  pins sit at their tests' ends. The bullet now says "in the same
+  test" and splits the counts (seven adjacent, two at the end).
+- P3-2 (taken): the 1553 test ended with both a re-landed row pin
+  and its pre-existing end-of-test row pin — the same fact twice
+  (the base test had the same duplication in shape: outcome copy +
+  row). The cleaner 1734 treatment applied: the mid-test pin dies,
+  its refusal message moves verbatim onto the end-of-test pin.
+  D-580's churn counts updated to match (8 deleted, 2 relocated,
+  2 re-landed).
+- P3-3 (declined): renaming `_first_outcome`-style bindings to bare
+  `_` — the suite's own house style names such bindings
+  (`_first_seam_saw`, `_dirty_calls`; the base file itself used
+  `_first_outcome` at its 1782), and the label says what the value
+  is at zero cost. Cosmetic either way; the convention stands.
+
+Declined: none besides P3-3 — every other finding was verified valid
+against the code (the repo-wide allow grep re-run in this session:
+8 production sites remain, all outside D-556's residual set). The
+mutation claim is unaffected by the amendment: the cited re-landed
+pin (`sync_phase4_tests.rs:1005`) is untouched, and every surviving
+pin can still redden on the same `finish_run` verdict mutation.

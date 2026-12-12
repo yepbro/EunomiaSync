@@ -150,7 +150,7 @@ use eunomia_store::backup_retention;
 use eunomia_store::projects;
 use eunomia_store::settings;
 use eunomia_store::settings::SettingKey;
-use eunomia_store::sync_runs::{SyncRun, SyncRunProjectStatus, finish_run};
+use eunomia_store::sync_runs::{SyncRunProjectStatus, finish_run};
 
 use crate::app_support::{managed_db, projects_store_to_app_error};
 use crate::db::sync_runs_to_app_error;
@@ -159,21 +159,15 @@ use crate::logging::{JournalLine, RetentionLine};
 use crate::sync::phase1::{Phase1Outcome, PreflightVerdict};
 use crate::sync::phase3::{Phase3Outcome, WriteOutcome};
 
-/// What phase 4 hands the pipeline: the finished run row and the
-/// three never-fatal reports (retention, journal, dirty) T-118's log
-/// lines read. The flag is deliberately absent — the guard stays
-/// with the caller's `Phase0Outcome` (the module docs' contract).
+/// What phase 4 hands the pipeline: the three never-fatal reports
+/// (retention, journal, dirty) T-118's log lines read — no run row.
+/// The committed row is the verdict's record, and production reads it
+/// back off the store (the sync summary and the `sync_last_result`
+/// command, T-121, D-217's ruling), never off this outcome. The flag
+/// is deliberately absent — the guard stays with the caller's
+/// `Phase0Outcome` (the module docs' contract).
 #[derive(Debug)]
 pub(crate) struct Phase4Outcome {
-    /// The finished run row: the §9.4 verdict, `finished_at`, the
-    /// counted per-status counters, and the empty-run message in
-    /// `details` when the run had no active projects. No production
-    /// reader: the sync summary and the `sync_last_result` command
-    /// (T-121) read the COMMITTED row back (the `crate::sync::run::summary_of`,
-    /// D-217's ruling), so this copy rides the outcome for the tests
-    /// alone.
-    #[allow(dead_code)] // both production readers read the committed row; tested today
-    pub(crate) run: SyncRun,
     /// The BKP-003 retention sweep's report (never fatal — the
     /// module docs' ruling).
     pub(crate) retention: RetentionReport,
@@ -318,7 +312,7 @@ where
     // `'static` executor closure (the phase-0 `record_run` shape).
     let run_id = phase3.run_id.clone();
     let data_dir = data_dir.to_path_buf();
-    let (run, retention, journal) = database
+    let (retention, journal) = database
         .run_with_mirror(move |tx, mirror| {
             // Step A — the committed truth: the run's own rows, in
             // `sort_order`. Everything this phase writes derives
@@ -518,7 +512,7 @@ where
                 }
             }
 
-            Ok((run, retention, journal))
+            Ok((retention, journal))
         })
         .await?;
 
@@ -537,7 +531,6 @@ where
     };
 
     Ok(Phase4Outcome {
-        run,
         retention,
         journal,
         dirty,
