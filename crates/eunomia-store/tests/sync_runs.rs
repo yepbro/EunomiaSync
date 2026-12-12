@@ -1,3 +1,8 @@
+// Integration tests compile as their own crates, so the lib target's
+// `#![forbid(unsafe_code)]` never reaches this root; the crate's
+// unsafe-free guarantee extends here (DECISIONS.md D-555; T-653).
+#![forbid(unsafe_code)]
+
 //! Behavior tests for the `sync_runs` repositories (spec §6.2 DDL,
 //! §9.4 phase 0 step 2 and phase 1's transitions; tasks T-112/T-113).
 //!

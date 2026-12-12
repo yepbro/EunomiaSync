@@ -1,3 +1,8 @@
+// Integration tests compile as their own crates, so the lib target's
+// `#![forbid(unsafe_code)]` never reaches this root; the crate's
+// unsafe-free guarantee extends here (DECISIONS.md D-555; T-653).
+#![forbid(unsafe_code)]
+
 //! Behavior tests for the `backup_records` repository (spec §6.2 DDL,
 //! §7.6 BKP-010, §9.4 phase 2; task T-115, the listing added by
 //! T-125, the id-addressed read by T-353).

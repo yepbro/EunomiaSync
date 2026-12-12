@@ -2588,6 +2588,84 @@ fn every_workspace_member_inherits_the_lint_gate() {
     }
 }
 
+/// The two crate roots the D-555 gate lives in, read raw by the pin
+/// below (paths relative to the workspace root).
+const GATED_CRATE_ROOTS: [&str; 2] = [
+    "crates/eunomia-core/src/lib.rs",
+    "crates/eunomia-store/src/lib.rs",
+];
+
+#[test]
+fn the_unsafe_forbid_stays_at_both_gated_crate_roots() {
+    // Arrange: the D-555 guarantee is structural — `forbid` (unlike
+    // `deny`) cannot be downgraded by a local `#[allow]` — but nothing
+    // kept the attribute itself from being deleted silently (D-555's
+    // follow-up 3; the T-647 round-1 review P3-1). This pin reads both
+    // roots and holds the attribute in place; deleting or moving it is
+    // a conscious, D-recorded edit.
+    // Floor: the loop must see BOTH gated roots — a shrunken or
+    // deduplicated list must not read as compliance (the shape the
+    // workspace-lints pin's member-list floor keeps).
+    assert_eq!(
+        GATED_CRATE_ROOTS.len(),
+        2,
+        "the pin must read both gated roots (D-555); a shrunken list \
+         must not read as compliance"
+    );
+    assert_ne!(
+        GATED_CRATE_ROOTS[0], GATED_CRATE_ROOTS[1],
+        "the two gated roots must be distinct entries; a duplicated \
+         entry would leave one root unchecked"
+    );
+    for root in GATED_CRATE_ROOTS {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(root);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("reading `{}` must work: {error}", path.display()));
+
+        // Act: locate the first line carrying the attribute. Requiring
+        // the trimmed line to START with the attribute excludes the
+        // roots' own rationale comment and any doc example that merely
+        // mentions the attribute.
+        let attribute_line = text
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.trim_start().starts_with("#![forbid(unsafe_code)]"));
+
+        // Assert, part 1: the attribute is there at all.
+        let Some((attribute_index, _)) = attribute_line else {
+            panic!(
+                "`{}` must carry `#![forbid(unsafe_code)]`: the crate's \
+                 unsafe-free guarantee (D-555) is structural and a \
+                 silent deletion would leave it unguarded — deleting or \
+                 moving the attribute is a conscious, D-recorded edit",
+                path.display()
+            );
+        };
+
+        // Assert, part 2: the attribute precedes any item. Inner
+        // attributes and comments may interleave only before the first
+        // item, so everything ahead of the attribute must be blank, a
+        // comment, or another inner attribute — real code up top would
+        // silently strip the attribute of its crate-wide reach. The
+        // scan is line-based and models no `/* */` comments: a block
+        // comment before the attribute fails closed, the conservative
+        // direction for a pin.
+        for (index, line) in text.lines().enumerate().take(attribute_index) {
+            let trimmed = line.trim_start();
+            assert!(
+                trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("#!["),
+                "`{}` line {}: `#![forbid(unsafe_code)]` must precede any \
+                 item — an item before it drops the crate-wide gate \
+                 (D-555); move the attribute to the top of the file",
+                path.display(),
+                index + 1
+            );
+        }
+    }
+}
+
 /// The dependency tables of one manifest: the direct, dev and build
 /// sets, plus the same three under every `target.'cfg'` arm.
 fn dependency_tables(manifest: &toml::Value) -> Vec<&toml::Table> {

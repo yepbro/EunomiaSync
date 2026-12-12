@@ -1,3 +1,8 @@
+// Integration tests compile as their own crates, so the lib target's
+// `#![forbid(unsafe_code)]` never reaches this root; the crate's
+// unsafe-free guarantee extends here (DECISIONS.md D-555; T-653).
+#![forbid(unsafe_code)]
+
 //! Behavior tests for the version-recording service (spec §6.2
 //! `revisions`, §6.4 "Revisions: cleanup by limit", §7.3 LIB-026,
 //! §9.8 ALG-070…072, D-16; task T-082).

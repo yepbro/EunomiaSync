@@ -1,3 +1,8 @@
+// Integration tests compile as their own crates, so the lib target's
+// `#![forbid(unsafe_code)]` never reaches this root; the crate's
+// unsafe-free guarantee extends here (DECISIONS.md D-555; T-653).
+#![forbid(unsafe_code)]
+
 //! Behavior tests for the build snapshot read (spec §9.1 ALG-001,
 //! §5.4 SYS-005; task T-100).
 //!

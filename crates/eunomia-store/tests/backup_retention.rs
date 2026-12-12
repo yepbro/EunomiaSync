@@ -1,3 +1,8 @@
+// Integration tests compile as their own crates, so the lib target's
+// `#![forbid(unsafe_code)]` never reaches this root; the crate's
+// unsafe-free guarantee extends here (DECISIONS.md D-555; T-653).
+#![forbid(unsafe_code)]
+
 //! Behavior tests for the backup retention service (spec §7.6
 //! BKP-003/BKP-006, §6.4 "Backup: file deleted by limit", §6.5
 //! `backup.retention`, §9.4 phase 4 step 2; task T-114).

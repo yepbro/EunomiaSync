@@ -1,3 +1,8 @@
+// Integration tests compile as their own crates, so the lib target's
+// `#![forbid(unsafe_code)]` never reaches this root; the crate's
+// unsafe-free guarantee extends here (DECISIONS.md D-555; T-653).
+#![forbid(unsafe_code)]
+
 //! Behavior tests for the library repository (spec §6.2
 //! `library_items`/`instruction_variants`/`project_instructions`,
 //! §6.3 invariants DB-005/DB-010/DB-011/DB-012/DB-013, §6.4; task

@@ -91379,3 +91379,84 @@ both taken:
 
 Post-round-1 check chain re-run (all exit-code gated) rides the
 amended commit.
+
+### D-566 — T-653: the D-555 follow-ups close — `#![forbid(unsafe_code)]` extends to all 19 `eunomia-store` integration-test roots, and a text pin in `config_tests.rs` turns a silent future deletion of the attribute from either gated root red — 2026-12-12
+
+Source: the T-647 round-1 review P3-1/P3-2 (commit `d44f44d`) via
+D-555's follow-ups (2) and (3); the owner's ruling split the card —
+the mechanics land here as T-653, the dependency fork over the three
+sanctioned fs/shell `unsafe` blocks went to INBOX as a ruling card
+(rule 9).
+
+Readings (rule 1; each was open to more than one form):
+
+1. **The pin's name.** The task brief names the pin
+   `every_workspace_member_inherits_the_lint_gate`, but that exact
+   test function already exists — the workspace-lints pin in
+   `config_tests.rs` (the D-143/T-275 `[lints] workspace = true`
+   check over every member manifest) — and two tests cannot share a
+   name (E0428). D-555's own wording said "the ... shape", i.e. a pin
+   OF THAT SHAPE, not a second test under that name. Taken: a distinct
+   descriptive name,
+   `the_unsafe_forbid_stays_at_both_gated_crate_roots`, beside (not
+   inside) the workspace-lints test — one fact per test keeps each
+   pin's failure message pointing at its own guarantee.
+2. **"First lines" means "before any item", not "line 1".** Both
+   gated roots carry six rationale comment lines ahead of the
+   attribute (attribute at line 7 in each; D-555 reading 2), and
+   inner attributes may interleave with comments only before the
+   first item. The pin therefore locates the first non-comment line
+   whose trimmed text starts with `#![forbid(unsafe_code)]` and
+   requires every preceding line to be blank, a `//` comment, or
+   another `#![...]` inner attribute — an item moved ahead of the
+   attribute turns the pin red. (Line-based, no `/* */` modeling: a
+   block comment before the attribute fails closed — the conservative
+   direction for a pin.)
+3. **Scope: the 19 roots that exist, not future ones.** The change
+   covers the existing `crates/eunomia-store/tests/*.rs` roots — 19
+   counted at HEAD 98fb112 by `ls`, none carrying the attribute
+   before this change (grep count 0 in all 19). The new pin reads
+   exactly the two gated roots the brief lists; a future
+   integration-test root added without the attribute is NOT caught by
+   either guard (the pin does not walk `tests/`) — reported to the
+   orchestrator as a follow-up-card candidate, not smuggled into this
+   commit.
+4. **Test-root attribute form mirrors the crate roots:** a short
+   rationale comment, then the attribute, at the very top of each
+   root (before the `//!` module docs or the `use` lines) — inner
+   attributes are legal there and rustfmt leaves both intact.
+   Doc-test targets and the bench crate stay out of scope (the
+   brief's exclusions; the bench crate carries no `tests/` directory).
+
+Mutation checks (rule 4; both probes ran against this worktree and
+were reverted immediately):
+
+- **Probe A — the pin is falsifiable.** The attribute was deleted from
+  `crates/eunomia-store/src/lib.rs` (line 7) and the pin test ran
+  alone (`cargo test -p eunomia-sync --lib
+the_unsafe_forbid_stays_at_both_gated_crate_roots`): it failed with
+  exactly the pin's message naming the store root —
+  "must carry `#![forbid(unsafe_code)]`" — exit 101; restored, the
+  pin passed (exit 0). The core root was not probed by deletion (the
+  same code path scans both roots in one loop; the store is the root
+  whose deletion the follow-up named as the silent scenario).
+- **Probe B — the compiler oracle on a test root** (the D-555 probe
+  shape, moved to the new surface): a temporary
+  `fn mutation_b_probe() { unsafe { let _ = std::ptr::read(&0u8); }; }`
+  appended to `crates/eunomia-store/tests/action_log.rs` made
+  `cargo check -p eunomia-store --tests` fail with
+  "error: usage of an `unsafe` block" at `action_log.rs:693` and the
+  note "the lint level is defined here" pointing at the new
+  `#![forbid(unsafe_code)]` (`action_log.rs:4`), exit 101 — the
+  attribute is live, not decoration. Reverted; the full
+  `--tests` check passed (exit 0).
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`): approve, one
+findings taken — P3: the pin's root list had no non-vacuity floor
+unlike the sibling workspace-lints pin; the loop now asserts
+`GATED_CRATE_ROOTS.len() == 2` and that the two entries are distinct,
+so a shrunken or deduplicated list cannot read as compliance. The
+informational P3 (a future `tests/` root stays unguarded by both
+mechanisms) rides the follow-up card already reported to the
+orchestrator. The check chain re-ran green after the fix; the fix
+rides this same amended commit.
