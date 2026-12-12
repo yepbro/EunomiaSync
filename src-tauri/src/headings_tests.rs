@@ -1250,8 +1250,8 @@ fn library_structure_edits_are_allowed_while_a_sync_runs() {
     let item = seed_instruction(&database, "Item");
     let doomed = seed_heading(&database, "Doomed", 2);
     let webview = main_webview(&app);
-    app.manage(crate::sync_running::SyncRunning::new());
-    let guard = crate::commands::begin_sync(app.handle()).expect("the test flag must be free");
+    app.manage(crate::sync::running::SyncRunning::new());
+    let guard = crate::sync::state::begin_sync(app.handle()).expect("the test flag must be free");
 
     let created = invoke_heading_create(&webview, "During sync", 3, Some(&heading.id))
         .expect("library edits are allowed during a sync");

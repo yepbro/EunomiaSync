@@ -22,13 +22,15 @@
 //!
 //! Not here, by ruling (D-564): the `db.rs` sync-run pair
 //! (`sync_runs_to_app_error`/`backup_records_to_app_error`, D-149's
-//! own consolidation home) and `commands.rs`'s
-//! `projects_store_to_app_error` — single-copy families with no
-//! divergence, kept by D-149's "second-copy trigger" ruling; the
+//! own consolidation home); the single-copy
+//! `projects_store_to_app_error` — kept out of this module by
+//! D-149's "second-copy trigger" ruling, homed in
+//! `crate::app_support` since T-593 (D-565); the
 //! `LibraryFieldError` mappers (`variants.rs`'s
 //! `library_field_to_app_error`, `headings.rs`'s `heading_title_error`,
-//! `assignments.rs`'s `custom_text_error`, `commands.rs`'s
-//! `rejected_title_field`/`rejected_text_field`) — that enum is an
+//! `assignments.rs`'s `custom_text_error`, `instructions.rs`'s
+//! `rejected_title_field`/`rejected_text_field` — homed there by
+//! T-593/D-565) — that enum is an
 //! `eunomia-core` type whose §6.9 verdicts are per-command-field, not
 //! a store enum; and the SQLite base classifier (`db.rs`'s
 //! `sqlite_error_to_app_error`), which every `Sql` arm here delegates
@@ -39,11 +41,11 @@
 //! OS-level failure maps to is context-dependent, so the context is
 //! this module's explicit family parameter, never an implicit `?`
 //! conversion. The `E_VALIDATION` builders this module needs
-//! (`rejected_field` and its clamps) stay in `commands.rs` beside
-//! their twelve other importers; the no-echo twin [`field_refusal`]
-//! (previously spelled byte-identically in `variants.rs`,
-//! `headings.rs` and `assignments.rs` — the audit's part-4 P3
-//! cluster) lives here beside the mappers that share it.
+//! (`rejected_field` and its clamps) live in `crate::app_support`
+//! since T-593 (D-565) beside their other importers; the no-echo
+//! twin [`field_refusal`] (previously spelled byte-identically in
+//! `variants.rs`, `headings.rs` and `assignments.rs` — the audit's
+//! part-4 P3 cluster) lives here beside the mappers that share it.
 
 use eunomia_store::action_log::ActionLogError;
 use eunomia_store::build_snapshot::BuildSnapshotError;
@@ -52,7 +54,9 @@ use eunomia_store::library_versions::RevisionError;
 use eunomia_store::settings::SettingsError;
 use eunomia_store::storage::StorageError;
 
-use crate::commands::{bounded_echo, bounded_param, projects_store_to_app_error, rejected_field};
+use crate::app_support::{
+    bounded_echo, bounded_param, projects_store_to_app_error, rejected_field,
+};
 use crate::db;
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 

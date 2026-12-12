@@ -209,7 +209,7 @@ fn seed_project(database: &Db, path: String, path_key: &'static str) -> String {
             },
         )
         .map(|project| project.id)
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }
@@ -728,7 +728,7 @@ fn an_archived_project_is_never_dirty_even_with_a_stale_cache_entry() {
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::archive(tx, &archived_id)
             .map(|_| ())
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("archiving the project must work");
 
@@ -937,7 +937,7 @@ fn read_only_transactions_do_not_trigger_a_pass() {
         tauri::async_runtime::block_on(reader.run(move |tx| {
             eunomia_store::projects::list(tx, eunomia_store::projects::ListScope::Active)
                 .map(|_| ())
-                .map_err(crate::commands::projects_store_to_app_error)
+                .map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("the read must work");
     }
@@ -1135,7 +1135,7 @@ fn the_commit_seam_fires_only_for_row_changing_transactions() {
             },
         )
         .map(|_| ())
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("the seeding write must work");
     assert_eq!(
@@ -1152,7 +1152,7 @@ fn the_commit_seam_fires_only_for_row_changing_transactions() {
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::list(tx, eunomia_store::projects::ListScope::Active)
             .map(|_| ())
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("the read must work");
     assert!(fired_receiver.try_recv().is_err(), "a read must not fire");
@@ -1300,7 +1300,7 @@ fn set_l_recalculation_answers_the_dirty_list_within_the_budget() {
         let snapshot_elapsed = t_snapshot.elapsed();
         let t_list = Instant::now();
         let rows = eunomia_store::projects::list(transaction, ListScope::Active)
-            .map_err(crate::commands::projects_store_to_app_error)?;
+            .map_err(crate::app_support::projects_store_to_app_error)?;
         let list_elapsed = t_list.elapsed();
         eprintln!(
             "set L read split: build_snapshot::read {snapshot_elapsed:?}, \

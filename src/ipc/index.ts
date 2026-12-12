@@ -110,7 +110,7 @@ export function asAppErrorWire(value: unknown): AppErrorWire | null {
 /**
  * Is this rejection the recovery-mode verdict — the no-database
  * fallback `managed_db` answers for every database command when no `Db`
- * is managed (`src-tauri/src/commands.rs`, the recorded D-037 fallback
+ * is managed (`src-tauri/src/app_support.rs`, the recorded D-037 fallback
  * with the `NoDatabase` diagnostic)? The diagnostic tag decides, not
  * the code: a plain `E_DB_LOCKED` (a busy lock past its retries) names
  * no `NoDatabase` kind and is not the mode.

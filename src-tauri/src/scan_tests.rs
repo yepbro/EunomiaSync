@@ -108,7 +108,7 @@ fn scan_app_with_watch_service() -> (
     // The SYS-005 gate state the healthy app manages at startup
     // (T-105): without it the commit would meet the gate's honest
     // missing-state fallback instead of the real path under test.
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     // The watch session state the setup hook manages (T-257): the
     // commit's created rows await one watch refresh, which reads this
     // state. The bus's RECEIVING half travels back to the caller: the
@@ -293,10 +293,10 @@ fn seed_project(
                 },
             },
         )
-        .map_err(crate::commands::projects_store_to_app_error)?;
+        .map_err(crate::app_support::projects_store_to_app_error)?;
         if archived {
             eunomia_store::projects::archive(tx, &project.id)
-                .map_err(crate::commands::projects_store_to_app_error)?;
+                .map_err(crate::app_support::projects_store_to_app_error)?;
         }
         Ok(project.id)
     }))
@@ -324,7 +324,7 @@ fn seed_exclusion(app: &tauri::App<tauri::test::MockRuntime>, repo: &Path) {
             },
         )
         .map(|_| ())
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding an exclusion through the repository must work");
 }
@@ -967,7 +967,7 @@ fn stored_projects(
     let database = database_of(app);
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::list(tx, eunomia_store::projects::ListScope::All)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("reading the projects through the repository must work")
 }
@@ -1538,7 +1538,7 @@ fn an_excluded_path_commits_by_lifting_its_exclusion_and_the_typed_outcomes_hold
         let database = database_of(&app);
         tauri::async_runtime::block_on(database.run(move |tx| {
             eunomia_store::projects::list_exclusions(tx)
-                .map_err(crate::commands::projects_store_to_app_error)
+                .map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("reading the seeded exclusion must work")
         .pop()
@@ -2060,7 +2060,7 @@ fn scan_commit_is_refused_during_a_sync_and_recovers_after_it() {
     let selection = scan_new_paths(&webview, &picked);
 
     let guard =
-        crate::commands::begin_sync(app.handle()).expect("the test's flag must be free to take");
+        crate::sync::state::begin_sync(app.handle()).expect("the test's flag must be free to take");
     let error = invoke_scan_commit(&webview, &selection)
         .expect_err("the commit must be refused during a sync");
     assert_eq!(
@@ -2111,7 +2111,7 @@ fn scan_commit_answers_honestly_without_a_database() {
         .expect("failed to build mock app");
     app.manage(crate::session_paths::SessionPaths::new());
     app.manage(ScanFindings::new());
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
 
     let error = invoke_scan_commit(&main_webview(&app), &["/repos/anything".to_owned()])
         .expect_err("the commit needs the database");
@@ -2150,7 +2150,7 @@ fn a_completed_scan_and_a_commit_refuse_honestly_without_the_findings_state() {
     app.manage(crate::session_paths::SessionPaths::new());
     app.manage(ScanCancelSlot::new());
     // Deliberately NOT managing `ScanFindings` — the state under test.
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     tauri_specta::Builder::<tauri::test::MockRuntime>::new()
         .events(tauri_specta::collect_events![ScanProgressEvent])
         .mount_events(&app);

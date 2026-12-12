@@ -677,7 +677,7 @@ describe('errors catalog (en)', () => {
 
 describe('the detailed backup error (T-204, BKP-005/009/S10/UI-011, D-363)', () => {
   // The REAL wire shape of a backup failure, transcribed from the
-  // producer (`backup_failed_envelope` in sync_phase2.rs over
+  // producer (the `backup_failed_envelope` shape in `sync/phase2.rs` over
   // `BackupError`'s Display, eunomia-fs/backup.rs): code, message_key,
   // params {project, path} (the wire's BTreeMap order, path first),
   // and details whose os_message is the COMPOSED BKP-005 line (name,

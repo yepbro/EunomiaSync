@@ -85,7 +85,9 @@ src-tauri/
   src/assignments.rs       # assignment_set / assignments_bulk / assignment_set_custom (working)
   src/backup_orphans.rs    # Orphaned .bak report at Db::open (read-only, T-332) (working)
   src/backups.rs           # backups_list: the Backups tab read (BKP-004, T-125); backup_save: the export (BKP-012, T-353) (working)
-  src/commands.rs          # IPC commands, the §7.10 registered set (working)
+  src/commands.rs          # The thin IPC command layer: the §7.10 wrappers + command-local bodies and DTOs (T-593 split) (working)
+  src/app_support.rs       # Command support layer: state accessors, E_VALIDATION builders + clamps, journal_and_record, projects mapper (T-593) (working)
+  src/fs_write.rs          # Neutral §9.5 write seam: production_write aliases + the write_code §10 table (T-593, T-670 pending) (working)
   src/config.rs            # config.toml load-or-create; broken file falls back to defaults (working)
   src/data_dirs.rs         # Data-directory layout + SEC-007 Unix modes (working)
   src/db.rs                # DB state + one-transaction executor   (working)
@@ -105,18 +107,25 @@ src-tauri/
   src/recovery.rs          # Recovery-screen file mechanics       (working)
   src/revisions.rs         # revisions_list / revision_get: History reads (working)
   src/retention.rs         # LOG-006 retention task: journal/runs prune daily (working)
+  src/project_register.rs # The new-project rules both add flows share: §6.9/DB-042/D-29 derivations, register_project (T-593) (working)
+  src/library_tree.rs     # The library tree read: library_get DTOs, the one-transaction read, the tree assembly (T-593) (working)
+  src/instructions.rs     # The instruction lifecycle bodies + helpers; the thin commands stay in commands.rs (T-593) (working)
   src/scan.rs              # scan_start/scan_cancel/scan_commit commands, scan://progress (working)
   src/session_paths.rs     # SEC-003 session allowlist + UI path check (working)
   src/single_instance.rs   # Single-instance handoff: restore + focus (SYS-006) (working)
-  src/sync_cancel.rs       # sync_cancel command: the slot's token latch + three-state answer (working)
-  src/sync_close.rs        # §9.4 close-during-sync: close seam, sync://close-confirmation, sync_confirm_exit (working)
-  src/sync_reads.rs        # sync_status / sync_last_result commands: the panel's two reads (working)
-  src/sync_phase0.rs       # Sync phase 0: flag, run record, built content, the run-start journal (working)
-  src/sync_phase1.rs       # Sync phase 1 preflight: ready/unchanged/skipped, the free-space abort + its journal entry (working)
-  src/sync_phase2.rs       # Sync phase 2: §7.6 backups + records + the creation and cancel journal entries (working)
-  src/sync_phase3.rs       # Sync phase 3: the §9.5 atomic writes (working)
-  src/sync_phase4.rs       # Sync phase 4 finish: stamps, retention, verdict, the §7.7 journal with §10's field list (working)
-  src/sync_running.rs      # The global sync_running flag (SYS-004) (working)
+  src/sync/                # The sync pipeline folder (T-593/D-565): one module per seam (working)
+  src/sync/state.rs        # Cancel token/slot/lease, the write-in-flight gate, begin_sync — moved from commands.rs (T-593) (working)
+  src/sync/progress.rs     # The rate-bounded sync://progress reporter + wire DTOs — moved from commands.rs (T-593) (working)
+  src/sync/run.rs          # The sync_run_with driver, stop/abort journaling, summary, SyncRunSeams — moved from commands.rs (T-593) (working)
+  src/sync/cancel.rs       # sync_cancel command: the slot's token latch + three-state answer (working)
+  src/sync/close.rs        # §9.4 close-during-sync: close seam, sync://close-confirmation, sync_confirm_exit (working)
+  src/sync/reads.rs        # sync_status / sync_last_result commands: the panel's two reads (working)
+  src/sync/phase0.rs       # Sync phase 0: flag, run record, built content, the run-start journal (working)
+  src/sync/phase1.rs       # Sync phase 1 preflight: ready/unchanged/skipped, the free-space abort + its journal entry (working)
+  src/sync/phase2.rs       # Sync phase 2: §7.6 backups + records + the creation and cancel journal entries (working)
+  src/sync/phase3.rs       # Sync phase 3: the §9.5 atomic writes (working)
+  src/sync/phase4.rs       # Sync phase 4 finish: stamps, retention, verdict, the §7.7 journal with §10's field list (working)
+  src/sync/running.rs      # The global sync_running flag (SYS-004) (working)
   src/variants.rs          # variant_* commands: the Library save surface and its by-id read (working)
   src/headings.rs          # heading lifecycle + items_move: Library structure (working)
   src/lib.rs               # App builder, specta registration   (working)
@@ -477,7 +486,7 @@ Rust commands are registered through `tauri-specta`:
    rule the commit admits against, DECISIONS.md D-179), the token
    latch that cancels it — an idempotent no-op when no scan is live —
    and the commit that adds the checked repositories in ONE
-   transaction through the new-project rules `commands.rs` shares
+   transaction through the new-project rules `project_register.rs` shares
    with `project_add_manual` (typed outcomes for paths already
    registered; a commit over an excluded path lifts the exclusion and
    adds the project, D-179/D-196; any error rolls back the whole
@@ -512,7 +521,7 @@ Rust commands are registered through `tauri-specta`:
    re-call a full new run), the one cancel check point before phase 2
    (the live run's token is published through the managed
    `SyncCancelSlot` (T-258, D-147) for the `sync_cancel` command
-   (T-120, D-210 — `src-tauri/src/sync_cancel.rs`: latches that very
+   (T-120, D-210 — `src-tauri/src/sync/cancel.rs`: latches that very
    token and answers `cancelled`/`tooLate`/`nothingToCancel` over the
    slot's point-of-no-return knowledge latch; the stop the latched
    token produces journals the run's `sync.run_cancelled` entry —
@@ -534,7 +543,7 @@ Rust commands are registered through `tauri-specta`:
    `sync.run_aborted` entry, decided by the row's state inside
    one transaction (D-138's wrapper, T-124/D-223) — and the Sync
    module's two reads `sync_status`/`sync_last_result` (T-121,
-   `src-tauri/src/sync_reads.rs`, DECISIONS.md D-217): the panel's
+   `src-tauri/src/sync/reads.rs`, DECISIONS.md D-217): the panel's
    cold-start facts (the SYS-004 flag's plain load, MAIN-027's
    derived last-success time, the "last attempt partial" fact over
    the newest terminal run row, and the dirty count aggregated from
@@ -547,16 +556,16 @@ Rust commands are registered through `tauri-specta`:
    state. Both commands are reads: no SYS-005 gate, no journal, and
    the honest `NoDatabase` refusal in recovery mode — and the Sync
    module's `sync_confirm_exit` (T-123,
-   `src-tauri/src/sync_close.rs`, DECISIONS.md D-219): the backend
+   `src-tauri/src/sync/close.rs`, DECISIONS.md D-219): the backend
    half of §9.4's "Closing the window or exiting the app during a
    sync" — the `main` window's `CloseRequested` routed from `lib.rs`'s
-   `on_window_event` wiring to the `sync_close::on_close_requested`
+   `on_window_event` wiring to the `sync::close::on_close_requested`
    seam (prevented + the `sync://close-confirmation` ask, an EMPTY
    payload, while the flag is up; untouched while it is down;
    silently prevented once an exit is confirmed), and this command
    as the UI's typed answer: the first call latches the
    `SyncCloseState` exit latch, waits for the current write through
-   the managed `commands::SyncWriteGate` (phase 3's per-project
+   the managed `sync::state::SyncWriteGate` (phase 3's per-project
    guard announces each §9.5 write unit — the write AND its
    verdict/stamp transaction — on it; the wait is the condvar under
    the gate's mutex on the blocking pool, never a poll), then exits
@@ -661,7 +670,7 @@ Rust commands are registered through `tauri-specta`:
    grammar), the copy's bytes are checked against the record's
    `size_bytes`/`sha256` columns (BKP-010's stored oracle) and written
    to the chosen path through the §9.5 atomic write
-   (`sync_phase3::production_write`); the refusals are the typed
+   (`fs_write::production_write`); the refusals are the typed
    `E_VALIDATION` for an unknown id, `E_RESTORE_SOURCE_MISSING`
    naming the record's status for a copy gone from disk (the
    terminal statuses, an `ok` row whose file vanished, an entry that
@@ -717,8 +726,9 @@ names, whether the caller's id is echoed, which outcomes the family's
 commands can honestly refuse), pinned by `store_errors_tests.rs`
 including a unity pin that keeps the mappers single-spelled. The
 single-copy families stay where D-149 ruled them (`db.rs`'s pair,
-`commands.rs`'s `projects_store_to_app_error`), and the
-`eunomia-core` field-validator mappers stay in their command modules.
+`app_support.rs`'s `projects_store_to_app_error`, homed there by
+T-593/D-565), and the `eunomia-core` field-validator mappers stay in
+their command modules.
 
 ## Plugins
 

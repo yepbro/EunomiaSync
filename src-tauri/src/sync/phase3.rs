@@ -75,7 +75,7 @@
 //!
 //!    The whole per-project unit — the §9.5 write AND its verdict
 //!    transaction — is announced on the managed
-//!    [`crate::commands::SyncWriteGate`] (T-123, D-219 point 5): an
+//!    [`crate::sync::state::SyncWriteGate`] (T-123, D-219 point 5): an
 //!    RAII guard opens at the unit's top and drops at its end, so the
 //!    §9.4 "Closing the window or exiting the app during a sync"
 //!    flow's confirmed exit can wait for exactly this unit ("The app
@@ -143,10 +143,11 @@ use eunomia_store::sync_runs::{
     VerdictMessage, list_projects, mark_project_failed, mark_project_written,
 };
 
-use crate::commands::{managed_db, projects_store_to_app_error, registry_code};
+use crate::app_support::{managed_db, projects_store_to_app_error, registry_code};
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
-use crate::sync_phase1::{Phase1Outcome, PreflightVerdict, WritePlan};
+use crate::fs_write::write_code;
+use crate::sync::phase1::{Phase1Outcome, PreflightVerdict, WritePlan};
 
 /// The phase's product for one written or failed project. Not
 /// `Clone` — the failed arm owns its [`VerdictMessage`], whose
@@ -309,7 +310,7 @@ where
     // `SyncWriteGate::wait_quiet` waits for). The gate is managed by
     // `setup` beside the cancel slot (the panicking lookup: a wiring
     // bug must be loud).
-    let write_gate = app.state::<crate::commands::SyncWriteGate>();
+    let write_gate = app.state::<crate::sync::state::SyncWriteGate>();
     let write = std::sync::Arc::new(write);
     let mut results = Vec::with_capacity(ready.len());
     for (project_id, ready_project) in ready {
@@ -405,20 +406,6 @@ where
     })
 }
 
-/// The production §9.5 operations, aliased under the seam names the
-/// app layer wires: the CALLER-NAMED entry for `backups::backup_save`
-/// (T-353/D-233 — the dialog's verbatim spelling IS the resolution,
-/// so the path is the authority — no anchor), and the ANCHORED entry
-/// for the sync run's `write` seam (T-400/D-364). D-533: plain path
-/// aliases of the fs entries, NOT wrappers — the old wrappers existed
-/// only to derive the D-089 free-space closure the entries no longer
-/// take (the pipeline probes the target's folder itself). The aliases
-/// keep `commands.rs`'s seam wiring and the test suites' references
-/// stable while `commands.rs` is T-589's frozen file; the follow-up
-/// rewrites the references and drops them.
-pub(crate) use eunomia_fs::atomic::write_target_file as production_write;
-pub(crate) use eunomia_fs::atomic::write_target_file_anchored as production_write_anchored;
-
 /// The final bytes of one write plan around the run's marker line:
 /// the real core builders both — `content_from_managed` (ALG-030's
 /// whole-file tail, the seam `build_content` itself delegates to)
@@ -435,24 +422,11 @@ fn final_bytes(plan: &WritePlan, marker_line: &str) -> String {
     }
 }
 
-/// The §10 code of one refused atomic write (the D-099 table):
-/// `WriteFailed`/`NameFailed` fold into `E_WRITE_FAILED`, and the
-/// three typed verdicts of their own rows — `E_DISK_FULL` (the
-/// write-time half), `E_FILE_LOCKED`, `E_VERIFY_FAILED`. The sync
-/// pipeline's failure rows and the export command's wire envelope
-/// share this one table (the D-149 one-spelling law) — `pub(crate)`
-/// for `backups::backup_save` (T-353), the `production_write`
-/// pattern.
-pub(crate) fn write_code(error: &AtomicWriteError) -> ErrorCode {
-    match error {
-        AtomicWriteError::NameFailed { .. } | AtomicWriteError::WriteFailed(_) => {
-            ErrorCode::WriteFailed
-        }
-        AtomicWriteError::DiskFull(_) => ErrorCode::DiskFull,
-        AtomicWriteError::FileLocked(_) => ErrorCode::FileLocked,
-        AtomicWriteError::VerifyFailed(_) => ErrorCode::VerifyFailed,
-    }
-}
+// The production §9.5 write aliases (`production_write`/
+// `production_write_anchored`) and the `write_code` §10 table
+// moved to the neutral `crate::fs_write` module by T-593/D-565 —
+// this phase imports them from there (the Backups-module callers
+// stop importing a sync module); T-670 rewrites the alias names.
 
 /// One refused write's row payload: the code, the closed message
 /// vocabulary (paths, steps, OS facts — SEC-008), and the structured
@@ -563,9 +537,11 @@ fn fingerprint_missing_refusal() -> AppError {
 
 #[cfg(test)]
 mod tests {
-    //! The pure halves — the §10 code table and the DB-002 stamp. The
-    //! phase behavior (the marker pin, the per-project loop, the
-    //! verdict rows, the stamps) lives in `sync_phase3_tests.rs`,
+    //! The pure half that stayed: the DB-002 stamp — the §10 code
+    //! table moved to `fs_write.rs` with its own battery (T-593/
+    //! D-565). The phase behavior (the marker pin, the per-project
+    //! loop, the verdict rows, the stamps) lives in
+    //! `sync_phase3_tests.rs`,
     //! which owns its mock app harness. The whole-file tail's own
     //! mirror pin retired with the mirror (D-550, the D-145
     //! precedent): `final_bytes` calls `content_from_managed` — the
@@ -573,71 +549,6 @@ mod tests {
     //! pinned where it lives, against the ALG-030 literals.
 
     use super::*;
-
-    /// The §10 table, arm by arm, with synthetic errors: each typed
-    /// atomic verdict must reach its §10 code — the oracle is §10's
-    /// own table, spelled here as literals.
-    #[test]
-    fn every_atomic_error_maps_to_its_code() {
-        let io = || std::io::Error::from_raw_os_error(28);
-        let write_failed = |step| {
-            AtomicWriteError::WriteFailed(eunomia_fs::atomic::WriteFailed {
-                step,
-                path: std::path::PathBuf::from("/r/AGENTS.md"),
-                source: io(),
-                cleanup: None,
-            })
-        };
-        for (error, expected) in [
-            (
-                write_failed(eunomia_fs::atomic::WriteStep::TempCreate),
-                ErrorCode::WriteFailed,
-            ),
-            (
-                write_failed(eunomia_fs::atomic::WriteStep::Replace),
-                ErrorCode::WriteFailed,
-            ),
-            (
-                AtomicWriteError::NameFailed {
-                    source: eunomia_fs::temp_files::TmpNameError::InvalidTargetName,
-                },
-                // The D-099 fold: a staging-name refusal is a contract
-                // violation without a §10 row of its own.
-                ErrorCode::WriteFailed,
-            ),
-            (
-                AtomicWriteError::DiskFull(eunomia_fs::atomic::DiskFullFailure {
-                    path: std::path::PathBuf::from("/r/AGENTS.md"),
-                    step: None,
-                    free: Some(2),
-                    required: 3,
-                    source: None,
-                    cleanup: None,
-                }),
-                ErrorCode::DiskFull,
-            ),
-            (
-                AtomicWriteError::FileLocked(eunomia_fs::atomic::FileLockedFailure {
-                    path: std::path::PathBuf::from("/r/AGENTS.md"),
-                    source: io(),
-                    cleanup: None,
-                }),
-                ErrorCode::FileLocked,
-            ),
-            (
-                AtomicWriteError::VerifyFailed(eunomia_fs::atomic::VerifyFailed {
-                    path: std::path::PathBuf::from("/r/AGENTS.md"),
-                    expected_sha256_hex: "0".repeat(64),
-                    mismatch: eunomia_fs::atomic::VerifyMismatch::Digest {
-                        actual_sha256_hex: "f".repeat(64),
-                    },
-                }),
-                ErrorCode::VerifyFailed,
-            ),
-        ] {
-            assert_eq!(write_code(&error), expected, "error={error:?}");
-        }
-    }
 
     /// The DB-002 stamp: the exact 24-character UTC millisecond
     /// spelling, truncated (not rounded) — the `values::now_utc`

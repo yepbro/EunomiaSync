@@ -112,7 +112,7 @@ fn seed_instruction(database: &crate::db::Db, n: usize) -> (LibraryItem, Variant
             &format!("instruction-{n}"),
             200,
         )
-        .map_err(|error| crate::commands::rejected_field("revision", "", &error.to_string()))?;
+        .map_err(|error| crate::app_support::rejected_field("revision", "", &error.to_string()))?;
         record_variant(
             tx,
             &main.id,
@@ -121,7 +121,7 @@ fn seed_instruction(database: &crate::db::Db, n: usize) -> (LibraryItem, Variant
             &format!("main-{n}"),
             200,
         )
-        .map_err(|error| crate::commands::rejected_field("revision", "", &error.to_string()))?;
+        .map_err(|error| crate::app_support::rejected_field("revision", "", &error.to_string()))?;
         Ok((item, main))
     }))
     .expect("instruction and versions seed")
@@ -183,7 +183,7 @@ fn revisions_list_returns_instruction_and_variant_versions_newest_first() {
             "alt-create",
             200,
         )
-        .map_err(|error| crate::commands::rejected_field("revision", "", &error.to_string()))?;
+        .map_err(|error| crate::app_support::rejected_field("revision", "", &error.to_string()))?;
         delete_variant(tx, &alt.id, None).map_err(seed_error)?;
         record_variant(
             tx,
@@ -193,7 +193,7 @@ fn revisions_list_returns_instruction_and_variant_versions_newest_first() {
             "alt-delete",
             200,
         )
-        .map_err(|error| crate::commands::rejected_field("revision", "", &error.to_string()))?;
+        .map_err(|error| crate::app_support::rejected_field("revision", "", &error.to_string()))?;
         record_variant(
             tx,
             &main_id,
@@ -202,7 +202,7 @@ fn revisions_list_returns_instruction_and_variant_versions_newest_first() {
             "main-update",
             200,
         )
-        .map_err(|error| crate::commands::rejected_field("revision", "", &error.to_string()))?;
+        .map_err(|error| crate::app_support::rejected_field("revision", "", &error.to_string()))?;
         for (entity_type, entity_id, rev_no, stamp) in [
             (
                 "instruction",

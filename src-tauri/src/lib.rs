@@ -51,6 +51,15 @@ pub(crate) mod backup_orphans;
 // `db_recreate`/`db_restore_backup` and the `db-backups/` listing.
 pub(crate) mod recovery;
 
+// The command support layer (T-593, D-565): the managed-state
+// accessors with the honest missing-state answers, the shared
+// `E_VALIDATION` builder and its clamps, the journaling pairing
+// seam, and the single-copy projects mapper — the items every
+// command module imports, split out of `commands.rs` so the IPC
+// wrappers and the domain modules stop importing the whole command
+// surface.
+pub(crate) mod app_support;
+
 // The IPC commands (spec §7.10): the recovery-screen group of the
 // System module (D-009) and the History module's `activity_list`
 // (T-027) — the first registered commands since `greet` was removed
@@ -76,12 +85,19 @@ pub(crate) mod markdown;
 // session diff cache, and the startup/focus triggers wired below.
 pub(crate) mod availability;
 
-// The global `sync_running` flag (spec §5.4 SYS-004/MAIN-030, §9.4
-// phase 0/phase 4, §10's `E_SYNC_RUNNING` row; T-105): the atomic
-// take-once flag the sync pipeline (T-112+) acquires at its
-// start and releases by RAII at its finish, plus the status read the
-// project-changing commands' SYS-005 gate checks.
-pub(crate) mod sync_running;
+// The neutral §9.5 write seam (T-593/D-565): the production write
+// aliases and the §10 write-code table, moved from `sync/phase3.rs`
+// — `backups.rs` and the sync run's wiring import the same entries
+// without a sync-module dependency (the audit's shared-code note).
+pub(crate) mod fs_write;
+
+// The sync pipeline (spec §9.4, §7.10's Sync module): the
+// folder the flat `sync_*.rs` modules and the run machinery
+// `commands.rs` owned moved into (T-593, D-565) — the flag,
+// the cancel slot, the write gate, the progress reporter,
+// the phases, the reads, the close machinery and the driver;
+// see `sync/mod.rs`'s docs for the per-module map.
+pub(crate) mod sync;
 
 // The dirty-flag recalculation service (spec §7.10's `state://dirty`
 // event; DB-021/DB-022's three recalculation points; T-101): the
@@ -89,122 +105,6 @@ pub(crate) mod sync_running;
 // coalescing debounce bus behind `Db::run`'s commit seam, and the
 // startup/sync triggers wired below.
 pub(crate) mod dirty_recalc;
-
-// The sync pipeline's phase 0 (spec §9.4 phase 0, §5.4 SYS-004/
-// SYS-005, ALG-001; T-112): the flag-guarded start — one read
-// transaction snapshots the library, the build assembles every active
-// project's managed content and DB-020 hash from that snapshot alone,
-// and one write transaction records the `running` run with its
-// `not_started` per-project rows. Phases 1–4 (T-113+) pick up the
-// prepared run; the flag lease travels in the outcome (RAII, D-123).
-pub(crate) mod sync_phase0;
-
-// The sync pipeline's phase 1 — preflight (spec §9.4 phase 1, §10's
-// skip rows, D-09/D-24/D-25, OUT-008; T-113): the read-only
-// per-project gate over phase 0's built content — availability,
-// resolved target path, write rights, the existing file (scheme B:
-// UTF-8 and marker checks), the ALG-033 `unchanged` verdict, the
-// D-25 confirmation list, the stale-tmp sweep — and the closing
-// free-space rule that aborts the whole run with `E_DISK_FULL`
-// before anything is written. No target file is touched; the
-// verdicts land in `sync_run_projects` (T-118's command consumes
-// the outcome).
-pub(crate) mod sync_phase1;
-
-// The sync pipeline's phase 2 — backups (spec §9.4 phase 2, §7.6
-// BKP-001…011 through eunomia-fs's verified copy, §10's
-// E_BACKUP_FAILED row, OUT-006/OUT-019; T-115): for every `ready`
-// project whose target file exists, one copy into the §5.5 backups
-// tree (size + SHA-256 checked, BKP-010) and one `backup_records`
-// row through the new store writer; any error aborts the run before
-// a single target byte moves — this run's copies deleted with
-// `discarded` history rows, the per-project rows reset to
-// `not_started` (except `skipped`), and the typed envelope carrying
-// BKP-005's field list. After this phase succeeds the run cannot be
-// canceled (§9.4 phase 2 step 3).
-pub(crate) mod sync_phase2;
-
-// The sync pipeline's phase 3 — the write (spec §9.4 phase 3, §9.5
-// through eunomia-fs's atomic pipeline, §9.3's ALG-030/031/032
-// assembly, §10's four write rows, DB-024/OUT-020; T-116): one
-// `ready` project at a time, in order — the run's ONE creation
-// marker (ALG-032, T-111's criterion) around phase 0's managed text,
-// laid down atomically. Success lands `written` plus the project's
-// `last_synced_at`/`last_synced_hash` in one short transaction; a
-// refused write lands `failed` with its §10 code and the run takes
-// the next project (the backup stays). Phase 4 (T-117) owns the
-// final run verdict; the flag lease stays with the caller's
-// Phase0Outcome (D-123).
-pub(crate) mod sync_phase3;
-
-// The sync pipeline's phase 4 — the finish (spec §9.4 phase 4,
-// §7.6's BKP-003 through the store retention service, §7.7's run
-// journal, MAIN-027; T-117): the `unchanged` stamps, the backup
-// retention sweep, the counted success/partial/failed verdict with
-// `finished_at` (MAIN-027's derived last-success time), the D-051
-// journal entries — all in ONE transaction — and the after-commit
-// `state://dirty` recalculation (D-121's seam). Retention and
-// journal refusals are reported, never the verdict's; the flag lease
-// stays with the caller's Phase0Outcome (its RAII drop is §9.4
-// phase 4 step 5's reset, D-123/T-118's to own).
-pub(crate) mod sync_phase4;
-
-// The Sync module's `sync_cancel` command (spec §7.10 Sync row,
-// SYS-003, §9.4 phase 2 step 3; T-120, D-210): the consumer of the
-// managed `SyncCancelSlot` D-147 published — the pinned path is
-// `token().cancel()`, latching the same `Arc` the pipeline consults
-// at its ONE check point, so no second cancellation channel exists.
-// The answer is a three-state outcome over the slot's
-// point-of-no-return knowledge latch (marked by `sync_run_with`
-// after the consultation falls through, reset by the lease with the
-// token): `cancelled` (advisory, the run will stop at its check),
-// `tooLate` (certain, the run is past the point §9.4 phase 2 step 3
-// names) and `nothingToCancel` (the converging no-op, the
-// `scan_cancel` mirror). No SYS-005 gate — the command IS the escape
-// hatch for a running sync — and no database access: the slot is the
-// only state read.
-pub(crate) mod sync_cancel;
-
-// The Sync module's two READ commands (spec §7.10 Sync row's
-// `sync_status` and `sync_last_result`, MAIN-024…027/031, LOG-007,
-// OUT-009, §9.4 phase 4 step 4; T-121, D-217): the sync panel's
-// cold-start facts and the last attempt's summary. `sync_status`
-// answers four members — the SYS-004 flag (a plain load, the
-// check-never-acquire posture), MAIN-027's derived last-success time,
-// the "last attempt partial" fact over the newest TERMINAL run row,
-// and the dirty count aggregated from the same `DirtyState` verdicts
-// `projects_list`'s column serves. `sync_last_result` answers the
-// newest terminal run's `SyncRunSummary` (the D-138 shape reused
-// verbatim) plus the RUN row's `error_code` read through the ONE seam
-// `run_error_code_or_none` (D-147's half 3 — this command is the
-// cell's first production reader). No SYS-005 gate, no mutation, no
-// journal; recovery mode answers the honest `NoDatabase`.
-pub(crate) mod sync_reads;
-
-// The §9.4 "Closing the window or exiting the app during a sync"
-// machinery (spec §9.4's closing paragraph, §7.10's events line and
-// Sync row; T-123, T-387, T-402, D-219/D-275/D-380): the
-// `main` window's `CloseRequested` interception (the
-// `on_close_requested` seam this file's `on_window_event` wiring
-// routes to — prevented while the flag is up, untouched while it is
-// down, silent once an exit is pending), the event loop's
-// `ExitRequested` interception (the `on_exit_requested` seam the run
-// call below routes to — held for every answer but the programmatic
-// one), the custom macOS Quit menu item (T-402, D-380: the
-// `on_quit_menu_item` seam the run call's `MenuEvent` arm routes to —
-// `install_macos_quit_menu` below replaces the default menu's app
-// submenu so the menubar's Quit and its Cmd+Q take this road instead
-// of the native `terminate:` that bypasses every seam; the Dock's
-// Quit stays native — the D-275/D-380 residual), the
-// `sync://close-confirmation` ask (empty payload — the dialog is the
-// UI wave's half), and the `sync_confirm_exit` command: latch, wait
-// for the current write unit through the managed `commands::
-// SyncWriteGate` (phase 3's per-project guard announces each unit),
-// then exit through the event-loop path. The mock runtime drives no
-// real window events, no menu events and its `request_exit` is
-// unimplemented, so the wiring is pinned by source scans and the
-// seams are tested directly — the D-025 posture.
-pub(crate) mod sync_close;
 
 // The target-file watch service (spec §5.7, SYS-007…009, OUT-014,
 // §7.10's `state://file-changed` event; T-102): the debounced watch
@@ -224,10 +124,29 @@ pub(crate) mod file_watch;
 // found/candidate-set answer; the scan itself persists nothing. The
 // module's one WRITER is `scan_commit` (T-077): the checked
 // repositories of a completed scan's answer become project rows in
-// one transaction through the new-project rules `commands.rs` owns,
-// admitted only through the session's discovered set (the SEC-003
+// one transaction through the new-project rules
+// `project_register.rs` owns, admitted only through the session's discovered set (the SEC-003
 // rule D-100 reserved, fixed in D-179).
 pub(crate) mod scan;
+
+// The new-project rules both add flows share (T-077, D-179; moved
+// out of `commands.rs` by T-593/D-565): the §6.9/DB-030/DB-042/PRJ-
+// 012/D-29 derivations, the in-transaction `register_project` step
+// and the root-lookup mappings — `project_add_manual`'s body and the
+// scan commit both call the ONE implementation.
+pub(crate) mod project_register;
+
+// The library tree read (T-083, D-187; moved out of `commands.rs` by
+// T-593/D-565): the `library_get` DTOs, the one-transaction read,
+// the tree assembly and the one-row extraction the instruction
+// answers share — the thin command stays in `commands.rs`.
+pub(crate) mod library_tree;
+
+// The instruction lifecycle bodies (T-328, D-188; moved out of
+// `commands.rs` by T-593/D-565): the four `instruction_*` command
+// impls and their shared helpers — the thin commands stay in
+// `commands.rs`.
+pub(crate) mod instructions;
 
 // The Library-module variant commands (spec §7.10): the by-id read
 // `variant_get` (T-351, D-198 — the stored row plus the derived
@@ -465,10 +384,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::settings_get::<tauri::Wry>,
             commands::settings_set::<tauri::Wry>,
             commands::sync_run::<tauri::Wry>,
-            sync_cancel::sync_cancel::<tauri::Wry>,
-            sync_close::sync_confirm_exit::<tauri::Wry>,
-            sync_reads::sync_last_result::<tauri::Wry>,
-            sync_reads::sync_status::<tauri::Wry>,
+            sync::cancel::sync_cancel::<tauri::Wry>,
+            sync::close::sync_confirm_exit::<tauri::Wry>,
+            sync::reads::sync_last_result::<tauri::Wry>,
+            sync::reads::sync_status::<tauri::Wry>,
             variants::variant_create::<tauri::Wry>,
             variants::variant_delete::<tauri::Wry>,
             variants::variant_get::<tauri::Wry>,
@@ -505,26 +424,26 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         // at §5.7's watch points, by the scan command's walk
         // callback through its throttled seam, by the sync
         // pipeline's `sync_run_with` through the rate-bounded
-        // `commands::SyncProgressReporter`, and by the close
-        // interception (`sync_close::on_close_requested`, this
+        // `sync::progress::SyncProgressReporter`, and by the close
+        // interception (`sync::close::on_close_requested`, this
         // file's `on_window_event` wiring's route) when a sync holds
         // the flag. The wire names are the spec's literal
         // `state://…`/`scan://…`/`sync://…` spellings (pinned by
         // the manual `Event` implementations in `availability.rs`,
         // `dirty_recalc.rs`, `file_watch.rs`, `scan.rs` and
         // `commands.rs`, plus the proposed `sync://close-
-        // confirmation` pinned the same way in `sync_close.rs`);
+        // confirmation` pinned the same way in `sync/close.rs`);
         // the generated TypeScript accessors are their camelCase
         // forms (`stateProjectAvailability`, `stateDirty`,
         // `stateFileChanged`, `scanProgress`, `syncProgress`,
         // `syncCloseConfirmation`).
         .events(collect_events![
             availability::ProjectAvailabilityEvent,
-            commands::SyncProgressEvent,
+            sync::progress::SyncProgressEvent,
             dirty_recalc::DirtyEvent,
             file_watch::FileChangedEvent,
             scan::ScanProgressEvent,
-            sync_close::SyncCloseConfirmationEvent,
+            sync::close::SyncCloseConfirmationEvent,
         ])
         // `AppError` (§7.10: every command returns `Result<T, AppError>`)
         // is registered directly instead of through a command
@@ -619,7 +538,7 @@ pub fn run() {
     // the availability half. §9.4's "Closing the window or exiting
     // the app during a sync" (T-123, D-219) rides the SAME closure: a
     // `CloseRequested` on the `main` window is routed to the
-    // `sync_close::on_close_requested` seam, and every decision but
+    // `sync::close::on_close_requested` seam, and every decision but
     // `Proceed` — a live sync's ask, or an already-confirmed exit's
     // silent hold — calls `api.prevent_close()` (the process must
     // survive to finish the current write; the ask's emission happens
@@ -632,7 +551,7 @@ pub fn run() {
     // at most one event emit). The paragraph's OTHER termination
     // road — the event loop's exit (T-387: the `RunEvent::
     // ExitRequested` arm in the run call below) — shares this seam's
-    // decision core (`sync_close::confirmation_decision`); the arm
+    // decision core (`sync::close::confirmation_decision`); the arm
     // above routes only the close road.
     let tauri_builder = tauri_builder.on_window_event(|window, event| {
         // The let-chain spelling the edition's clippy demands (the
@@ -640,8 +559,8 @@ pub fn run() {
         // non-`Proceed` decision — the ask, or the confirmed exit's
         // silent hold.
         if let tauri::WindowEvent::CloseRequested { api, .. } = event
-            && sync_close::on_close_requested(window.app_handle(), window.label())
-                != sync_close::CloseDecision::Proceed
+            && sync::close::on_close_requested(window.app_handle(), window.label())
+                != sync::close::CloseDecision::Proceed
         {
             api.prevent_close();
         }
@@ -739,7 +658,7 @@ pub fn run() {
             // `managed_db` honest-recovery answer, so the flag state
             // must exist even in recovery mode, where no sync can run
             // (no database) and the flag simply stays down.
-            app.manage(sync_running::SyncRunning::new());
+            app.manage(sync::running::SyncRunning::new());
 
             // The live run's published cancel token (§7.10's
             // `sync_cancel`, §9.4's one cancel point; T-258, D-138's
@@ -751,7 +670,7 @@ pub fn run() {
             // command (T-120) must FIND the state, and in recovery
             // mode the slot simply stays empty (a sync refuses at
             // phase 0, so there is never a live run to cancel).
-            app.manage(commands::SyncCancelSlot::new());
+            app.manage(sync::state::SyncCancelSlot::new());
 
             // The write-in-flight gate (§9.4's closing paragraph,
             // T-123/D-219): phase 3's per-project guard announces each
@@ -761,7 +680,7 @@ pub fn run() {
             // for the same reason — infallible, needed in every mode:
             // the phase and the command must FIND the state, and in
             // recovery mode it simply stays quiet (no sync can run).
-            app.manage(commands::SyncWriteGate::new());
+            app.manage(sync::state::SyncWriteGate::new());
 
             // The close-confirmation flow's one-way latch (T-123,
             // D-219): set by the first `sync_confirm_exit`, read by
@@ -770,7 +689,7 @@ pub fn run() {
             // interception must FIND the state before the event loop
             // can serve a close; in recovery mode it simply stays
             // down — no dialog exists to confirm).
-            app.manage(sync_close::SyncCloseState::new());
+            app.manage(sync::close::SyncCloseState::new());
 
             // The custom macOS Quit menu item (T-402, D-380 — D-275's
             // owner ruling (i) of 2026-11-30): the default menu's app
@@ -779,7 +698,7 @@ pub fn run() {
             // replaced by a rebuilt submenu carrying OUR item with
             // the Cmd+Q accelerator, so the menubar's Quit and its
             // key equivalent route through the run call's
-            // `MenuEvent` arm into `sync_close::on_quit_menu_item`
+            // `MenuEvent` arm into `sync::close::on_quit_menu_item`
             // and the shared §9.4 machine. Installed here — after the
             // machine's states are managed above (the item's handler
             // reads them at click time) and before the corrupt-
@@ -1046,7 +965,7 @@ pub fn run() {
             // installs at build time (tauri 2.12.6 `app.rs:
             // 2513-2521`) and the loop hands it to this callback
             // (`app.rs:2755-2775`) — is matched by the item's id
-            // and routed to the `sync_close::on_quit_menu_item` seam,
+            // and routed to the `sync::close::on_quit_menu_item` seam,
             // the third §9.4 road: the shared decision core answers,
             // and only its `Proceed` row exits (`app.exit(0)` inside
             // the seam — a `code: Some` programmatic exit the
@@ -1061,14 +980,14 @@ pub fn run() {
             // event this arm could match exists on Windows or Linux.
             #[cfg(desktop)]
             if let tauri::RunEvent::MenuEvent(menu_event) = &event
-                && menu_event.id() == sync_close::QUIT_MENU_ITEM_ID
+                && menu_event.id() == sync::close::QUIT_MENU_ITEM_ID
             {
-                sync_close::on_quit_menu_item(app_handle);
+                sync::close::on_quit_menu_item(app_handle);
             }
 
             // §9.4's other termination road (T-387): the event loop's
             // `RunEvent::ExitRequested` is routed to the
-            // `sync_close::on_exit_requested` seam, and every
+            // `sync::close::on_exit_requested` seam, and every
             // decision but `Proceed` calls `api.prevent_exit()` —
             // during a live run the ask dialog is emitted and the
             // exit held, the close arm's exact table, for the road
@@ -1092,7 +1011,7 @@ pub fn run() {
             // recorded residual (D-275/D-380; upstream:
             // tauri #13778/#9198/#12978). The seam is
             // code-driven and the wiring source-scan pinned
-            // (`sync_close.rs`'s census) because the mock runtime
+            // (`sync/close.rs`'s census) because the mock runtime
             // drives no `RunEvent` loop — its `request_exit`, the
             // event's only raiser, is `unimplemented!()`. The build/
             // run split replaces the `Builder::run` shorthand, which
@@ -1100,8 +1019,8 @@ pub fn run() {
             // (tauri 2.12.6 `app.rs:2616-2620`) — the same expect on
             // the same build error, this callback handed the events.
             if let tauri::RunEvent::ExitRequested { code, api, .. } = event
-                && sync_close::on_exit_requested(app_handle, code)
-                    != sync_close::ExitDecision::Proceed
+                && sync::close::on_exit_requested(app_handle, code)
+                    != sync::close::ExitDecision::Proceed
             {
                 api.prevent_exit();
             }
@@ -1112,13 +1031,13 @@ pub fn run() {
 /// owner ruling (i) of 2026-11-30: the default menu's app submenu,
 /// whose tail item is the predefined Quit (the NATIVE `terminate:`
 /// that bypasses every §9.4 seam), is REPLACED by a rebuilt submenu
-/// whose last item is OURS — id [`sync_close::QUIT_MENU_ITEM_ID`],
+/// whose last item is OURS — id [`sync::close::QUIT_MENU_ITEM_ID`],
 /// the Cmd+Q key equivalent the native item carried (muda's
 /// predefined Quit pins `CMD_OR_CTRL+KeyQ`, muda
 /// `items/predefined.rs:669`; the custom spelling `Cmd+Q` parses to
 /// the same `Modifiers::META`, muda `accelerator/mod.rs:251`) — so
 /// the menubar's Quit and its key equivalent route through the run
-/// call's `MenuEvent` arm into [`sync_close::on_quit_menu_item`] and
+/// call's `MenuEvent` arm into [`sync::close::on_quit_menu_item`] and
 /// the shared §9.4 machine, never the native terminate path.
 ///
 /// The rebuild, not item surgery: a predefined item's public `kind()`
@@ -1201,10 +1120,10 @@ fn install_macos_quit_menu<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()>
     // the shape by hand). A parse failure of the accelerator is
     // silently swallowed by tauri's constructor (`menu/normal.rs:
     // 34,65`), so the literal is pinned by the wiring census in
-    // `sync_close.rs`.
+    // `sync/close.rs`.
     let quit = tauri::menu::MenuItem::with_id(
         handle,
-        sync_close::QUIT_MENU_ITEM_ID,
+        sync::close::QUIT_MENU_ITEM_ID,
         format!("Quit {}", handle.package_info().name),
         true,
         Some("Cmd+Q"),
@@ -1313,7 +1232,7 @@ impl StateServices {
 /// init failures whose `DbInitError::app_error()` is a typed §10
 /// user situation. Managed by the `setup` hook in exactly that
 /// failure arm (after everything infallible is already managed), and
-/// read by [`commands::managed_db`] between the managed `Db` and the
+/// read by [`app_support::managed_db`] between the managed `Db` and the
 /// anonymous `NoDatabase` fallback, so every database command in
 /// this session answers the refusal the startup actually met —
 /// "update the app" / "install the previous version" — instead of

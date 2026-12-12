@@ -260,7 +260,7 @@ fn invoke<T: serde::de::DeserializeOwned>(
 }
 
 fn seed_error(error: eunomia_store::projects::ProjectsError) -> crate::errors::AppError {
-    crate::commands::projects_store_to_app_error(error)
+    crate::app_support::projects_store_to_app_error(error)
 }
 
 /// One full `backup_records` fixture row, distinct per `n`, with an
@@ -1903,7 +1903,7 @@ const SITES: [(&str, &str, usize, &[&str]); 4] = [
         &[concat!("for component in relative_path", ".split('/')")],
     ),
     (
-        "src-tauri/src/sync_phase2.rs",
+        "src-tauri/src/sync/phase2.rs",
         "the phase-2 dedup probe",
         2,
         &[concat!("data_dir.join(&checked", ".backup_path)")],
@@ -2107,7 +2107,7 @@ fn the_layer_three_test_exemption_is_separator_agnostic() {
     let scanned = [
         r"D:\a\EunomiaSync\EunomiaSync\crates\eunomia-store\src\backup_retention.rs",
         r"D:\a\EunomiaSync\EunomiaSync\src-tauri\../crates\eunomia-fs\src\backup.rs",
-        r"D:\a\EunomiaSync\EunomiaSync\src-tauri\src\sync_phase2.rs",
+        r"D:\a\EunomiaSync\EunomiaSync\src-tauri\src\sync\phase2.rs",
         r"D:\a\EunomiaSync\EunomiaSync\src-tauri\src\backups.rs",
         "/home/runner/work/EunomiaSync/src-tauri/src/backups.rs",
         "/home/runner/work/EunomiaSync/crates/eunomia-store/src/backup_retention.rs",

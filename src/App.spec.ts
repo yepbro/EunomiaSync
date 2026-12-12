@@ -1735,7 +1735,7 @@ describe('App: the Show hidden toggle reveals the concealed rows (T-181, D-321)'
 // assignment and restored in finally; this file's tests run
 // sequentially).
 describe('App — the §10 recovery mode replaces the shell (T-219)', () => {
-  /** The real backend's recovery-mode envelope (commands.rs:607-619). */
+  /** The real backend's recovery-mode envelope (app_support.rs:87-119). */
   const noDatabaseEnvelope = {
     code: 'E_DB_LOCKED',
     message_key: 'errors.db_locked',

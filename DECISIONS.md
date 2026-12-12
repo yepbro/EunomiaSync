@@ -91460,3 +91460,228 @@ informational P3 (a future `tests/` root stays unguarded by both
 mechanisms) rides the follow-up card already reported to the
 orchestrator. The check chain re-ran green after the fix; the fix
 rides this same amended commit.
+
+### D-565 — T-593: `commands.rs` splits along its five seams — the support layer (`app_support.rs`), the sync folder (`sync/` absorbing the nine flat `sync_*.rs` modules and the run machinery), the domain modules (`project_register.rs`, `library_tree.rs`, `instructions.rs`) and the neutral `fs_write.rs` — pure moves, the IPC wrappers stay thin — 2026-12-12
+
+Problem: the 2026-12-10 backend audit, part-4 P2 (REPORT.md §3.1 X6,
+proposal 4). `commands.rs` (6 701 audit-time lines; 8 102 at this
+task's base 692c757) held five non-IPC concerns: the sync state
+machinery, the sync driver, the project-registration rules, the
+library tree, the instruction lifecycle — plus the support layer 35
+public items import from 25 modules (`managed_db` alone had 24
+importers). The module was the default landing zone and a permanent
+frozen-zone risk (D-189 already worked around it for `db_verify`).
+
+Readings, fixed before any code (rule 1):
+
+1. **`app_support.rs` vs the existing `store_errors.rs` (D-564).**
+   The consolidated store-error mappers (library/revision/storage/
+   build-snapshot) STAY in `store_errors.rs` — D-564's consolidation
+   point is untouched. `projects_store_to_app_error` — which D-564
+   deliberately kept OUT of `store_errors.rs` (D-149's single-copy
+   ruling) — moves from `commands.rs` to `app_support.rs`: it is a
+   single-copy shared mapper, not a store_errors family, and the
+   audit's `command_support.rs` proposal names "the mappers" as
+   support-layer items. `store_errors.rs`'s module doc (which says
+   the builders "stay in `commands.rs`") is updated to the new home
+   in the same commit (rule 11); D-564's historical text is not
+   edited — this record supersedes its location clause.
+2. **The `sync/` folder: `src-tauri/src/sync/mod.rs` + prefix-dropped
+   file names.** The nine flat `sync_*.rs` modules move in as
+   `cancel.rs`, `close.rs`, `phase0.rs`…`phase4.rs`, `reads.rs`,
+   `running.rs` (the folder name carries the domain — the stutter of
+   `crate::sync::sync_cancel` is avoided; rust-skills
+   `proj-mod-rs-dir`). Three new files hold the machinery moved out
+   of `commands.rs`: `state.rs` (CancelToken, SyncCancelSlot,
+   CancelLease, SyncWriteGate, WriteInFlightGuard, begin_sync),
+   `progress.rs` (SYNC_PROGRESS_MIN_INTERVAL, SyncPhaseWire,
+   SyncProgressEvent, SyncProgressReporter, ProgressClock,
+   progress_count, emit_sync_progress) and `run.rs` (the driver:
+   sync_run_with, pipeline_refusal, stop_run, stop_run_if_running,
+   UserStop, summary_of, run_error_code_or_none,
+   run_row_missing_refusal, the SyncRunSeams bundle and the
+   SyncRunOutcome/Summary/ProjectEntry DTOs). The `*_tests.rs` files
+   stay at the crate root as today (siblings of the folder, declared
+   in `lib.rs`'s cfg(test) block — the existing pattern).
+3. **The IPC wrappers stay thin in `commands.rs`** (the task card's
+   ruling): every `#[tauri::command]` fn remains in `commands.rs`,
+   delegating to the moved impls (`sync_run` → `sync::run::
+sync_run_with`; `library_get` → `library_tree::library_get_impl`;
+   the four `instruction_*` → `instructions::*_impl`).
+   `project_add_manual_impl` STAYS in `commands.rs`: it is the one
+   flow's command body, not a rule shared with `scan.rs` — only the
+   registration rules it calls move. `activity_list`/settings/
+   projects_list/project_get/exclusions/reorder/app_info/dialog/
+   markdown_preview bodies and DTOs stay with their commands.
+4. **`fs_write.rs` — neutral name, shell placement.** A new
+   `src-tauri/src/fs_write.rs` owns the T-617 §9.5 write aliases
+   (`production_write`, `production_write_anchored`) and the
+   `write_code` §10 table, moved from `sync_phase3.rs` — the
+   Backups-module callers stop importing from a sync module (the
+   audit's point). The alias NAMES survive at every call site —
+   T-670 (queued) removes the pseudonyms at the callers; this task
+   only repaths the references that the `sync_phase3.rs` →
+   `sync/phase3.rs` move forces to change anyway, now to
+   `crate::fs_write::`.
+5. **Unnamed items that must leave `commands.rs` with their
+   families** (the import direction is the criterion: after the
+   split, `commands.rs` must import FROM the support layer, never the
+   reverse): `sync_running_refusal` (the E_SYNC_RUNNING envelope
+   builder used by the gate and `scan.rs`) → `app_support.rs`;
+   `registry_code` (the ErrorCode→FailureCode conversion the phases
+   share) → `app_support.rs`; `bounded_param` +
+   `PARAM_ECHO_CODE_POINTS` (the D-553 builder-level clamp, already
+   `pub(crate)` for `store_errors.rs`) → `app_support.rs`;
+   `begin_sync` (the SYS-004 start seam) → `sync/state.rs`.
+6. **`single_instruction_row` moves to `library_tree.rs`** (not
+   `instructions.rs`, though it sits in the instruction region):
+   it is the one-row consumer of `assemble_library_tree`, and the
+   D-560 corrupt-arm battery (shared fixtures over both functions)
+   then stays whole in ONE test module instead of duplicating
+   fixtures across two.
+7. **`MarkdownPreview` (the DTO) moves with the library tree region**
+   (the task's line-region start); the `markdown_preview` command,
+   `PreviewSource` and the render helpers stay in `commands.rs`.
+8. **Migration order** (each step compiles): (a) `app_support.rs`,
+   (b) the `sync/` folder, (c) the domain modules, then `fs_write.rs`
+   — importers rewritten per step, `cargo check -p eunomia-sync`
+   after every step.
+
+Move semantics: pure moves — no signature, visibility-form, or
+behavior change beyond the mechanical `private` → `pub(crate)`
+widening the cross-module calls require; the behavioral records
+D-138/D-147/D-197/D-202/D-219 keep their wording untouched, and their
+code moves verbatim. Oracles: the compiler, the full check chain,
+and a grep of the new import paths (recorded below).
+
+(The outcome, counts and the verification record are appended at the
+task's close.)
+
+Outcome (T-593's close; the record of what landed):
+
+- **Line counts.** `commands.rs` 8 102 → 3 668 lines (3 209
+  production + 459 tests) — the audit's "≈3 000" was scaled to its
+  6 701-line base; at this task's 8 102-line base the proportional
+  target is ≈3 630, and the file lands at it. New modules:
+  `app_support.rs` 612, `project_register.rs` 789, `library_tree.rs`
+  683, `instructions.rs` 609, `fs_write.rs` 119; the `sync/` folder:
+  `mod.rs` 180, `state.rs` 595, `progress.rs` 397, `run.rs` 1 000,
+  plus the nine renamed flat modules (cancel 169, close 1 261,
+  phase0 445, phase1 1 168, phase2 1 236, phase3 639, phase4 976,
+  reads 284, running 280).
+- **Visibility widenings** (the only signature-class changes, all
+  mechanical): `pub(crate)` on `ProgressClock`, `progress_count`,
+  `emit_sync_progress`, `CancelLease` (+ its two fields),
+  `SyncCancelSlot::publish`, the four `instruction_*_impl` bodies,
+  `library_get_impl`, `assemble_library_tree`,
+  `single_instruction_row` and `LibraryRead` (+ its four fields). No
+  behavior, wording, or wire shape changed.
+- **`fs_write.rs` and T-670.** The alias NAMES
+  (`production_write`/`production_write_anchored`) survive at every
+  call site, now through `crate::fs_write::` — the references the
+  `sync_phase3.rs` → `sync/phase3.rs` move forced to change anyway
+  were repathed to the neutral home rather than through a
+  compatibility re-export (adding one would create new aliasing for
+  T-670 to remove). T-670's remaining work: rewrite the call sites to
+  the real `eunomia_fs::atomic` names and drop the aliases.
+- **Generated artifacts.** `src/bindings.ts` regenerated — the wire
+  types are byte-identical; the only diff is doc-comment path text
+  (`crate::commands::X` → `crate::sync::run::X`) that tauri-specta
+  embeds from the moved DTOs' docs.
+- **Source-scan pins repointed** (the tests that read source text):
+  the two-unreachable-arms pin scans `project_register.rs` now; the
+  `wire_i32` and `journal_and_record` unity pins expect
+  `app_support.rs`; the `lib.rs` wiring pins re-spelled
+  (`sync::running::SyncRunning::new`, `sync::state::SyncWriteGate`,
+  `sync::progress::SyncProgressEvent`, `sync::cancel::sync_cancel`,
+  `sync::close::*`, `sync::reads::*`); `sync/close.rs`'s self-scan
+  tests read `../lib.rs` through the folder boundary. The moved
+  suites (progress battery, write-gate battery, the corrupt-arm
+  battery, the registration battery, the marker/text mapping tests,
+  the §10 write-code battery) moved with their subjects, unchanged.
+- **Oracles.** The full chain, exit-code gated:
+  `cargo fmt --all -- --check` 0;
+  `CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --
+-D warnings` 0; `CARGO_BUILD_JOBS=2 cargo nextest run
+--no-fail-fast --test-threads=4` 0 (2 430 passed, 0 failed);
+  `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0;
+  `cargo-deny check` 0; `pnpm run format:check` 0;
+  `CARGO_BUILD_JOBS=2 cargo check --workspace` 0. Grep, the new
+  import paths: `use crate::app_support` 33 sites,
+  `use crate::sync::` 51, `use crate::project_register` 3,
+  `use crate::library_tree` 4, `use crate::instructions` 2,
+  `use crate::fs_write` 1; zero remaining references to
+  `crate::sync_phase*`/`crate::sync_cancel`/`crate::sync_close`/
+  `crate::sync_reads`/`crate::sync_running` or to the moved
+  `commands.rs` items.
+
+Round-1 review (deepseek-v4.1-flash; report
+`/tmp/opencode/review-t-593-r1.md`): CHANGES REQUESTED — 0×P0/P1,
+2×P2, 5×P3, all documentation-side; the reviewer verified the pure
+moves (D-138/D-147/D-197/D-202/D-219 contracts read unchanged in the
+new homes), the complete import rewrite, the forward layering, the
+moved test batteries intact, the repointed pins keeping their facts,
+byte-identical wire types in the regenerated `bindings.ts`, and the
+frozen zones clean. All findings accepted and fixed in the amend:
+
+- **P2-1**: the `write_code` extraction had clipped `WriteFailure`'s
+  three-line doc to its last line — restored (rule 11).
+- **P2-2**: the outcome list named `instruction_row_read` among the
+  `pub(crate)` widenings, but it stayed private (no cross-module
+  caller) — the record now lists only the real widenings.
+- **P3-1**: the stale-reference sweep — `project_register.rs`'s
+  past-EOF `commands.rs:3873` line, `commands::summary_of`/
+  `commands::CancelToken`/`begin_sync (commands.rs)` mentions,
+  `sync/state.rs`'s old importer wording, `app_support.rs`'s
+  `sync_phase4` mention, `ARCHITECTURE.md`'s four old homes,
+  `sync/mod.rs`'s flat-path naming (the file-name sed had rewritten
+  "flat `src/sync_running.rs`" into the NEW path) and its lib.rs
+  -relative "below" wording, the bare `sync_phaseN` comment mentions
+  in `dirty_recalc.rs`/`ipc_tests.rs`, and the frontend
+  comment references to the old flat file paths.
+- **P3-2**: the outcome's `commands.rs` counts were off by the
+  post-review edits — corrected to the measured 3 668 (3 209
+  production + 459 tests).
+- **P3-3**: three apostrophe typos in the new `lib.rs` module
+  headers ("run.s" → "run's" etc.).
+- **P3-4** (observation, not fixed here): `sync/reads.rs` still
+  imports `commands::dirty_verdict` — pre-existing, `dirty_verdict`
+  was not in the card's move set; noted as the one remaining
+  sync-folder → command-layer edge for a future task.
+- **P3-5** (nit, fixed): the mixed-separator Windows literal in
+  `backups_tests.rs`'s scanned-path vector made consistent.
+
+Round-2 review (hy4-flash, a different model; report
+`/tmp/opencode/review-t-593-r2.md`): APPROVED — 0×P0/P1/P2, 2×P3,
+both documentation-side. The round re-verified all seven areas with
+its own method (170 normalized item matches against the base, the
+mechanical six named individually, the D-138/D-147/D-197/D-202/D-219
+contracts read in the new homes, assertion-count and named-test
+census 1188→1188 / 839→839 with the 28 differing bodies all
+path re-spellings, the pins' needles counted at exactly one, and
+`bindings.ts` byte-identical after comment stripping) and confirmed
+every round-1 fix landed. Both P3 findings accepted and fixed in
+the final amend:
+
+- **P3-1**: six present-tense docs still named `commands.rs` as the
+  home of moved items (the new-project rules in `scan.rs`'s and
+  `lib.rs`'s module docs, the P3-4 wrapper pointer in `db.rs`, the
+  progress-battery pointers in two `ipc_tests.rs` comments, and
+  `managed_db`'s location in `src/ipc/index.ts`) — repointed to
+  `project_register.rs`, `sync::run`, `sync/progress.rs` and
+  `app_support.rs`.
+- **P3-2**: eleven frontend comment citations of `commands.rs` line
+  numbers (the NoDatabase/DataRootMissing/opener/journal_instruction
+  producers) — repointed to the moved items' current homes
+  (`app_support.rs`, `instructions.rs`, `commands.rs:376-378` for
+  the one that stayed but shifted).
+
+Post-round-2 check chain re-run (all exit-code gated):
+`cargo fmt --all -- --check` 0; `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings` 0; `CARGO_BUILD_JOBS=2
+cargo nextest run --no-fail-fast --test-threads=4` 0 (2 430
+passed); `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0;
+`cargo-deny check` 0; `pnpm run format:check` 0;
+`CARGO_BUILD_JOBS=2 cargo check --workspace` 0. The review phase
+ends here (two rounds, no third); the round-2 record rides the same
+amended commit.

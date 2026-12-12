@@ -167,7 +167,7 @@
 //!
 //! No database (the T-024 state): the awaited mutation seam answers
 //! the honest `NoDatabase` refusal through the
-//! [`crate::commands::managed_db`] edge, no event, no panic; the
+//! [`crate::app_support::managed_db`] edge, no event, no panic; the
 //! service is never spawned there (no database is managed until a
 //! recovery command's shared tail runs, and nothing is armed before
 //! that). The after-sync fire-and-forget permit is unreachable there
@@ -234,8 +234,8 @@ use eunomia_store::build_snapshot::read as read_build_snapshot;
 use eunomia_store::projects::ListScope;
 use eunomia_store::projects::Project;
 
+use crate::app_support::{managed_db, projects_store_to_app_error};
 use crate::availability::{ProjectAvailabilityEvent, Verdict};
-use crate::commands::{managed_db, projects_store_to_app_error};
 use crate::db::join_failure_to_app_error;
 use crate::errors::{AppError, d037_fallback};
 use crate::logging;
@@ -3067,7 +3067,7 @@ mod tests {
                 },
             )
             .map(|project| project.id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("seeding a project through the repository must work")
     }

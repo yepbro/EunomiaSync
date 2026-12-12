@@ -421,7 +421,7 @@ fn seed_assigned_project(
     tauri::async_runtime::block_on(database.run(move |tx| {
         let new = column_project(&path, path_key);
         let project = eunomia_store::projects::create(tx, &new)
-            .map_err(crate::commands::projects_store_to_app_error)?;
+            .map_err(crate::app_support::projects_store_to_app_error)?;
         let item = eunomia_store::library::create_item(
             tx,
             &eunomia_store::library::NewLibraryItem::Instruction { title },
@@ -459,7 +459,7 @@ fn seed_gone_project(database: &crate::db::Db, path: String, path_key: &'static 
     tauri::async_runtime::block_on(database.run(move |tx| {
         let new = column_project(&path, path_key);
         let project = eunomia_store::projects::create(tx, &new)
-            .map_err(crate::commands::projects_store_to_app_error)?;
+            .map_err(crate::app_support::projects_store_to_app_error)?;
         Ok(project.id)
     }))
     .expect("seeding the gone project through the repositories must work")

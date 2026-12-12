@@ -11,7 +11,7 @@
 //! never gated, the `library_get`/`projects_list` posture), no
 //! journal (reading is not an event), and recovery mode answers the
 //! honest `NoDatabase` refusal through the shared
-//! [`crate::commands::managed_db`] edge every database command takes
+//! [`crate::app_support::managed_db`] edge every database command takes
 //! (the recovery screen has no sync panel to serve, and the flag
 //! knowledge would be `false` there anyway — phase 0 refuses before
 //! any flag semantics could matter).
@@ -19,10 +19,10 @@
 //! **`sync_status`'s four members** (each a resolved reading,
 //! D-217 point 3):
 //!
-//! - `is_running` — the [`crate::sync_running::SyncRunning`] flag's
+//! - `is_running` — the [`crate::sync::running::SyncRunning`] flag's
 //!   plain load, SYS-004's OWN surface ("the global `sync_running`
 //!   flag"): the check-never-acquire posture of
-//!   [`crate::commands::reject_during_sync`] — a poll is a
+//!   [`crate::app_support::reject_during_sync`] — a poll is a
 //!   moment-of-read fact, and a run boundary between two members'
 //!   reads can mix moments (inherent to polls, the `projects_list`
 //!   verdict-read posture: the next read settles it).
@@ -52,13 +52,13 @@
 //!   never disagree about which projects are dirty.
 //!
 //! **`sync_last_result`'s answer** (D-217 point 4): the newest
-//! TERMINAL run row's [`crate::commands::SyncRunSummary`] — D-138's
-//! shape reused VERBATIM over [`crate::commands::summary_of`] (the
+//! TERMINAL run row's [`crate::sync::run::SyncRunSummary`] — D-138's
+//! shape reused VERBATIM over [`crate::sync::run::summary_of`] (the
 //! committed rows read back; one DTO, one read shape) — plus the ONE
 //! member the cold-start contract adds: the RUN row's `error_code`
 //! (a stopped or failed attempt's §10 code, the UI-011 what-to-do
 //! hint's input), read through the ONE seam
-//! [`crate::commands::run_error_code_or_none`] — the pinned T-282
+//! [`crate::sync::run::run_error_code_or_none`] — the pinned T-282
 //! path (D-147's half 3): this command is the cell's first
 //! production reader, collapsing both no-code spellings (`NULL` and
 //! `""`) to "no code", and every later reader reuses the seam. The
@@ -73,7 +73,7 @@
 //!
 //! The read is two transactions over a FIXED run id
 //! ([`eunomia_store::sync_runs::last_attempt`], then
-//! [`crate::commands::summary_of`] by id): a terminal row is never
+//! [`crate::sync::run::summary_of`] by id): a terminal row is never
 //! rewritten (the pinned invariant the abort wrapper's no-op arm
 //! proves), so the pair is consistent by construction.
 
@@ -84,14 +84,13 @@ use tauri::{AppHandle, Manager, Runtime};
 use eunomia_store::projects::ListScope;
 use eunomia_store::sync_runs::SyncRunStatus;
 
-use crate::commands::{
-    SyncRunSummary, dirty_verdict, managed_db, managed_sync_flag, run_error_code_or_none,
-    summary_of, wire_i32,
-};
+use crate::app_support::{managed_db, managed_sync_flag, wire_i32};
+use crate::commands::dirty_verdict;
 use crate::db::sync_runs_to_app_error;
 use crate::dirty_recalc::DirtyState;
 use crate::errors::AppError;
 use crate::logging;
+use crate::sync::run::{SyncRunSummary, run_error_code_or_none, summary_of};
 
 /// The `sync_status` command's answer (§7.10 Sync module, MAIN-024…
 /// 027): the four facts the sync panel renders between runs. Every
@@ -129,15 +128,15 @@ pub(crate) struct SyncStatus {
 
 /// The `sync_last_result` command's answer (§7.10 Sync module,
 /// OUT-009/MAIN-031): the last attempt's summary, or the no-runs
-/// state — serde-tagged the [`crate::commands::SyncRunOutcome`]
+/// state — serde-tagged the [`crate::sync::run::SyncRunOutcome`]
 /// family way (`{"outcome": …}`).
 ///
 /// The `completed` arm's `summary` is D-138's
-/// [`crate::commands::SyncRunSummary`] verbatim — the committed rows
+/// [`crate::sync::run::SyncRunSummary`] verbatim — the committed rows
 /// read back — so the dialog re-opened at cold start renders exactly
 /// what the run's own answer rendered; the ONE member the cold-start
 /// read adds is `error_code`, the RUN row's §10 code through the
-/// [`crate::commands::run_error_code_or_none`] seam (the pinned
+/// [`crate::sync::run::run_error_code_or_none`] seam (the pinned
 /// T-282 path: both no-code spellings collapse to "no code" — a
 /// finished run answers `None`, an error abort its §10 literal).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -159,7 +158,7 @@ pub(crate) enum SyncLastResult {
         /// `sync_run` answer's way (D-138's shape).
         summary: SyncRunSummary,
         /// The RUN row's §10 code of a non-success outcome, read
-        /// through [`crate::commands::run_error_code_or_none`] (the
+        /// through [`crate::sync::run::run_error_code_or_none`] (the
         /// T-282 seam: `NULL` and `""` both answer "no code"). The
         /// PER-PROJECT codes ride the summary's own rows — this
         /// member is the run-level refusal's code alone.
@@ -193,7 +192,7 @@ pub(crate) async fn sync_status<R: Runtime>(app: AppHandle<R>) -> Result<SyncSta
 /// one logging edge covers every failure path.
 async fn sync_status_impl<R: Runtime>(app: AppHandle<R>) -> Result<SyncStatus, AppError> {
     // The flag first: a plain load (a check, never an acquire — only
-    // the pipeline holds the guard, `sync_running.rs`'s own rule),
+    // the pipeline holds the guard, `sync/running.rs`'s own rule),
     // through the same fallback-carrying lookup the SYS-005 gate
     // uses, so a missing state answers the honest diagnostic here
     // too.
@@ -208,7 +207,7 @@ async fn sync_status_impl<R: Runtime>(app: AppHandle<R>) -> Result<SyncStatus, A
             let last_attempt =
                 eunomia_store::sync_runs::last_attempt(tx).map_err(sync_runs_to_app_error)?;
             let projects = eunomia_store::projects::list(tx, ListScope::Active)
-                .map_err(crate::commands::projects_store_to_app_error)?;
+                .map_err(crate::app_support::projects_store_to_app_error)?;
             Ok((last_success, last_attempt, projects))
         })
         .await?;

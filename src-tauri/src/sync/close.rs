@@ -12,7 +12,7 @@
 //! - **The window-close road** ([`on_close_requested`]) — the `main`
 //!   window's `CloseRequested` event, matched in `lib.rs`'s one
 //!   `on_window_event` closure and routed here with the window's
-//!   label: with the [`crate::sync_running::SyncRunning`] flag down
+//!   label: with the [`crate::sync::running::SyncRunning`] flag down
 //!   the close proceeds UNTOUCHED (§9.4's paragraph begins "during a
 //!   sync"); with the flag up the close is PREVENTED (the wiring
 //!   calls `api.prevent_close()`) and the
@@ -95,7 +95,7 @@
 //!   answer is a TYPED COMMAND (commands are the only UI→Rust
 //!   channel, SEC-001): the first call latches
 //!   [`SyncCloseState`], WAITS for the current write through the
-//!   managed [`crate::commands::SyncWriteGate`] (the in-flight
+//!   managed [`crate::sync::state::SyncWriteGate`] (the in-flight
 //!   counter phase 3's per-project guard holds across the §9.5
 //!   write AND its verdict/stamp transaction — the DoD's "the file
 //!   stamped/verdict recorded" observable), and then exits through
@@ -147,10 +147,10 @@ use specta::Type;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_specta::Event;
 
-use crate::commands::SyncWriteGate;
 use crate::errors::{AppError, d037_fallback};
 use crate::logging;
-use crate::sync_running::SyncRunning;
+use crate::sync::running::SyncRunning;
+use crate::sync::state::SyncWriteGate;
 
 /// The window whose close §9.4's paragraph is about — `main`, declared
 /// in `tauri.conf.json` from app start (UI-001). This module's own
@@ -215,7 +215,7 @@ pub(crate) enum CloseDecision {
 /// three-outcome table (T-387). The alias exists because the
 /// run-call arm must spell its prevent's condition DIFFERENTLY from
 /// the close arm: the close machinery's census pins
-/// `!= sync_close::CloseDecision::Proceed` at exactly one
+/// `!= sync::close::CloseDecision::Proceed` at exactly one
 /// occurrence in `lib.rs` (the D-219 round-1 P3-3 pin), and the
 /// exit arm's own condition is pinned the same way under this
 /// spelling — two source-scan pins, one decision table, no third
@@ -651,7 +651,7 @@ mod tests {
             .expect("failed to build the mock app");
         app.manage(SyncRunning::new());
         app.manage(SyncCloseState::new());
-        app.manage(crate::commands::SyncWriteGate::new());
+        app.manage(crate::sync::state::SyncWriteGate::new());
         tauri_specta::Builder::<tauri::test::MockRuntime>::new()
             .events(collect_events![SyncCloseConfirmationEvent])
             .mount_events(&app);
@@ -960,14 +960,14 @@ mod tests {
         // first mutation oracle: removing `api.prevent_exit()` or
         // unwiring the arm reddens HERE — the seam tests cannot see
         // the wiring, by the same boundary the close road recorded.
-        let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
+        let lib = crate::config_tests::strip_comments(include_str!("../lib.rs"));
         assert_eq!(
             lib.matches("RunEvent::ExitRequested").count(),
             1,
             "lib.rs must match the ExitRequested event exactly once (§9.4, T-387)"
         );
         assert_eq!(
-            lib.matches("sync_close::on_exit_requested").count(),
+            lib.matches("sync::close::on_exit_requested").count(),
             1,
             "lib.rs must route the system exit to the seam exactly once (§9.4, T-387)"
         );
@@ -981,7 +981,7 @@ mod tests {
         // an unconditional prevent would wedge every exit of a
         // healthy app behind a dialog it never owed.
         assert_eq!(
-            lib.matches("!= sync_close::ExitDecision::Proceed").count(),
+            lib.matches("!= sync::close::ExitDecision::Proceed").count(),
             1,
             "the exit prevent must sit behind the non-Proceed decision (§9.4, T-387)"
         );
@@ -1159,14 +1159,14 @@ mod tests {
         // to the predefined one each redden HERE — the seam tests
         // cannot see the wiring, by the same boundary the other roads
         // recorded.
-        let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
+        let lib = crate::config_tests::strip_comments(include_str!("../lib.rs"));
         assert_eq!(
             lib.matches("RunEvent::MenuEvent").count(),
             1,
             "lib.rs must match the menu event exactly once (§9.4, T-402)"
         );
         assert_eq!(
-            lib.matches("sync_close::on_quit_menu_item").count(),
+            lib.matches("sync::close::on_quit_menu_item").count(),
             1,
             "lib.rs must route the custom Quit item's click to the seam exactly once (§9.4, T-402)"
         );
@@ -1179,14 +1179,14 @@ mod tests {
         // comparison is pinned as a source scan because the mock
         // runtime cannot deliver the event to a behavioral test.
         assert_eq!(
-            lib.matches("menu_event.id() == sync_close::QUIT_MENU_ITEM_ID")
+            lib.matches("menu_event.id() == sync::close::QUIT_MENU_ITEM_ID")
                 .count(),
             1,
             "the route must match the item's id — an inverted comparison would \
              route every menu event into the machine (§9.4, T-402)"
         );
         assert_eq!(
-            lib.matches("sync_close::QUIT_MENU_ITEM_ID").count(),
+            lib.matches("sync::close::QUIT_MENU_ITEM_ID").count(),
             2,
             "the item id must serve the route's match and the item's construction (§9.4, T-402)"
         );

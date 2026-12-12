@@ -4834,7 +4834,7 @@ export type SettingItem = {
 /**
  *  The `sync_cancel` command's wire answer (§7.10 Sync module, §9.4
  *  phase 2 step 3, D-210): one of three states, serde-tagged the
- *  [`crate::commands::SyncRunOutcome`] way (`{"outcome": …}` — no
+ *  [`crate::sync::run::SyncRunOutcome`] way (`{"outcome": …}` — no
  *  member carries a payload: the run's own answer, `sync_run`'s
  *  summary, holds every fact a cancel's consumer needs).
  * 
@@ -4911,15 +4911,15 @@ export type SyncCloseConfirmationEvent = null;
 /**
  *  The `sync_last_result` command's answer (§7.10 Sync module,
  *  OUT-009/MAIN-031): the last attempt's summary, or the no-runs
- *  state — serde-tagged the [`crate::commands::SyncRunOutcome`]
+ *  state — serde-tagged the [`crate::sync::run::SyncRunOutcome`]
  *  family way (`{"outcome": …}`).
  * 
  *  The `completed` arm's `summary` is D-138's
- *  [`crate::commands::SyncRunSummary`] verbatim — the committed rows
+ *  [`crate::sync::run::SyncRunSummary`] verbatim — the committed rows
  *  read back — so the dialog re-opened at cold start renders exactly
  *  what the run's own answer rendered; the ONE member the cold-start
  *  read adds is `error_code`, the RUN row's §10 code through the
- *  [`crate::commands::run_error_code_or_none`] seam (the pinned
+ *  [`crate::sync::run::run_error_code_or_none`] seam (the pinned
  *  T-282 path: both no-code spellings collapse to "no code" — a
  *  finished run answers `None`, an error abort its §10 literal).
  */
@@ -4928,15 +4928,15 @@ export type SyncLastResult = SyncLastResult_Serialize | SyncLastResult_Deseriali
 /**
  *  The `sync_last_result` command's answer (§7.10 Sync module,
  *  OUT-009/MAIN-031): the last attempt's summary, or the no-runs
- *  state — serde-tagged the [`crate::commands::SyncRunOutcome`]
+ *  state — serde-tagged the [`crate::sync::run::SyncRunOutcome`]
  *  family way (`{"outcome": …}`).
  * 
  *  The `completed` arm's `summary` is D-138's
- *  [`crate::commands::SyncRunSummary`] verbatim — the committed rows
+ *  [`crate::sync::run::SyncRunSummary`] verbatim — the committed rows
  *  read back — so the dialog re-opened at cold start renders exactly
  *  what the run's own answer rendered; the ONE member the cold-start
  *  read adds is `error_code`, the RUN row's §10 code through the
- *  [`crate::commands::run_error_code_or_none`] seam (the pinned
+ *  [`crate::sync::run::run_error_code_or_none`] seam (the pinned
  *  T-282 path: both no-code spellings collapse to "no code" — a
  *  finished run answers `None`, an error abort its §10 literal).
  */
@@ -4964,7 +4964,7 @@ export type SyncLastResult_Deserialize =
 summary: SyncRunSummary_Deserialize; 
 /**
  *  The RUN row's §10 code of a non-success outcome, read
- *  through [`crate::commands::run_error_code_or_none`] (the
+ *  through [`crate::sync::run::run_error_code_or_none`] (the
  *  T-282 seam: `NULL` and `""` both answer "no code"). The
  *  PER-PROJECT codes ride the summary's own rows — this
  *  member is the run-level refusal's code alone.
@@ -4974,15 +4974,15 @@ error_code?: string | null };
 /**
  *  The `sync_last_result` command's answer (§7.10 Sync module,
  *  OUT-009/MAIN-031): the last attempt's summary, or the no-runs
- *  state — serde-tagged the [`crate::commands::SyncRunOutcome`]
+ *  state — serde-tagged the [`crate::sync::run::SyncRunOutcome`]
  *  family way (`{"outcome": …}`).
  * 
  *  The `completed` arm's `summary` is D-138's
- *  [`crate::commands::SyncRunSummary`] verbatim — the committed rows
+ *  [`crate::sync::run::SyncRunSummary`] verbatim — the committed rows
  *  read back — so the dialog re-opened at cold start renders exactly
  *  what the run's own answer rendered; the ONE member the cold-start
  *  read adds is `error_code`, the RUN row's §10 code through the
- *  [`crate::commands::run_error_code_or_none`] seam (the pinned
+ *  [`crate::sync::run::run_error_code_or_none`] seam (the pinned
  *  T-282 path: both no-code spellings collapse to "no code" — a
  *  finished run answers `None`, an error abort its §10 literal).
  */
@@ -5010,7 +5010,7 @@ export type SyncLastResult_Serialize =
 summary: SyncRunSummary_Serialize; 
 /**
  *  The RUN row's §10 code of a non-success outcome, read
- *  through [`crate::commands::run_error_code_or_none`] (the
+ *  through [`crate::sync::run::run_error_code_or_none`] (the
  *  T-282 seam: `NULL` and `""` both answer "no code"). The
  *  PER-PROJECT codes ride the summary's own rows — this
  *  member is the run-level refusal's code alone.

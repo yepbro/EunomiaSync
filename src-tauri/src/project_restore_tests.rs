@@ -57,7 +57,7 @@ fn project_restore_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRunt
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let (state, _commands) =
         crate::file_watch::FileWatchState::with_budget(DEGRADED_REFRESH_BUDGET);
     app.manage(state);
@@ -81,7 +81,7 @@ fn project_restore_dirty_app() -> (tempfile::TempDir, tauri::App<tauri::test::Mo
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let (dirty_state, _triggers) = crate::dirty_recalc::DirtyState::new();
     app.manage(dirty_state);
     let (watch_state, _commands) =
@@ -116,7 +116,7 @@ fn project_restore_watch_service_app() -> (
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let (state, commands) =
         crate::file_watch::FileWatchState::with_budget(crate::file_watch::MUTATION_REFRESH_BUDGET);
     app.manage(state);
@@ -222,7 +222,7 @@ fn seed_project(
             },
         };
         eunomia_store::projects::create(tx, &new)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }
@@ -296,7 +296,7 @@ fn seed_last_synced_hash(database: &crate::db::Db, project_id: &str, hash: &str)
             "2026-11-24T00:00:00.000Z",
             &hash,
         )
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
         .map(|_| ())
     }))
     .expect("seeding the sync fact must work");
@@ -306,7 +306,8 @@ fn stored_project(database: &crate::db::Db, id: &str) -> eunomia_store::projects
     let id = id.to_owned();
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
-        eunomia_store::projects::get(tx, &id).map_err(crate::commands::projects_store_to_app_error)
+        eunomia_store::projects::get(tx, &id)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("project read succeeds")
     .expect("the seeded row exists")
@@ -328,7 +329,7 @@ fn exclusions_of(database: &crate::db::Db) -> Vec<eunomia_store::projects::Exclu
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::list_exclusions(tx)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("exclusion list reads")
 }
@@ -363,7 +364,7 @@ fn archive_through_the_store(database: &crate::db::Db, project_id: &str) {
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::archive(tx, &project_id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
             .map(|_| ())
     }))
     .expect("the store-level archive (the world's PRE-state) must work");
@@ -424,7 +425,7 @@ fn project_restore_restores_the_row_keeps_assignments_and_hash_and_removes_the_e
                 path_key: "/an-unrelated-key",
                 reason: ExclusionReason::Manual,
             };
-            create_exclusion(tx, &new).map_err(crate::commands::projects_store_to_app_error)
+            create_exclusion(tx, &new).map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("seeding the neighbour exclusion must work")
     };
@@ -438,7 +439,7 @@ fn project_restore_restores_the_row_keeps_assignments_and_hash_and_removes_the_e
                 path_key: &path_key,
                 reason: ExclusionReason::RemovedScanned,
             };
-            create_exclusion(tx, &new).map_err(crate::commands::projects_store_to_app_error)
+            create_exclusion(tx, &new).map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("seeding the archive's exclusion row must work");
     }
@@ -534,7 +535,7 @@ fn a_preexisting_manual_exclusion_is_deleted_too() {
                 path_key: &path_key,
                 reason: ExclusionReason::Manual,
             };
-            create_exclusion(tx, &new).map_err(crate::commands::projects_store_to_app_error)
+            create_exclusion(tx, &new).map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("the manual exclusion seed creates")
     };
@@ -609,7 +610,7 @@ fn a_restore_without_any_exclusion_row_converges() {
                 path_key: &path_key,
                 reason: ExclusionReason::RemovedScanned,
             };
-            create_exclusion(tx, &new).map_err(crate::commands::projects_store_to_app_error)
+            create_exclusion(tx, &new).map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("seeding the archive's exclusion row must work");
     }
@@ -618,10 +619,10 @@ fn a_restore_without_any_exclusion_row_converges() {
         let database = database.clone();
         tauri::async_runtime::block_on(database.run(move |tx| {
             let exclusion = find_exclusion_by_path_key(tx, &path_key)
-                .map_err(crate::commands::projects_store_to_app_error)?
+                .map_err(crate::app_support::projects_store_to_app_error)?
                 .expect("the archive wrote the exclusion row");
             eunomia_store::projects::delete_exclusion(tx, &exclusion.id)
-                .map_err(crate::commands::projects_store_to_app_error)
+                .map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("the hand-removal succeeds");
     }
@@ -684,7 +685,7 @@ fn a_second_restore_is_a_converging_noop() {
                 path_key: &path_key,
                 reason: ExclusionReason::RemovedScanned,
             };
-            create_exclusion(tx, &new).map_err(crate::commands::projects_store_to_app_error)
+            create_exclusion(tx, &new).map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("seeding the archive's exclusion row must work");
     }
@@ -706,7 +707,7 @@ fn a_second_restore_is_a_converging_noop() {
                 reason: ExclusionReason::Manual,
             };
             create_exclusion(tx, &new)
-                .map_err(crate::commands::projects_store_to_app_error)
+                .map_err(crate::app_support::projects_store_to_app_error)
                 .map(|_| ())
         }))
         .expect("the post-restore exclusion seed creates")
@@ -760,13 +761,13 @@ fn project_restore_is_refused_during_a_sync_before_anything_runs() {
                 path_key: &path_key,
                 reason: ExclusionReason::RemovedScanned,
             };
-            create_exclusion(tx, &new).map_err(crate::commands::projects_store_to_app_error)
+            create_exclusion(tx, &new).map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("seeding the archive's exclusion row must work");
     }
     let webview = main_webview(&app);
 
-    let guard = crate::commands::begin_sync(app.app_handle())
+    let guard = crate::sync::state::begin_sync(app.app_handle())
         .expect("the test's flag must be free to take");
     let error = invoke_project_restore(&webview, &project.id)
         .expect_err("the restore must be refused during a sync");
@@ -821,7 +822,7 @@ fn project_restore_answers_honestly_without_a_database() {
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let (watch_state, _commands) =
         crate::file_watch::FileWatchState::with_budget(DEGRADED_REFRESH_BUDGET);
     app.manage(watch_state);
@@ -863,7 +864,7 @@ fn project_restore_refuses_an_unknown_id_with_the_typed_envelope() {
                 path_key: &path_key,
                 reason: ExclusionReason::RemovedScanned,
             };
-            create_exclusion(tx, &new).map_err(crate::commands::projects_store_to_app_error)
+            create_exclusion(tx, &new).map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("seeding the neighbour exclusion must work")
     };
@@ -972,7 +973,7 @@ fn a_failed_journal_insert_rolls_back_the_row_and_the_exclusion_removal_together
                 path_key: &path_key,
                 reason: ExclusionReason::RemovedScanned,
             };
-            create_exclusion(tx, &new).map_err(crate::commands::projects_store_to_app_error)
+            create_exclusion(tx, &new).map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("seeding the archive's exclusion row must work");
     }

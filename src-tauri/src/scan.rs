@@ -17,8 +17,8 @@
 //! [`ScanRunOutcome::Cancelled`] with no payload at all. The module's
 //! ONE writer is `scan_commit` (T-077, D-179): the checked
 //! repositories of a completed scan's answer become project rows in
-//! one transaction, through the new-project rules `commands.rs` owns
-//! (`ProjectFields`, `WriteDefaults`, `ColorOccupancy`,
+//! one transaction, through the new-project rules
+//! `project_register.rs` owns (`ProjectFields`, `WriteDefaults`, `ColorOccupancy`,
 //! `register_project`) and `project_add_manual` calls too.
 //!
 //! # The discovered-set rule (SEC-003, D-100's reserved rule)
@@ -47,7 +47,7 @@
 //!    running is honored on the walk's FIRST entry check — the same
 //!    missed-cancel window D-147's pre-take publish closes for sync.
 //!    A start that finds the slot occupied answers the
-//!    [`E_SYNC_RUNNING` envelope](crate::commands::sync_running_refusal)
+//!    [`E_SYNC_RUNNING` envelope](crate::app_support::sync_running_refusal)
 //!    (§10's "a second run — command rejected — wait until it
 //!    finishes" row; the registry is closed at twenty-one codes, so no
 //!    `E_SCAN_RUNNING` literal exists to invent) and publishes
@@ -128,7 +128,7 @@
 //! the slot race) clears nothing of the live scan's. The token is
 //! [`eunomia_fs::scan::CancelToken`] — the walker's own primitive,
 //! checked on every entry; the sync pipeline's token
-//! (`commands::CancelToken`) stays a separate latch, uncoupled by
+//! (the `crate::sync::state::CancelToken`) stays a separate latch, uncoupled by
 //! design.
 //!
 //! # What the counts mean (PRJ-002's window facts)
@@ -156,7 +156,7 @@
 //! the facade, never fatal to the walk (the answer carries the truth
 //! the dropped event would have shown).
 //!
-//! [`reject_during_sync` ordering]: crate::commands::sync_run_with
+//! [`reject_during_sync` ordering]: crate::sync::run::sync_run_with
 //!
 //! # Testing plan
 //!
@@ -199,16 +199,19 @@ use eunomia_store::action_log::{
     Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
 };
 
-use crate::commands::{
-    AddedProject, ColorOccupancy, ExistingProject, ProjectFields, Registered, WriteDefaults,
-    journal_and_record, managed_db, projects_store_to_app_error, register_project,
-    reject_during_sync, rejected_field, repo_lookup_failed, sync_running_refusal,
-    write_access_warning,
+use crate::app_support::{
+    journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync,
+    rejected_field, sync_running_refusal,
 };
+use crate::commands::{AddedProject, ExistingProject};
 use crate::db;
 use crate::errors::{AppError, d037_fallback};
 use crate::file_watch;
 use crate::logging;
+use crate::project_register::{
+    ColorOccupancy, ProjectFields, Registered, WriteDefaults, register_project, repo_lookup_failed,
+    write_access_warning,
+};
 use crate::session_paths;
 use crate::store_errors::{StorageFamily, storage_to_app_error};
 
@@ -543,7 +546,7 @@ struct WalkState {
 // ---------------------------------------------------------------------------
 
 /// The managed slot publishing the LIVE scan's cancel token (the
-/// [`crate::commands::SyncCancelSlot`] shape, deliberately a
+/// [`crate::sync::state::SyncCancelSlot`] shape, deliberately a
 /// separate type and latch — sync and scan cancel through their own
 /// flags and never block each other): `scan_start_with` publishes
 /// the token it drives the walk with before anything else, and
@@ -1094,7 +1097,7 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
             return Err(rejected_unreported_path(&canonical.to_string_lossy()));
         }
         let key = eunomia_fs::paths::path_key(&canonical)
-            .map_err(|source| crate::commands::rejected_non_utf8_path(source.path()))?;
+            .map_err(|source| crate::project_register::rejected_non_utf8_path(source.path()))?;
         if seen.insert(key) {
             candidates.push(canonical);
         }

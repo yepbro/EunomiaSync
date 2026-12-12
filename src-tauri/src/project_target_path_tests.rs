@@ -39,7 +39,7 @@ fn target_path_app() -> (
     app.manage(database);
     // The sync-running flag the held-sync pin's `begin_sync` reads
     // (the preview battery's shape).
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let repos = temp.path().join("repos");
     fs::create_dir(&repos).expect("the repos root must be creatable");
     (temp, app, repos)
@@ -158,7 +158,7 @@ fn seed_repo_project(
             },
         )
         .map(|project| project.id)
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work");
     (id, canonical)
@@ -247,7 +247,7 @@ fn an_archived_or_unknown_id_is_the_preview_refusal() {
     let project_id = project.clone();
     let _ = tauri::async_runtime::block_on(database_of(&app).run(move |tx| {
         eunomia_store::projects::archive(tx, &project)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("archiving the seeded project must work");
     let webview = main_webview(&app);
@@ -325,7 +325,7 @@ fn the_read_is_readable_during_a_held_sync() {
     let (project, repo) = seed_repo_project(&app, &repos, 4, Scheme::C, BaseName::AgentsMd);
     let webview = main_webview(&app);
     let guard =
-        crate::commands::begin_sync(app.handle()).expect("the test's flag must be free to take");
+        crate::sync::state::begin_sync(app.handle()).expect("the test's flag must be free to take");
 
     let answer = invoke_target_path(&webview, &project)
         .expect("the read is a read: no SYS-005 refusal while a sync runs");

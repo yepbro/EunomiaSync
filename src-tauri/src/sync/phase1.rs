@@ -139,7 +139,7 @@
 //!
 //! **The scheme's second home.** `Phase0Outcome` carries content,
 //! hash and target path per project but not the scheme, and
-//! `sync_phase0.rs` is a frozen zone for this task — so the phase
+//! `sync/phase0.rs` is a frozen zone for this task — so the phase
 //! reads each project's scheme from the `projects` table in its one
 //! input transaction. The read cannot observe an app-driven change:
 //! the run holds `sync_running`, and D-123's SYS-005 gate rejects
@@ -179,12 +179,12 @@ use eunomia_store::sync_runs::{
 };
 use eunomia_store::{projects, settings};
 
-use crate::commands::{managed_db, projects_store_to_app_error, registry_code};
+use crate::app_support::{managed_db, projects_store_to_app_error, registry_code};
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::logging;
 use crate::store_errors::{StorageFamily, storage_to_app_error};
-use crate::sync_phase0::{Phase0Outcome, PreparedProject};
+use crate::sync::phase0::{Phase0Outcome, PreparedProject};
 
 /// The phase's product for one project: what §9.4 phase 1 decided and
 /// everything phases 2–3 need to act on it. Not `Clone` — the verdict
@@ -339,7 +339,7 @@ where
 }
 
 /// [`run`] with the abort's clock injected — the seam T-346 added,
-/// the [`sync_phase2::run_with_abort_clock`] shape over phase 1's own
+/// the [`crate::sync::phase2::run_with_abort_clock`] shape over phase 1's own
 /// stamp type.
 ///
 /// `abort_clock` answers the ABORT's instant, in the DB-002 spelling
@@ -531,7 +531,7 @@ where
                             path: None,
                             os_code: None,
                         });
-                crate::commands::journal_and_record(transaction, &entry, mirror).map_err(
+                crate::app_support::journal_and_record(transaction, &entry, mirror).map_err(
                     |error| storage_to_app_error(error, StorageFamily::ActivityLogReads),
                 )?;
                 Ok(())

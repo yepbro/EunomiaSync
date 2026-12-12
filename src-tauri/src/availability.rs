@@ -79,7 +79,7 @@
 //! guard drops) — a crashed recheck cannot silence every later one.
 //!
 //! **Recovery mode** (no database, the T-024 state) is honest the
-//! house way: the recheck takes the [`crate::commands::managed_db`]
+//! house way: the recheck takes the [`crate::app_support::managed_db`]
 //! error — the `NoDatabase` diagnostic the corrupt recovery state
 //! answers with (a typed-refusal session answers its parked envelope
 //! instead, D-397) — logs it through the facade, and emits nothing.
@@ -103,7 +103,7 @@ use tauri_specta::Event;
 use eunomia_fs::paths::{ProjectUnavailableError, check_project_available};
 use eunomia_store::projects::ListScope;
 
-use crate::commands::{managed_db, projects_store_to_app_error};
+use crate::app_support::{managed_db, projects_store_to_app_error};
 use crate::db::join_failure_to_app_error;
 use crate::errors::AppError;
 use crate::logging;

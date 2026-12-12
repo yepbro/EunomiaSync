@@ -57,7 +57,7 @@ fn project_relink_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRunti
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     app.manage(crate::session_paths::SessionPaths::new());
     let (state, _commands) =
         crate::file_watch::FileWatchState::with_budget(DEGRADED_REFRESH_BUDGET);
@@ -83,7 +83,7 @@ fn project_relink_verdicts_app() -> (tempfile::TempDir, tauri::App<tauri::test::
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     app.manage(crate::session_paths::SessionPaths::new());
     let (dirty_state, _triggers) = crate::dirty_recalc::DirtyState::new();
     app.manage(dirty_state);
@@ -121,7 +121,7 @@ fn project_relink_watch_service_app() -> (
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     app.manage(crate::session_paths::SessionPaths::new());
     let (state, commands) =
         crate::file_watch::FileWatchState::with_budget(crate::file_watch::MUTATION_REFRESH_BUDGET);
@@ -246,7 +246,7 @@ fn seed_project(
             },
         };
         eunomia_store::projects::create(tx, &new)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }
@@ -320,7 +320,7 @@ fn seed_last_synced_hash(database: &crate::db::Db, project_id: &str, hash: &str)
             "2026-11-25T00:00:00.000Z",
             &hash,
         )
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
         .map(|_| ())
     }))
     .expect("seeding the sync fact must work")
@@ -330,7 +330,8 @@ fn stored_project(database: &crate::db::Db, id: &str) -> eunomia_store::projects
     let id = id.to_owned();
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
-        eunomia_store::projects::get(tx, &id).map_err(crate::commands::projects_store_to_app_error)
+        eunomia_store::projects::get(tx, &id)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("project read succeeds")
     .expect("the seeded row exists")
@@ -755,7 +756,7 @@ fn a_path_key_collision_with_an_archived_project_carries_the_restore_offer() {
         let database = database.clone();
         tauri::async_runtime::block_on(database.run(move |tx| {
             eunomia_store::projects::archive(tx, &occupier_id)
-                .map_err(crate::commands::projects_store_to_app_error)
+                .map_err(crate::app_support::projects_store_to_app_error)
                 .map(|_| ())
         }))
         .expect("archiving the occupier through the store must work");
@@ -904,7 +905,7 @@ fn project_relink_is_refused_during_a_sync_before_anything_runs() {
     let picked = pick_folder(&app, &new_repo);
     let webview = main_webview(&app);
 
-    let guard = crate::commands::begin_sync(app.app_handle())
+    let guard = crate::sync::state::begin_sync(app.app_handle())
         .expect("the test's flag must be free to take");
     let error = invoke_project_relink(&webview, &project.id, "/definitely/never/picked")
         .expect_err("the relink must be refused during a sync");
@@ -953,7 +954,7 @@ fn project_relink_answers_honestly_without_a_database() {
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     app.manage(crate::session_paths::SessionPaths::new());
     let (watch_state, _commands) =
         crate::file_watch::FileWatchState::with_budget(DEGRADED_REFRESH_BUDGET);
@@ -1084,7 +1085,7 @@ fn project_relink_refuses_an_archived_id_as_the_stale_screen_shape() {
         let database = database.clone();
         tauri::async_runtime::block_on(database.run(move |tx| {
             eunomia_store::projects::archive(tx, &project_id)
-                .map_err(crate::commands::projects_store_to_app_error)
+                .map_err(crate::app_support::projects_store_to_app_error)
                 .map(|_| ())
         }))
         .expect("archiving through the store must work");

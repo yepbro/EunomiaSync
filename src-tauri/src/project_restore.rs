@@ -41,7 +41,7 @@ use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Out
 use eunomia_store::projects::{self, ProjectState};
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{
+use crate::app_support::{
     journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync, rejected_field,
 };
 use crate::errors::AppError;
@@ -140,7 +140,7 @@ async fn project_restore_impl<R: Runtime>(
                 .ok_or_else(|| {
                     rejected_field(
                         "project_id",
-                        &crate::commands::bounded_echo(&project_id),
+                        &crate::app_support::bounded_echo(&project_id),
                         "no project has this id",
                     )
                 })?;

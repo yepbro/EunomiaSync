@@ -3417,7 +3417,7 @@ export const mockCommands: IpcCommands = {
           // §9.4 phase 3 step 3: the failed write stops ONE project —
           // the row keeps its previous sync state (OUT-020), the run
           // takes the next project. The code is the write step's own
-          // class (`write_code`, sync_phase3.rs: E_WRITE_FAILED /
+          // class (`write_code`, `sync/phase3.rs` (now `fs_write.rs`): E_WRITE_FAILED /
           // E_DISK_FULL / E_FILE_LOCKED / E_VERIFY_FAILED — the
           // phase-1 rights code E_NO_WRITE_ACCESS is a SKIP verdict's,
           // never a failed row's).
@@ -3600,7 +3600,7 @@ export const mockCommands: IpcCommands = {
    * panel's cold-start read, served from the stand-in's own memory
    * and the row flags — with the documented limits: `is_running`
    * reads the run stand-in's live flag (T-394's window — the real
-   * command reads the managed sync flag, `sync_reads.rs`), and the
+   * command reads the managed sync flag, `sync/reads.rs`), and the
    * time facts come from the one-run memory, not a run
    * history (MAIN-027's "newest success run" is approximated by the
    * last-success time the stand-in itself moved; the seeded world

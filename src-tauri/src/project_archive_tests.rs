@@ -41,7 +41,7 @@ fn project_archive_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRunt
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     (temp, app)
 }
 
@@ -138,7 +138,7 @@ fn seed_project(
             },
         };
         eunomia_store::projects::create(tx, &new)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }
@@ -198,7 +198,8 @@ fn stored_project(database: &crate::db::Db, id: &str) -> eunomia_store::projects
     let id = id.to_owned();
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
-        eunomia_store::projects::get(tx, &id).map_err(crate::commands::projects_store_to_app_error)
+        eunomia_store::projects::get(tx, &id)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("project read succeeds")
     .expect("the seeded row exists")
@@ -218,11 +219,9 @@ fn assignments_of(
 
 fn exclusions_of(database: &crate::db::Db) -> Vec<eunomia_store::projects::Exclusion> {
     let database = database.clone();
-    tauri::async_runtime::block_on(
-        database.run(move |tx| {
-            list_exclusions(tx).map_err(crate::commands::projects_store_to_app_error)
-        }),
-    )
+    tauri::async_runtime::block_on(database.run(move |tx| {
+        list_exclusions(tx).map_err(crate::app_support::projects_store_to_app_error)
+    }))
     .expect("exclusion list reads")
 }
 
@@ -287,7 +286,7 @@ fn project_archive_archives_the_row_keeps_assignments_and_files_and_excludes_the
                 "2026-11-24T00:00:00.000Z",
                 "a-stored-build-hash",
             )
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
             .map(|_| ())
         }))
         .expect("seeding the sync fact must work");
@@ -489,10 +488,10 @@ fn a_second_archive_is_a_converging_noop() {
     let database_for_delete = database.clone();
     tauri::async_runtime::block_on(database_for_delete.run(move |tx| {
         let exclusion = find_exclusion_by_path_key(tx, &path_key)
-            .map_err(crate::commands::projects_store_to_app_error)?
+            .map_err(crate::app_support::projects_store_to_app_error)?
             .expect("the archive wrote the exclusion row");
         eunomia_store::projects::delete_exclusion(tx, &exclusion.id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("the hand-removal succeeds");
     invoke_project_archive(&webview, &project.id).expect("the third send still converges");
@@ -532,7 +531,7 @@ fn an_existing_exclusion_row_converges_with_its_own_reason_intact() {
                 path_key: &path_key,
                 reason: ExclusionReason::Manual,
             };
-            create_exclusion(tx, &new).map_err(crate::commands::projects_store_to_app_error)
+            create_exclusion(tx, &new).map_err(crate::app_support::projects_store_to_app_error)
         }))
         .expect("the manual exclusion seed creates")
     };
@@ -596,7 +595,7 @@ fn project_archive_is_refused_during_a_sync_before_anything_runs() {
     let project = seed_project(&database, AddedVia::Scan, &repo_path, &repo_path);
     let webview = main_webview(&app);
 
-    let guard = crate::commands::begin_sync(app.app_handle())
+    let guard = crate::sync::state::begin_sync(app.app_handle())
         .expect("the test's flag must be free to take");
     let error = invoke_project_archive(&webview, &project.id)
         .expect_err("the archive must be refused during a sync");
@@ -651,7 +650,7 @@ fn project_archive_answers_honestly_without_a_database() {
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let webview = main_webview(&app);
 
     let error =
@@ -723,7 +722,7 @@ fn the_archived_project_leaves_the_sync_set_and_the_dirty_count() {
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let (dirty_state, _triggers) = crate::dirty_recalc::DirtyState::new();
     app.manage(dirty_state);
     tauri_specta::Builder::<tauri::test::MockRuntime>::new()

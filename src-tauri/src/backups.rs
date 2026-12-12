@@ -60,7 +60,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::managed_db;
+use crate::app_support::managed_db;
 use crate::db;
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::logging;
@@ -236,7 +236,7 @@ async fn backups_list_impl<R: Runtime>(
     // `E_VALIDATION` naming the field, before any database is opened.
     let limit = query.limit.unwrap_or(DEFAULT_PAGE_LIMIT);
     if !(1..=MAX_PAGE_LIMIT).contains(&limit) {
-        return Err(crate::commands::rejected_field(
+        return Err(crate::app_support::rejected_field(
             "limit",
             &limit.to_string(),
             &format!("must be between 1 and {MAX_PAGE_LIMIT}"),
@@ -244,7 +244,7 @@ async fn backups_list_impl<R: Runtime>(
     }
     let offset = query.offset.unwrap_or(0);
     if offset < 0 {
-        return Err(crate::commands::rejected_field(
+        return Err(crate::app_support::rejected_field(
             "offset",
             &offset.to_string(),
             "must be 0 or greater",
@@ -260,7 +260,7 @@ async fn backups_list_impl<R: Runtime>(
             // command boundary (D-193): the store read stays a pure
             // per-project keying. Either state lists (DB-014).
             eunomia_store::projects::get(transaction, &project_id)
-                .map_err(crate::commands::projects_store_to_app_error)?
+                .map_err(crate::app_support::projects_store_to_app_error)?
                 .ok_or_else(unknown_project_refusal)?;
             // One transaction carries the page and its total: the
             // store's COUNT and the paged SELECT describe one
@@ -364,7 +364,7 @@ where
         // naming the record's status; the record keeps it.
         return Err(source_missing_refusal(record.status));
     }
-    let data_dir = crate::commands::data_root(&app)?;
+    let data_dir = crate::app_support::data_root(&app)?;
     let app_handle = app.clone();
     let exported = tauri::async_runtime::spawn_blocking(move || {
         export_one(&app_handle, data_dir, record, pick)
@@ -512,7 +512,7 @@ where
     // location the answer could only misname (`display()` would
     // silently replace the offending bytes).
     let Some(path_text) = destination.to_str() else {
-        return Err(crate::commands::rejected_field(
+        return Err(crate::app_support::rejected_field(
             "path",
             &destination.to_string_lossy(),
             "the chosen save path contains a name that is not valid UTF-8: the \
@@ -552,7 +552,7 @@ where
     if bytes.len() as u64 != expected_size || write_sha256 != record.sha256 {
         return Err(export_verify_refusal(&record));
     }
-    crate::sync_phase3::production_write(&destination, &bytes)
+    crate::fs_write::production_write(&destination, &bytes)
         .map_err(|error| atomic_write_refusal(&record.id, &destination, &error))?;
     Ok(Some(path_text.to_owned()))
 }
@@ -664,7 +664,7 @@ fn backup_name_to_app_error(_error: eunomia_core::backup_name::BackupNameError) 
 /// the record id and the destination path travel in `params` (paths
 /// may, SEC-008), and the OS facts ride `details`.
 fn atomic_write_refusal(id: &str, destination: &Path, error: &AtomicWriteError) -> AppError {
-    let mut refusal = AppError::new(crate::sync_phase3::write_code(error));
+    let mut refusal = AppError::new(crate::fs_write::write_code(error));
     refusal.params.insert("id".to_owned(), id.to_owned());
     refusal
         .params

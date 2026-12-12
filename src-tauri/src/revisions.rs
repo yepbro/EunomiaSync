@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::managed_db;
+use crate::app_support::managed_db;
 use crate::errors::AppError;
 use crate::logging;
 use crate::store_errors::{RevisionFamily, field_refusal, revision_to_app_error};

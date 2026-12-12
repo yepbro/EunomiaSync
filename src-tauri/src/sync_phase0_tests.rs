@@ -3,7 +3,7 @@
 //!
 //! The suite drives the phase the ways production reaches it:
 //!
-//! * the **whole entry** `sync_phase0::run` — flag taken, run
+//! * the **whole entry** `phase0::run` — flag taken, run
 //!   recorded, content built and returned, the flag held until the
 //!   outcome drops and the run row left `running` (phase 0 writes no
 //!   final status — phases 1–4 own the verdicts);
@@ -37,14 +37,14 @@ use eunomia_core::project::{ExtraFile, ExtraFilePosition, Scheme};
 use eunomia_store::projects::NewProject;
 use eunomia_store::storage::open_db;
 
-use crate::commands::begin_sync;
 use crate::data_dirs;
 use crate::db::Db;
 use crate::db::sync_runs_app_error_for_tests;
 use crate::dirty_recalc::{DirtyEvent, DirtyState, library_seed_error_for_tests, recalc_and_emit};
 use crate::errors::ErrorCode;
-use crate::sync_phase0::{self, PreparedProject};
-use crate::sync_running::SyncRunning;
+use crate::sync::phase0::{self, PreparedProject};
+use crate::sync::running::SyncRunning;
+use crate::sync::state::begin_sync;
 
 // ---- the harness ------------------------------------------------------
 
@@ -171,7 +171,7 @@ fn seed_project_with(
             },
         )
         .map(|project| project.id)
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }
@@ -359,14 +359,14 @@ fn mid_run_edit_stays_out_of_the_run(
     // here for the manual drive.
     let guard = begin_sync(app.handle()).expect("the flag is free");
     let started_at = eunomia_store::values::now_utc();
-    let snapshot = tauri::async_runtime::block_on(sync_phase0::read_snapshot(app.handle()))
+    let snapshot = tauri::async_runtime::block_on(phase0::read_snapshot(app.handle()))
         .expect("the snapshot read must work");
     if out_of_band {
         edit_variant_second_connection(db_path, &variant, "Changed.");
     } else {
         edit_variant(app, variant, "Changed.".to_owned());
     }
-    let prepared = sync_phase0::build_projects(&snapshot);
+    let prepared = phase0::build_projects(&snapshot);
     let inputs = prepared
         .iter()
         .map(|built| {
@@ -381,9 +381,8 @@ fn mid_run_edit_stays_out_of_the_run(
             )
         })
         .collect();
-    let run =
-        tauri::async_runtime::block_on(sync_phase0::record_run(app.handle(), started_at, inputs))
-            .expect("recording the run must work");
+    let run = tauri::async_runtime::block_on(phase0::record_run(app.handle(), started_at, inputs))
+        .expect("recording the run must work");
     drop(guard);
 
     // Half one: the edit did not enter the run. The built content,
@@ -447,7 +446,7 @@ fn run_takes_the_flag_records_the_run_and_builds_every_project() {
     seed_assignment(&app, first.clone(), instruction.clone(), main_variant);
     seed_assignment(&app, second.clone(), instruction, compact_variant);
 
-    let outcome = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let outcome = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
 
     // The flag is held by the outcome, and freed by its drop.
@@ -566,7 +565,7 @@ fn scheme_c_claude_md_and_enabled_extras_build_over_their_own_shape() {
     seed_assignment(&app, first.clone(), instruction.clone(), variant.clone());
     seed_assignment(&app, second.clone(), instruction, variant);
 
-    let outcome = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let outcome = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the settings matrix");
 
     const AGENTS_PROJECT_LINE: &str = "If AGENTS.project.md exists in the repository root, read it before starting work and follow its instructions.";
@@ -646,7 +645,7 @@ fn the_chunk_boundary_never_crosses_projects_wires() {
         seed_assignment(&app, project.clone(), instruction.clone(), variant);
     }
 
-    let outcome = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let outcome = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the straddling database");
     assert_eq!(outcome.projects.len(), 26);
     for (index, built) in outcome.projects.iter().enumerate() {
@@ -669,7 +668,7 @@ fn run_over_an_empty_project_list_records_the_empty_run() {
     // active projects is a recorded run with no rows — the
     // "success with a message" verdict is phase 4's, not phase 0's.
     let (_temp, app, _db_path) = phase0_app();
-    let outcome = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let outcome = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over an empty database");
     assert!(outcome.projects.is_empty());
     assert_eq!(outcome.run.projects_total, 0);
@@ -683,10 +682,10 @@ fn run_over_an_empty_project_list_records_the_empty_run() {
 #[test]
 fn a_second_start_while_one_runs_is_the_typed_refusal() {
     let (_temp, app, _db_path) = phase0_app();
-    let outcome = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let outcome = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("the first start must take the flag");
 
-    let refusal = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let refusal = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect_err("the second start must be refused while one runs");
     assert_eq!(refusal.code, ErrorCode::SyncRunning);
     assert!(
@@ -707,7 +706,7 @@ fn a_second_start_while_one_runs_is_the_typed_refusal() {
     assert!(app.state::<SyncRunning>().is_running());
 
     drop(outcome);
-    let after = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let after = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("the freed flag is takeable by the next run");
     drop(after);
     assert!(!app.state::<SyncRunning>().is_running());
@@ -724,7 +723,7 @@ fn a_failed_start_releases_the_flag() {
         .expect("failed to build mock app");
     app.manage(SyncRunning::new());
 
-    let error = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let error = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect_err("phase 0 without a database must refuse");
     assert_eq!(error.code, ErrorCode::DbLocked);
     let details = error.details.expect("the refusal carries its reason");
@@ -773,7 +772,7 @@ fn the_recorded_run_opens_its_journal_bracket() {
     let (instruction, variant) = seed_instruction(&app, "Be brief", "Be brief.");
     seed_assignment(&app, first, instruction, variant);
 
-    let outcome = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let outcome = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
     let run_id = outcome.run.id.clone();
 
@@ -833,7 +832,7 @@ fn a_refused_run_start_journal_insert_rolls_the_run_row_back() {
     }))
     .expect("planting the rejection trigger must work");
 
-    let error = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let error = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect_err("a refused journal insert must fail the phase");
     // RAISE(ABORT) → SQLITE_CONSTRAINT → the shared base
     // classifier's E_VALIDATION with the SQLite facts in details —

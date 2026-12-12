@@ -198,14 +198,14 @@ use eunomia_store::projects::{AddedVia, NewProject, Project};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::sync_runs::list_projects;
 
-use crate::commands::{
-    CancelToken, SyncRunOutcome, SyncRunSeams, SyncRunSummary, projects_store_to_app_error,
-};
+use crate::app_support::projects_store_to_app_error;
 use crate::data_dirs;
 use crate::db::{Db, sqlite_error_to_app_error, sync_runs_app_error_for_tests};
 use crate::dirty_recalc::library_seed_error_for_tests;
 use crate::errors::AppError;
 use crate::file_watch::{self, FileChangedEvent, FileWatchState};
+use crate::sync::run::{SyncRunOutcome, SyncRunSeams, SyncRunSummary};
+use crate::sync::state::CancelToken;
 
 // ---- the spec's literals ---------------------------------------------------
 
@@ -548,7 +548,7 @@ fn run_child_role() -> ! {
                                 .expect("the supervisor is waiting for the park");
                             guard
                         });
-                        crate::sync_phase3::production_write_anchored(target, contents)
+                        crate::fs_write::production_write_anchored(target, contents)
                     },
                 ),
                 abort_clock: SyncRunSeams::production().abort_clock,
@@ -563,8 +563,7 @@ fn run_child_role() -> ! {
                     move |target: &Path,
                           contents: &[u8]|
                           -> Result<WrittenFile, AtomicWriteError> {
-                        let outcome =
-                            crate::sync_phase3::production_write_anchored(target, contents);
+                        let outcome = crate::fs_write::production_write_anchored(target, contents);
                         if outcome.is_ok() && target == gate {
                             parked_sender
                                 .lock()
@@ -598,7 +597,7 @@ fn run_child_role() -> ! {
                         outcome
                     },
                 ),
-                write: Arc::new(crate::sync_phase3::production_write_anchored),
+                write: Arc::new(crate::fs_write::production_write_anchored),
                 abort_clock: SyncRunSeams::production().abort_clock,
                 progress_clock: SyncRunSeams::production().progress_clock,
             }
@@ -650,7 +649,7 @@ fn run_child_role() -> ! {
     // engaged, or the ceiling released it — and the panic carries
     // WHAT the run answered, so the parent's failure output names the
     // broken half instead of a bare exit code.
-    let outcome = tauri::async_runtime::block_on(crate::commands::sync_run_with(
+    let outcome = tauri::async_runtime::block_on(crate::sync::run::sync_run_with(
         app.handle().clone(),
         None,
         CancelToken::new(),
@@ -740,11 +739,11 @@ fn app_shell(
         .expect("failed to build mock app");
     app.manage(database);
     app.manage(data_dirs::DataRoot(data_root.to_path_buf()));
-    app.manage(crate::sync_running::SyncRunning::new());
-    app.manage(crate::commands::SyncCancelSlot::new());
+    app.manage(crate::sync::running::SyncRunning::new());
+    app.manage(crate::sync::state::SyncCancelSlot::new());
     // The write-in-flight gate phase 3's per-project guard reads
     // (T-123/D-219).
-    app.manage(crate::commands::SyncWriteGate::new());
+    app.manage(crate::sync::state::SyncWriteGate::new());
     app.manage(crate::availability::AvailabilityState::new());
     app.manage(crate::dirty_recalc::DirtyState::new().0);
     let (watch_state, bus) = FileWatchState::new();
@@ -752,7 +751,7 @@ fn app_shell(
     tauri_specta::Builder::<MockRuntime>::new()
         .events(tauri_specta::collect_events![
             crate::availability::ProjectAvailabilityEvent,
-            crate::commands::SyncProgressEvent,
+            crate::sync::progress::SyncProgressEvent,
             crate::dirty_recalc::DirtyEvent,
             FileChangedEvent,
         ])

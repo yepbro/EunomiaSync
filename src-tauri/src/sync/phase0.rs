@@ -6,7 +6,7 @@
 //!
 //! **The composition, in §9.4's own order.**
 //!
-//! 1. [`commands::begin_sync`] — §9.4 phase 0 step 1: atomically take
+//! 1. [`crate::sync::state::begin_sync`] — §9.4 phase 0 step 1: atomically take
 //!    `sync_running`; a second start while one runs gets the typed
 //!    `E_SYNC_RUNNING` §7.10 envelope (SYS-004, D-123). `Ok` carries
 //!    the RAII [`SyncGuard`] this module holds for the whole run and
@@ -25,7 +25,7 @@
 //!    snapshot is a single moment of the database — SYS-005's "a sync
 //!    first builds all texts from a DB snapshot (one read
 //!    transaction)" — and the serialization claim in
-//!    `sync_running.rs`'s module docs (D-123) rests on this exact
+//!    `sync/running.rs`'s module docs (D-123) rests on this exact
 //!    spelling.
 //! 3. The content build — CPU over the whole library, so
 //!    `spawn_blocking` **after** the transaction (SYS-001, the D-096
@@ -102,7 +102,7 @@
 //! **Recovery mode** (no database, the T-024 state) is refused the
 //! honest way: step 1 still takes the flag (the state is managed in
 //! every mode), then the read step answers the recorded
-//! `NoDatabase` fallback through [`commands::managed_db`] — and the
+//! `NoDatabase` fallback through [`app_support::managed_db`] — and the
 //! guard's drop releases the flag on the way out, so a syncless app
 //! cannot wedge the flag behind a refusal.
 //!
@@ -121,11 +121,12 @@ use eunomia_core::snapshot::BuildSnapshot;
 use eunomia_store::build_snapshot::read as read_build_snapshot;
 use eunomia_store::sync_runs::{NewSyncRunProject, SyncRun};
 
-use crate::commands::{CancelToken, SyncCancelSlot, begin_sync, managed_db};
+use crate::app_support::managed_db;
 use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, d037_fallback};
 use crate::store_errors::{StorageFamily, build_snapshot_to_app_error, storage_to_app_error};
-use crate::sync_running::SyncGuard;
+use crate::sync::running::SyncGuard;
+use crate::sync::state::{CancelToken, SyncCancelSlot, begin_sync};
 
 /// One active project's phase-0 product: the content the pipeline
 /// will write, where, and under which fingerprint — the shared core
@@ -187,7 +188,7 @@ pub(crate) async fn run_with_token<R: Runtime>(
 /// The direct-call entry (the suites that drive phase 0 without the
 /// pipeline): everything but the publication. `#[cfg(test)]` — no
 /// production caller (grep-verified): a direct phase-0 call owns no
-/// [`CancelLease`](crate::commands::CancelLease), so a publication
+/// [`CancelLease`](crate::sync::state::CancelLease), so a publication
 /// here would strand a token in the slot with no clearing duty, and
 /// most of the calling harnesses manage no slot at all. The
 /// publication's behavior is pinned at the pipeline level, through
@@ -291,7 +292,7 @@ async fn run_impl<R: Runtime>(
 ///
 /// `pub(crate)`: the criterion test drives the steps around a
 /// mid-run edit; production reaches it through
-/// [`run_with_token`](crate::sync_phase0::run_with_token).
+/// [`run_with_token`](crate::sync::phase0::run_with_token).
 pub(crate) async fn read_snapshot<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<BuildSnapshot, AppError> {
@@ -324,7 +325,7 @@ pub(crate) fn build_projects(snapshot: &BuildSnapshot) -> Vec<PreparedProject> {
 /// rows in **one** `Db::run` write transaction (`create_running`
 /// joins it, D-037). `started_at` is the run's start — the value the
 /// caller captured when the flag was taken (see
-/// [`run_with_token`](crate::sync_phase0::run_with_token)'s step 1);
+/// [`run_with_token`](crate::sync::phase0::run_with_token)'s step 1);
 /// `inputs` are the owned `(project_id, target_path, build_hash)`
 /// triples — the executor's closure is `'static`, so the borrowed
 /// store inputs are built inside it.
@@ -370,7 +371,7 @@ pub(crate) async fn record_run<R: Runtime>(
                 id: run.id.as_str(),
             });
             entry.sync_run_id = Some(run.id.as_str());
-            crate::commands::journal_and_record(transaction, &entry, mirror)
+            crate::app_support::journal_and_record(transaction, &entry, mirror)
                 .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
             Ok(run)
         })

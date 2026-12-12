@@ -12,8 +12,8 @@
 // the REAL §7.10 envelope shapes through one-shot spies (the house
 // spy posture — the envelope objects copied from the backend's
 // mappings: the recovery-mode E_DB_LOCKED + NoDatabase for db_verify,
-// commands.rs:607–619/D-230 reading 7; the opener's E_DB_LOCKED +
-// OpenerError, commands.rs:389–397). Every user-visible string is
+// app_support.rs:87-119 (`managed_db`)/D-230 reading 7; the opener's E_DB_LOCKED +
+// OpenerError, commands.rs:376-378). Every user-visible string is
 // asserted as an INDEPENDENT literal from the catalogs (settings.json
 // is this section's family catalog; the result chip's "Error
 // reported" comes from activity.json through the shared mapper) —
@@ -51,7 +51,7 @@ const PROFILE: FixtureProfile = {
 
 /** The db_verify refusal WITHOUT a database: the recovery-mode
  * envelope (E_DB_LOCKED + the NoDatabase diagnostic — the real
- * managed_db fallback's shape, commands.rs:607–619; D-230 reading 7;
+ * managed_db fallback's shape, app_support.rs:87-119; D-230 reading 7;
  * the message key is the code's default, src-tauri/src/errors.rs —
  * the T-219 fixture's shape). */
 const NO_DATABASE_ENVELOPE = {
@@ -71,7 +71,7 @@ const PLAIN_ENVELOPE = {
 } as const
 
 /** The logs-folder opener's refusal: the same D-037 fallback with the
- * opener's own diagnostic (commands.rs:389–397). */
+ * opener's own diagnostic (commands.rs:376-378). */
 const OPENER_ENVELOPE = {
   code: 'E_DB_LOCKED',
   message_key: 'errors.db_locked',

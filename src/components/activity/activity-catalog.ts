@@ -171,7 +171,7 @@ export const ACTION_LABELS = {
  * the degraded no-details arm. For the other three actions NO
  * current producer reaches their plain forms directly: the rename
  * and re-level rows journal an entity (`instruction_update` →
- * `journal_instruction`, src-tauri/src/commands.rs:6639-6650;
+ * `journal_instruction`, src-tauri/src/instructions.rs (since T-593);
  * `heading_update`, src-tauri/src/headings.rs:605-612 and 645-653)
  * and since T-428 (D-383 reading 3) render the NAMED form through
  * `ACTION_ENTITY_LABELS`, while the entity-less rows of these
@@ -198,7 +198,7 @@ export const ACTION_BULK_LABELS = {
  * whose entity kind a store can name (D-383 reading 4): the
  * project/instruction/variant/heading families plus
  * `sync.project_result` (entity = project,
- * `src-tauri/src/sync_phase4.rs:436-445`);
+ * `src-tauri/src/sync/phase4.rs`);
  * `assignment.changed`'s kind is unresolvable, `backup.created`
  * names a backup no store carries, the sync-run rows name a run —
  * none is listed, all degrade to their plain forms.

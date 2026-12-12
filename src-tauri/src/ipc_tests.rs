@@ -187,7 +187,7 @@
 //! drops — and the add flow's gate ordering (the mode gate precedes
 //! SEC-003: during a sync even a validly-picked path meets
 //! `E_SYNC_RUNNING`). The take-once/RAII/panic/parallel-race halves
-//! of the seam itself live in `sync_running.rs`'s own suite.
+//! of the seam itself live in `sync/running.rs`'s own suite.
 //!
 //! The instruction lifecycle tests (T-328, §7.10 Library module,
 //! §7.3 LIB-002/LIB-005…007/012, §6.4, §6.9, DB-013/DB-016, §8 S3,
@@ -779,7 +779,7 @@ fn seed_assigned_project(
     tauri::async_runtime::block_on(database.run(move |tx| {
         let new = column_project(&path, path_key, "Demo", "DEM", "red");
         let project = eunomia_store::projects::create(tx, &new)
-            .map_err(crate::commands::projects_store_to_app_error)?;
+            .map_err(crate::app_support::projects_store_to_app_error)?;
         let item = eunomia_store::library::create_item(
             tx,
             &eunomia_store::library::NewLibraryItem::Instruction { title },
@@ -991,10 +991,11 @@ fn the_setup_hook_runs_the_shared_tail_and_the_recovery_path_mirrors_none_of_it(
 #[test]
 fn the_two_unreachable_command_arms_route_through_the_shared_fallback_class_only() {
     // The structural pin (the D-263 source-scan discipline) for the
-    // two belt arms of `commands.rs` no test runtime can stage:
-    // `project_add_manual`'s duplicate-race re-read arm (a UNIQUE
-    // conflict whose row is gone on the re-read — the one-connection
-    // executor leaves no window a trigger could open) and
+    // two belt arms of `project_register.rs` no test runtime can
+    // stage: `project_add_manual`'s duplicate-race re-read arm (a
+    // UNIQUE conflict whose row is gone on the re-read — the
+    // one-connection executor leaves no window a trigger could open;
+    // the arm lives in `register_project` since T-077/D-179) and
     // `occupied_colors`' palette arm (behind the module's private fn,
     // with no database harness in the module's own suite). The
     // envelope they answer is the shared builder's pinned shape
@@ -1007,11 +1008,11 @@ fn the_two_unreachable_command_arms_route_through_the_shared_fallback_class_only
     // through the shared `d037_fallback` with no `format!` in the
     // call. The stored identifier (a path_key, a color value) is
     // database text that must not travel (SEC-008). The pin lives
-    // HERE and not in `commands.rs`'s inline suite because its
-    // needles must not live in the file it scans (D-274's round
+    // HERE and not in `project_register.rs`'s inline suite because
+    // its needles must not live in the file it scans (D-274's round
     // against itself: the same pin in the module's own test mod
     // counts its own needle text and reddens).
-    let commands = crate::config_tests::strip_comments(include_str!("commands.rs"));
+    let commands = crate::config_tests::strip_comments(include_str!("project_register.rs"));
     for (name, diagnostic) in [
         (
             "the vanished-re-read arm",
@@ -1048,7 +1049,7 @@ fn the_wire_i32_conversion_has_one_spelling_in_the_workspace() {
     // The structural unity pin (T-386, the D-274 one-spelling law
     // applied to the wire-count conversion, T-378's shape): the
     // store's i64 narrows onto the wire's i32 through ONE helper,
-    // `commands::wire_i32` — the three per-site spellings it replaced
+    // `app_support::wire_i32` — the three per-site spellings it replaced
     // (`wire_count`, the dirty chips' inline conversion,
     // `wire_position`) were identical mechanics that drifted only by
     // their expect labels, and a fourth had already grown in
@@ -1095,20 +1096,21 @@ fn the_wire_i32_conversion_has_one_spelling_in_the_workspace() {
     }
 
     // Assert: exactly one conversion spelling, and it lives in
-    // `commands.rs` — the command layer, the wire conversions' house
-    // (`sync_reads.rs` and `headings.rs` already import from it).
+    // `app_support.rs` — the support layer, the wire conversions'
+    // house since T-593/D-565 (`sync/reads.rs` and `headings.rs`
+    // import from it).
     // Compared as `PathBuf`s, never as separator-joined strings — a
     // Windows checkout builds both sides with `\` and a hardcoded `/`
     // would redden this pin on the windows-latest leg alone (the
     // D-274 round-1 P1-1 class).
     let expected = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src")
-        .join("commands.rs");
+        .join("app_support.rs");
     assert_eq!(
         home,
         vec![(expected, 1)],
         "the store-integer → wire-i32 conversion must have exactly one \
-         spelling, `wire_i32` in commands.rs — an inline `i32::try_from` \
+         spelling, `wire_i32` in app_support.rs — an inline `i32::try_from` \
          outside it is the drift class T-386 closed; route the count \
          through the shared helper instead"
     );
@@ -1120,7 +1122,7 @@ fn the_wire_count_labels_survive_verbatim_at_their_call_sites() {
     // consolidation must not rewrite the diagnostics — each migrated
     // site keeps its exact reasoned-expect sentence as the domain
     // label. The passthrough MECHANIC is pinned behaviorally at the
-    // helper (commands.rs's should_panic pin); THIS pin holds the
+    // helper (app_support.rs's should_panic pin); THIS pin holds the
     // production TEXTS themselves, structurally: comments stripped —
     // the shared reader — over the shipped sources (the `*_tests.rs`
     // files exempt), each sentence occurring EXACTLY at its migrated
@@ -1183,7 +1185,7 @@ fn the_journal_and_record_pair_has_one_spelling_in_the_workspace() {
     // applied to the journal↔mirror pairing, D-228's recorded
     // follow-up): a journaled operation inserts its row AND records
     // the entry into the transaction's mirror buffer as ONE pair
-    // through `commands::journal_and_record` — the manual two-line
+    // through `app_support::journal_and_record` — the manual two-line
     // shape it replaced let a site do half a pair, and a re-inlined
     // pair is the drift class this pin exists to catch (a future
     // site writing the row and the mirror by hand). Arrange & Act:
@@ -1229,18 +1231,18 @@ fn the_journal_and_record_pair_has_one_spelling_in_the_workspace() {
     }
 
     // Assert: exactly one pairing spelling, and it lives in
-    // `commands.rs` — the helper's body (the command layer, the
-    // journaling error-mapper's existing house, the T-386 home
-    // precedent). Compared as `PathBuf`s, never as separator-joined
-    // strings (the D-274 round-1 P1-1 class).
+    // `app_support.rs` — the helper's body (the support layer since
+    // T-593/D-565, the journaling error-mapper's existing house, the
+    // T-386 home precedent). Compared as `PathBuf`s, never as
+    // separator-joined strings (the D-274 round-1 P1-1 class).
     let expected = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src")
-        .join("commands.rs");
+        .join("app_support.rs");
     assert_eq!(
         home,
         vec![(expected, 1)],
         "the journal↔mirror pairing must have exactly one spelling, \
-         `journal_and_record` in commands.rs — a manual \
+         `journal_and_record` in app_support.rs — a manual \
          insert+`mirror.record` pair outside it is the drift class \
          T-391 closed; route the site through the shared helper \
          instead"
@@ -3319,7 +3321,7 @@ fn seed_project(
         let new = column_project(&path, path_key, name, label, color);
         eunomia_store::projects::create(tx, &new)
             .map(|project| project.id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }
@@ -3354,7 +3356,7 @@ fn projects_list_serves_active_columns_in_sort_order_over_ipc() {
     // follow `sort_order`, not insertion or id order; plus a fourth
     // project whose folder was never created (the D-09 unavailable
     // case) and a seeded `last_synced_at` on one row (a real run
-    // stamps it only through `sync_phase3`'s `record_last_synced`,
+    // stamps it only through `sync::phase3`'s `record_last_synced`,
     // and no sync runs here — the seeding path the tests record).
     let (temp, app) = projects_app();
     let database = app.state::<crate::db::Db>().inner().clone();
@@ -3403,11 +3405,11 @@ fn projects_list_serves_active_columns_in_sort_order_over_ipc() {
     ];
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::reorder(tx, &ids.iter().map(String::as_str).collect::<Vec<_>>())
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("reordering through the repository must work");
     // the only `last_synced_at` writer is a real run (OUT-020:
-    // `sync_phase3`'s `record_last_synced`), and none runs here —
+    // `sync::phase3`'s `record_last_synced`), and none runs here —
     // seed the wire fact directly, the way the corrupt-cell
     // tests seed their cells.
     let vanished_for_stamp = vanished_id.clone();
@@ -3519,7 +3521,7 @@ fn projects_list_widens_to_archived_rows_by_the_wire_flag() {
     let beta_id = beta.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::archive(tx, &beta_id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("archiving through the repository must work");
     let webview = main_webview(&app);
@@ -4017,7 +4019,7 @@ fn project_get_app() -> (
     // is the uninitialized-app bug `SyncRunningMissing`): the healthy
     // app manages it at startup, the test does the same. The flag is
     // down — no sync is live.
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     app.manage(database.clone());
     (temp, app, database)
 }
@@ -4114,7 +4116,7 @@ fn seed_prefilled_project(database: &crate::db::Db, n: usize) -> String {
     let id = tauri::async_runtime::block_on(database.run(|tx| {
         eunomia_store::projects::create(tx, &prefilled_project(path, path))
             .map(|project| project.id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("the seed project creates");
     let stamp = format!("2026-11-2{n}T04:05:06.000Z");
@@ -4137,7 +4139,7 @@ fn stored_project(database: &crate::db::Db, id: &str) -> Option<eunomia_store::p
     let owned = id.to_owned();
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::get(tx, &owned)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("the by-id store read works")
 }
@@ -4281,7 +4283,7 @@ fn project_get_answers_an_archived_project_as_stored() {
     let archived_id = id.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::archive(tx, &archived_id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("the archive transition commits");
     let webview = main_webview(&app);
@@ -5021,7 +5023,7 @@ fn update_install_app() -> tauri::App<tauri::test::MockRuntime> {
         .invoke_handler(tauri::generate_handler![crate::updater::update_install])
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     app
 }
 
@@ -5053,7 +5055,7 @@ fn update_install_is_refused_during_a_sync_before_confirmation_or_plugin_lookup(
     let app = update_install_app();
     let webview = main_webview(&app);
     let _guard = app
-        .state::<crate::sync_running::SyncRunning>()
+        .state::<crate::sync::running::SyncRunning>()
         .try_acquire()
         .expect("the test's sync flag must be free");
 
@@ -5144,7 +5146,7 @@ fn the_update_install_command_is_registered_with_the_specta_builder() {
 fn invoke_markdown_preview(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     text: &str,
-) -> Result<crate::commands::MarkdownPreview, serde_json::Value> {
+) -> Result<crate::library_tree::MarkdownPreview, serde_json::Value> {
     invoke_markdown_preview_source(webview, text, None)
 }
 
@@ -5155,7 +5157,7 @@ fn invoke_markdown_preview_source(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     text: &str,
     source: Option<&str>,
-) -> Result<crate::commands::MarkdownPreview, serde_json::Value> {
+) -> Result<crate::library_tree::MarkdownPreview, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request(
@@ -5165,7 +5167,7 @@ fn invoke_markdown_preview_source(
     );
     match response {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::commands::MarkdownPreview>()
+            .deserialize::<crate::library_tree::MarkdownPreview>()
             .expect("the success payload must deserialize into the DTO")),
         Err(error) => Err(error),
     }
@@ -5587,7 +5589,7 @@ fn seed_registered_project(
         let new = column_project(&path, &path_key, name, label, color);
         eunomia_store::projects::create(tx, &new)
             .map(|project| project.id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }
@@ -5758,7 +5760,7 @@ fn a_registered_projects_folder_passes_the_check() {
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::archive(tx, &beta_for_archive)
             .map(|_| ())
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("archiving through the repository must work");
 
@@ -5955,7 +5957,7 @@ fn add_manual_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>)
     // The SYS-005 gate state the healthy app manages at startup
     // (T-105): without it the add flow would meet the gate's honest
     // missing-state fallback instead of the real path under test.
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     // The watch session state the setup hook manages (T-257): the
     // add flow's committed arm awaits the watch refresh, which reads
     // this state. The bus's RECEIVING half is dropped on purpose —
@@ -6009,7 +6011,7 @@ fn stored_projects(database: &crate::db::Db) -> Vec<eunomia_store::projects::Pro
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::list(tx, eunomia_store::projects::ListScope::All)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("reading the projects through the repository must work")
 }
@@ -6021,7 +6023,7 @@ fn archive_project(database: &crate::db::Db, id: String) -> eunomia_store::proje
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::archive(tx, &id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("archiving through the repository must work")
 }
@@ -6792,7 +6794,7 @@ fn project_add_manual_answers_honestly_without_a_database() {
     // The SYS-005 gate state recovery mode also manages (T-105) —
     // the honest no-database answer below must come from
     // `managed_db`, not from the gate's missing-state fallback.
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let repo = repo_dir(temp.path(), "recovery-repo");
     let picked = pick_folder(&app, &repo);
     let webview = main_webview(&app);
@@ -6848,7 +6850,7 @@ fn exclusions_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>)
     app.manage(database);
     // The SYS-005 gate state the healthy app manages at startup
     // (T-105) — the removal under test must meet the real gate.
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     (temp, app)
 }
 
@@ -6871,7 +6873,7 @@ fn seed_exclusion(
         };
         eunomia_store::projects::create_exclusion(tx, &new)
             .map(|row| row.id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding an exclusion through the repository must work")
 }
@@ -6882,7 +6884,7 @@ fn stored_exclusions(database: &crate::db::Db) -> Vec<eunomia_store::projects::E
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::list_exclusions(tx)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("reading the exclusions through the repository must work")
 }
@@ -6937,13 +6939,13 @@ fn scan_registry_from(database: &crate::db::Db) -> eunomia_fs::scan_classify::Sc
         tauri::async_runtime::block_on(database.run(move |tx| {
             let keys = |scope: eunomia_store::projects::ListScope| -> Result<Vec<String>, crate::errors::AppError> {
                 eunomia_store::projects::list(tx, scope)
-                    .map_err(crate::commands::projects_store_to_app_error)
+                    .map_err(crate::app_support::projects_store_to_app_error)
                     .map(|rows| rows.into_iter().map(|project| project.path_key).collect())
             };
             let active = keys(eunomia_store::projects::ListScope::Active)?;
             let archived = keys(eunomia_store::projects::ListScope::Archived)?;
             let excluded: Vec<String> = eunomia_store::projects::list_exclusions(tx)
-                .map_err(crate::commands::projects_store_to_app_error)?
+                .map_err(crate::app_support::projects_store_to_app_error)?
                 .into_iter()
                 .map(|row| row.path_key)
                 .collect();
@@ -7104,7 +7106,7 @@ fn removing_an_exclusion_of_an_archived_project_keeps_the_scan_verdict_archived(
         let new = column_project(&seed_path, &seed_key, "Archived", "ARCH", "slate");
         eunomia_store::projects::create(tx, &new)
             .map(|project| project.id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding the project through the repository must work");
     archive_project(&database, project_id.clone());
@@ -7260,7 +7262,7 @@ fn the_exclusion_commands_answer_honestly_without_a_database() {
     // The SYS-005 gate state recovery mode also manages (T-105): the
     // honest `NoDatabase` answers below must come from `managed_db`,
     // not from the gate's missing-state fallback.
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let webview = main_webview(&app);
     let error =
         invoke_exclusions_list(&webview).expect_err("the no-database state must fail honestly");
@@ -8068,7 +8070,7 @@ fn reorder_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
     app.manage(database);
     // The SYS-005 gate state the healthy app manages at startup
     // (T-105) — the reorder under test must meet the real gate.
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     (temp, app)
 }
 
@@ -8709,7 +8711,7 @@ fn projects_reorder_answers_honestly_without_a_database() {
     // The SYS-005 gate state recovery mode also manages (T-105): the
     // honest `NoDatabase` answer below must come from `managed_db`,
     // not from the gate's missing-state fallback.
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let error = invoke_projects_reorder(
         &main_webview(&app),
         &["0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f"],
@@ -8745,7 +8747,7 @@ fn the_projects_reorder_command_is_registered_with_the_specta_builder() {
 /// spec-literal JSON, so a command answering anything else (or the
 /// constructor drifting) turns one of the two red.
 fn sync_running_envelope() -> serde_json::Value {
-    serde_json::to_value(crate::commands::sync_running_refusal())
+    serde_json::to_value(crate::app_support::sync_running_refusal())
         .expect("serializing the refusal envelope must work")
 }
 
@@ -8755,8 +8757,8 @@ fn sync_running_envelope() -> serde_json::Value {
 /// step 5's release (the availability suite's externally-held-slot
 /// shape: two real syncs racing for the flag cannot be made
 /// deterministic).
-fn held_sync_flag(app: &tauri::App<tauri::test::MockRuntime>) -> crate::sync_running::SyncGuard {
-    crate::commands::begin_sync(app.app_handle()).expect("the test's flag must be free to take")
+fn held_sync_flag(app: &tauri::App<tauri::test::MockRuntime>) -> crate::sync::running::SyncGuard {
+    crate::sync::state::begin_sync(app.app_handle()).expect("the test's flag must be free to take")
 }
 
 #[test]
@@ -8773,11 +8775,11 @@ fn the_second_sync_start_is_refused_with_e_sync_running() {
     let app = mock_builder()
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
 
-    let first =
-        crate::commands::begin_sync(app.app_handle()).expect("the first start must take the flag");
-    let error = crate::commands::begin_sync(app.app_handle())
+    let first = crate::sync::state::begin_sync(app.app_handle())
+        .expect("the first start must take the flag");
+    let error = crate::sync::state::begin_sync(app.app_handle())
         .expect_err("a second start while one runs must be refused");
     assert_eq!(
         serde_json::to_value(&error).expect("serializing the refusal must work"),
@@ -8791,7 +8793,8 @@ fn the_second_sync_start_is_refused_with_e_sync_running() {
     );
     drop(first);
     assert!(
-        !app.state::<crate::sync_running::SyncRunning>().is_running(),
+        !app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "the guard's drop resets the flag"
     );
 }
@@ -8854,7 +8857,7 @@ fn the_sync_running_flag_is_managed_at_startup() {
     // mutation commands into the missing-state fallback.
     let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
     assert_eq!(
-        lib.matches("sync_running::SyncRunning::new").count(),
+        lib.matches("sync::running::SyncRunning::new").count(),
         1,
         "lib.rs must manage the sync-running flag exactly once (SYS-004, T-105)"
     );
@@ -8868,7 +8871,7 @@ fn projects_list_keeps_working_during_a_sync() {
     // nothing, and no future gate may appear on this read path
     // without this test going red.
     let (temp, app) = projects_app();
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let database = app.state::<crate::db::Db>().inner().clone();
     seed_project(
         &database,
@@ -9311,7 +9314,7 @@ fn seed_watched_named_project(
             },
         )
         .map(|project| project.id)
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }
@@ -9347,7 +9350,7 @@ fn seed_watched_extras_project(
             },
         )
         .map(|project| project.id)
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }
@@ -10870,7 +10873,7 @@ fn add_manual_watch_app_with_budget(
         .expect("failed to build mock app");
     app.manage(database);
     app.manage(crate::session_paths::SessionPaths::new());
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let (state, commands) = crate::file_watch::FileWatchState::with_budget(budget);
     app.manage(state);
     tauri_specta::Builder::<tauri::test::MockRuntime>::new()
@@ -11556,7 +11559,7 @@ fn synced_world_between_syncs(
     let webview = main_webview(&app);
     let outcome =
         invoke_sync_run(&webview, serde_json::json!(null)).expect("the first run must complete");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the non-empty build runs without the D-25 ask");
     };
     assert_eq!(
@@ -11721,7 +11724,7 @@ fn a_real_sync_run_overwrites_the_external_edit_backs_it_up_and_clears_the_state
     // The next sync — the REAL run, no simulation.
     let outcome = invoke_sync_run(&webview, serde_json::json!(null))
         .expect("the overwrite run must complete");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the differing file asks no confirmation (D-25 is the empty-build gate)");
     };
     assert_eq!(
@@ -11845,7 +11848,7 @@ fn a_real_sync_run_recreates_a_deleted_target_and_clears_the_hint() {
     // pinned half).
     let outcome = invoke_sync_run(&webview, serde_json::json!(null))
         .expect("the recreation run must complete");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the non-empty build asks no confirmation");
     };
     assert_eq!(
@@ -12361,11 +12364,11 @@ fn a_sync_run_answer_never_waits_on_the_watch_service() {
     let run_app = app.app_handle().clone();
     let (settled, watchdog) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
-        let outcome = tauri::async_runtime::block_on(crate::commands::sync_run_with(
+        let outcome = tauri::async_runtime::block_on(crate::sync::run::sync_run_with(
             run_app,
             None,
-            crate::commands::CancelToken::new(),
-            crate::commands::SyncRunSeams::production(),
+            crate::sync::state::CancelToken::new(),
+            crate::sync::run::SyncRunSeams::production(),
         ));
         settled.send(outcome).expect("the channel must be alive");
     });
@@ -12376,7 +12379,7 @@ fn a_sync_run_answer_never_waits_on_the_watch_service() {
              60 s — its answer is waiting on the watch service again"
         ),
     };
-    let crate::commands::SyncRunOutcome::Completed { summary } =
+    let crate::sync::run::SyncRunOutcome::Completed { summary } =
         outcome.expect("the parked watch service must not stop the run")
     else {
         panic!("the run completes");
@@ -12484,15 +12487,15 @@ fn a_fifo_target_skips_the_project_and_never_wedges_the_watch_service() {
     let subscriber = warn_capture_subscriber(&capture);
     let run_app = app.app_handle().clone();
     let outcome = tracing::subscriber::with_default(subscriber, || {
-        tauri::async_runtime::block_on(crate::commands::sync_run_with(
+        tauri::async_runtime::block_on(crate::sync::run::sync_run_with(
             run_app,
             None,
-            crate::commands::CancelToken::new(),
-            crate::commands::SyncRunSeams::production(),
+            crate::sync::state::CancelToken::new(),
+            crate::sync::run::SyncRunSeams::production(),
         ))
     })
     .expect("the FIFO project must skip, never stop the run");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the run completes");
     };
     assert_eq!(
@@ -12547,17 +12550,17 @@ fn sync_watch_app() -> (
         .invoke_handler(tauri::generate_handler![
             crate::commands::sync_run,
             crate::commands::projects_list,
-            crate::sync_cancel::sync_cancel,
-            crate::sync_close::sync_confirm_exit,
-            crate::sync_reads::sync_status,
-            crate::sync_reads::sync_last_result
+            crate::sync::cancel::sync_cancel,
+            crate::sync::close::sync_confirm_exit,
+            crate::sync::reads::sync_status,
+            crate::sync::reads::sync_last_result
         ])
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
     app.manage(data_dirs::DataRoot(temp.path().to_path_buf()));
-    app.manage(crate::sync_running::SyncRunning::new());
-    app.manage(crate::commands::SyncCancelSlot::new());
+    app.manage(crate::sync::running::SyncRunning::new());
+    app.manage(crate::sync::state::SyncCancelSlot::new());
     // The write-in-flight gate phase 3's per-project guard announces
     // each write unit on, the close-confirmation latch
     // `sync_confirm_exit` takes, and the ask event mounted the way
@@ -12565,8 +12568,8 @@ fn sync_watch_app() -> (
     // `setup` manages beside the slot, plus the event the close seam
     // emits; an unmounted event's emit PANICS on the mock runtime,
     // the D-202-verified fact).
-    app.manage(crate::commands::SyncWriteGate::new());
-    app.manage(crate::sync_close::SyncCloseState::new());
+    app.manage(crate::sync::state::SyncWriteGate::new());
+    app.manage(crate::sync::close::SyncCloseState::new());
     app.manage(crate::availability::AvailabilityState::new());
     app.manage(crate::dirty_recalc::DirtyState::new().0);
     let (watch_state, commands) = crate::file_watch::FileWatchState::new();
@@ -12574,10 +12577,10 @@ fn sync_watch_app() -> (
     tauri_specta::Builder::<tauri::test::MockRuntime>::new()
         .events(tauri_specta::collect_events![
             crate::availability::ProjectAvailabilityEvent,
-            crate::commands::SyncProgressEvent,
+            crate::sync::progress::SyncProgressEvent,
             crate::dirty_recalc::DirtyEvent,
             crate::file_watch::FileChangedEvent,
-            crate::sync_close::SyncCloseConfirmationEvent,
+            crate::sync::close::SyncCloseConfirmationEvent,
         ])
         .mount_events(&app);
     (temp, app, commands)
@@ -12636,7 +12639,7 @@ fn sync_repo_project(
             },
         )
         .map(|project| project.id)
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work");
     (id, canonical)
@@ -12739,9 +12742,9 @@ fn sync_all_runs(app: &tauri::App<tauri::test::MockRuntime>) -> Vec<(String, Str
 /// `Arc`).
 fn published_cancel_token(
     app: &tauri::App<tauri::test::MockRuntime>,
-) -> Option<crate::commands::CancelToken> {
+) -> Option<crate::sync::state::CancelToken> {
     use tauri::Manager;
-    app.state::<crate::commands::SyncCancelSlot>().token()
+    app.state::<crate::sync::state::SyncCancelSlot>().token()
 }
 
 /// The no-code spelling census (D-138/T-258): how many run rows carry
@@ -12824,7 +12827,7 @@ fn sync_backup_files(temp: &std::path::Path) -> Vec<std::path::PathBuf> {
 fn invoke_sync_run(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     confirm_empty: serde_json::Value,
-) -> Result<crate::commands::SyncRunOutcome, serde_json::Value> {
+) -> Result<crate::sync::run::SyncRunOutcome, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request(
@@ -12834,7 +12837,7 @@ fn invoke_sync_run(
     );
     match response {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::commands::SyncRunOutcome>()
+            .deserialize::<crate::sync::run::SyncRunOutcome>()
             .expect("the success payload must deserialize into the DTO")),
         Err(error) => Err(error),
     }
@@ -12845,11 +12848,11 @@ fn invoke_sync_run(
 fn run_sync_with(
     app: &tauri::App<tauri::test::MockRuntime>,
     confirm_empty: Option<bool>,
-    cancel: crate::commands::CancelToken,
-    seams: crate::commands::SyncRunSeams,
-) -> Result<crate::commands::SyncRunOutcome, crate::errors::AppError> {
+    cancel: crate::sync::state::CancelToken,
+    seams: crate::sync::run::SyncRunSeams,
+) -> Result<crate::sync::run::SyncRunOutcome, crate::errors::AppError> {
     let handle = app.app_handle().clone();
-    tauri::async_runtime::block_on(crate::commands::sync_run_with(
+    tauri::async_runtime::block_on(crate::sync::run::sync_run_with(
         handle,
         confirm_empty,
         cancel,
@@ -12862,13 +12865,13 @@ fn run_sync_with(
 /// serialized `AppError` JSON.
 fn invoke_sync_cancel(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
-) -> Result<crate::sync_cancel::SyncCancelOutcome, serde_json::Value> {
+) -> Result<crate::sync::cancel::SyncCancelOutcome, serde_json::Value> {
     match tauri::test::get_ipc_response(
         webview,
         invoke_request("sync_cancel", serde_json::json!({})),
     ) {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::sync_cancel::SyncCancelOutcome>()
+            .deserialize::<crate::sync::cancel::SyncCancelOutcome>()
             .expect("the success payload must deserialize into the outcome DTO")),
         Err(error) => Err(error),
     }
@@ -12943,7 +12946,7 @@ impl DatabaseGate {
 /// the moment `sync_run_with` returns.
 fn listen_sync_progress(
     app: &tauri::App<tauri::test::MockRuntime>,
-) -> std::sync::mpsc::Receiver<crate::commands::SyncProgressEvent> {
+) -> std::sync::mpsc::Receiver<crate::sync::progress::SyncProgressEvent> {
     let (sender, receiver) = std::sync::mpsc::channel();
     tauri_specta::Event::listen(app, move |event| {
         let _ = sender.send(event.payload);
@@ -12956,9 +12959,9 @@ fn listen_sync_progress(
 /// oracle is the simulated clock).
 fn production_seams_with_progress_clock(
     clock: std::sync::Arc<dyn Fn() -> std::time::Instant + Send + Sync>,
-) -> crate::commands::SyncRunSeams {
-    let production = crate::commands::SyncRunSeams::production();
-    crate::commands::SyncRunSeams {
+) -> crate::sync::run::SyncRunSeams {
+    let production = crate::sync::run::SyncRunSeams::production();
+    crate::sync::run::SyncRunSeams {
         backup: production.backup,
         write: production.write,
         abort_clock: production.abort_clock,
@@ -12986,7 +12989,7 @@ fn jumping_progress_clock(
 /// lands inside the same 100 ms window, so only the FIRST may emit —
 /// the rate oracle's clock (SYS-003's bound, exercised through the
 /// command's own wiring; the sliding-window battery over a moving
-/// simulated clock lives in `commands.rs`'s suite).
+/// simulated clock lives in `sync/progress.rs`'s suite).
 fn frozen_progress_clock() -> std::sync::Arc<dyn Fn() -> std::time::Instant + Send + Sync> {
     let instant = std::time::Instant::now();
     std::sync::Arc::new(move || instant)
@@ -12996,8 +12999,8 @@ fn frozen_progress_clock() -> std::sync::Arc<dyn Fn() -> std::time::Instant + Se
 /// order, and asserts the stream ends where the receiver does (a
 /// late emission would surface as an unexpected extra payload).
 fn delivered_sync_progress(
-    receiver: &std::sync::mpsc::Receiver<crate::commands::SyncProgressEvent>,
-) -> Vec<crate::commands::SyncProgressEvent> {
+    receiver: &std::sync::mpsc::Receiver<crate::sync::progress::SyncProgressEvent>,
+) -> Vec<crate::sync::progress::SyncProgressEvent> {
     let mut delivered = Vec::new();
     while let Ok(payload) = receiver.try_recv() {
         delivered.push(payload);
@@ -13050,7 +13053,7 @@ fn sync_run_emits_the_boundary_and_per_write_progress_events() {
     let webview = main_webview(&app);
     let first =
         invoke_sync_run(&webview, serde_json::json!(null)).expect("the first run must complete");
-    let crate::commands::SyncRunOutcome::Completed { summary } = first else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = first else {
         panic!("the first run completes");
     };
     assert_eq!(summary.projects_written, 3);
@@ -13064,11 +13067,11 @@ fn sync_run_emits_the_boundary_and_per_write_progress_events() {
     let outcome = run_sync_with(
         &app,
         None,
-        crate::commands::CancelToken::new(),
+        crate::sync::state::CancelToken::new(),
         production_seams_with_progress_clock(jumping_progress_clock(200)),
     )
     .expect("the second run must complete");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the second run completes");
     };
     assert_eq!(
@@ -13081,10 +13084,11 @@ fn sync_run_emits_the_boundary_and_per_write_progress_events() {
     // current phase; the payload vocabulary is §9.4's own words). The
     // world: gamma stayed `unchanged` (k opens at 1), alpha and beta
     // are rewritten (two per-write reports advance k to N).
-    use crate::commands::SyncPhaseWire::{Backups, Finish, Preflight, Write};
+    use crate::sync::progress::SyncPhaseWire::{Backups, Finish, Preflight, Write};
     let delivered = delivered_sync_progress(&events);
-    let shape =
-        |payload: &crate::commands::SyncProgressEvent| (payload.phase, payload.done, payload.total);
+    let shape = |payload: &crate::sync::progress::SyncProgressEvent| {
+        (payload.phase, payload.done, payload.total)
+    };
     assert_eq!(
         delivered.iter().map(shape).collect::<Vec<_>>(),
         [
@@ -13111,7 +13115,7 @@ fn sync_run_progress_events_respect_the_rate_limit_over_the_real_pipeline() {
     // report reaches the wire. The run reports six facts (four
     // boundaries + two writes); a bypassed throttle would deliver
     // all six, and the sliding-window bound itself is pinned over
-    // the simulated moving clock in `commands.rs`'s suite. No wall
+    // the simulated moving clock in `sync/progress.rs`'s suite. No wall
     // seconds anywhere (the D-140 posture).
     let (temp, app) = sync_app();
     let repos = temp.path().join("repos");
@@ -13139,11 +13143,11 @@ fn sync_run_progress_events_respect_the_rate_limit_over_the_real_pipeline() {
     let outcome = run_sync_with(
         &app,
         None,
-        crate::commands::CancelToken::new(),
+        crate::sync::state::CancelToken::new(),
         production_seams_with_progress_clock(frozen_progress_clock()),
     )
     .expect("the run must complete");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the run completes");
     };
     assert_eq!(summary.projects_written, 2);
@@ -13156,7 +13160,7 @@ fn sync_run_progress_events_respect_the_rate_limit_over_the_real_pipeline() {
     );
     assert_eq!(
         (delivered[0].phase, delivered[0].done, delivered[0].total),
-        (crate::commands::SyncPhaseWire::Preflight, 0, 2),
+        (crate::sync::progress::SyncPhaseWire::Preflight, 0, 2),
         "the one emission is the run's first report"
     );
     drop(app);
@@ -13189,13 +13193,13 @@ fn a_d25_gated_run_emits_only_the_preflight_progress() {
     let outcome = run_sync_with(
         &app,
         None,
-        crate::commands::CancelToken::new(),
+        crate::sync::state::CancelToken::new(),
         production_seams_with_progress_clock(jumping_progress_clock(200)),
     )
     .expect("the gated call must answer, not fail");
     assert!(matches!(
         outcome,
-        crate::commands::SyncRunOutcome::NeedsConfirmation { .. }
+        crate::sync::run::SyncRunOutcome::NeedsConfirmation { .. }
     ));
 
     let delivered = delivered_sync_progress(&events);
@@ -13204,7 +13208,7 @@ fn a_d25_gated_run_emits_only_the_preflight_progress() {
             .iter()
             .map(|payload| (payload.phase, payload.done, payload.total))
             .collect::<Vec<_>>(),
-        [(crate::commands::SyncPhaseWire::Preflight, 0, 1)],
+        [(crate::sync::progress::SyncPhaseWire::Preflight, 0, 1)],
         "the run reached preflight only — the gate answered before the backups"
     );
     drop(app);
@@ -13220,7 +13224,7 @@ fn the_sync_progress_event_is_registered_with_the_specta_builder() {
     // rewrote the committed bindings without the event.
     let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
     assert_eq!(
-        lib.matches("commands::SyncProgressEvent").count(),
+        lib.matches("sync::progress::SyncProgressEvent").count(),
         1,
         "lib.rs must register the `sync://progress` event exactly once (§7.10, T-119)"
     );
@@ -13272,7 +13276,7 @@ fn sync_run_without_confirm_returns_needs_confirmation_and_changes_nothing() {
     let after = eunomia_store::values::now_utc();
 
     // The answer IS the list, in `sort_order`.
-    let crate::commands::SyncRunOutcome::NeedsConfirmation { projects } = &outcome else {
+    let crate::sync::run::SyncRunOutcome::NeedsConfirmation { projects } = &outcome else {
         panic!("the unconfirmed call must ask for confirmation, got {outcome:?}");
     };
     assert_eq!(
@@ -13300,7 +13304,8 @@ fn sync_run_without_confirm_returns_needs_confirmation_and_changes_nothing() {
         "OUT-020: an unconfirmed stop stamps nothing"
     );
     assert!(
-        !app.state::<crate::sync_running::SyncRunning>().is_running(),
+        !app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "the flag is free the moment the command answered (RAII)"
     );
     // The run row is terminal: `aborted`, the D-131 tail shape — its
@@ -13358,13 +13363,13 @@ fn sync_run_with_confirm_empty_empties_the_file_through_the_full_pipeline() {
         .expect("the unconfirmed call must answer");
     assert!(matches!(
         asking,
-        crate::commands::SyncRunOutcome::NeedsConfirmation { .. }
+        crate::sync::run::SyncRunOutcome::NeedsConfirmation { .. }
     ));
 
     let outcome = invoke_sync_run(&webview, serde_json::json!(true))
         .expect("the confirmed call must run the pipeline");
 
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the confirmed call must complete, not ask again");
     };
     assert_eq!(summary.verdict, "success");
@@ -13430,10 +13435,10 @@ fn a_second_sync_run_while_one_runs_is_refused_with_e_sync_running() {
     let (entered_tx, entered_rx) = std::sync::mpsc::channel::<std::path::PathBuf>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let release_rx = std::sync::Mutex::new(release_rx);
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
         write: std::sync::Arc::new(move |target: &std::path::Path, contents: &[u8]| {
             entered_tx
                 .send(target.to_path_buf())
@@ -13443,12 +13448,12 @@ fn a_second_sync_run_while_one_runs_is_refused_with_e_sync_running() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::sync_phase3::production_write_anchored(target, contents)
+            crate::fs_write::production_write_anchored(target, contents)
         }),
     };
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(handle, None, crate::commands::CancelToken::new(), seams)
+        crate::sync::run::sync_run_with(handle, None, crate::sync::state::CancelToken::new(), seams)
             .await
     });
     let _parked = entered_rx
@@ -13473,12 +13478,13 @@ fn a_second_sync_run_while_one_runs_is_refused_with_e_sync_running() {
     assert!(
         matches!(
             outcome,
-            crate::commands::SyncRunOutcome::Completed { ref summary } if summary.verdict == "success"
+            crate::sync::run::SyncRunOutcome::Completed { ref summary } if summary.verdict == "success"
         ),
         "the first run finished cleanly, got {outcome:?}"
     );
     assert!(
-        !app.state::<crate::sync_running::SyncRunning>().is_running(),
+        !app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "the flag freed with the run's end"
     );
     drop(app);
@@ -13517,10 +13523,10 @@ fn the_published_token_reaches_the_live_run_and_no_other() {
     let (entered_tx, entered_rx) = std::sync::mpsc::channel::<std::path::PathBuf>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let release_rx = std::sync::Mutex::new(release_rx);
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
         write: std::sync::Arc::new(move |target: &std::path::Path, contents: &[u8]| {
             entered_tx
                 .send(target.to_path_buf())
@@ -13530,7 +13536,7 @@ fn the_published_token_reaches_the_live_run_and_no_other() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::sync_phase3::production_write_anchored(target, contents)
+            crate::fs_write::production_write_anchored(target, contents)
         }),
     };
     assert!(
@@ -13538,11 +13544,11 @@ fn the_published_token_reaches_the_live_run_and_no_other() {
         "no run live — the slot is empty"
     );
 
-    let cancel = crate::commands::CancelToken::new();
+    let cancel = crate::sync::state::CancelToken::new();
     let running_token = cancel.clone();
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(handle, None, running_token, seams).await
+        crate::sync::run::sync_run_with(handle, None, running_token, seams).await
     });
     let _parked = entered_rx
         .recv_timeout(std::time::Duration::from_secs(30))
@@ -13583,7 +13589,7 @@ fn the_published_token_reaches_the_live_run_and_no_other() {
     let outcome = tauri::async_runtime::block_on(running)
         .expect("the parked run must join")
         .expect("a post-phase-2 cancel cannot fail the run");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the cancelled-after-phase-2 run completes, got {outcome:?}");
     };
     assert_eq!(summary.verdict, "success", "the no-op, per §9.4");
@@ -13634,7 +13640,7 @@ fn the_slot_and_the_empty_code_census_follow_the_gate_stop() {
     let outcome = invoke_sync_run(&webview, serde_json::json!(null))
         .expect("the unconfirmed call must answer, not fail");
 
-    let crate::commands::SyncRunOutcome::NeedsConfirmation { projects } = outcome else {
+    let crate::sync::run::SyncRunOutcome::NeedsConfirmation { projects } = outcome else {
         panic!("the empty build over a non-empty file must ask, got {outcome:?}");
     };
     assert_eq!(projects, vec![project], "the asking list");
@@ -13670,19 +13676,19 @@ fn the_slot_clears_and_the_census_stays_zero_on_an_error_abort() {
     sync_seed_instruction(&app, &project, "Be brief.");
     let target = repo.join("AGENTS.md");
     std::fs::write(&target, b"old bytes").expect("the fixture must be writable");
-    let seams = crate::commands::SyncRunSeams {
+    let seams = crate::sync::run::SyncRunSeams {
         backup: std::sync::Arc::new(|_target: &eunomia_fs::backup::BackupTarget<'_>| {
             Err(eunomia_fs::backup::BackupError::FolderCreateFailed {
                 path: std::path::PathBuf::from("/data/backups"),
                 source: std::io::Error::from_raw_os_error(13),
             })
         }),
-        write: crate::commands::SyncRunSeams::production().write,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+        write: crate::sync::run::SyncRunSeams::production().write,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
     };
 
-    let error = run_sync_with(&app, None, crate::commands::CancelToken::new(), seams)
+    let error = run_sync_with(&app, None, crate::sync::state::CancelToken::new(), seams)
         .expect_err("the failing copy must abort the run");
 
     assert_eq!(error.code.as_str(), "E_BACKUP_FAILED");
@@ -13706,10 +13712,10 @@ fn the_first_run_code_reader_collapses_both_no_code_spellings() {
     // BOTH spellings — NULL (finish_run, the interrupted sweep) and
     // the empty literal (the two user-shaped stops) — while a real
     // §10 literal passes through untouched.
-    assert_eq!(crate::commands::run_error_code_or_none(None), None);
-    assert_eq!(crate::commands::run_error_code_or_none(Some("")), None);
+    assert_eq!(crate::sync::run::run_error_code_or_none(None), None);
+    assert_eq!(crate::sync::run::run_error_code_or_none(Some("")), None);
     assert_eq!(
-        crate::commands::run_error_code_or_none(Some("E_DISK_FULL")),
+        crate::sync::run::run_error_code_or_none(Some("E_DISK_FULL")),
         Some("E_DISK_FULL")
     );
 }
@@ -13786,7 +13792,7 @@ fn a_cancelled_token_stops_the_run_before_the_backups() {
     let target = written_repo.join("AGENTS.md");
     std::fs::write(&target, format!("Be brief.\n\n{SYNC_MARKER}\n"))
         .expect("writing the matching fixture must work");
-    let cancel = crate::commands::CancelToken::new();
+    let cancel = crate::sync::state::CancelToken::new();
     cancel.cancel();
     let events = listen_sync_progress(&app);
 
@@ -13798,7 +13804,7 @@ fn a_cancelled_token_stops_the_run_before_the_backups() {
     )
     .expect("a cancelled run is an outcome, not an error");
 
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the cancelled run answers its summary");
     };
     assert_eq!(summary.verdict, "aborted");
@@ -13820,7 +13826,7 @@ fn a_cancelled_token_stops_the_run_before_the_backups() {
             .iter()
             .map(|payload| (payload.phase, payload.done, payload.total))
             .collect::<Vec<_>>(),
-        [(crate::commands::SyncPhaseWire::Preflight, 0, 1)],
+        [(crate::sync::progress::SyncPhaseWire::Preflight, 0, 1)],
         "a run stopped at the cancel point emits only preflight"
     );
     // The D-131 tail shape: phase 1's `unchanged` verdict survives the
@@ -13850,7 +13856,8 @@ fn a_cancelled_token_stops_the_run_before_the_backups() {
         "the cancel stop is the other of the two \"\" spellings"
     );
     assert!(
-        !app.state::<crate::sync_running::SyncRunning>().is_running(),
+        !app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "the flag freed with the stop"
     );
     drop(app);
@@ -13892,7 +13899,7 @@ fn sync_run_completes_over_the_real_phases_and_serves_the_summary() {
     let outcome =
         invoke_sync_run(&webview, serde_json::json!(null)).expect("the run must complete");
 
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("a healthy run completes");
     };
     assert_eq!(summary.verdict, "success");
@@ -13954,7 +13961,8 @@ fn sync_run_completes_over_the_real_phases_and_serves_the_summary() {
         "the start bracket, one creation, two project entries and the summary"
     );
     assert!(
-        !app.state::<crate::sync_running::SyncRunning>().is_running(),
+        !app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "§9.4 phase 4 step 5 freed the flag"
     );
     drop(app);
@@ -13985,20 +13993,20 @@ fn a_failing_backup_aborts_the_run_with_the_typed_envelope() {
     sync_seed_instruction(&app, &project, "Be brief.");
     let target = repo.join("AGENTS.md");
     std::fs::write(&target, b"old bytes").expect("the fixture must be writable");
-    let seams = crate::commands::SyncRunSeams {
+    let seams = crate::sync::run::SyncRunSeams {
         backup: std::sync::Arc::new(|_target: &eunomia_fs::backup::BackupTarget<'_>| {
             Err(eunomia_fs::backup::BackupError::FolderCreateFailed {
                 path: std::path::PathBuf::from("/data/backups"),
                 source: std::io::Error::from_raw_os_error(13),
             })
         }),
-        write: crate::commands::SyncRunSeams::production().write,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
+        write: crate::sync::run::SyncRunSeams::production().write,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
         progress_clock: jumping_progress_clock(200),
     };
     let events = listen_sync_progress(&app);
 
-    let error = run_sync_with(&app, None, crate::commands::CancelToken::new(), seams)
+    let error = run_sync_with(&app, None, crate::sync::state::CancelToken::new(), seams)
         .expect_err("the failing copy must abort the run");
 
     // The emissions stopped where the run stopped: the backups
@@ -14011,8 +14019,8 @@ fn a_failing_backup_aborts_the_run_with_the_typed_envelope() {
             .map(|payload| (payload.phase, payload.done, payload.total))
             .collect::<Vec<_>>(),
         [
-            (crate::commands::SyncPhaseWire::Preflight, 0, 1),
-            (crate::commands::SyncPhaseWire::Backups, 0, 1),
+            (crate::sync::progress::SyncPhaseWire::Preflight, 0, 1),
+            (crate::sync::progress::SyncPhaseWire::Backups, 0, 1),
         ],
         "a run aborted in phase 2 emits preflight and the backups boundary, never the write"
     );
@@ -14053,7 +14061,8 @@ fn a_failing_backup_aborts_the_run_with_the_typed_envelope() {
         "the run's copies were discarded"
     );
     assert!(
-        !app.state::<crate::sync_running::SyncRunning>().is_running(),
+        !app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "the flag freed with the abort"
     );
     drop(app);
@@ -14089,10 +14098,10 @@ fn a_phase_three_store_failure_aborts_the_run_and_a_retry_converges() {
     // The seam must be `Sync` (phase 3 shares it over an Arc), so the
     // release receiver rides a Mutex.
     let release_rx = std::sync::Mutex::new(release_rx);
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
         write: std::sync::Arc::new(move |target: &std::path::Path, contents: &[u8]| {
             entered_tx
                 .send(target.to_path_buf())
@@ -14102,12 +14111,12 @@ fn a_phase_three_store_failure_aborts_the_run_and_a_retry_converges() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::sync_phase3::production_write_anchored(target, contents)
+            crate::fs_write::production_write_anchored(target, contents)
         }),
     };
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(handle, None, crate::commands::CancelToken::new(), seams)
+        crate::sync::run::sync_run_with(handle, None, crate::sync::state::CancelToken::new(), seams)
             .await
     });
     let parked = entered_rx
@@ -14183,7 +14192,8 @@ fn a_phase_three_store_failure_aborts_the_run_and_a_retry_converges() {
         "the file is wholly the new content, got: {written:?}"
     );
     assert!(
-        !app.state::<crate::sync_running::SyncRunning>().is_running(),
+        !app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "the flag freed with the refusal"
     );
 
@@ -14191,7 +14201,7 @@ fn a_phase_three_store_failure_aborts_the_run_and_a_retry_converges() {
     // wrote converges — the file matches the build, so `unchanged`.
     let webview = main_webview(&app);
     let outcome = invoke_sync_run(&webview, serde_json::json!(null)).expect("the retry must run");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the retried run completes");
     };
     assert_eq!(summary.verdict, "success", "the retry converges");
@@ -14226,7 +14236,7 @@ fn a_classifier_shaped_disk_full_error_still_aborts_the_running_row() {
         eunomia_store::settings::Scheme::A,
         eunomia_store::settings::BaseName::AgentsMd,
     );
-    let phase0 = tauri::async_runtime::block_on(crate::sync_phase0::run(app.handle()))
+    let phase0 = tauri::async_runtime::block_on(crate::sync::phase0::run(app.handle()))
         .expect("phase 0 must record the running row");
     let run_id = phase0.run.id.clone();
     // The guard goes here: the wrapper owns no flag, and the flag must
@@ -14246,7 +14256,7 @@ fn a_classifier_shaped_disk_full_error_still_aborts_the_running_row() {
         os_kind: None,
         os_message: None,
     });
-    let answered = tauri::async_runtime::block_on(crate::commands::pipeline_refusal(
+    let answered = tauri::async_runtime::block_on(crate::sync::run::pipeline_refusal(
         app.handle(),
         &run_id,
         "the write phase",
@@ -14300,7 +14310,7 @@ fn a_classifier_shaped_disk_full_error_still_aborts_the_running_row() {
     // keeps the FIRST verdict (this is how phase 1's in-phase tail and
     // phase 2's backup abort arrive at the wrapper).
     let first = sync_run_row(&app, &run_id);
-    let answered = tauri::async_runtime::block_on(crate::commands::pipeline_refusal(
+    let answered = tauri::async_runtime::block_on(crate::sync::run::pipeline_refusal(
         app.handle(),
         &run_id,
         "the backups",
@@ -14365,10 +14375,10 @@ fn the_summary_carries_the_skip_and_failure_codes_by_name() {
     sync_seed_instruction(&app, &alpha, "Be brief.");
     let alpha_target = alpha_repo.join("AGENTS.md");
     std::fs::write(&alpha_target, b"old bytes").expect("the fixture must be writable");
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
         write: std::sync::Arc::new(|target: &std::path::Path, _contents: &[u8]| {
             Err::<eunomia_fs::atomic::WrittenFile, _>(
                 eunomia_fs::atomic::AtomicWriteError::FileLocked(
@@ -14382,10 +14392,10 @@ fn the_summary_carries_the_skip_and_failure_codes_by_name() {
         }),
     };
 
-    let outcome = run_sync_with(&app, None, crate::commands::CancelToken::new(), seams)
+    let outcome = run_sync_with(&app, None, crate::sync::state::CancelToken::new(), seams)
         .expect("the run itself completes over its rows");
 
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("a run with per-project refusals still completes");
     };
     assert_eq!(summary.verdict, "failed");
@@ -14509,11 +14519,11 @@ fn a_run_with_one_error_journals_every_project_and_the_error_facts() {
     // test's own convention).
     let failed_resolved = eunomia_fs::paths::canonicalize(&failed_target)
         .expect("the fixture target must canonicalize");
-    let production_write = crate::commands::SyncRunSeams::production().write;
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+    let production_write = crate::sync::run::SyncRunSeams::production().write;
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
         write: std::sync::Arc::new(move |target: &std::path::Path, contents: &[u8]| {
             if target == failed_resolved.as_path() {
                 Err::<eunomia_fs::atomic::WrittenFile, _>(
@@ -14531,9 +14541,9 @@ fn a_run_with_one_error_journals_every_project_and_the_error_facts() {
         }),
     };
 
-    let outcome = run_sync_with(&app, None, crate::commands::CancelToken::new(), seams)
+    let outcome = run_sync_with(&app, None, crate::sync::state::CancelToken::new(), seams)
         .expect("a run with per-project refusals still completes");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the run completed over its rows");
     };
     assert_eq!(
@@ -14707,11 +14717,11 @@ fn the_sync_journal_member_census_per_run_shape() {
         let outcome = run_sync_with(
             &app,
             None,
-            crate::commands::CancelToken::new(),
-            crate::commands::SyncRunSeams::production(),
+            crate::sync::state::CancelToken::new(),
+            crate::sync::run::SyncRunSeams::production(),
         )
         .expect("the healthy run completes");
-        let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+        let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
             panic!("the healthy run completed");
         };
         assert_eq!(
@@ -14754,11 +14764,11 @@ fn the_sync_journal_member_census_per_run_shape() {
         let outcome = run_sync_with(
             &app,
             None,
-            crate::commands::CancelToken::new(),
-            crate::commands::SyncRunSeams::production(),
+            crate::sync::state::CancelToken::new(),
+            crate::sync::run::SyncRunSeams::production(),
         )
         .expect("the gate answers, not fails");
-        let crate::commands::SyncRunOutcome::NeedsConfirmation { .. } = outcome else {
+        let crate::sync::run::SyncRunOutcome::NeedsConfirmation { .. } = outcome else {
             panic!("the unconfirmed call must ask");
         };
         let runs = sync_all_runs(&app);
@@ -14792,16 +14802,16 @@ fn the_sync_journal_member_census_per_run_shape() {
         );
         sync_seed_instruction(&app, &project, "Be brief.");
         std::fs::write(repo.join("AGENTS.md"), b"old bytes").expect("the fixture must be writable");
-        let cancelled = crate::commands::CancelToken::new();
+        let cancelled = crate::sync::state::CancelToken::new();
         cancelled.cancel();
         let outcome = run_sync_with(
             &app,
             None,
             cancelled,
-            crate::commands::SyncRunSeams::production(),
+            crate::sync::run::SyncRunSeams::production(),
         )
         .expect("the cancelled run answers its summary");
-        let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+        let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
             panic!("the cancelled run answered its aborted summary");
         };
         assert_eq!(summary.verdict, "aborted");
@@ -14863,7 +14873,7 @@ fn the_sync_journal_member_census_per_run_shape() {
         std::fs::write(&target, b"old bytes").expect("the fixture must be writable");
         let source =
             eunomia_fs::paths::canonicalize(&target).expect("the fixture target must canonicalize");
-        let seams = crate::commands::SyncRunSeams {
+        let seams = crate::sync::run::SyncRunSeams {
             backup: std::sync::Arc::new(|_target: &eunomia_fs::backup::BackupTarget<'_>| {
                 Err(eunomia_fs::backup::BackupError::CopyFailed {
                     path: std::path::PathBuf::from("/data/backups/x/x.bak"),
@@ -14871,11 +14881,11 @@ fn the_sync_journal_member_census_per_run_shape() {
                     cleanup: None,
                 })
             }),
-            abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-            progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
-            write: crate::commands::SyncRunSeams::production().write,
+            abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+            progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
+            write: crate::sync::run::SyncRunSeams::production().write,
         };
-        let error = run_sync_with(&app, None, crate::commands::CancelToken::new(), seams)
+        let error = run_sync_with(&app, None, crate::sync::state::CancelToken::new(), seams)
             .expect_err("the copy error must abort the run");
         assert_eq!(error.code.as_str(), "E_BACKUP_FAILED");
         let runs = sync_all_runs(&app);
@@ -14945,7 +14955,7 @@ fn the_sync_journal_member_census_per_run_shape() {
                 )
                 .map_err(crate::db::sync_runs_to_app_error)?;
                 // The bracket's opening half, exactly the phase-0
-                // producer's shape (sync_phase0's own entry:
+                // producer's shape (sync::phase0's own entry:
                 // info/user/ok, the `sync_run` entity and id column)
                 // — the crash state is a run that STARTED and never
                 // finished, so the fixture seeds both halves the
@@ -15032,8 +15042,8 @@ fn sync_run_answers_honestly_without_a_database() {
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
     app.manage(data_dirs::DataRoot(temp.path().to_path_buf()));
-    app.manage(crate::sync_running::SyncRunning::new());
-    app.manage(crate::commands::SyncCancelSlot::new());
+    app.manage(crate::sync::running::SyncRunning::new());
+    app.manage(crate::sync::state::SyncCancelSlot::new());
     let webview = main_webview(&app);
 
     let error = invoke_sync_run(&webview, serde_json::json!(null))
@@ -15045,7 +15055,8 @@ fn sync_run_answers_honestly_without_a_database() {
         "the honest recovery-mode answer"
     );
     assert!(
-        !app.state::<crate::sync_running::SyncRunning>().is_running(),
+        !app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "the refused start left the flag down"
     );
     drop(app);
@@ -15066,7 +15077,10 @@ fn sync_run_answers_honestly_without_a_database() {
 /// availability suite uses (never wall-time sleeps).
 fn wait_for_sync_flag_up(app: &tauri::App<tauri::test::MockRuntime>) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while !app.state::<crate::sync_running::SyncRunning>().is_running() {
+    while !app
+        .state::<crate::sync::running::SyncRunning>()
+        .is_running()
+    {
         assert!(
             std::time::Instant::now() < deadline,
             "the spawned run must take the sync flag (it parks on the gated database)"
@@ -15112,15 +15126,15 @@ fn sync_cancel_stops_the_live_run_before_the_backups() {
 
     // The run: driven through the body seam with the test's token
     // (the identity probe needs the latch it consults).
-    let cancel = crate::commands::CancelToken::new();
+    let cancel = crate::sync::state::CancelToken::new();
     let running_token = cancel.clone();
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(
+        crate::sync::run::sync_run_with(
             handle,
             None,
             running_token,
-            crate::commands::SyncRunSeams::production(),
+            crate::sync::run::SyncRunSeams::production(),
         )
         .await
     });
@@ -15142,7 +15156,7 @@ fn sync_cancel_stops_the_live_run_before_the_backups() {
         invoke_sync_cancel(&webview).expect("a cancel is an outcome, not an error (D-138)");
     assert_eq!(
         answer,
-        crate::sync_cancel::SyncCancelOutcome::Cancelled,
+        crate::sync::cancel::SyncCancelOutcome::Cancelled,
         "the run had not passed the point of no return"
     );
     assert!(
@@ -15157,7 +15171,7 @@ fn sync_cancel_stops_the_live_run_before_the_backups() {
     let outcome = tauri::async_runtime::block_on(running)
         .expect("the run must join")
         .expect("the cancelled run is an outcome, not an error");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the cancelled run answers its summary, got {outcome:?}");
     };
     assert_eq!(summary.verdict, "aborted");
@@ -15252,7 +15266,8 @@ fn sync_cancel_stops_the_live_run_before_the_backups() {
         "the cancel stop is one of the two \"\" spellings"
     );
     assert!(
-        !app.state::<crate::sync_running::SyncRunning>().is_running(),
+        !app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "the flag freed with the stop"
     );
     drop(app);
@@ -15283,10 +15298,10 @@ fn sync_cancel_after_the_point_of_no_return_answers_too_late() {
     let (entered_tx, entered_rx) = std::sync::mpsc::channel::<std::path::PathBuf>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let release_rx = std::sync::Mutex::new(release_rx);
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
         write: std::sync::Arc::new(move |target: &std::path::Path, contents: &[u8]| {
             entered_tx
                 .send(target.to_path_buf())
@@ -15296,14 +15311,14 @@ fn sync_cancel_after_the_point_of_no_return_answers_too_late() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::sync_phase3::production_write_anchored(target, contents)
+            crate::fs_write::production_write_anchored(target, contents)
         }),
     };
-    let cancel = crate::commands::CancelToken::new();
+    let cancel = crate::sync::state::CancelToken::new();
     let running_token = cancel.clone();
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(handle, None, running_token, seams).await
+        crate::sync::run::sync_run_with(handle, None, running_token, seams).await
     });
     let _parked = entered_rx
         .recv_timeout(std::time::Duration::from_secs(30))
@@ -15316,7 +15331,7 @@ fn sync_cancel_after_the_point_of_no_return_answers_too_late() {
         .expect("a declined cancel is an outcome, not an error (D-138)");
     assert_eq!(
         answer,
-        crate::sync_cancel::SyncCancelOutcome::TooLate,
+        crate::sync::cancel::SyncCancelOutcome::TooLate,
         "§9.4 phase 2 step 3: the run is past the point of no return"
     );
     // The latch landed anyway — the harmless no-op, on the run's own
@@ -15332,7 +15347,7 @@ fn sync_cancel_after_the_point_of_no_return_answers_too_late() {
     let outcome = tauri::async_runtime::block_on(running)
         .expect("the parked run must join")
         .expect("a post-phase-2 cancel cannot fail the run");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the too-late-cancelled run completes, got {outcome:?}");
     };
     assert_eq!(summary.verdict, "success", "the no-op, per §9.4");
@@ -15387,11 +15402,11 @@ fn sync_cancel_during_the_backups_answers_too_late() {
     sync_seed_instruction(&app, &project, "Be brief.");
     let target = repo.join("AGENTS.md");
     std::fs::write(&target, b"old bytes").expect("the fixture must be writable");
-    let production_backup = crate::commands::SyncRunSeams::production().backup;
+    let production_backup = crate::sync::run::SyncRunSeams::production().backup;
     let (entered_tx, entered_rx) = std::sync::mpsc::channel::<std::path::PathBuf>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let release_rx = std::sync::Mutex::new(release_rx);
-    let seams = crate::commands::SyncRunSeams {
+    let seams = crate::sync::run::SyncRunSeams {
         backup: std::sync::Arc::new(move |target: &eunomia_fs::backup::BackupTarget<'_>| {
             entered_tx
                 .send(target.source.to_path_buf())
@@ -15403,15 +15418,15 @@ fn sync_cancel_during_the_backups_answers_too_late() {
                 .expect("the test must live to release the parked copy");
             production_backup(target)
         }),
-        write: crate::commands::SyncRunSeams::production().write,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+        write: crate::sync::run::SyncRunSeams::production().write,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
     };
-    let cancel = crate::commands::CancelToken::new();
+    let cancel = crate::sync::state::CancelToken::new();
     let running_token = cancel.clone();
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(handle, None, running_token, seams).await
+        crate::sync::run::sync_run_with(handle, None, running_token, seams).await
     });
     let _parked = entered_rx
         .recv_timeout(std::time::Duration::from_secs(30))
@@ -15425,7 +15440,7 @@ fn sync_cancel_during_the_backups_answers_too_late() {
         .expect("a declined cancel is an outcome, not an error (D-138)");
     assert_eq!(
         answer,
-        crate::sync_cancel::SyncCancelOutcome::TooLate,
+        crate::sync::cancel::SyncCancelOutcome::TooLate,
         "the run's single consultation already passed — no stop exists"
     );
     // The latch still landed — the harmless no-op, on the run's own
@@ -15441,7 +15456,7 @@ fn sync_cancel_during_the_backups_answers_too_late() {
     let outcome = tauri::async_runtime::block_on(running)
         .expect("the parked run must join")
         .expect("a during-phase-2 cancel cannot fail the run");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the too-late-cancelled run completes, got {outcome:?}");
     };
     assert_eq!(summary.verdict, "success", "the run finishes on its own");
@@ -15486,13 +15501,13 @@ fn sync_cancel_with_no_live_run_answers_nothing_to_cancel() {
     let answer = invoke_sync_cancel(&webview).expect("the no-run arm is an outcome");
     assert_eq!(
         answer,
-        crate::sync_cancel::SyncCancelOutcome::NothingToCancel,
+        crate::sync::cancel::SyncCancelOutcome::NothingToCancel,
         "the converging no-op (the scan_cancel mirror)"
     );
     // Idempotent: the re-send converges.
     assert_eq!(
         invoke_sync_cancel(&webview).expect("the re-send must answer"),
-        crate::sync_cancel::SyncCancelOutcome::NothingToCancel
+        crate::sync::cancel::SyncCancelOutcome::NothingToCancel
     );
     assert_eq!(
         sync_all_runs(&app),
@@ -15509,7 +15524,8 @@ fn sync_cancel_with_no_live_run_answers_nothing_to_cancel() {
         "a nothingToCancel answer writes no journal entry"
     );
     assert!(
-        !app.state::<crate::sync_running::SyncRunning>().is_running(),
+        !app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "the flag was never taken"
     );
     drop(app);
@@ -15529,18 +15545,18 @@ fn sync_cancel_answers_nothing_to_cancel_in_recovery_mode() {
     data_dirs::ensure_data_layout(temp.path())
         .expect("creating the data-directory layout in a temp directory must work");
     let app = mock_builder()
-        .invoke_handler(tauri::generate_handler![crate::sync_cancel::sync_cancel])
+        .invoke_handler(tauri::generate_handler![crate::sync::cancel::sync_cancel])
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
     app.manage(data_dirs::DataRoot(temp.path().to_path_buf()));
-    app.manage(crate::sync_running::SyncRunning::new());
-    app.manage(crate::commands::SyncCancelSlot::new());
+    app.manage(crate::sync::running::SyncRunning::new());
+    app.manage(crate::sync::state::SyncCancelSlot::new());
     let webview = main_webview(&app);
 
     let answer = invoke_sync_cancel(&webview).expect("the recovery-mode arm is an outcome");
     assert_eq!(
         answer,
-        crate::sync_cancel::SyncCancelOutcome::NothingToCancel,
+        crate::sync::cancel::SyncCancelOutcome::NothingToCancel,
         "no database, no live run — the honest converging answer, not NoDatabase"
     );
     drop(app);
@@ -15585,8 +15601,8 @@ fn a_lost_starts_exit_leaves_the_live_runs_token_published() {
     // The race outcome under test: the loser's step-0 publication
     // landed FIRST — the slot holds the loser's token when the
     // winner starts.
-    let loser = crate::commands::CancelToken::new();
-    app.state::<crate::commands::SyncCancelSlot>()
+    let loser = crate::sync::state::CancelToken::new();
+    app.state::<crate::sync::state::SyncCancelSlot>()
         .publish_for_tests(&loser);
 
     // The gate: the one database connection, parked in its own
@@ -15596,15 +15612,15 @@ fn a_lost_starts_exit_leaves_the_live_runs_token_published() {
 
     // The winner: driven through the body seam with the test's token
     // (the identity legs need the latch it consults).
-    let winner = crate::commands::CancelToken::new();
+    let winner = crate::sync::state::CancelToken::new();
     let running_token = winner.clone();
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(
+        crate::sync::run::sync_run_with(
             handle,
             None,
             running_token,
-            crate::commands::SyncRunSeams::production(),
+            crate::sync::run::SyncRunSeams::production(),
         )
         .await
     });
@@ -15635,11 +15651,11 @@ fn a_lost_starts_exit_leaves_the_live_runs_token_published() {
     // lease drop performs the real `clear_if_current`.
     let loser_handle = app.app_handle().clone();
     let loser_token = loser.clone();
-    let refused = tauri::async_runtime::block_on(crate::commands::sync_run_with(
+    let refused = tauri::async_runtime::block_on(crate::sync::run::sync_run_with(
         loser_handle,
         None,
         loser_token,
-        crate::commands::SyncRunSeams::production(),
+        crate::sync::run::SyncRunSeams::production(),
     ));
     assert_eq!(
         refused
@@ -15667,7 +15683,7 @@ fn a_lost_starts_exit_leaves_the_live_runs_token_published() {
         invoke_sync_cancel(&webview).expect("a cancel is an outcome, not an error (D-138)");
     assert_eq!(
         answer,
-        crate::sync_cancel::SyncCancelOutcome::Cancelled,
+        crate::sync::cancel::SyncCancelOutcome::Cancelled,
         "the run is live and has not passed the point of no return"
     );
     assert!(
@@ -15682,7 +15698,7 @@ fn a_lost_starts_exit_leaves_the_live_runs_token_published() {
     let outcome = tauri::async_runtime::block_on(running)
         .expect("the run must join")
         .expect("the cancelled run is an outcome, not an error");
-    let crate::commands::SyncRunOutcome::Completed { summary } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
         panic!("the cancelled run answers its summary, got {outcome:?}");
     };
     assert_eq!(summary.verdict, "aborted");
@@ -15741,10 +15757,10 @@ fn the_point_of_no_return_knowledge_resets_between_runs() {
     let (entered_tx, entered_rx) = std::sync::mpsc::channel::<std::path::PathBuf>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let release_rx = std::sync::Mutex::new(release_rx);
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
         write: std::sync::Arc::new(move |target: &std::path::Path, contents: &[u8]| {
             entered_tx
                 .send(target.to_path_buf())
@@ -15754,15 +15770,15 @@ fn the_point_of_no_return_knowledge_resets_between_runs() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::sync_phase3::production_write_anchored(target, contents)
+            crate::fs_write::production_write_anchored(target, contents)
         }),
     };
     let first_handle = app.app_handle().clone();
     let first = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(
+        crate::sync::run::sync_run_with(
             first_handle,
             None,
-            crate::commands::CancelToken::new(),
+            crate::sync::state::CancelToken::new(),
             seams,
         )
         .await
@@ -15776,7 +15792,7 @@ fn the_point_of_no_return_knowledge_resets_between_runs() {
     let outcome = tauri::async_runtime::block_on(first)
         .expect("run 1 must join")
         .expect("run 1 must finish");
-    let crate::commands::SyncRunOutcome::Completed {
+    let crate::sync::run::SyncRunOutcome::Completed {
         summary: first_summary,
     } = outcome
     else {
@@ -15792,11 +15808,11 @@ fn the_point_of_no_return_knowledge_resets_between_runs() {
     let gate = DatabaseGate::hold(&app);
     let second_handle = app.app_handle().clone();
     let second = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(
+        crate::sync::run::sync_run_with(
             second_handle,
             None,
-            crate::commands::CancelToken::new(),
-            crate::commands::SyncRunSeams::production(),
+            crate::sync::state::CancelToken::new(),
+            crate::sync::run::SyncRunSeams::production(),
         )
         .await
     });
@@ -15806,7 +15822,7 @@ fn the_point_of_no_return_knowledge_resets_between_runs() {
     let answer = invoke_sync_cancel(&webview).expect("the second cancel must answer");
     assert_eq!(
         answer,
-        crate::sync_cancel::SyncCancelOutcome::Cancelled,
+        crate::sync::cancel::SyncCancelOutcome::Cancelled,
         "run 2 had not passed the point — the knowledge reset with run 1's lease"
     );
 
@@ -15814,7 +15830,7 @@ fn the_point_of_no_return_knowledge_resets_between_runs() {
     let outcome = tauri::async_runtime::block_on(second)
         .expect("run 2 must join")
         .expect("the cancelled run is an outcome");
-    let crate::commands::SyncRunOutcome::Completed {
+    let crate::sync::run::SyncRunOutcome::Completed {
         summary: second_summary,
     } = outcome
     else {
@@ -15851,10 +15867,10 @@ fn sync_cancel_answers_the_honest_fallback_when_the_slot_is_not_managed() {
     // the state, not a panic and not a silent Ok that would hide the
     // wiring gap.
     let app = mock_builder()
-        .invoke_handler(tauri::generate_handler![crate::sync_cancel::sync_cancel])
+        .invoke_handler(tauri::generate_handler![crate::sync::cancel::sync_cancel])
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let webview = main_webview(&app);
 
     let error = invoke_sync_cancel(&webview)
@@ -15873,7 +15889,7 @@ fn the_sync_cancel_outcome_tags_serialize_as_the_wire_spellings() {
     // The three states on the wire, the `SyncPhaseWire` pin's shape:
     // the generated TS union is literal-typed over these tags, so the
     // spellings are the frontend's contract.
-    use crate::sync_cancel::SyncCancelOutcome;
+    use crate::sync::cancel::SyncCancelOutcome;
     for (variant, tag) in [
         (SyncCancelOutcome::Cancelled, "cancelled"),
         (SyncCancelOutcome::TooLate, "tooLate"),
@@ -15896,7 +15912,7 @@ fn the_sync_cancel_command_is_registered_with_the_specta_builder() {
     // rewrote the committed bindings without the command).
     let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
     assert_eq!(
-        lib.matches("sync_cancel::sync_cancel").count(),
+        lib.matches("sync::cancel::sync_cancel").count(),
         1,
         "lib.rs must register the `sync_cancel` command exactly once (§7.10, T-120)"
     );
@@ -15927,13 +15943,13 @@ fn the_sync_run_command_is_registered_with_the_specta_builder() {
 /// `AppError` JSON.
 fn invoke_sync_status(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
-) -> Result<crate::sync_reads::SyncStatus, serde_json::Value> {
+) -> Result<crate::sync::reads::SyncStatus, serde_json::Value> {
     match tauri::test::get_ipc_response(
         webview,
         invoke_request("sync_status", serde_json::json!({})),
     ) {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::sync_reads::SyncStatus>()
+            .deserialize::<crate::sync::reads::SyncStatus>()
             .expect("the success payload must deserialize into the DTO")),
         Err(error) => Err(error),
     }
@@ -15944,13 +15960,13 @@ fn invoke_sync_status(
 /// serialized `AppError` JSON.
 fn invoke_sync_last_result(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
-) -> Result<crate::sync_reads::SyncLastResult, serde_json::Value> {
+) -> Result<crate::sync::reads::SyncLastResult, serde_json::Value> {
     match tauri::test::get_ipc_response(
         webview,
         invoke_request("sync_last_result", serde_json::json!({})),
     ) {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::sync_reads::SyncLastResult>()
+            .deserialize::<crate::sync::reads::SyncLastResult>()
             .expect("the success payload must deserialize into the outcome DTO")),
         Err(error) => Err(error),
     }
@@ -15971,7 +15987,7 @@ fn the_sync_reads_answer_the_cold_start_of_a_fresh_database() {
     let status = invoke_sync_status(&webview).expect("a fresh database answers its status");
     assert_eq!(
         status,
-        crate::sync_reads::SyncStatus {
+        crate::sync::reads::SyncStatus {
             is_running: false,
             last_success_finished_at: None,
             last_attempt_partial: false,
@@ -15981,13 +15997,13 @@ fn the_sync_reads_answer_the_cold_start_of_a_fresh_database() {
     );
     assert_eq!(
         invoke_sync_last_result(&webview).expect("a fresh database answers its last result"),
-        crate::sync_reads::SyncLastResult::NoRuns,
+        crate::sync::reads::SyncLastResult::NoRuns,
         "no terminal run row exists yet"
     );
     // The idempotent re-send converges (the poll posture).
     assert_eq!(
         invoke_sync_last_result(&webview).expect("the re-send converges"),
-        crate::sync_reads::SyncLastResult::NoRuns
+        crate::sync::reads::SyncLastResult::NoRuns
     );
     assert_eq!(
         count_empty_run_error_codes(&app),
@@ -16031,7 +16047,7 @@ fn a_partial_attempt_keeps_the_success_time_and_serves_the_reasons() {
     // Run 1 — success: the file differs, so it is written, and phase
     // 4's finish moves MAIN-027's derivation source.
     let outcome = invoke_sync_run(&webview, serde_json::json!(null)).expect("the run must work");
-    let crate::commands::SyncRunOutcome::Completed { summary: first } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary: first } = outcome else {
         panic!("the first run completes");
     };
     assert_eq!(first.verdict, "success");
@@ -16052,7 +16068,7 @@ fn a_partial_attempt_keeps_the_success_time_and_serves_the_reasons() {
     std::fs::write(beta_repo.join("AGENTS.md"), b"no markers at all\n")
         .expect("the markerless fixture must be writable");
     let outcome = invoke_sync_run(&webview, serde_json::json!(null)).expect("the run must work");
-    let crate::commands::SyncRunOutcome::Completed { summary: second } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary: second } = outcome else {
         panic!("the partial run completes over its rows");
     };
     assert_eq!(second.verdict, "partial");
@@ -16081,7 +16097,7 @@ fn a_partial_attempt_keeps_the_success_time_and_serves_the_reasons() {
 
     // THE DoD, half 2: the summary carries the reasons.
     let answered = invoke_sync_last_result(&webview).expect("the last-result read must work");
-    let crate::sync_reads::SyncLastResult::Completed {
+    let crate::sync::reads::SyncLastResult::Completed {
         summary,
         error_code,
     } = answered
@@ -16158,23 +16174,23 @@ fn the_last_result_reads_the_run_code_through_the_seam() {
 
     // Run 1 — the error abort: the copy refuses, the phase aborts the
     // row with its own §10 literal.
-    let seams = crate::commands::SyncRunSeams {
+    let seams = crate::sync::run::SyncRunSeams {
         backup: std::sync::Arc::new(|_target: &eunomia_fs::backup::BackupTarget<'_>| {
             Err(eunomia_fs::backup::BackupError::FolderCreateFailed {
                 path: std::path::PathBuf::from("/data/backups"),
                 source: std::io::Error::from_raw_os_error(13),
             })
         }),
-        write: crate::commands::SyncRunSeams::production().write,
+        write: crate::sync::run::SyncRunSeams::production().write,
         abort_clock: std::sync::Arc::new(|| jiff::Timestamp::constant(1_800_000_000, 0)),
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
     };
-    let error = run_sync_with(&app, None, crate::commands::CancelToken::new(), seams)
+    let error = run_sync_with(&app, None, crate::sync::state::CancelToken::new(), seams)
         .expect_err("the failing copy must abort the run");
     assert_eq!(error.code.as_str(), "E_BACKUP_FAILED");
 
     let answered = invoke_sync_last_result(&webview).expect("the read must work");
-    let crate::sync_reads::SyncLastResult::Completed {
+    let crate::sync::reads::SyncLastResult::Completed {
         summary,
         error_code,
     } = answered
@@ -16191,17 +16207,17 @@ fn the_last_result_reads_the_run_code_through_the_seam() {
     // Run 2 — the cancel stop: the row goes `aborted` with the EMPTY
     // no-code literal (the pre-latched token's shape), stamped by the
     // same fixed far-future clock.
-    let cancel = crate::commands::CancelToken::new();
+    let cancel = crate::sync::state::CancelToken::new();
     cancel.cancel();
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        write: crate::commands::SyncRunSeams::production().write,
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        write: crate::sync::run::SyncRunSeams::production().write,
         abort_clock: std::sync::Arc::new(|| jiff::Timestamp::constant(1_800_001_000, 0)),
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
     };
     let outcome = run_sync_with(&app, None, cancel, seams)
         .expect("the cancelled run is an outcome, not an error");
-    let crate::commands::SyncRunOutcome::Completed { summary: cancelled } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary: cancelled } = outcome else {
         panic!("the cancelled run answers its summary");
     };
     assert_eq!(cancelled.verdict, "aborted");
@@ -16212,7 +16228,7 @@ fn the_last_result_reads_the_run_code_through_the_seam() {
     );
 
     let answered = invoke_sync_last_result(&webview).expect("the read must work");
-    let crate::sync_reads::SyncLastResult::Completed {
+    let crate::sync::reads::SyncLastResult::Completed {
         summary,
         error_code,
     } = answered
@@ -16284,7 +16300,7 @@ fn sync_status_reports_the_live_run_and_last_result_answers_the_previous_attempt
 
     // Run 1 — success: the terminal row the live arm must answer.
     let outcome = invoke_sync_run(&webview, serde_json::json!(null)).expect("the run must work");
-    let crate::commands::SyncRunOutcome::Completed { summary: first } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary: first } = outcome else {
         panic!("the first run completes");
     };
     assert_eq!(first.verdict, "success");
@@ -16297,10 +16313,10 @@ fn sync_status_reports_the_live_run_and_last_result_answers_the_previous_attempt
     let (entered_tx, entered_rx) = std::sync::mpsc::channel::<std::path::PathBuf>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let release_rx = std::sync::Mutex::new(release_rx);
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
         write: std::sync::Arc::new(move |target: &std::path::Path, contents: &[u8]| {
             entered_tx
                 .send(target.to_path_buf())
@@ -16310,19 +16326,20 @@ fn sync_status_reports_the_live_run_and_last_result_answers_the_previous_attempt
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::sync_phase3::production_write_anchored(target, contents)
+            crate::fs_write::production_write_anchored(target, contents)
         }),
     };
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(handle, None, crate::commands::CancelToken::new(), seams)
+        crate::sync::run::sync_run_with(handle, None, crate::sync::state::CancelToken::new(), seams)
             .await
     });
     let _parked = entered_rx
         .recv_timeout(std::time::Duration::from_secs(30))
         .expect("the pipeline must reach its write phase");
     assert!(
-        app.state::<crate::sync_running::SyncRunning>().is_running(),
+        app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "the rendezvous proof: the run holds SYS-004's flag while parked"
     );
 
@@ -16340,7 +16357,7 @@ fn sync_status_reports_the_live_run_and_last_result_answers_the_previous_attempt
          previous terminal one"
     );
     let answered = invoke_sync_last_result(&webview).expect("the last-result read must work");
-    let crate::sync_reads::SyncLastResult::Completed { summary, .. } = answered else {
+    let crate::sync::reads::SyncLastResult::Completed { summary, .. } = answered else {
         panic!("a terminal run exists — the answer is its summary");
     };
     assert_eq!(
@@ -16357,7 +16374,7 @@ fn sync_status_reports_the_live_run_and_last_result_answers_the_previous_attempt
     let outcome = tauri::async_runtime::block_on(running)
         .expect("the parked run must join")
         .expect("the run completes");
-    let crate::commands::SyncRunOutcome::Completed { summary: second } = outcome else {
+    let crate::sync::run::SyncRunOutcome::Completed { summary: second } = outcome else {
         panic!("the released run completes");
     };
     assert_eq!(second.verdict, "success");
@@ -16365,7 +16382,7 @@ fn sync_status_reports_the_live_run_and_last_result_answers_the_previous_attempt
     let status = invoke_sync_status(&webview).expect("the status read must work");
     assert!(!status.is_running, "§9.4 phase 4 step 5 freed the flag");
     let answered = invoke_sync_last_result(&webview).expect("the last-result read must work");
-    let crate::sync_reads::SyncLastResult::Completed { summary, .. } = answered else {
+    let crate::sync::reads::SyncLastResult::Completed { summary, .. } = answered else {
         panic!("the finished run is the last attempt now");
     };
     assert_eq!(
@@ -16394,14 +16411,14 @@ fn sync_reads_answer_honestly_without_a_database() {
         .expect("creating the data-directory layout in a temp directory must work");
     let app = mock_builder()
         .invoke_handler(tauri::generate_handler![
-            crate::sync_reads::sync_status,
-            crate::sync_reads::sync_last_result
+            crate::sync::reads::sync_status,
+            crate::sync::reads::sync_last_result
         ])
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
     app.manage(data_dirs::DataRoot(temp.path().to_path_buf()));
-    app.manage(crate::sync_running::SyncRunning::new());
-    app.manage(crate::commands::SyncCancelSlot::new());
+    app.manage(crate::sync::running::SyncRunning::new());
+    app.manage(crate::sync::state::SyncCancelSlot::new());
     let webview = main_webview(&app);
 
     for command in ["sync_status", "sync_last_result"] {
@@ -16420,7 +16437,8 @@ fn sync_reads_answer_honestly_without_a_database() {
         );
     }
     assert!(
-        !app.state::<crate::sync_running::SyncRunning>().is_running(),
+        !app.state::<crate::sync::running::SyncRunning>()
+            .is_running(),
         "no run is live (and none could start)"
     );
     drop(app);
@@ -16432,7 +16450,7 @@ fn the_sync_last_result_outcome_tags_serialize_as_the_wire_spellings() {
     // The two states on the wire, the `SyncCancelOutcome` pin's shape:
     // the generated TS union is literal-typed over these tags, so the
     // spellings are the frontend's contract.
-    use crate::sync_reads::SyncLastResult;
+    use crate::sync::reads::SyncLastResult;
     let wire = serde_json::to_value(&SyncLastResult::NoRuns).expect("the variant must serialize");
     assert_eq!(wire, serde_json::json!({ "outcome": "noRuns" }));
     let back: SyncLastResult =
@@ -16443,7 +16461,7 @@ fn the_sync_last_result_outcome_tags_serialize_as_the_wire_spellings() {
     // members are D-138's DTO — pinned by its round-trip; here the
     // ARM's shape is the contract).
     let completed = SyncLastResult::Completed {
-        summary: crate::commands::SyncRunSummary {
+        summary: crate::sync::run::SyncRunSummary {
             run_id: "run-1".to_owned(),
             verdict: "partial".to_owned(),
             started_at: "2026-11-26T08:00:00.000Z".to_owned(),
@@ -16480,12 +16498,12 @@ fn the_sync_read_commands_are_registered_with_the_specta_builder() {
     // rewrote the committed bindings without the command).
     let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
     assert_eq!(
-        lib.matches("sync_reads::sync_status").count(),
+        lib.matches("sync::reads::sync_status").count(),
         1,
         "lib.rs must register the `sync_status` command exactly once (§7.10, T-121)"
     );
     assert_eq!(
-        lib.matches("sync_reads::sync_last_result").count(),
+        lib.matches("sync::reads::sync_last_result").count(),
         1,
         "lib.rs must register the `sync_last_result` command exactly once (§7.10, T-121)"
     );
@@ -16513,7 +16531,7 @@ fn the_sync_read_commands_are_registered_with_the_specta_builder() {
 /// returns — the ask assertions are deterministic.
 fn listen_sync_close_confirmation(
     app: &tauri::App<tauri::test::MockRuntime>,
-) -> std::sync::mpsc::Receiver<crate::sync_close::SyncCloseConfirmationEvent> {
+) -> std::sync::mpsc::Receiver<crate::sync::close::SyncCloseConfirmationEvent> {
     let (sender, receiver) = std::sync::mpsc::channel();
     tauri_specta::Event::listen(app, move |event| {
         let _ = sender.send(event.payload);
@@ -16527,15 +16545,15 @@ fn listen_sync_close_confirmation(
 /// harness, D-219 point 6). The wait is the production condvar wait.
 fn recording_exit_seams(
     log: &std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
-) -> crate::sync_close::ConfirmExitSeams<tauri::test::MockRuntime> {
+) -> crate::sync::close::ConfirmExitSeams<tauri::test::MockRuntime> {
     let log = std::sync::Arc::clone(log);
-    crate::sync_close::ConfirmExitSeams {
+    crate::sync::close::ConfirmExitSeams {
         exit: std::sync::Arc::new(move |_app: &tauri::AppHandle<tauri::test::MockRuntime>| {
             log.lock()
                 .expect("the log must not be poisoned")
                 .push("exit");
         }),
-        wait: std::sync::Arc::new(|gate: &crate::commands::SyncWriteGate| gate.wait_quiet()),
+        wait: std::sync::Arc::new(|gate: &crate::sync::state::SyncWriteGate| gate.wait_quiet()),
     }
 }
 
@@ -16544,9 +16562,9 @@ fn recording_exit_seams(
 /// is impossible under the harness).
 async fn run_sync_confirm_exit_with(
     app: &tauri::App<tauri::test::MockRuntime>,
-    seams: crate::sync_close::ConfirmExitSeams<tauri::test::MockRuntime>,
+    seams: crate::sync::close::ConfirmExitSeams<tauri::test::MockRuntime>,
 ) -> Result<(), crate::errors::AppError> {
-    crate::sync_close::sync_confirm_exit_with(app.app_handle().clone(), seams).await
+    crate::sync::close::sync_confirm_exit_with(app.app_handle().clone(), seams).await
 }
 
 /// Invokes `sync_confirm_exit` over the real IPC envelope; the
@@ -16583,7 +16601,7 @@ fn sync_confirm_exit_answers_the_honest_fallback_when_the_state_is_not_managed()
     // repeat-arm semantics are untouched by the missing state.
     let app = mock_builder()
         .invoke_handler(tauri::generate_handler![
-            crate::sync_close::sync_confirm_exit
+            crate::sync::close::sync_confirm_exit
         ])
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
@@ -16650,10 +16668,10 @@ fn confirming_the_close_waits_for_the_current_write_and_exits_after_it() {
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let release_rx = std::sync::Mutex::new(release_rx);
     let write_log = std::sync::Arc::clone(&log);
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
         write: std::sync::Arc::new(move |target: &std::path::Path, contents: &[u8]| {
             entered_tx
                 .send(target.to_path_buf())
@@ -16663,7 +16681,7 @@ fn confirming_the_close_waits_for_the_current_write_and_exits_after_it() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            let outcome = crate::sync_phase3::production_write_anchored(target, contents);
+            let outcome = crate::fs_write::production_write_anchored(target, contents);
             write_log
                 .lock()
                 .expect("the log must not be poisoned")
@@ -16673,7 +16691,7 @@ fn confirming_the_close_waits_for_the_current_write_and_exits_after_it() {
     };
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(handle, None, crate::commands::CancelToken::new(), seams)
+        crate::sync::run::sync_run_with(handle, None, crate::sync::state::CancelToken::new(), seams)
             .await
     });
     let parked = entered_rx
@@ -16685,14 +16703,14 @@ fn confirming_the_close_waits_for_the_current_write_and_exits_after_it() {
     // once — the decision names the intercepted state and the event
     // carries the empty payload.
     assert_eq!(
-        crate::sync_close::on_close_requested(app.handle(), "main"),
-        crate::sync_close::CloseDecision::ConfirmationRequested,
+        crate::sync::close::on_close_requested(app.handle(), "main"),
+        crate::sync::close::CloseDecision::ConfirmationRequested,
         "§9.4: a sync runs — the close is prevented and the ask emitted"
     );
     assert_eq!(
         asks.recv_timeout(std::time::Duration::from_secs(30))
             .expect("the ask must be delivered"),
-        crate::sync_close::SyncCloseConfirmationEvent,
+        crate::sync::close::SyncCloseConfirmationEvent,
         "the ask carries the empty payload"
     );
 
@@ -16721,7 +16739,7 @@ fn confirming_the_close_waits_for_the_current_write_and_exits_after_it() {
         let exit_row_status = std::sync::Arc::clone(&exit_row_status);
         let run_id = run_id.clone();
         let db_path = db_path.clone();
-        let seams = crate::sync_close::ConfirmExitSeams {
+        let seams = crate::sync::close::ConfirmExitSeams {
             exit: std::sync::Arc::new(move |_app: &tauri::AppHandle<tauri::test::MockRuntime>| {
                 // The verdict row's state at the exit's own
                 // moment: `written` iff the guard covered the
@@ -16746,7 +16764,7 @@ fn confirming_the_close_waits_for_the_current_write_and_exits_after_it() {
                     .expect("the log must not be poisoned")
                     .push("exit");
             }),
-            wait: std::sync::Arc::new(move |gate: &crate::commands::SyncWriteGate| {
+            wait: std::sync::Arc::new(move |gate: &crate::sync::state::SyncWriteGate| {
                 wait_arrived_tx
                     .send(())
                     .expect("the test must live to receive the wait's arrival");
@@ -16754,7 +16772,7 @@ fn confirming_the_close_waits_for_the_current_write_and_exits_after_it() {
             }),
         };
         tauri::async_runtime::spawn(async move {
-            crate::sync_close::sync_confirm_exit_with(app, seams).await
+            crate::sync::close::sync_confirm_exit_with(app, seams).await
         })
     };
     // The rendezvous: the confirm is inside its wait NOW — the write
@@ -16789,7 +16807,7 @@ fn confirming_the_close_waits_for_the_current_write_and_exits_after_it() {
     assert!(
         matches!(
             outcome,
-            crate::commands::SyncRunOutcome::Completed { ref summary } if summary.verdict == "success"
+            crate::sync::run::SyncRunOutcome::Completed { ref summary } if summary.verdict == "success"
         ),
         "the run finished cleanly, got {outcome:?}"
     );
@@ -16854,8 +16872,8 @@ fn a_close_with_no_sync_proceeds_and_a_confirm_without_a_sync_exits_at_once() {
     let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
 
     assert_eq!(
-        crate::sync_close::on_close_requested(app.handle(), "main"),
-        crate::sync_close::CloseDecision::Proceed,
+        crate::sync::close::on_close_requested(app.handle(), "main"),
+        crate::sync::close::CloseDecision::Proceed,
         "no sync runs — the close proceeds untouched"
     );
     assert!(
@@ -16904,10 +16922,10 @@ fn a_cancelled_close_asks_again_and_a_close_after_the_run_proceeds() {
     let (entered_tx, entered_rx) = std::sync::mpsc::channel::<std::path::PathBuf>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let release_rx = std::sync::Mutex::new(release_rx);
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
         write: std::sync::Arc::new(move |target: &std::path::Path, contents: &[u8]| {
             entered_tx
                 .send(target.to_path_buf())
@@ -16917,20 +16935,20 @@ fn a_cancelled_close_asks_again_and_a_close_after_the_run_proceeds() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::sync_phase3::production_write_anchored(target, contents)
+            crate::fs_write::production_write_anchored(target, contents)
         }),
     };
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(handle, None, crate::commands::CancelToken::new(), seams)
+        crate::sync::run::sync_run_with(handle, None, crate::sync::state::CancelToken::new(), seams)
             .await
     });
     let _ = entered_rx
         .recv_timeout(std::time::Duration::from_secs(30))
         .expect("the pipeline must reach its write phase");
     assert_eq!(
-        crate::sync_close::on_close_requested(app.handle(), "main"),
-        crate::sync_close::CloseDecision::ConfirmationRequested
+        crate::sync::close::on_close_requested(app.handle(), "main"),
+        crate::sync::close::CloseDecision::ConfirmationRequested
     );
     assert!(
         asks.recv_timeout(std::time::Duration::from_secs(30))
@@ -16940,8 +16958,8 @@ fn a_cancelled_close_asks_again_and_a_close_after_the_run_proceeds() {
     // The cancel: no backend call exists (the dialog's cancel is
     // UI-side) — the next close re-asks.
     assert_eq!(
-        crate::sync_close::on_close_requested(app.handle(), "main"),
-        crate::sync_close::CloseDecision::ConfirmationRequested,
+        crate::sync::close::on_close_requested(app.handle(), "main"),
+        crate::sync::close::CloseDecision::ConfirmationRequested,
         "a cancelled ask does not latch — the retry asks again"
     );
     assert!(
@@ -16960,14 +16978,14 @@ fn a_cancelled_close_asks_again_and_a_close_after_the_run_proceeds() {
     assert!(
         matches!(
             outcome,
-            crate::commands::SyncRunOutcome::Completed { ref summary } if summary.verdict == "success"
+            crate::sync::run::SyncRunOutcome::Completed { ref summary } if summary.verdict == "success"
         ),
         "the run the user kept alive finished, got {outcome:?}"
     );
     // A close after the run: the flag is down — it proceeds.
     assert_eq!(
-        crate::sync_close::on_close_requested(app.handle(), "main"),
-        crate::sync_close::CloseDecision::Proceed,
+        crate::sync::close::on_close_requested(app.handle(), "main"),
+        crate::sync::close::CloseDecision::Proceed,
         "the run answered — the close is the user's again"
     );
     assert!(
@@ -17010,10 +17028,10 @@ fn a_second_close_and_confirm_while_the_exit_waits_converge() {
     let (entered_tx, entered_rx) = std::sync::mpsc::channel::<std::path::PathBuf>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let release_rx = std::sync::Mutex::new(release_rx);
-    let seams = crate::commands::SyncRunSeams {
-        backup: crate::commands::SyncRunSeams::production().backup,
-        abort_clock: crate::commands::SyncRunSeams::production().abort_clock,
-        progress_clock: crate::commands::SyncRunSeams::production().progress_clock,
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
         write: std::sync::Arc::new(move |target: &std::path::Path, contents: &[u8]| {
             entered_tx
                 .send(target.to_path_buf())
@@ -17023,12 +17041,12 @@ fn a_second_close_and_confirm_while_the_exit_waits_converge() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::sync_phase3::production_write_anchored(target, contents)
+            crate::fs_write::production_write_anchored(target, contents)
         }),
     };
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        crate::commands::sync_run_with(handle, None, crate::commands::CancelToken::new(), seams)
+        crate::sync::run::sync_run_with(handle, None, crate::sync::state::CancelToken::new(), seams)
             .await
     });
     let _ = entered_rx
@@ -17037,8 +17055,8 @@ fn a_second_close_and_confirm_while_the_exit_waits_converge() {
 
     // The close asks; the event carries the empty payload.
     assert_eq!(
-        crate::sync_close::on_close_requested(app.handle(), "main"),
-        crate::sync_close::CloseDecision::ConfirmationRequested
+        crate::sync::close::on_close_requested(app.handle(), "main"),
+        crate::sync::close::CloseDecision::ConfirmationRequested
     );
     assert!(
         asks.recv_timeout(std::time::Duration::from_secs(30))
@@ -17054,7 +17072,7 @@ fn a_second_close_and_confirm_while_the_exit_waits_converge() {
             let app = app.app_handle().clone();
             let seams = recording_exit_seams(&log);
             tauri::async_runtime::spawn(async move {
-                crate::sync_close::sync_confirm_exit_with(app, seams).await
+                crate::sync::close::sync_confirm_exit_with(app, seams).await
             })
         })
         .collect();
@@ -17069,7 +17087,7 @@ fn a_second_close_and_confirm_while_the_exit_waits_converge() {
     assert!(
         matches!(
             outcome,
-            crate::commands::SyncRunOutcome::Completed { ref summary } if summary.verdict == "success"
+            crate::sync::run::SyncRunOutcome::Completed { ref summary } if summary.verdict == "success"
         ),
         "the run finished cleanly, got {outcome:?}"
     );
@@ -17088,8 +17106,8 @@ fn a_second_close_and_confirm_while_the_exit_waits_converge() {
     );
     // The late close: the latch never resets — absorbed, silent.
     assert_eq!(
-        crate::sync_close::on_close_requested(app.handle(), "main"),
-        crate::sync_close::CloseDecision::ExitPending,
+        crate::sync::close::on_close_requested(app.handle(), "main"),
+        crate::sync::close::CloseDecision::ExitPending,
         "the confirmed exit outlives the wait — a late close is absorbed"
     );
     assert!(
@@ -17113,12 +17131,12 @@ fn sync_confirm_exit_works_without_a_database() {
     // the proof — the D-219 point 6 posture, recorded honestly.
     let app = mock_builder()
         .invoke_handler(tauri::generate_handler![
-            crate::sync_close::sync_confirm_exit
+            crate::sync::close::sync_confirm_exit
         ])
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
-    app.manage(crate::sync_close::SyncCloseState::new());
-    app.manage(crate::commands::SyncWriteGate::new());
+    app.manage(crate::sync::close::SyncCloseState::new());
+    app.manage(crate::sync::state::SyncWriteGate::new());
     let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
 
     tauri::async_runtime::block_on(run_sync_confirm_exit_with(&app, recording_exit_seams(&log)))
@@ -17145,18 +17163,18 @@ fn the_sync_close_machinery_is_registered_and_wired() {
     // `prevent_close` call are pinned as source scans.
     let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
     assert_eq!(
-        lib.matches("sync_close::sync_confirm_exit").count(),
+        lib.matches("sync::close::sync_confirm_exit").count(),
         1,
         "lib.rs must register the `sync_confirm_exit` command exactly once (§7.10, T-123)"
     );
     assert_eq!(
-        lib.matches("sync_close::SyncCloseConfirmationEvent")
+        lib.matches("sync::close::SyncCloseConfirmationEvent")
             .count(),
         1,
         "lib.rs must register the `sync://close-confirmation` event exactly once (§7.10, T-123)"
     );
     assert_eq!(
-        lib.matches("sync_close::on_close_requested").count(),
+        lib.matches("sync::close::on_close_requested").count(),
         1,
         "lib.rs must route the close request to the seam exactly once (§9.4, T-123)"
     );
@@ -17172,7 +17190,8 @@ fn the_sync_close_machinery_is_registered_and_wired() {
     // event, so the condition is pinned as a source scan beside the
     // call).
     assert_eq!(
-        lib.matches("!= sync_close::CloseDecision::Proceed").count(),
+        lib.matches("!= sync::close::CloseDecision::Proceed")
+            .count(),
         1,
         "the prevent must sit behind the non-Proceed decision (§9.4, T-123)"
     );
@@ -17188,13 +17207,13 @@ fn the_sync_close_machinery_is_registered_and_wired() {
     // (the latch) or the first sync's phase 3 (the gate). The
     // `sync_running`/`file_watch` manage pins are the precedent.
     assert_eq!(
-        lib.matches("commands::SyncWriteGate::new()").count(),
+        lib.matches("sync::state::SyncWriteGate::new()").count(),
         1,
         "lib.rs must manage the write gate at setup — phase 3 and the confirm \
          command read it with the panicking `app.state`"
     );
     assert_eq!(
-        lib.matches("sync_close::SyncCloseState::new()").count(),
+        lib.matches("sync::close::SyncCloseState::new()").count(),
         1,
         "lib.rs must manage the close latch at setup — the close seam and the \
          confirm command read it"
@@ -17250,7 +17269,7 @@ fn invoke_instruction_create(
     name: &str,
     text: &str,
     section: Option<&str>,
-) -> Result<crate::commands::InstructionCreated, serde_json::Value> {
+) -> Result<crate::instructions::InstructionCreated, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request(
@@ -17260,7 +17279,7 @@ fn invoke_instruction_create(
     );
     match response {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::commands::InstructionCreated>()
+            .deserialize::<crate::instructions::InstructionCreated>()
             .expect("the success payload must deserialize into the DTO")),
         Err(error) => Err(error),
     }
@@ -17274,7 +17293,7 @@ fn invoke_instruction_update(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     id: &str,
     name: &str,
-) -> Result<crate::commands::LibraryInstructionEntry, serde_json::Value> {
+) -> Result<crate::library_tree::LibraryInstructionEntry, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request(
@@ -17284,7 +17303,7 @@ fn invoke_instruction_update(
     );
     match response {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::commands::LibraryInstructionEntry>()
+            .deserialize::<crate::library_tree::LibraryInstructionEntry>()
             .expect(
                 "the success payload must deserialize into the updated row (T-379's contract)",
             )),
@@ -17298,14 +17317,14 @@ fn invoke_instruction_update(
 fn invoke_instruction_hide(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     id: &str,
-) -> Result<crate::commands::LibraryInstructionEntry, serde_json::Value> {
+) -> Result<crate::library_tree::LibraryInstructionEntry, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request("instruction_hide", serde_json::json!({ "id": id })),
     );
     match response {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::commands::LibraryInstructionEntry>()
+            .deserialize::<crate::library_tree::LibraryInstructionEntry>()
             .expect("the success payload must deserialize into the hidden row (T-379's contract)")),
         Err(error) => Err(error),
     }
@@ -17317,14 +17336,14 @@ fn invoke_instruction_hide(
 fn invoke_instruction_restore(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     id: &str,
-) -> Result<crate::commands::LibraryInstructionEntry, serde_json::Value> {
+) -> Result<crate::library_tree::LibraryInstructionEntry, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request("instruction_restore", serde_json::json!({ "id": id })),
     );
     match response {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::commands::LibraryInstructionEntry>()
+            .deserialize::<crate::library_tree::LibraryInstructionEntry>()
             .expect(
                 "the success payload must deserialize into the restored row (T-379's contract)",
             )),
@@ -17404,7 +17423,7 @@ fn seed_build_project(database: &crate::db::Db) -> String {
             },
         )
         .map(|project| project.id)
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }

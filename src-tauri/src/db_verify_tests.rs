@@ -179,11 +179,11 @@ fn invoke_verify(
 /// bug — the fallback carries the store's own error class, never used
 /// as an assertion target.
 fn seed_error(error: eunomia_store::library::LibraryError) -> crate::errors::AppError {
-    crate::commands::rejected_field("seed", "library", &error.to_string())
+    crate::app_support::rejected_field("seed", "library", &error.to_string())
 }
 
 fn projects_seed_error(error: eunomia_store::projects::ProjectsError) -> crate::errors::AppError {
-    crate::commands::rejected_field("seed", "projects", &error.to_string())
+    crate::app_support::rejected_field("seed", "projects", &error.to_string())
 }
 
 /// Seeds one project and answers its row id.

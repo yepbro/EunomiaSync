@@ -139,7 +139,7 @@
 //! failure logs through [`logging::dirty_check_failed`], and a
 //! refused emit logs through [`logging::dirty_emit_failed`]. The
 //! awaited sync caller keeps its own durable half (the class-only
-//! `DirtyReport.failure` record in `sync_phase4.rs`), so the check
+//! `DirtyReport.failure` record in `sync/phase4.rs`), so the check
 //! edge carries the fire-and-forget loop's failures only — every
 //! class the caller OBSERVES is logged exactly once. The degradation
 //! posture is unchanged: a failed pass records nothing, and the next
@@ -148,7 +148,7 @@
 //!
 //! **Recovery mode** (no database, the T-024 state) answers the
 //! honest `NoDatabase` error through the same
-//! [`crate::commands::managed_db`] edge the corrupt recovery state
+//! [`crate::app_support::managed_db`] edge the corrupt recovery state
 //! uses (a typed-refusal session answers its parked envelope
 //! instead, D-397); the service is never spawned there (no database
 //! is managed until
@@ -170,7 +170,7 @@ use eunomia_core::content_build::{chunk_verdicts, group_assignments};
 use eunomia_store::build_snapshot::read as read_build_snapshot;
 use eunomia_store::projects::ListScope;
 
-use crate::commands::{managed_db, projects_store_to_app_error};
+use crate::app_support::{managed_db, projects_store_to_app_error};
 use crate::db::join_failure_to_app_error;
 use crate::errors::AppError;
 use crate::logging;
@@ -719,7 +719,7 @@ pub(crate) fn commit_hook<R: Runtime>(app: AppHandle<R>) -> std::sync::Arc<dyn F
 
 // The snapshot mapper this module once owned
 // (`build_snapshot_to_app_error`, homed in a service module while
-// its consumers spread to `sync_phase0`, `file_watch` and
+// its consumers spread to `sync::phase0`, `file_watch` and
 // `project_build_preview`) is
 // `crate::store_errors::build_snapshot_to_app_error` since T-591:
 // the store seam owns the store mappers. Its `Library` arm routes

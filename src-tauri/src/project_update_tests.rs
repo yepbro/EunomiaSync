@@ -49,7 +49,7 @@ fn project_update_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRunti
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     (temp, app)
 }
 
@@ -205,7 +205,7 @@ fn seed_project_with_scheme(
             },
         };
         eunomia_store::projects::create(tx, &new)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }
@@ -214,7 +214,8 @@ fn stored_project(database: &crate::db::Db, id: &str) -> eunomia_store::projects
     let id = id.to_owned();
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
-        eunomia_store::projects::get(tx, &id).map_err(crate::commands::projects_store_to_app_error)
+        eunomia_store::projects::get(tx, &id)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("project read succeeds")
     .expect("the seeded row exists")
@@ -283,7 +284,7 @@ fn project_update_watch_state_app() -> (tempfile::TempDir, tauri::App<tauri::tes
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let (state, _commands) =
         crate::file_watch::FileWatchState::with_budget(DEGRADED_REFRESH_BUDGET);
     app.manage(state);
@@ -307,7 +308,7 @@ fn project_update_dirty_app() -> (tempfile::TempDir, tauri::App<tauri::test::Moc
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let (dirty_state, _triggers) = crate::dirty_recalc::DirtyState::new();
     app.manage(dirty_state);
     let (watch_state, _commands) =
@@ -1036,7 +1037,7 @@ fn project_update_is_refused_during_a_sync_before_anything_runs() {
     let project = seed_project(&database, AddedVia::Manual, &repo_path, "/repo-key");
     let webview = main_webview(&app);
 
-    let guard = crate::commands::begin_sync(app.app_handle())
+    let guard = crate::sync::state::begin_sync(app.app_handle())
         .expect("the test's flag must be free to take");
     let error = invoke_project_update(
         &webview,
@@ -1512,7 +1513,7 @@ fn an_archived_row_is_refused_as_a_stale_screen() {
     let database_for_archive = database.clone();
     tauri::async_runtime::block_on(database_for_archive.run(move |tx| {
         eunomia_store::projects::archive(tx, &id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
             .map(|_| ())
     }))
     .expect("seeding the archived row must work");
@@ -1565,7 +1566,7 @@ fn project_update_answers_honestly_without_a_database() {
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let webview = main_webview(&app);
 
     let error = invoke_project_update(
@@ -2593,7 +2594,7 @@ fn project_update_watch_service_app() -> (
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let (state, commands) =
         crate::file_watch::FileWatchState::with_budget(crate::file_watch::MUTATION_REFRESH_BUDGET);
     app.manage(state);

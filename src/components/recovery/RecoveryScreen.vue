@@ -120,7 +120,7 @@ const selected = ref<string | null>(null)
  * confirmed, never latched (§10 confirms only the recovery pair). Its
  * rejection (the opener refused — no file manager, a plugin failure;
  * the wire form is the D-037 fallback with the `OpenerError` detail,
- * commands.rs:389-397) is a real screen fact and REPLACES the region's
+ * commands.rs:376-378) is a real screen fact and REPLACES the region's
  * content when it holds; an off-contract rejection lands as null and
  * may not ERASE a rendered refusal (the round-2 P3-1 fix — the quiet
  * posture "marks nothing", not "clears"; the D-317 fresh-intent clear

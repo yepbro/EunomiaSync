@@ -22,10 +22,10 @@ use eunomia_core::marker_clock::MarkerClock;
 use eunomia_store::projects::NewProject;
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 
-use crate::sync_phase0;
-use crate::sync_phase1;
-use crate::sync_phase2;
-use crate::sync_phase3;
+use crate::sync::phase0;
+use crate::sync::phase1;
+use crate::sync::phase2;
+use crate::sync::phase3;
 
 // ---- the fixed clock (the phase-2/3 suites' value) -------------------
 
@@ -73,11 +73,11 @@ fn preview_app() -> (
         .build(mock_context(noop_assets()))
         .expect("the mock app must build");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     // The write-in-flight gate phase 3's per-project guard reads
     // (T-123/D-219) — present so the real-sync drives below run the
     // production composition.
-    app.manage(crate::commands::SyncWriteGate::new());
+    app.manage(crate::sync::state::SyncWriteGate::new());
     let repos = temp.path().join("repos");
     fs::create_dir(&repos).expect("the repos root must be creatable");
     (temp, app, repos)
@@ -193,7 +193,7 @@ fn seed_repo_project(
             },
         )
         .map(|project| project.id)
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work");
     (id, canonical)
@@ -296,16 +296,16 @@ fn journal_size(app: &tauri::App<tauri::test::MockRuntime>) -> i64 {
 /// fixed marker clock) over the app's current database and drops the
 /// flag lease — the composition whose disk output is the oracle.
 fn run_real_sync_through_phase3(app: &tauri::App<tauri::test::MockRuntime>, data_dir: &Path) {
-    let phase0 = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
-    let phase1 = tauri::async_runtime::block_on(sync_phase1::run(
+    let phase1 = tauri::async_runtime::block_on(phase1::run(
         app.handle(),
         &phase0,
         || Ok(u64::MAX),
         SystemTime::now(),
     ))
     .expect("phase 1 must pass");
-    tauri::async_runtime::block_on(sync_phase2::run_with_abort_clock(
+    tauri::async_runtime::block_on(phase2::run_with_abort_clock(
         app.handle(),
         &phase1,
         data_dir,
@@ -314,10 +314,10 @@ fn run_real_sync_through_phase3(app: &tauri::App<tauri::test::MockRuntime>, data
         jiff::Timestamp::now,
     ))
     .expect("phase 2 must succeed over the healthy fixtures");
-    tauri::async_runtime::block_on(sync_phase3::run(
+    tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         &phase1,
-        sync_phase3::production_write_anchored,
+        crate::fs_write::production_write_anchored,
         fixed_marker_clock,
         fixed_now(),
     ))
@@ -685,7 +685,7 @@ fn an_archived_or_unknown_id_is_the_project_update_refusal() {
     let project_id = project.clone();
     let _ = tauri::async_runtime::block_on(database_of(&app).run(move |tx| {
         eunomia_store::projects::archive(tx, &project)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("archiving the seeded project must work");
     let webview = main_webview(&app);
@@ -744,7 +744,7 @@ fn the_preview_is_readable_during_a_held_sync() {
     seed_assigned_instruction(&app, &project, "Be brief eight", "During a sync.");
     let webview = main_webview(&app);
     let guard =
-        crate::commands::begin_sync(app.handle()).expect("the test's flag must be free to take");
+        crate::sync::state::begin_sync(app.handle()).expect("the test's flag must be free to take");
 
     let preview = invoke_preview(&webview, &project)
         .expect("the preview is a read: no SYS-005 refusal while a sync runs");

@@ -372,7 +372,7 @@ describe('RecoveryScreen (the §10 recovery mode, T-219)', () => {
   })
 
   it('renders an opener refusal in the action region (the real OpenerError envelope)', async () => {
-    // The real wire form (commands.rs:389-397): the opener failure is
+    // The real wire form (commands.rs:376-378): the opener failure is
     // the D-037 fallback — E_DB_LOCKED with the `OpenerError` detail —
     // NOT an invented code. The region renders it; the diagnostic tag
     // also keeps it distinct from the recovery verdict (the facade's

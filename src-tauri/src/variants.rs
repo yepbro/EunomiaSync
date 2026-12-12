@@ -84,8 +84,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{history_max_revisions, journal_and_record, managed_db, rejected_field};
+use crate::app_support::{journal_and_record, managed_db, rejected_field};
 use crate::errors::{AppError, ErrorCode, d037_fallback};
+use crate::instructions::history_max_revisions;
 use crate::store_errors::{
     LibraryFamily, RevisionFamily, StorageFamily, field_refusal, library_to_app_error,
     revision_to_app_error, storage_to_app_error,

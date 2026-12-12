@@ -2,9 +2,9 @@
 //! BKP-003, MAIN-027, §7.7's run journal, DB-024/OUT-020).
 //!
 //! The suite drives the phase the way production reaches it —
-//! [`sync_phase4::run`] over a real phase-3 outcome produced by the
-//! full [`sync_phase0::run`] + [`sync_phase1::run`] +
-//! [`sync_phase2::run_with_abort_clock`] + [`sync_phase3::run`] chain
+//! [`phase4::run`] over a real phase-3 outcome produced by the
+//! full [`phase0::run`] + [`phase1::run`] +
+//! [`phase2::run_with_abort_clock`] + [`phase3::run`] chain
 //! (§9.4's own order) — against REAL project folders in a temp data
 //! root, so the
 //! retention sweep answers over real `.bak` files phase 2 itself
@@ -58,11 +58,11 @@ use crate::db::Db;
 use crate::db::sync_runs_app_error_for_tests;
 use crate::dirty_recalc::library_seed_error_for_tests;
 use crate::errors::AppError;
-use crate::sync_phase0;
-use crate::sync_phase1::{self, Phase1Outcome};
-use crate::sync_phase2;
-use crate::sync_phase3::{self, Phase3Outcome};
-use crate::sync_phase4;
+use crate::sync::phase0;
+use crate::sync::phase1::{self, Phase1Outcome};
+use crate::sync::phase2;
+use crate::sync::phase3::{self, Phase3Outcome};
+use crate::sync::phase4;
 
 /// The run's fixed write instant (the phase-2/3 suite's value): the
 /// marker line's Prague civil time and the stamps of the written
@@ -102,10 +102,10 @@ fn phase4_app() -> (
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
     app.manage(database);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     // The write-in-flight gate phase 3's per-project guard reads
     // (T-123/D-219 — the state `setup` manages beside the flag).
-    app.manage(crate::commands::SyncWriteGate::new());
+    app.manage(crate::sync::state::SyncWriteGate::new());
     let repos = temp.path().join("repos");
     fs::create_dir(&repos).expect("the repos root must be creatable");
     (temp, app, repos)
@@ -223,7 +223,7 @@ fn seed_repo_project(
             },
         )
         .map(|project| project.id)
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work");
     (id, canonical)
@@ -291,16 +291,16 @@ fn chain_through_phase3(
     app: &tauri::App<tauri::test::MockRuntime>,
     data_dir: &Path,
 ) -> (String, Phase1Outcome) {
-    let phase0 = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
-    let phase1 = tauri::async_runtime::block_on(sync_phase1::run(
+    let phase1 = tauri::async_runtime::block_on(phase1::run(
         app.handle(),
         &phase0,
         || Ok(u64::MAX),
         SystemTime::now(),
     ))
     .expect("phase 1 must pass");
-    tauri::async_runtime::block_on(sync_phase2::run_with_abort_clock(
+    tauri::async_runtime::block_on(phase2::run_with_abort_clock(
         app.handle(),
         &phase1,
         data_dir,
@@ -309,10 +309,10 @@ fn chain_through_phase3(
         jiff::Timestamp::now,
     ))
     .expect("phase 2 must succeed over the healthy fixtures");
-    let phase3 = tauri::async_runtime::block_on(sync_phase3::run(
+    let phase3 = tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         &phase1,
-        sync_phase3::production_write_anchored,
+        crate::fs_write::production_write_anchored,
         || {
             eunomia_core::marker_clock::MarkerClock::from_instant(
                 fixed_now(),
@@ -350,7 +350,7 @@ fn run_phase4_counting(
     data_dir: &Path,
     now: jiff::Timestamp,
 ) -> (
-    sync_phase4::Phase4Outcome,
+    phase4::Phase4Outcome,
     usize,
     Option<(String, Option<String>)>,
 ) {
@@ -364,7 +364,7 @@ fn run_phase4_counting(
         results: Vec::new(),
     };
     let seam_run_id = phase3_run_id.to_owned();
-    let outcome = tauri::async_runtime::block_on(sync_phase4::run(
+    let outcome = tauri::async_runtime::block_on(phase4::run(
         app.handle(),
         phase1,
         &phase3,
@@ -452,7 +452,7 @@ fn project_of(
     let project_id = project_id.to_owned();
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::get(tx, &project_id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
             .map(|row| row.expect("the seeded project must persist"))
     }))
     .expect("reading the project must work")
@@ -507,7 +507,7 @@ fn the_success_run_stamps_finishes_journals_and_recalculates() {
             .projects
             .iter()
             .filter(|(_, verdict)| {
-                matches!(verdict, crate::sync_phase1::PreflightVerdict::Unchanged)
+                matches!(verdict, crate::sync::phase1::PreflightVerdict::Unchanged)
             })
             .count(),
         1,
@@ -1022,7 +1022,7 @@ fn a_partial_run_keeps_the_overall_success_time_and_restamps_the_unchanged() {
             .filter(|(_, verdict)| {
                 matches!(
                     verdict,
-                    crate::sync_phase1::PreflightVerdict::Skipped { .. }
+                    crate::sync::phase1::PreflightVerdict::Skipped { .. }
                 )
             })
             .count(),
@@ -1143,7 +1143,7 @@ fn a_partial_run_keeps_the_overall_success_time_and_restamps_the_unchanged() {
         .iter()
         .find(|(project_id, _)| project_id == &second_id)
         .and_then(|(_, verdict)| match verdict {
-            crate::sync_phase1::PreflightVerdict::Skipped { details, .. } => {
+            crate::sync::phase1::PreflightVerdict::Skipped { details, .. } => {
                 details.as_ref().and_then(|facts| facts.os_code)
             }
             _ => None,
@@ -1184,15 +1184,15 @@ fn a_run_where_nobody_was_written_or_unchanged_fails() {
     // The chain with an all-refusing write: phases 0–2 for real, the
     // phase-3 seam answering the typed refusal every call.
     let phase0 =
-        tauri::async_runtime::block_on(sync_phase0::run(app.handle())).expect("phase 0 must run");
-    let phase1 = tauri::async_runtime::block_on(sync_phase1::run(
+        tauri::async_runtime::block_on(phase0::run(app.handle())).expect("phase 0 must run");
+    let phase1 = tauri::async_runtime::block_on(phase1::run(
         app.handle(),
         &phase0,
         || Ok(u64::MAX),
         SystemTime::now(),
     ))
     .expect("phase 1 must pass");
-    tauri::async_runtime::block_on(sync_phase2::run_with_abort_clock(
+    tauri::async_runtime::block_on(phase2::run_with_abort_clock(
         app.handle(),
         &phase1,
         temp.path(),
@@ -1211,7 +1211,7 @@ fn a_run_where_nobody_was_written_or_unchanged_fails() {
             },
         ))
     };
-    let phase3 = tauri::async_runtime::block_on(sync_phase3::run(
+    let phase3 = tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         &phase1,
         refusing_write,
@@ -1348,7 +1348,7 @@ fn a_run_with_an_unsettled_row_refuses_and_stays_running() {
         run_id: run_id.clone(),
         projects: Vec::new(),
     };
-    let error = tauri::async_runtime::block_on(sync_phase4::run(
+    let error = tauri::async_runtime::block_on(phase4::run(
         app.handle(),
         &phase1,
         &phase3,
@@ -1415,7 +1415,7 @@ fn an_unchanged_row_without_a_fingerprint_refuses() {
         run_id: run_id.clone(),
         projects: Vec::new(),
     };
-    let error = tauri::async_runtime::block_on(sync_phase4::run(
+    let error = tauri::async_runtime::block_on(phase4::run(
         app.handle(),
         &phase1,
         &phase3,
@@ -1624,7 +1624,7 @@ fn a_second_finish_of_one_run_refuses_before_any_stamp_or_prune() {
         run_id: run_id.clone(),
         projects: Vec::new(),
     };
-    let error = tauri::async_runtime::block_on(sync_phase4::run(
+    let error = tauri::async_runtime::block_on(phase4::run(
         app.handle(),
         &no_facts,
         &phase3,
@@ -1674,7 +1674,7 @@ fn a_second_finish_of_one_run_refuses_before_any_stamp_or_prune() {
         run_id: aborted_id.clone(),
         results: Vec::new(),
     };
-    let error = tauri::async_runtime::block_on(sync_phase4::run(
+    let error = tauri::async_runtime::block_on(phase4::run(
         app.handle(),
         &aborted_phase1,
         &phase3,

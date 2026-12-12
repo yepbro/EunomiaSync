@@ -58,7 +58,7 @@ use serde::Deserialize;
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{
+use crate::app_support::{
     bounded_echo, journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync,
     rejected_field,
 };

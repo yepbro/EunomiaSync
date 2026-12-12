@@ -53,7 +53,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::commands::managed_db;
+use crate::app_support::managed_db;
 use crate::errors::{AppError, d037_fallback};
 
 /// The "picked in this session" half of SEC-003: the canonical forms
@@ -199,12 +199,12 @@ pub(crate) async fn validate_ui_path<R: Runtime>(
     // `canonical` — but the guarantee is enforced, not assumed (the
     // shared encoding envelope answers if it ever does).
     let key = eunomia_fs::paths::path_key(&canonical)
-        .map_err(|source| crate::commands::rejected_non_utf8_path(source.path()))?;
+        .map_err(|source| crate::project_register::rejected_non_utf8_path(source.path()))?;
     let database = managed_db(app)?;
     let registered = database
         .run(move |transaction| {
             eunomia_store::projects::find_by_path_key(transaction, &key)
-                .map_err(crate::commands::projects_store_to_app_error)
+                .map_err(crate::app_support::projects_store_to_app_error)
         })
         .await?;
     if registered.is_some() {
@@ -252,7 +252,7 @@ fn managed_session<'a, R: Runtime>(
 /// SEC-008 is respected). `details` stays empty: the rejection is a
 /// policy answer, not an OS failure.
 fn rejected_ui_path(path: &str) -> AppError {
-    crate::commands::rejected_field(
+    crate::app_support::rejected_field(
         "path",
         path,
         "must be a registered project or a folder picked in the dialog this session (SEC-003)",
@@ -263,7 +263,7 @@ fn rejected_ui_path(path: &str) -> AppError {
 /// canonicalize-failure half of [`validate_ui_path`]): the recorded
 /// D-100 non-UTF-8 seam, carried into the D-086 addendum's typed
 /// world. Two shapes get the honest ENCODING rejection (the shared
-/// [`crate::commands::rejected_non_utf8_path`] envelope): the typed
+/// [`crate::project_register::rejected_non_utf8_path`] envelope): the typed
 /// refusal — the path RESOLVES to a canonical form whose text is not
 /// valid UTF-8 — and the picker's lossy ANSWER spelling (a string
 /// containing U+FFFD), which names no real folder even for a folder
@@ -281,7 +281,7 @@ fn rejected_unresolvable_ui_path(
     if matches!(source, eunomia_fs::paths::CanonicalizeError::NotUtf8 { .. })
         || path.contains('\u{FFFD}')
     {
-        crate::commands::rejected_non_utf8_path(path)
+        crate::project_register::rejected_non_utf8_path(path)
     } else {
         rejected_ui_path(path)
     }

@@ -51,14 +51,15 @@ use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Out
 use eunomia_store::projects::{self, ProjectState};
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{
+use crate::app_support::{
     bounded_echo, journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync,
-    rejected_field, rejected_non_utf8_path, repo_lookup_failed,
+    rejected_field,
 };
 use crate::db::join_failure_to_app_error;
 use crate::errors::AppError;
 use crate::file_watch;
 use crate::logging;
+use crate::project_register::{rejected_non_utf8_path, repo_lookup_failed};
 use crate::session_paths;
 use crate::store_errors::{StorageFamily, storage_to_app_error};
 

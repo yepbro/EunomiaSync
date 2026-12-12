@@ -47,7 +47,7 @@
 //!
 //! **The flag is not this phase's.** §9.4 phase 4 step 5's "Reset
 //! `sync_running`" is the RAII drop of the [`SyncGuard`] living in
-//! the caller's [`Phase0Outcome`](crate::sync_phase0::Phase0Outcome)
+//! the caller's [`Phase0Outcome`](crate::sync::phase0::Phase0Outcome)
 //! (D-123): phases 1–4 hold it BY holding that outcome, and whatever
 //! path the pipeline takes out of phase 4, the guard's owner — the
 //! `sync_run` command (T-118) — releases the flag by dropping it.
@@ -152,12 +152,12 @@ use eunomia_store::settings;
 use eunomia_store::settings::SettingKey;
 use eunomia_store::sync_runs::{SyncRun, SyncRunProjectStatus, finish_run};
 
-use crate::commands::{managed_db, projects_store_to_app_error};
+use crate::app_support::{managed_db, projects_store_to_app_error};
 use crate::db::sync_runs_to_app_error;
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging::{JournalLine, RetentionLine};
-use crate::sync_phase1::{Phase1Outcome, PreflightVerdict};
-use crate::sync_phase3::{Phase3Outcome, WriteOutcome};
+use crate::sync::phase1::{Phase1Outcome, PreflightVerdict};
+use crate::sync::phase3::{Phase3Outcome, WriteOutcome};
 
 /// What phase 4 hands the pipeline: the finished run row and the
 /// three never-fatal reports (retention, journal, dirty) T-118's log
@@ -169,7 +169,7 @@ pub(crate) struct Phase4Outcome {
     /// counted per-status counters, and the empty-run message in
     /// `details` when the run had no active projects. No production
     /// reader: the sync summary and the `sync_last_result` command
-    /// (T-121) read the COMMITTED row back (`commands::summary_of`,
+    /// (T-121) read the COMMITTED row back (the `crate::sync::run::summary_of`,
     /// D-217's ruling), so this copy rides the outcome for the tests
     /// alone.
     #[allow(dead_code)] // both production readers read the committed row; tested today
@@ -459,7 +459,7 @@ where
                     row,
                     os_codes.get(row.project_id.as_str()).copied().flatten(),
                 );
-                match crate::commands::journal_and_record(tx, &entry, mirror) {
+                match crate::app_support::journal_and_record(tx, &entry, mirror) {
                     Ok(_) => {
                         journal.written += 1;
                         // The pairing helper records inside the
@@ -497,7 +497,7 @@ where
                 id: run_id.as_str(),
             });
             entry.sync_run_id = Some(run_id.as_str());
-            match crate::commands::journal_and_record(tx, &entry, mirror) {
+            match crate::app_support::journal_and_record(tx, &entry, mirror) {
                 Ok(_) => {
                     journal.written += 1;
                     // The pairing helper records inside the closure;

@@ -186,7 +186,7 @@ fn seed_project_at(database: &crate::db::Db, n: usize, path: &str) -> String {
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::create(tx, &project_sample(n, &path))
             .map(|project| project.id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("project seed creates")
 }
@@ -314,8 +314,9 @@ fn assert_body_of(database: &crate::db::Db, project_id: &str, expected: &str) {
     let project_id = project_id.to_owned();
     let expected = expected.to_owned();
     tauri::async_runtime::block_on(database.run(move |tx| {
-        let snapshot = eunomia_store::build_snapshot::read(tx)
-            .map_err(|error| crate::commands::rejected_field("snapshot", "", &error.to_string()))?;
+        let snapshot = eunomia_store::build_snapshot::read(tx).map_err(|error| {
+            crate::app_support::rejected_field("snapshot", "", &error.to_string())
+        })?;
         let id = eunomia_core::project::ProjectId::new(project_id.clone());
         assert_eq!(
             eunomia_core::body::build_body(&snapshot, &id).as_deref(),
@@ -932,8 +933,9 @@ fn assignment_set_custom_is_idempotent_never_forks_and_builds_only_that_projects
     let p1_for_build = p1.clone();
     let p2_for_build = p2.clone();
     tauri::async_runtime::block_on(database_for_build.run(move |tx| {
-        let snapshot = eunomia_store::build_snapshot::read(tx)
-            .map_err(|error| crate::commands::rejected_field("snapshot", "", &error.to_string()))?;
+        let snapshot = eunomia_store::build_snapshot::read(tx).map_err(|error| {
+            crate::app_support::rejected_field("snapshot", "", &error.to_string())
+        })?;
         let p1_id = eunomia_core::project::ProjectId::new(p1_for_build.clone());
         let p2_id = eunomia_core::project::ProjectId::new(p2_for_build.clone());
         assert_eq!(
@@ -1335,8 +1337,8 @@ fn assignment_commands_are_allowed_during_sync_and_answer_without_a_database() {
     let project = seed_project(&database, 1);
     let (instruction, _) = seed_instruction(&database, 1);
     let webview = main_webview(&app);
-    app.manage(crate::sync_running::SyncRunning::new());
-    let guard = crate::commands::begin_sync(app.handle()).expect("sync flag starts free");
+    app.manage(crate::sync::running::SyncRunning::new());
+    let guard = crate::sync::state::begin_sync(app.handle()).expect("sync flag starts free");
 
     invoke_assignment_set(&webview, &project, &instruction.id, true, None)
         .expect("library edit allowed");

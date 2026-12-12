@@ -3,14 +3,14 @@
 //! operation, §10's four write rows, DB-024/OUT-020).
 //!
 //! The suite drives the phase the way production reaches it —
-//! [`sync_phase3::run`] over a real phase-1 outcome produced by
-//! [`sync_phase0::run`] + [`sync_phase1::run`], with phase 2 run for
+//! [`phase3::run`] over a real phase-1 outcome produced by
+//! [`phase0::run`] + [`phase1::run`], with phase 2 run for
 //! real first (§9.4's own order) — against REAL project folders in a
 //! temp root, so every successful write is `eunomia-fs`'s own
 //! seven-step §9.5 pipeline answering over a real fixture. The
 //! failure points are injected through the phase's `write` seam (the
 //! D-089/phase-2 pattern): a stateful closure delegates to the REAL
-//! [`sync_phase3::production_write_anchored`] until the failing call, then
+//! [`crate::fs_write::production_write_anchored`] until the failing call, then
 //! answers with the typed error.
 //!
 //! Pinned behavior:
@@ -54,11 +54,11 @@ use crate::db::Db;
 use crate::db::sync_runs_app_error_for_tests;
 use crate::dirty_recalc::library_seed_error_for_tests;
 use crate::errors::{AppError, ErrorCode};
-use crate::sync_phase0;
-use crate::sync_phase1::{self, Phase1Outcome};
-use crate::sync_phase2;
-use crate::sync_phase3::{self, Phase3Outcome, WriteOutcome};
-use crate::sync_running::SyncRunning;
+use crate::sync::phase0;
+use crate::sync::phase1::{self, Phase1Outcome};
+use crate::sync::phase2;
+use crate::sync::phase3::{self, Phase3Outcome, WriteOutcome};
+use crate::sync::running::SyncRunning;
 
 /// The run's fixed write instant — 2026-11-21T10:30:00.123Z. One
 /// value pins two spellings: the marker line (Prague civil time,
@@ -103,7 +103,7 @@ fn phase3_app() -> (
     app.manage(SyncRunning::new());
     // The write-in-flight gate phase 3's per-project guard reads
     // (T-123/D-219 — the state `setup` manages beside the flag).
-    app.manage(crate::commands::SyncWriteGate::new());
+    app.manage(crate::sync::state::SyncWriteGate::new());
     let repos = temp.path().join("repos");
     fs::create_dir(&repos).expect("the repos root must be creatable");
     (temp, app, repos)
@@ -151,7 +151,7 @@ fn project_of(
     let project_id = project_id.to_owned();
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::get(tx, &project_id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
             .map(|row| row.expect("the seeded project must persist"))
     }))
     .expect("reading the project must work")
@@ -197,7 +197,7 @@ fn seed_repo_project(
             },
         )
         .map(|project| project.id)
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work");
     (id, canonical)
@@ -249,9 +249,9 @@ fn seed_assigned_instruction(
 /// real clock) and drops phase 0's flag lease — the composition every
 /// phase-3 drive starts from.
 fn preflight_ok(app: &tauri::App<tauri::test::MockRuntime>) -> Phase1Outcome {
-    let phase0 = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
-    let outcome = tauri::async_runtime::block_on(sync_phase1::run(
+    let outcome = tauri::async_runtime::block_on(phase1::run(
         app.handle(),
         &phase0,
         || Ok(u64::MAX),
@@ -265,7 +265,7 @@ fn preflight_ok(app: &tauri::App<tauri::test::MockRuntime>) -> Phase1Outcome {
 /// Runs phase 2 for real (§9.4's own order before the write) with the
 /// suite's fixed instant.
 fn run_phase2(app: &tauri::App<tauri::test::MockRuntime>, phase1: &Phase1Outcome, data_dir: &Path) {
-    tauri::async_runtime::block_on(sync_phase2::run_with_abort_clock(
+    tauri::async_runtime::block_on(phase2::run_with_abort_clock(
         app.handle(),
         phase1,
         data_dir,
@@ -317,17 +317,17 @@ fn run_phase3(
     app: &tauri::App<tauri::test::MockRuntime>,
     phase1: &Phase1Outcome,
 ) -> Result<Phase3Outcome, AppError> {
-    tauri::async_runtime::block_on(sync_phase3::run(
+    tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         phase1,
-        sync_phase3::production_write_anchored,
+        crate::fs_write::production_write_anchored,
         fixed_marker_clock,
         fixed_now(),
     ))
 }
 
 /// A stateful injected write operation: delegates to the REAL
-/// [`sync_phase3::production_write_anchored`] until the `fail_at`-th call
+/// [`crate::fs_write::production_write_anchored`] until the `fail_at`-th call
 /// (1-based), then answers with `error` (the phase-2 injector shape).
 fn injected_write(fail_at: usize, error: eunomia_fs::atomic::AtomicWriteError) -> WriteOp {
     let calls = AtomicUsize::new(0);
@@ -343,7 +343,7 @@ fn injected_write(fail_at: usize, error: eunomia_fs::atomic::AtomicWriteError) -
                 .take()
                 .expect("the injector fails at most once"));
         }
-        sync_phase3::production_write_anchored(target, contents)
+        crate::fs_write::production_write_anchored(target, contents)
     })
 }
 
@@ -367,7 +367,7 @@ fn counting_write() -> (WriteOp, Arc<AtomicUsize>) {
     let counted = Arc::clone(&calls);
     let operation = move |target: &Path, contents: &[u8]| {
         calls.fetch_add(1, Ordering::Relaxed);
-        sync_phase3::production_write_anchored(target, contents)
+        crate::fs_write::production_write_anchored(target, contents)
     };
     (Box::new(operation), counted)
 }
@@ -459,11 +459,11 @@ fn the_write_unit_is_announced_on_the_gate_while_it_is_in_flight() {
             .expect("the release lock must not be poisoned")
             .recv()
             .expect("the test must live to release the parked write");
-        sync_phase3::production_write_anchored(target, contents)
+        crate::fs_write::production_write_anchored(target, contents)
     };
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
-        sync_phase3::run(
+        phase3::run(
             &handle,
             &phase1,
             parked_write,
@@ -479,7 +479,7 @@ fn the_write_unit_is_announced_on_the_gate_while_it_is_in_flight() {
     // THE probe: the unit is in flight — the guard was taken BEFORE
     // the write's entry signal, and only the unit's end drops it.
     assert!(
-        !app.state::<crate::commands::SyncWriteGate>().is_quiet(),
+        !app.state::<crate::sync::state::SyncWriteGate>().is_quiet(),
         "the write unit is in flight on the gate while the §9.5 write runs"
     );
 
@@ -493,7 +493,7 @@ fn the_write_unit_is_announced_on_the_gate_while_it_is_in_flight() {
     // The unit's end dropped the guard: the gate is quiet again —
     // the next confirm would not wait.
     assert!(
-        app.state::<crate::commands::SyncWriteGate>().is_quiet(),
+        app.state::<crate::sync::state::SyncWriteGate>().is_quiet(),
         "the gate quieted with the unit's completion (the verdict transaction included)"
     );
     drop(app);
@@ -539,10 +539,10 @@ fn ready_projects_are_written_with_the_run_s_one_marker_and_stamped() {
     // would stamp a later minute, so the byte-exact assertions below
     // hold only if the phase captured the marker ONCE.
     let (clock, captures) = sequenced_marker_clock();
-    let outcome = tauri::async_runtime::block_on(sync_phase3::run(
+    let outcome = tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         &phase1,
-        sync_phase3::production_write_anchored,
+        crate::fs_write::production_write_anchored,
         clock,
         fixed_now(),
     ))
@@ -742,7 +742,7 @@ fn a_failed_write_marks_the_row_and_the_run_continues() {
             cleanup: None,
         }),
     );
-    let outcome = tauri::async_runtime::block_on(sync_phase3::run(
+    let outcome = tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         &phase1,
         injection,
@@ -973,7 +973,7 @@ fn a_verify_mismatch_fails_the_project_with_e_verify_failed() {
             },
         }),
     );
-    let outcome = tauri::async_runtime::block_on(sync_phase3::run(
+    let outcome = tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         &phase1,
         injection,
@@ -1060,7 +1060,7 @@ fn a_missing_fingerprint_refuses_the_phase_before_any_write() {
     .expect("planting the NULL fingerprint must work");
 
     let (sentinel, calls) = counting_write();
-    let refusal = tauri::async_runtime::block_on(sync_phase3::run(
+    let refusal = tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         &phase1,
         sentinel,
@@ -1135,7 +1135,7 @@ fn an_empty_ready_list_writes_nothing() {
     let phase1 = preflight_ok(&app);
     run_phase2(&app, &phase1, temp.path());
     let (sentinel, calls) = counting_write();
-    let outcome = tauri::async_runtime::block_on(sync_phase3::run(
+    let outcome = tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         &phase1,
         sentinel,

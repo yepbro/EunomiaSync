@@ -3625,7 +3625,7 @@ fn a_rolled_back_operation_leaves_no_mirror_line_and_no_journal_row() {
             path: None,
             os_code: None,
         });
-        crate::commands::journal_and_record(tx, &entry, mirror)
+        crate::app_support::journal_and_record(tx, &entry, mirror)
             .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
         // The entry is buffered, NOT mirrored: a direct mirror call
         // here is the bug the buffer exists for.
@@ -3689,7 +3689,7 @@ fn a_committed_operation_mirrors_exactly_one_line_per_journal_entry() {
         });
         entry.project_id = Some(PROJECT_ID);
         entry.sync_run_id = Some(RUN_ID);
-        crate::commands::journal_and_record(tx, &entry, mirror)
+        crate::app_support::journal_and_record(tx, &entry, mirror)
             .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
         Ok(())
     }))
@@ -3767,7 +3767,7 @@ fn a_busy_retry_flushes_only_the_successful_attempt() {
         entry.sync_run_id = Some(RUN_ID);
         // BOTH attempts record: the first attempt's buffer must die
         // with its rollback for the count below to stay one.
-        crate::commands::journal_and_record(tx, &entry, mirror)
+        crate::app_support::journal_and_record(tx, &entry, mirror)
             .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
         if attempt == 0 {
             // A busy failure the way a failed statement would report
@@ -3864,7 +3864,7 @@ fn an_insert_failure_records_no_mirror_entry() {
         // assumed one; the closure swallows it and commits whatever
         // else it wrote (here: nothing) — the commit must not emit a
         // mirror line for the non-row.
-        let outcome = crate::commands::journal_and_record(tx, &entry, mirror);
+        let outcome = crate::app_support::journal_and_record(tx, &entry, mirror);
         assert!(
             outcome.is_err(),
             "the trigger must refuse the insert: {outcome:?}"

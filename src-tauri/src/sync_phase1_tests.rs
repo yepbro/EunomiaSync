@@ -2,8 +2,8 @@
 //! 1, §10's skip rows, D-09/D-24/D-25, OUT-008).
 //!
 //! The suite drives the phase the way production reaches it —
-//! [`sync_phase1::run`] over a real phase-0 outcome recorded by
-//! [`sync_phase0::run`] — against REAL project folders in a temp
+//! [`phase1::run`] over a real phase-0 outcome recorded by
+//! [`phase0::run`] — against REAL project folders in a temp
 //! root (`.git` directory, target files on disk), so every step's
 //! verdict is the dependency's own probe answering over a real
 //! fixture, never a mock:
@@ -43,15 +43,15 @@ use eunomia_store::projects::NewProject;
 use eunomia_store::settings::{BaseName, SettingKey, SettingValue};
 use eunomia_store::sync_runs::SyncRun;
 
-use crate::commands::begin_sync;
 use crate::data_dirs;
 use crate::db::Db;
 use crate::db::sync_runs_app_error_for_tests;
 use crate::dirty_recalc::library_seed_error_for_tests;
 use crate::errors::ErrorCode;
-use crate::sync_phase0::{self, Phase0Outcome};
-use crate::sync_phase1::{self, Phase1Outcome, PreflightVerdict};
-use crate::sync_running::SyncRunning;
+use crate::sync::phase0::{self, Phase0Outcome};
+use crate::sync::phase1::{self, Phase1Outcome, PreflightVerdict};
+use crate::sync::running::SyncRunning;
+use crate::sync::state::begin_sync;
 
 /// The ALG-032 example marker, verbatim — a marker line of the exact
 /// shape the comparison and the fixtures recognize, with a timestamp
@@ -160,7 +160,7 @@ fn seed_repo_project(
             },
         )
         .map(|project| project.id)
-        .map_err(crate::commands::projects_store_to_app_error)
+        .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work");
     (id, canonical)
@@ -240,9 +240,9 @@ fn preflight_ok(
     app: &tauri::App<tauri::test::MockRuntime>,
     free_space: impl FnOnce() -> Result<u64, FreeSpaceError> + Send + 'static,
 ) -> Phase1Outcome {
-    let phase0 = tauri::async_runtime::block_on(sync_phase0::run(app.handle()))
+    let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
-    let outcome = tauri::async_runtime::block_on(sync_phase1::run(
+    let outcome = tauri::async_runtime::block_on(phase1::run(
         app.handle(),
         &phase0,
         free_space,
@@ -470,14 +470,14 @@ fn a_free_space_shortage_aborts_the_run_with_e_disk_full() {
     fs::write(&target, &fixture).expect("writing the fixture must work");
 
     let phase0 =
-        tauri::async_runtime::block_on(sync_phase0::run(app.handle())).expect("phase 0 must run");
+        tauri::async_runtime::block_on(phase0::run(app.handle())).expect("phase 0 must run");
     // The abort's clock is INJECTED (T-346's seam, the phase-2 shape):
     // the fixed instant makes the stamp an ORACLE — the aborted row's
     // `finished_at` must equal it exactly, which both the old
     // `is_some()` presence check and any derivation from `now` or the
     // real clock fail.
     const ABORT_STAMP: &str = "2026-05-01T12:00:00.123Z";
-    let refusal = tauri::async_runtime::block_on(sync_phase1::run_with_abort_clock(
+    let refusal = tauri::async_runtime::block_on(phase1::run_with_abort_clock(
         app.handle(),
         &phase0,
         || Ok(119u64),
@@ -1216,8 +1216,8 @@ fn the_sweep_deletes_only_the_stale_files_of_reached_targets() {
     }
 
     let phase0 =
-        tauri::async_runtime::block_on(sync_phase0::run(app.handle())).expect("phase 0 must run");
-    let outcome = tauri::async_runtime::block_on(sync_phase1::run(
+        tauri::async_runtime::block_on(phase0::run(app.handle())).expect("phase 0 must run");
+    let outcome = tauri::async_runtime::block_on(phase1::run(
         app.handle(),
         &phase0,
         plenty,
@@ -1346,7 +1346,7 @@ fn projects_are_preflighted_in_sort_order() {
     let expected_order = [third.clone(), first.clone(), second.clone()];
     tauri::async_runtime::block_on(database_of(&app).run(move |tx| {
         eunomia_store::projects::reorder(tx, &[&third, &first, &second])
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("reordering the projects must work");
 
@@ -1396,7 +1396,7 @@ fn phase_1_without_a_database_refuses_honestly() {
         projects: Vec::new(),
     };
 
-    let error = tauri::async_runtime::block_on(sync_phase1::run(
+    let error = tauri::async_runtime::block_on(phase1::run(
         app.handle(),
         &phase0,
         plenty,
@@ -1454,9 +1454,9 @@ fn a_non_regular_target_entry_skips_instead_of_blocking_the_phase() {
     let (settled, watchdog) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         let outcome = {
-            let phase0 = tauri::async_runtime::block_on(sync_phase0::run(&worker_handle))
+            let phase0 = tauri::async_runtime::block_on(phase0::run(&worker_handle))
                 .expect("phase 0 must run");
-            let outcome = tauri::async_runtime::block_on(sync_phase1::run(
+            let outcome = tauri::async_runtime::block_on(phase1::run(
                 &worker_handle,
                 &phase0,
                 plenty,

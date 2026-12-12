@@ -276,7 +276,7 @@ fn seed_project(database: &crate::db::Db, n: usize) -> String {
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::create(tx, &project_sample(n))
             .map(|project| project.id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project must work")
 }
@@ -313,7 +313,7 @@ fn seed_instruction(database: &crate::db::Db, n: usize) -> (LibraryItem, Variant
 /// The seed's version-recording failure as an `AppError` (a test bug:
 /// the recording is over rows the seed just wrote).
 fn seed_no_version(id: &str) -> crate::errors::AppError {
-    crate::commands::rejected_field("id", id, "the seed could not record the create version")
+    crate::app_support::rejected_field("id", id, "the seed could not record the create version")
 }
 
 /// Creates one more (non-main) variant of the instruction — the
@@ -2211,9 +2211,9 @@ fn library_edits_are_allowed_while_a_sync_runs() {
     let (instruction, main) = seed_instruction(&database_of(&app), 1);
     let second = seed_variant(&database_of(&app), &instruction.id, "Second", "second text");
     let webview = main_webview(&app);
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     let guard =
-        crate::commands::begin_sync(app.handle()).expect("the test's flag must be free to take");
+        crate::sync::state::begin_sync(app.handle()).expect("the test's flag must be free to take");
 
     let created = invoke_variant_create(&webview, &instruction.id, "During sync", "empty")
         .expect("the create is allowed while the sync runs");

@@ -3464,7 +3464,7 @@ describe('syncRun (the mock stand-in, T-118/D-144)', () => {
     // the typed phase-0 refusal — the mock run is no longer
     // unwindowed. The window is also what `syncStatus.is_running`
     // reads (review round 1's P1-1: the real command reads the
-    // managed flag, `sync_reads.rs`).
+    // managed flag, `sync/reads.rs`).
     const first = commands.syncRun(null)
     // The second start rejects synchronously inside the window (no
     // await in between: draining microtasks would finish the run).
@@ -3472,7 +3472,7 @@ describe('syncRun (the mock stand-in, T-118/D-144)', () => {
     // The mid-run read: the status command's body is synchronous, so
     // this call reads the held flag while the run is suspended in
     // its window (review round 1's P1-1 — the real command reads the
-    // managed flag, `sync_reads.rs`).
+    // managed flag, `sync/reads.rs`).
     const midRun = commands.syncStatus()
     await expect(second).rejects.toMatchObject({
       code: 'E_SYNC_RUNNING',

@@ -42,9 +42,9 @@
 use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
-use crate::commands::LibraryInstructionEntry;
-use crate::commands::LibraryTreeItem;
 use crate::data_dirs;
+use crate::library_tree::LibraryInstructionEntry;
+use crate::library_tree::LibraryTreeItem;
 
 /// The healthy-app harness: a real `Db` over a temp root, the one
 /// command registered, no watch/availability services (a pure read
@@ -96,7 +96,7 @@ fn main_webview(
 fn invoke_library_get(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     include_hidden: serde_json::Value,
-) -> Result<crate::commands::LibraryGetResult, serde_json::Value> {
+) -> Result<crate::library_tree::LibraryGetResult, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request(
@@ -106,7 +106,7 @@ fn invoke_library_get(
     );
     match response {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::commands::LibraryGetResult>()
+            .deserialize::<crate::library_tree::LibraryGetResult>()
             .expect("the success payload must deserialize into the answer DTO")),
         Err(error) => Err(error),
     }
@@ -151,7 +151,7 @@ fn seed_project(
         };
         eunomia_store::projects::create(tx, &new)
             .map(|project| project.id)
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("seeding a project through the repository must work")
 }
@@ -283,7 +283,7 @@ fn instruction_of(entry: &LibraryTreeItem) -> &LibraryInstructionEntry {
 }
 
 /// The heading half of an entry, or a panic naming the violation.
-fn heading_of(entry: &LibraryTreeItem) -> &crate::commands::LibraryHeadingEntry {
+fn heading_of(entry: &LibraryTreeItem) -> &crate::library_tree::LibraryHeadingEntry {
     match entry {
         LibraryTreeItem::Heading(heading) => heading,
         LibraryTreeItem::Instruction(instruction) => panic!(
@@ -485,14 +485,14 @@ fn library_get_labels_match_the_assignments() {
     let database_for_reorder = database.clone();
     tauri::async_runtime::block_on(database_for_reorder.run(move |tx| {
         eunomia_store::projects::reorder(tx, &order.iter().map(String::as_str).collect::<Vec<_>>())
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("reordering the projects through the repository must work");
     let archived_for_archive = archived.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::projects::archive(tx, &archived_for_archive)
             .map(|_| ())
-            .map_err(crate::commands::projects_store_to_app_error)
+            .map_err(crate::app_support::projects_store_to_app_error)
     }))
     .expect("archiving the project through the repository must work");
 
@@ -545,7 +545,7 @@ fn library_get_labels_match_the_assignments() {
     let terse_entry = instruction_by_title(&tree, "Assigned terse");
     assert_eq!(
         terse_entry.project_labels,
-        vec![crate::commands::ProjectLabelEntry {
+        vec![crate::library_tree::ProjectLabelEntry {
             project_id: alpha.clone(),
             name: "Alpha".to_owned(),
             label: "ALP".to_owned(),
@@ -554,7 +554,7 @@ fn library_get_labels_match_the_assignments() {
             // D-268: the full-equality pin carries the variant
             // shape's mode — the one struct literal checks the
             // whole wire row.
-            mode: crate::commands::LabelMode::Variant,
+            mode: crate::library_tree::LabelMode::Variant,
         }],
         "labels are exactly the active projects with an assignment, naming the assigned variant"
     );
@@ -678,9 +678,9 @@ fn library_get_labels_pin_the_cell_mode_of_all_three_target_shapes() {
     // A nested fn, not a closure: the two `&` params unify by elision,
     // so the returned label borrows `labels` alone.
     fn label_of<'a>(
-        labels: &'a [crate::commands::ProjectLabelEntry],
+        labels: &'a [crate::library_tree::ProjectLabelEntry],
         project_id: &str,
-    ) -> &'a crate::commands::ProjectLabelEntry {
+    ) -> &'a crate::library_tree::ProjectLabelEntry {
         labels
             .iter()
             .find(|label| label.project_id == project_id)
@@ -693,12 +693,12 @@ fn library_get_labels_pin_the_cell_mode_of_all_three_target_shapes() {
     assert_eq!(entry.project_labels.len(), 2);
     let plain_label = label_of(&entry.project_labels, &plain);
     assert_eq!(plain_label.variant_id, Some(main.clone()));
-    assert_eq!(plain_label.mode, crate::commands::LabelMode::Variant);
+    assert_eq!(plain_label.mode, crate::library_tree::LabelMode::Variant);
     let custom_label = label_of(&entry.project_labels, &project);
     // Without inventing a variant id: the replace cell names none and
     // says so with its own literal.
     assert_eq!(custom_label.variant_id, None);
-    assert_eq!(custom_label.mode, crate::commands::LabelMode::Replace);
+    assert_eq!(custom_label.mode, crate::library_tree::LabelMode::Replace);
 
     // MAIN-034: an extend cell's label carries its BASE variant id
     // ("Labels match the assignments", LIB-001) beside the extend
@@ -759,10 +759,10 @@ fn library_get_labels_pin_the_cell_mode_of_all_three_target_shapes() {
     // conversion beside it must not leak into it.
     let plain_label = label_of(&entry.project_labels, &plain);
     assert_eq!(plain_label.variant_id, Some(main));
-    assert_eq!(plain_label.mode, crate::commands::LabelMode::Variant);
+    assert_eq!(plain_label.mode, crate::library_tree::LabelMode::Variant);
     let custom_label = label_of(&entry.project_labels, &project);
     assert_eq!(custom_label.variant_id, Some(alt));
-    assert_eq!(custom_label.mode, crate::commands::LabelMode::Extend);
+    assert_eq!(custom_label.mode, crate::library_tree::LabelMode::Extend);
 }
 
 #[test]

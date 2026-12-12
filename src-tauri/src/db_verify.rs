@@ -120,7 +120,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::managed_db;
+use crate::app_support::managed_db;
 use crate::db::sqlite_error_to_app_error;
 use crate::errors::AppError;
 use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
@@ -679,7 +679,7 @@ fn journal_violation(
         id: entity_id.as_str(),
     });
     entry.project_id = violation.project_id.as_deref();
-    crate::commands::journal_and_record(transaction, &entry, mirror).map_err(|error| {
+    crate::app_support::journal_and_record(transaction, &entry, mirror).map_err(|error| {
         crate::store_errors::storage_to_app_error(
             error,
             crate::store_errors::StorageFamily::ActivityLogReads,

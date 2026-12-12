@@ -13,7 +13,7 @@
 //! the `E_SYNC_RUNNING` error"). The refusal is this module's own
 //! vocabulary — a marker, not a wire value: converting it to the §7.10
 //! `AppError` envelope happens at the command boundary
-//! (`commands::sync_running_refusal`), the same
+//! (the `app_support::sync_running_refusal` envelope), the same
 //! typed-outcome-then-envelope split `project_add_manual` uses for
 //! its non-add answers (D-103).
 //!
@@ -37,7 +37,7 @@
 //! the mutation commands that exist; the spec's `project_remove` and
 //! P1 `backup_restore` join
 //! the same gate as they land) never take the flag: they **check** it through
-//! [`SyncRunning::is_running`] via the `commands::reject_during_sync`
+//! [`SyncRunning::is_running`] via the `app_support::reject_during_sync`
 //! gate and answer the typed `E_SYNC_RUNNING` refusal while it is up.
 //! Check, not hold, is deliberate: a mutation that held the guard
 //! would make `is_running` lie ("a sync is running" while a reorder
@@ -69,7 +69,7 @@
 //! honest `NoDatabase` answers — the gate does not reinterpret
 //! recovery mode.
 //!
-//! `begin_sync` (commands.rs) consumes [`SyncRunning::try_acquire`]:
+//! `begin_sync` (in `sync/state.rs` since T-593) consumes [`SyncRunning::try_acquire`]:
 //! it is what the pipeline's phase 0 step 1 calls (T-118/D-138).
 
 use std::sync::{

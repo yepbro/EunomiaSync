@@ -1983,7 +1983,7 @@ pub(crate) fn project_update_failed(error: &AppError) {
 /// for a corrupt vocabulary cell, class-only text, SEC-008's rule:
 /// stored library text never reaches the log line) and of the
 /// answer's target-path TEXT spelling — the `TargetPathNotUtf8`
-/// broken-invariant arm of [`crate::sync_phase0::target_path_text`]
+/// broken-invariant arm of [`crate::sync::phase0::target_path_text`]
 /// (the §9.4 phase-1-step-2 join the answer carries, spelled by the
 /// same single TEXT seam the sync's run rows record). A successful
 /// read is never journaled and logs nothing (reading is not an event
@@ -2014,7 +2014,7 @@ pub(crate) fn project_build_preview_failed(error: &AppError) {
 /// class-only text, SEC-008's rule: stored library text never reaches
 /// the log line) and of the join's TEXT spelling — the
 /// `TargetPathNotUtf8` broken-invariant arm of
-/// [`crate::sync_phase0::target_path_text`]. A successful read is
+/// [`crate::sync::phase0::target_path_text`]. A successful read is
 /// never journaled and logs nothing (reading is not an event — the
 /// `activity_list` rationale).
 pub(crate) fn project_target_path_failed(error: &AppError) {
@@ -5500,7 +5500,7 @@ mod tests {
         let (temp, root) = logs_dir();
         let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
             .expect("building the subscriber must work");
-        let busy = crate::commands::sync_running_refusal();
+        let busy = crate::app_support::sync_running_refusal();
 
         tracing::subscriber::with_default(subscriber, || {
             scan_start_failed(&busy);
@@ -5685,7 +5685,7 @@ mod tests {
     }
 
     /// The missing-state fallback the confirm command's failure pin
-    /// drives (the `sync_close::sync_confirm_exit` shape, built here
+    /// drives (the `sync::close::sync_confirm_exit` shape, built here
     /// so the logging suite stays independent of the command module's
     /// internals).
     fn sync_confirm_exit_missing_state_for_tests() -> crate::errors::AppError {
@@ -6015,7 +6015,7 @@ mod tests {
         let (temp, root) = logs_dir();
         let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
             .expect("building the subscriber must work");
-        let refusal = crate::commands::rejected_field(
+        let refusal = crate::app_support::rejected_field(
             "project_id",
             "stale-id",
             "no active project has this id",
@@ -6061,7 +6061,7 @@ mod tests {
         let (temp, root) = logs_dir();
         let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
             .expect("building the subscriber must work");
-        let refusal = crate::commands::rejected_field(
+        let refusal = crate::app_support::rejected_field(
             "project_id",
             "stale-id",
             "no active project has this id",
@@ -6111,7 +6111,7 @@ mod tests {
         let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
             .expect("building the subscriber must work");
         let refusal =
-            crate::commands::rejected_field("project_id", "stale-id", "no project has this id");
+            crate::app_support::rejected_field("project_id", "stale-id", "no project has this id");
         let mut no_database = AppError::new(crate::errors::ErrorCode::DbLocked);
         no_database.details = Some(crate::errors::ErrorDetails {
             os_code: None,

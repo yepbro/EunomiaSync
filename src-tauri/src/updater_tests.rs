@@ -718,7 +718,7 @@ fn check_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
     app.manage(crate::updater::PluginLive);
     app.manage(crate::updater::UpdateCancelSlot::new());
     app.manage(crate::updater::UpdateStartupState::new());
-    app.manage(crate::sync_running::SyncRunning::new());
+    app.manage(crate::sync::running::SyncRunning::new());
     (temp, app)
 }
 

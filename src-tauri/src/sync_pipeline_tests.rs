@@ -18,7 +18,7 @@
 //! target files on disk, the `backups/` tree, the run summary and the
 //! projects' `last_synced_*` cells. The exceptions are the tests whose
 //! subject is exactly a seam's own half: the abort characterization
-//! test drives [`crate::commands::sync_run_with`] directly because its
+//! test drives [`crate::sync::run::sync_run_with`] directly because its
 //! subject (the abort clock's answer, D-197) is exactly the half the
 //! production seams spell as the real clock, and the T-F1 failure row
 //! injects its refusing copy through the command's own `backup` seam
@@ -145,9 +145,7 @@ use eunomia_store::projects::{AddedVia, NewProject, Project};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme, SettingKey, SettingValue};
 use eunomia_store::sync_runs::{SyncRun, last_attempt, last_success_finished_at, list_projects};
 
-use crate::commands::{
-    CancelToken, SyncRunOutcome, SyncRunSeams, SyncRunSummary, projects_store_to_app_error,
-};
+use crate::app_support::projects_store_to_app_error;
 use crate::data_dirs;
 use crate::db::{
     Db, backup_records_to_app_error, sqlite_error_to_app_error, sync_runs_app_error_for_tests,
@@ -156,6 +154,8 @@ use crate::dirty_recalc::library_seed_error_for_tests;
 use crate::errors::{AppError, ErrorCode};
 use crate::file_watch::{self, FileChangedEvent, FileWatchState, ProjectFileChange};
 use crate::ipc_tests::converge_startup_watch;
+use crate::sync::run::{SyncRunOutcome, SyncRunSeams, SyncRunSummary};
+use crate::sync::state::CancelToken;
 
 // ---- the spec's literals ---------------------------------------------------
 
@@ -551,11 +551,11 @@ fn build(specs: &[WriteSettings]) -> World {
         .expect("failed to build mock app");
     app.manage(database);
     app.manage(data_dirs::DataRoot(data_root.path().to_path_buf()));
-    app.manage(crate::sync_running::SyncRunning::new());
-    app.manage(crate::commands::SyncCancelSlot::new());
+    app.manage(crate::sync::running::SyncRunning::new());
+    app.manage(crate::sync::state::SyncCancelSlot::new());
     // The write-in-flight gate phase 3's per-project guard reads
     // (T-123/D-219 — the state `setup` manages beside the slot).
-    app.manage(crate::commands::SyncWriteGate::new());
+    app.manage(crate::sync::state::SyncWriteGate::new());
     app.manage(crate::availability::AvailabilityState::new());
     app.manage(crate::dirty_recalc::DirtyState::new().0);
     let (watch_state, bus) = FileWatchState::new();
@@ -563,7 +563,7 @@ fn build(specs: &[WriteSettings]) -> World {
     tauri_specta::Builder::<MockRuntime>::new()
         .events(tauri_specta::collect_events![
             crate::availability::ProjectAvailabilityEvent,
-            crate::commands::SyncProgressEvent,
+            crate::sync::progress::SyncProgressEvent,
             crate::dirty_recalc::DirtyEvent,
             FileChangedEvent,
         ])
@@ -2301,7 +2301,7 @@ fn last_sync_times_follow_only_the_written_and_unchanged_statuses() {
                     cleanup: None,
                 }))
             } else {
-                crate::sync_phase3::production_write_anchored(target, contents)
+                crate::fs_write::production_write_anchored(target, contents)
             }
         },
     );
@@ -2312,7 +2312,7 @@ fn last_sync_times_follow_only_the_written_and_unchanged_statuses() {
         progress_clock: SyncRunSeams::production().progress_clock,
     };
     let second = completed(
-        tauri::async_runtime::block_on(crate::commands::sync_run_with(
+        tauri::async_runtime::block_on(crate::sync::run::sync_run_with(
             world.app.handle().clone(),
             None,
             CancelToken::new(),
@@ -2469,12 +2469,12 @@ fn an_aborted_run_stamps_the_abort_clock_and_never_moves_the_last_success() {
     let expected_stamp = abort_instant.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
     let seams = SyncRunSeams {
         backup: Arc::new(eunomia_fs::backup::backup_target_file),
-        write: Arc::new(crate::sync_phase3::production_write_anchored),
+        write: Arc::new(crate::fs_write::production_write_anchored),
         abort_clock: Arc::new(move || abort_instant),
         progress_clock: SyncRunSeams::production().progress_clock,
     };
     let second = completed(
-        tauri::async_runtime::block_on(crate::commands::sync_run_with(
+        tauri::async_runtime::block_on(crate::sync::run::sync_run_with(
             world.app.handle().clone(),
             None,
             cancel,
@@ -2618,11 +2618,11 @@ fn a_backup_failure_of_the_second_of_three_files_changes_no_file_sweeps_the_crea
     );
     let seams = SyncRunSeams {
         backup: failing_second,
-        write: Arc::new(crate::sync_phase3::production_write_anchored),
+        write: Arc::new(crate::fs_write::production_write_anchored),
         abort_clock: SyncRunSeams::production().abort_clock,
         progress_clock: SyncRunSeams::production().progress_clock,
     };
-    let refusal = tauri::async_runtime::block_on(crate::commands::sync_run_with(
+    let refusal = tauri::async_runtime::block_on(crate::sync::run::sync_run_with(
         world.app.handle().clone(),
         None,
         CancelToken::new(),
@@ -3160,7 +3160,7 @@ fn a_project_folder_deleted_between_preflight_and_the_write_fails_only_that_proj
                 fs::remove_dir_all(&vanished_root)
                     .expect("the fixture folder must delete at the seam");
             }
-            crate::sync_phase3::production_write_anchored(target, contents)
+            crate::fs_write::production_write_anchored(target, contents)
         },
     );
     let seams = SyncRunSeams {
@@ -3170,7 +3170,7 @@ fn a_project_folder_deleted_between_preflight_and_the_write_fails_only_that_proj
         progress_clock: SyncRunSeams::production().progress_clock,
     };
     let second = completed(
-        tauri::async_runtime::block_on(crate::commands::sync_run_with(
+        tauri::async_runtime::block_on(crate::sync::run::sync_run_with(
             world.app.handle().clone(),
             None,
             CancelToken::new(),
@@ -3306,7 +3306,7 @@ fn a_locked_target_fails_its_project_with_e_file_locked_and_the_backup_stays() {
                     cleanup: None,
                 }))
             } else {
-                crate::sync_phase3::production_write_anchored(target, contents)
+                crate::fs_write::production_write_anchored(target, contents)
             }
         },
     );
@@ -3317,7 +3317,7 @@ fn a_locked_target_fails_its_project_with_e_file_locked_and_the_backup_stays() {
         progress_clock: SyncRunSeams::production().progress_clock,
     };
     let second = completed(
-        tauri::async_runtime::block_on(crate::commands::sync_run_with(
+        tauri::async_runtime::block_on(crate::sync::run::sync_run_with(
             world.app.handle().clone(),
             None,
             CancelToken::new(),

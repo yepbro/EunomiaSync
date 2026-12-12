@@ -225,7 +225,7 @@ impl RecoveryError {
                 // named, never the whole string.
                 error
                     .params
-                    .insert("name".to_owned(), crate::commands::bounded_echo(name));
+                    .insert("name".to_owned(), crate::app_support::bounded_echo(name));
                 error
                     .params
                     .insert("reason".to_owned(), reason.as_str().to_owned());

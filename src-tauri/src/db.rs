@@ -1260,7 +1260,7 @@ pub(crate) fn sqlite_error_to_app_error(error: rusqlite::Error) -> AppError {
 /// The mapper answers the `Err` envelope only; it writes no row and
 /// no log line. Which terminal state a failed run's row reaches is
 /// decided beside it, by the row's own state (the D-138 P3-4 ruling
-/// in `commands.rs`'s stop-run wrapper) — never by this mapping.
+/// in `sync::run`'s stop-run wrapper) — never by this mapping.
 pub(crate) fn sync_runs_to_app_error(error: SyncRunsError) -> AppError {
     match error {
         SyncRunsError::Sql(source) => sqlite_error_to_app_error(source),

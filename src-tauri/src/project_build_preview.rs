@@ -42,7 +42,7 @@
 //!   (`<root>/<base_name>` or `<root>/<STEM>.project.md`), the same
 //!   join [`eunomia_core::content_build`] spells for the sync, as
 //!   TEXT through phase 0's single spelling
-//!   ([`crate::sync_phase0::target_path_text`]).
+//!   ([`crate::sync::phase0::target_path_text`]).
 //!
 //! The answer is byte-identical with the sync's own build by
 //! construction: every seam above is the one the pipeline calls
@@ -78,11 +78,11 @@ use eunomia_core::body::build_body;
 use eunomia_core::content_build::build_one;
 use eunomia_store::build_snapshot::read as read_build_snapshot;
 
-use crate::commands::{bounded_echo, managed_db, rejected_field};
+use crate::app_support::{bounded_echo, managed_db, rejected_field};
 use crate::errors::AppError;
 use crate::logging;
 use crate::store_errors::build_snapshot_to_app_error;
-use crate::sync_phase0::target_path_text;
+use crate::sync::phase0::target_path_text;
 
 /// The `project_build_preview` answer (§7.10, MAIN-033): where the
 /// next sync would write, and the managed content it would lay down

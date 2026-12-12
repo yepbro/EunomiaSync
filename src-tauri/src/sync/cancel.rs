@@ -27,13 +27,13 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::commands::SyncCancelSlot;
 use crate::errors::{AppError, d037_fallback};
 use crate::logging;
+use crate::sync::state::SyncCancelSlot;
 
 /// The `sync_cancel` command's wire answer (§7.10 Sync module, §9.4
 /// phase 2 step 3, D-210): one of three states, serde-tagged the
-/// [`crate::commands::SyncRunOutcome`] way (`{"outcome": …}` — no
+/// [`crate::sync::run::SyncRunOutcome`] way (`{"outcome": …}` — no
 /// member carries a payload: the run's own answer, `sync_run`'s
 /// summary, holds every fact a cancel's consumer needs).
 ///

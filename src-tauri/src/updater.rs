@@ -77,7 +77,7 @@
 /// line's channel name (UPD-005) and any future channel-aware logic
 /// read it from here instead of a bare string.
 #[allow(dead_code)]
-// constructed only by tests today; UPD-005's About line (T-212/T-213's card) is the future production consumer (the sync_phase2.rs/phase4.rs future-card precedent)
+// constructed only by tests today; UPD-005's About line (T-212/T-213's card) is the future production consumer (the sync/phase2.rs/phase4.rs future-card precedent)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UpdateChannel {
     /// The one channel this app ships: `stable` (REL-004). Its feed is
@@ -127,7 +127,7 @@ use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 use eunomia_store::settings::{self, SettingKey};
 
-use crate::commands::{managed_db, reject_during_sync};
+use crate::app_support::{managed_db, reject_during_sync};
 use crate::db::join_failure_to_app_error;
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::logging;

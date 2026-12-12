@@ -192,7 +192,7 @@ describe("activityEntryLabel (T-249, D-119's RENDER half)", () => {
     ],
   ])('keeps %s raw, path details and all', (_name, action, entityType, entityId) => {
     // Real Details::File producers outside the exclusion family
-    // (sync_phase2's backup.created, sync_phase4's written-result
+    // (sync::phase2's backup.created, sync::phase4's written-result
     // rows): the path travels the same way but the ACTION names no
     // exclusion — the action half of the discriminator keeps them raw.
     // The entity pair rides verbatim (T-428).

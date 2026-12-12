@@ -12,7 +12,7 @@
 //! spelling (the D-149 one-spelling law): the stored (canonical) root
 //! joined with [`eunomia_core::backup_name::target_file_name`]'s
 //! scheme file name, as TEXT through phase 0's single spelling
-//! ([`crate::sync_phase0::target_path_text`]). No second copy of the
+//! ([`crate::sync::phase0::target_path_text`]). No second copy of the
 //! join exists anywhere on this path.
 //!
 //! # Resource posture
@@ -53,10 +53,10 @@ use tauri::{AppHandle, Runtime};
 use eunomia_core::backup_name::target_file_name;
 use eunomia_store::projects::ProjectState;
 
-use crate::commands::{bounded_echo, managed_db, projects_store_to_app_error, rejected_field};
+use crate::app_support::{bounded_echo, managed_db, projects_store_to_app_error, rejected_field};
 use crate::errors::AppError;
 use crate::logging;
-use crate::sync_phase0::target_path_text;
+use crate::sync::phase0::target_path_text;
 
 /// The `project_target_path` answer (§7.10): where the project's
 /// target file lives — the same string

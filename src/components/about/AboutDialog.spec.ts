@@ -13,7 +13,7 @@
 // are synthesized at the facade seam (the App.spec.ts idiom: a runtime
 // stub of the commands object, no module mocks), shaped like the real
 // backend's answer (the D-037 fallback: `E_DB_LOCKED` with the
-// DataRootMissing diagnostic, commands.rs:414–419).
+// DataRootMissing diagnostic, app_support.rs:55-67).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 // @ts-expect-error node builtins are not part of the src tsconfig
@@ -281,7 +281,7 @@ describe('AboutDialog facts (T-212, UPD-005/REL-004 over the real mock IPC)', ()
 describe('AboutDialog failed read (the D-326 reading 4 posture)', () => {
   it('lifts the read envelope into the error region and claims no facts over a failed read', async () => {
     const real = ipc.commands.appInfo
-    // The real backend's own failure shape (commands.rs:414–419, the
+    // The real backend's own failure shape (app_support.rs:55-67, the
     // D-037 fallback): E_DB_LOCKED with the DataRootMissing diagnostic
     // in the details — the shape AppErrorAlert's "why" row renders
     // (review round 1 P3-3: the envelope is the real shape AND its

@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::commands::{journal_and_record, managed_db, wire_i32};
+use crate::app_support::{journal_and_record, managed_db, wire_i32};
 use crate::errors::{AppError, d037_fallback};
 use crate::logging;
 use crate::store_errors::{
