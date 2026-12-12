@@ -2561,7 +2561,9 @@ export type DbVerifyViolation_Serialize = {
 /**
  *  The typed "what exactly is wrong" of a violation — the same facts
  *  the check's SQL computed, narrowed to numbers, ids and the fixed
- *  marker literals (specta forbids 64-bit integers on the TS wire —
+ *  marker literals, with the one stored-text exception (DB-015's
+ *  duplicated `path_key` — a path-bearing wire fact, never journaled)
+ *  (specta forbids 64-bit integers on the TS wire —
  *  counts and positions saturate at `u32::MAX`, the D-049 decision).
  */
 export type DbViolationDetail = 
