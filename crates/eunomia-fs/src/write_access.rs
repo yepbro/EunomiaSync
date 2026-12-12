@@ -86,9 +86,9 @@
 //!
 //! A COLLISION (`AlreadyExists`) is not a rights verdict: 16^8 tokens
 //! make it vanishingly rare, and the honest response is a fresh token
-//! ([`PROBE_ATTEMPTS`] tries, this module's own bound — one fresh
-//! token rules out an accidental collision, three cap the cost) — only
-//! the exhaustion of all attempts is an
+//! ([`TMP_TOKEN_ATTEMPTS`] tries, the crate's one shared bound — one
+//! fresh token rules out an accidental collision, three cap the
+//! cost) — only the exhaustion of all attempts is an
 //! answer, and that answer is "could not check" ([`ProbeFailed`]),
 //! never a fabricated `FolderNotWritable`. A permission refusal
 //! (`PermissionDenied`) or a read-only volume
@@ -149,17 +149,7 @@ use std::io;
 use std::path::Path;
 
 use crate::os_code_of;
-use crate::temp_files::tmp_file_name;
-
-/// How many staging names one folder probe tries before declaring the
-/// check unanswered: a collision is not a rights verdict, so the probe
-/// retries with a fresh token, and only the exhaustion of every
-/// attempt is an answer — "could not check" ([`WriteAccessError::ProbeFailed`]),
-/// never a fabricated rights verdict. Three is this module's own
-/// bound: one fresh token rules out an accidental collision, and three
-/// attempts cap the cost — mirroring (not mandated by) 9.5 step 4's
-/// three-retry pattern for refused renames, a house precedent.
-const PROBE_ATTEMPTS: usize = 3;
+use crate::temp_files::{TMP_TOKEN_ATTEMPTS, tmp_file_name};
 
 /// Checks the write rights of one sync target (spec 9.4 phase 1
 /// step 3): whether the EXISTING target file is marked read-only, and
@@ -189,7 +179,7 @@ const PROBE_ATTEMPTS: usize = 3;
 /// [`WriteAccessError::ProbeFailed`] when the check could not answer:
 /// a degenerate input (no parent folder or file name), a refused
 /// metadata probe, a vanished folder, or the exhaustion of all
-/// [`PROBE_ATTEMPTS`] token attempts over collisions — a refusal is
+/// [`TMP_TOKEN_ATTEMPTS`] token attempts over collisions — a refusal is
 /// never silently turned into a rights verdict (the D-090 split).
 ///
 /// # Examples
@@ -282,7 +272,7 @@ where
     F: Fn(usize) -> String,
 {
     let mut last_collision: Option<io::Error> = None;
-    for attempt in 0..PROBE_ATTEMPTS {
+    for attempt in 0..TMP_TOKEN_ATTEMPTS {
         // A defensive arm (D-094): a path-derived file name cannot fail
         // the grammar in practice (no separators, never empty, no NUL
         // in a canonical path); mapping the impossible case to
@@ -998,6 +988,77 @@ mod tests {
         );
     }
 
+    #[test]
+    fn two_collisions_still_leave_the_probe_a_third_answer() {
+        // The budget's width pin, ≥ direction (D-573): two colliding
+        // names are retried, and the THIRD token's probe answers. With
+        // the shared bound shrunk to 2 the loop exhausts after the
+        // second collision — ProbeFailed instead of Ok, and this test
+        // reddens (the mutation check, rule 4).
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = dir.path().join("AGENTS.md");
+        fs::write(&target, b"managed block").expect("writing the fixture must work");
+        // Attempts 0 and 1 hit pre-existing debris; attempt 2 is fresh.
+        fs::write(
+            dir.path().join(".AGENTS.md.eunomia-00000000.tmp"),
+            b"debris one",
+        )
+        .expect("writing the fixture must work");
+        fs::write(
+            dir.path().join(".AGENTS.md.eunomia-00000001.tmp"),
+            b"debris two",
+        )
+        .expect("writing the fixture must work");
+
+        check_write_access_with_tokens(&target, counted_tokens)
+            .expect("two collisions must both be retried; the third token must answer");
+
+        // The probe cleaned up its own file; both debris names stay
+        // (the sweep's business, not the probe's).
+        assert_eq!(
+            folder_entries(dir.path()),
+            vec![
+                ".AGENTS.md.eunomia-00000000.tmp".to_owned(),
+                ".AGENTS.md.eunomia-00000001.tmp".to_owned(),
+                "AGENTS.md".to_owned(),
+            ],
+            "the debris names stay; the probe's own file is cleaned up"
+        );
+    }
+
+    #[test]
+    fn a_fresh_fourth_token_is_beyond_the_probe_budget() {
+        // The budget's width pin, ≤ direction (D-573): three colliding
+        // names exhaust the bound even though a FOURTH token would be
+        // fresh — the honest answer stays "could not check" at exactly
+        // the shared bound. With the bound grown to 5 the probe would
+        // succeed on attempt 3 and this test reddens (the mutation
+        // check, rule 4).
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = dir.path().join("AGENTS.md");
+        fs::write(&target, b"managed block").expect("writing the fixture must work");
+        for token in ["00000000", "00000001", "00000002"] {
+            fs::write(
+                dir.path().join(format!(".AGENTS.md.eunomia-{token}.tmp")),
+                b"debris",
+            )
+            .expect("writing the fixture must work");
+        }
+
+        let err = check_write_access_with_tokens(&target, counted_tokens)
+            .expect_err("three collisions must exhaust the probe's budget");
+
+        assert!(
+            matches!(&err, WriteAccessError::ProbeFailed { .. }),
+            "exhaustion must be ProbeFailed, got: {err:?}"
+        );
+        assert_eq!(
+            err.io_error().map(|source| source.kind()),
+            Some(io::ErrorKind::AlreadyExists),
+            "the last collision rides in the source"
+        );
+    }
+
     // ---- the refusal classification, pinned kind by kind ----------------
 
     #[test]
@@ -1245,7 +1306,9 @@ mod tests {
                 fold_token(
                     base + i as u128,
                     4242,
-                    i % 3, // the probe's real attempt range (PROBE_ATTEMPTS)
+                    // The probe's attempt range as frozen by D-416
+                    // (three values; the shared bound is three today).
+                    i % 3,
                     sequence_start + i as u64,
                 )
             })

@@ -163,6 +163,21 @@ pub const TMP_TOKEN_LEN: usize = 8;
 /// for deletion matching).
 pub const TMP_TOKEN_ALPHABET: &str = "0123456789abcdef";
 
+/// How many distinct staging tokens one `create_new` collision loop
+/// may try before failing typed: the crate's ONE bound, drawn by both
+/// consumers — `atomic`'s staging create and `write_access`'s folder
+/// probe (T-669 unified the former per-module pair; D-530 had kept the
+/// bounds out of the generator unification on purpose). The value is
+/// a house precedent, not a spec fact: a fresh draw rules out an
+/// accidental collision at the grammar's own 2^-32-per-pair budget
+/// (D-088), and three attempts cap the cost — mirroring (not
+/// mandated by) the house's number in §9.5 step 4's retry pattern
+/// for refused renames (that pattern counts three RETRIES after an
+/// initial attempt; this bound is three TOTAL attempts). A
+/// collision is an error and a retry, never corruption
+/// (D-088's ruling); the last refusal is reported typed.
+pub(crate) const TMP_TOKEN_ATTEMPTS: usize = 3;
+
 /// Whether `target_name` is a single plain file name: not empty, no
 /// path separators or NUL (per the running platform's separator rules),
 /// and not `.`/`..`. The builder refuses anything else, and the matcher
@@ -783,6 +798,19 @@ mod tests {
         assert!(!is_valid_tmp_token("abcd12345"));
         assert!(!is_valid_tmp_token("ABCD1234"));
         assert!(!is_valid_tmp_token("abcd123g"));
+    }
+
+    #[test]
+    fn the_shared_token_attempt_bound_is_three() {
+        // The bound's home pin, in the alphabet-pin posture above: the
+        // value is a decision (the house's three-attempt pattern, not a
+        // spec fact), so a change must revisit this module, not slip
+        // through silently. The BEHAVIOR oracles live on the consumer
+        // sides: atomic's and write_access's collision tests redden
+        // under a mutated value in both directions (the mutation
+        // battery, D-573); this pin only guards the grammar owner's
+        // own copy of the fact.
+        assert_eq!(TMP_TOKEN_ATTEMPTS, 3);
     }
 
     // ---- the token generator -------------------------------------------

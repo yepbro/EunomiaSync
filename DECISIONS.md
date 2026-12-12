@@ -92433,3 +92433,169 @@ comment-only discipline, stated explicitly; the executed gates are
 `cargo fmt --all -- --check`, `CARGO_BUILD_JOBS=2 cargo clippy
 --workspace --all-targets -- -D warnings`, `cargo check -p eunomia-fs`
 and `pnpm run format:check`.
+
+### D-573 — T-669: the staging-token attempt bound is one constant — `temp_files` owns `TMP_TOKEN_ATTEMPTS`, `atomic` and `write_access` draw it directly — 2026-12-12
+
+Problem: the token-attempt bound existed as two `usize = 3` constants —
+`atomic::TOKEN_ATTEMPTS` (the staging create's collision loop) and
+`write_access::PROBE_ATTEMPTS` (the folder probe's collision loop) —
+both deliberately left per-module by D-530 (reading 4: the generator
+unification kept the retry bounds out of scope, the unification
+"reported as a follow-up"). The follow-up survived its own triage and
+landed as this task. Two copies of one number can drift: a future edit
+to one loop's budget silently diverges the writer's and the probe's
+collision tolerance.
+
+Readings, fixed before any code (rule 1):
+
+1. **The constant lives in `temp_files.rs`, named `TMP_TOKEN_ATTEMPTS`,
+   `pub(crate)`.** The module owns the staging-name grammar and the
+   single token generator (D-530); the bound is "how many distinct
+   tokens one `create_new` collision may cost" — grammar-adjacent
+   retry plumbing, not part of the public contract
+   (`tmp_file_name`/`is_app_tmp_file` stay the public grammar,
+   D-530 reading 1's posture), so `pub(crate)` and not `pub`. The
+   name joins the module's `TMP_TOKEN_*` family (`TMP_TOKEN_LEN`,
+   `TMP_TOKEN_ALPHABET`).
+2. **The local names do not survive as aliases — direct use
+   everywhere.** The brief allows alias imports where docs reference
+   the local names. Aliases were weighed and rejected: they keep two
+   names for one number (the disease this task closes), while the
+   doc references are four cheap sites. Every usage and every
+   intra-doc link names the owning constant — the strongest form of
+   the D-548 precedent (spell every derived number from its one
+   source). The grep oracle (`const .*ATTEMPTS` → one definition, in
+   `temp_files.rs`) holds under either reading; one NAME holds only
+   under this one.
+3. **The value rationale migrates into the shared doc; per-module
+   claims re-truth (rule 11).** `PROBE_ATTEMPTS`'s doc carried the
+   bound's rationale ("one fresh token rules out an accidental
+   collision, three cap the cost — mirroring, not mandated by,
+   9.5 step 4's three-retry house pattern"); it moves into
+   `TMP_TOKEN_ATTEMPTS`'s doc. `write_access`'s module intro claims
+   the bound is "this module's own" — now false, re-worded to the
+   shared source. The Windows lock-retry rows ("three retries",
+   100/300/900 ms, the §10 "3 retries failed" literal) belong to a
+   DIFFERENT constant (`LOCK_RETRY_PAUSES_MS`) and stay untouched —
+   out of scope per the brief.
+4. **The mutation oracle had a gap; new value pins close it.** Read
+   first, before writing: no existing test is sensitive to the 2
+   direction (3→2 reddens nothing anywhere), and only `atomic`'s
+   exhaustion test reddens on 3→5 (after the three armed tokens run
+   out, live entropy hands a fresh token, the write lands, the
+   `expect_err` panics). The brief's acceptance — tests of both
+   sides change behavior — therefore requires bound-width pins:
+   `atomic` gains "two collisions retried, the third token lands"
+   (the ≥3 oracle; reddens on 3→2; the existing exhaustion test is
+   the ≤3 oracle there), `write_access` gains the ≥3 twin and the ≤3
+   twin "three collisions exhaust before a fresh fourth token"
+   (reddens on 3→5), and `temp_files` pins the value at home in the
+   alphabet-pin posture (the quoted clause is the alphabet-pin
+   test's own comment — a value that "is a decision... must revisit
+   this module"; the independent-oracle posture behind it is D-039's:
+   expectations hardcoded as literals, so the test stays an oracle
+   independent of the production constant).
+5. **The frozen D-416 fold battery changes a comment only.** Its
+   `i % 3` line cites `PROBE_ATTEMPTS` ("the probe's real attempt
+   range"); the name disappears, so the citation re-spells to the
+   new name — the freeze covers the oracle logic (inputs and
+   assertions stay byte-identical), while a comment naming a deleted
+   constant would lie (rule 11).
+
+Out of scope (the brief's exclusions): `stage_with_token_budget`'s
+loop form (D-552 — the shared loop keeps its shape; only the
+constant's home changes), the lock-retry schedule and every other
+constant.
+
+Solution (implemented exactly on those readings): `temp_files.rs` owns
+`pub(crate) const TMP_TOKEN_ATTEMPTS: usize = 3` (the value rationale
+in its doc: the house's three-attempt pattern mirroring, not mandated
+by, §9.5 step 4; D-088's collision-is-a-retry ruling), placed with the
+`TMP_TOKEN_*` family. `atomic.rs` deletes `TOKEN_ATTEMPTS` and imports
+the shared constant (`for _ in 0..TMP_TOKEN_ATTEMPTS` in
+`stage_with_token_budget` — the loop's D-552 form untouched);
+`write_access.rs` deletes `PROBE_ATTEMPTS` and does the same in
+`probe_folder`. Every intra-doc link re-spells to the owning constant
+(atomic's module intro, `stage_with_token_budget`'s doc,
+`write_access`'s module intro and `check_write_access`'s # Errors
+section); `write_access`'s "this module's own bound" claim re-truthed
+to "the crate's one shared bound". The grep oracle holds:
+`grep -rn 'const .*ATTEMPTS' crates/eunomia-fs/src/` matches exactly
+one line — the definition at `temp_files.rs:177`.
+
+New tests (the rule-1 reading 4 pins, each mutation-verified below):
+`temp_files::tests::the_shared_token_attempt_bound_is_three` (the
+value pin at home, in the alphabet-pin posture); `atomic::tests::
+two_collided_attempts_still_leave_the_third_token_a_landing` (≥3);
+`write_access::tests::two_collisions_still_leave_the_probe_a_third_
+answer` (≥3) and `a_fresh_fourth_token_is_beyond_the_probe_budget`
+(≤3). The frozen D-416 fold battery keeps its inputs and assertions
+byte-identical; only its `i % 3` comment's constant citation re-spells
+(reading 5).
+
+Mutation battery (rule 4; the shared constant mutated in
+`temp_files.rs`, the eight collision/budget tests run via nextest, the
+value restored, the set green again):
+
+- 3→2 — RED: the temp_files value pin, `atomic`'s
+  `two_collided_attempts...` (the third token is never tried, the
+  write fails typed) and `write_access`'s
+  `two_collisions_still_leave_the_probe_a_third_answer` (ProbeFailed
+  instead of Ok). GREEN, as predicted: both exhaustion tests (fewer
+  attempts still exhaust) and both single-retry tests (the second
+  attempt is inside any budget ≥ 2) and the probe's fresh-fourth
+  pin (three collisions exhaust a budget of 2 as well).
+- 3→5 — RED: the temp_files value pin, `atomic`'s
+  `exhausted_token_attempts_fail_the_write_with_the_last_attempted_
+name` (the reading-4 prediction confirmed: after the three armed
+  tokens run out, live entropy hands a fresh fourth draw, the write
+  lands, the `expect_err` panics) and `write_access`'s
+  `a_fresh_fourth_token_is_beyond_the_probe_budget` (the probe would
+  answer Ok on attempt 3). GREEN, as predicted: both two-collision
+  tests, both single-retry tests, and the always-colliding exhaustion
+  test (collides at any budget).
+- Pre-mutation baseline check (the reading-4 gap, verified before the
+  pins were written into the plan): the two pre-existing collision
+  batteries alone were known insensitive to 3→2 from reading the
+  seams (`fix_staging_tokens` feeds exact tokens; the probe tests pin
+  the token SEQUENCE, not the count), which is why the pins exist.
+
+Checks (this worktree, synchronous, `CARGO_BUILD_JOBS=2`, gates on
+the real exit status; `pnpm run format:check` initially flagged the
+appended entry — prettier re-indented it, no other file touched, exit
+0 after):
+
+- `cargo fmt --all --check` — 0 (one reflow of the new atomic test's
+  fixture arm applied first);
+- `cargo clippy --workspace --all-targets -- -D warnings` — 0;
+- `cargo nextest run --no-fail-fast --test-threads=4` — 0, 2437
+  tests workspace-wide, 0 failed (eunomia-fs 329: 325 + the four new
+  pins);
+- `cargo test --doc --workspace` — 0 (D-195 chain, .rs in the diff);
+- `cargo deny check` — 0, no new ignores;
+- `pnpm run format:check` — 0;
+- `cargo check --workspace` — 0.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`): APPROVE WITH
+FINDINGS — no P0/P1/P2; the round independently reproduced the
+mutation battery in a scratch copy (3→2 and 3→5 each redden exactly
+the recorded three tests), re-ran the grep oracle, diffed the frozen
+D-416 battery against the base (one comment line) and audited all
+four added tests against the four mandatory checks (all clean; the
+value pin ruled a legitimate decision pin under the file's own
+alphabet-pin precedent). All four P3s taken (this amended commit):
+
+- P3-1 — the 3→2 GREEN list now includes the probe's fresh-fourth
+  pin (three collisions exhaust a budget of 2 as well).
+- P3-2 — the frozen battery's `i % 3` comment no longer cites the
+  mutable constant; it states the freeze itself ("as frozen by
+  D-416; the shared bound is three today"), so the citation stays
+  honest even if the bound ever moves. Battery inputs/assertions
+  still byte-identical.
+- P3-3 — the migrated rationale no longer calls §9.5 step 4 a
+  "three-retry pattern" without the count disclaimer: the doc now
+  states explicitly that §9.5's pattern counts three retries AFTER
+  an initial attempt while this bound is three TOTAL attempts.
+- P3-4 — the reading-4 clause quotes the alphabet-pin TEST's own
+  comment and keeps D-039 for the independent-oracle posture, not
+  as the quote's source.

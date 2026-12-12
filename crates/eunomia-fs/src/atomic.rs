@@ -149,7 +149,7 @@
 //! unpredictability: `create_new` makes a collision an error under
 //! the next token, never corruption, and the sweep recognizes any
 //! grammar-conforming name). A collision retries with a fresh token,
-//! at most [`TOKEN_ATTEMPTS`] times, then fails typed.
+//! at most [`TMP_TOKEN_ATTEMPTS`] times, then fails typed.
 //!
 //! # The streaming primitive (the audit's P2-6, D-557)
 //!
@@ -338,15 +338,8 @@ use eunomia_core::hash::Sha256Hex;
 #[cfg(any(test, feature = "fault-injection"))]
 use crate::fault_injection;
 use crate::free_space::{FreeSpaceError, check_space, free_bytes};
-use crate::temp_files::{TmpNameError, tmp_file_name};
+use crate::temp_files::{TMP_TOKEN_ATTEMPTS, TmpNameError, tmp_file_name};
 use crate::{digest_reader, not_found_is_converged, os_code_of};
-
-/// How many distinct staging names one write may try before giving
-/// up: a `create_new` collision (same folder, same token — a retried
-/// run racing a debris file) tries the next token; three attempts
-/// bound the loop, and the last refusal is reported typed. D-088's
-/// ruling: a collision is an error and a retry, never corruption.
-const TOKEN_ATTEMPTS: usize = 3;
 
 /// What a successful [`write_target_file`] proved about the file on
 /// disk: the target now holds exactly `size` bytes whose SHA-256 is
@@ -650,7 +643,7 @@ where
     let expected_sha256_hex = sha256_hex_of(contents);
 
     // Step 2: stage. `create_new` under the sweep's grammar; a name
-    // collision retries under a fresh token, at most TOKEN_ATTEMPTS
+    // collision retries under a fresh token, at most TMP_TOKEN_ATTEMPTS
     // times in total. Unix opens under the anchored parent handle
     // (the name is the only path the call carries); Windows keeps the
     // pathname create.
@@ -950,7 +943,7 @@ fn canonical_parent_chain_matches(folder: &Path) -> Result<(), io::Error> {
 }
 
 /// Step 2's staging create, the shared token-collision loop (the
-/// audit's P3-4, D-552 reading 4): tries up to [`TOKEN_ATTEMPTS`]
+/// audit's P3-4, D-552 reading 4): tries up to [`TMP_TOKEN_ATTEMPTS`]
 /// distinct tokens under the D-088 grammar, each created by the
 /// handed-in `create` call — an `AlreadyExists` refusal is a
 /// collision (a retried run racing that run's debris), answered with
@@ -981,7 +974,7 @@ where
         }));
     };
     let mut last_collision: Option<(PathBuf, io::Error)> = None;
-    for _ in 0..TOKEN_ATTEMPTS {
+    for _ in 0..TMP_TOKEN_ATTEMPTS {
         let token = next_token();
         // The name is the sweep's grammar or nothing: the builder
         // refuses anything a one-level sweep could not clean (and a
@@ -3731,6 +3724,41 @@ mod tests {
         assert_eq!(
             fs::read(&colliding).expect("the foreign file must never be touched"),
             b"foreign debris"
+        );
+    }
+
+    #[test]
+    fn two_collided_attempts_still_leave_the_third_token_a_landing() {
+        // The budget's width pin (the ≥3 oracle, D-573): two collisions
+        // are retried, and the THIRD token stages and lands. Shrinking
+        // the shared bound to 2 exhausts the loop on the second
+        // collision — the write fails typed and this test reddens (the
+        // mutation check, rule 4); growing it to 5 reddens the
+        // exhaustion test below instead (live entropy rescues the
+        // fourth draw).
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"untouched");
+        // Both colliding tokens spell the SAME name — one fixture file
+        // refuses them both; the third token is fresh.
+        let colliding = dir.path().join(".AGENTS.md.eunomia-abcd1234.tmp");
+        fs::write(&colliding, b"foreign debris").expect("writing the fixture must work");
+        let _tokens = fault_injection::fix_staging_tokens(&["abcd1234", "abcd1234", "0f1e2d6c"]);
+
+        write_target_file(&target, b"abc")
+            .expect("two collisions must both be retried; the third token must land");
+
+        assert_eq!(fs::read(&target).expect("the write must land"), b"abc");
+        assert_eq!(
+            fs::read(&colliding).expect("the foreign file must never be touched"),
+            b"foreign debris",
+            "a collision is an error under the next token, never a clobber"
+        );
+        let mut names = entry_names(dir.path());
+        names.retain(|name| name != "AGENTS.md");
+        assert_eq!(
+            names,
+            [".AGENTS.md.eunomia-abcd1234.tmp"],
+            "the foreign file stays, no second staging file remains"
         );
     }
 
