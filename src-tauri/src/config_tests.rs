@@ -1088,6 +1088,114 @@ fn no_window_forces_devtools() {
 }
 
 #[test]
+fn main_window_is_built_by_the_setup_hook_not_the_config_pass() {
+    // Arrange & Act: the real configuration file the app is built from.
+    let config = tauri_conf();
+    let window = main_window(&config);
+
+    // Assert: `create: false` stops tauri's automatic window build —
+    // the setup hook builds the `main` window itself (lib.rs's
+    // `create_main_window`, T-602/D-570) so the navigation
+    // allow-list (`on_navigation`) is attached, which the config
+    // pass cannot express. An omitted key would default to `true`
+    // (serde's `default_true`, tauri-utils `src/config.rs:1977`):
+    // tauri would build an UNGUARDED window before the hook's
+    // guarded build then fails on the duplicate label — this pin
+    // turns that misconfiguration red before it ever boots.
+    let create = window
+        .get("create")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true);
+    assert!(
+        !create,
+        "the `main` window must keep `create: false`: the hook \
+         builds it so the navigation allow-list is attached \
+         (T-602/D-570) — a config-pass build would come up \
+         unguarded"
+    );
+}
+
+#[test]
+fn the_setup_hook_wires_the_window_with_the_navigation_allow_list() {
+    // Arrange & Act: `lib.rs`, compile-time constant, with line and
+    // block comments stripped so prose about the window cannot
+    // satisfy the pin (the D-143 wiring-pin shape). The markers are
+    // the window-side guard's whole wiring, in file order: the
+    // hook's `create_main_window` call (deleting it — or gating it
+    // behind a mode — leaves every other test green and the app
+    // windowless, the round-1 review's P3-1), the `cfg!(dev)` gate
+    // (swapped for `true`, the dev origin is admitted in
+    // production), the `build.dev_url` read (the value the gate
+    // guards), and the `on_navigation` attach delegating to
+    // `is_app_origin` (the guard itself). The predicate's own
+    // behavior is the `lib.rs` URL table; this pin is the wiring
+    // that takes it to the real webview.
+    let lib = strip_comments(include_str!("lib.rs"));
+    let markers = [
+        "create_main_window(app)?;",
+        "let dev_url = if cfg!(dev) {",
+        "handle.config().build.dev_url.clone()",
+        ".on_navigation(move |url| is_app_origin(url, dev_url.as_ref()))",
+    ];
+    let positions: Vec<usize> = markers
+        .iter()
+        .map(|marker| {
+            assert_eq!(
+                lib.matches(marker).count(),
+                1,
+                "lib.rs must contain `{marker}` exactly once, live (a \
+                 commented-out or duplicated line must not count)"
+            );
+            lib.find(marker)
+                .expect("the exactly-once check above guarantees one match")
+        })
+        .collect();
+
+    // Assert: the guard is wired in the hook, and its pieces stay
+    // together in the builder function — the dev gate before the
+    // URL read it guards, the attach last, on the built window.
+    // Honest boundary, same as the other wiring pins: this proves
+    // the wiring exists and stays wired, not that the webview
+    // honors it — the runtime half is the manual smoke item
+    // (docs/manual-smoke.md section 20) plus D-570's recorded
+    // residual.
+    for pair in positions.windows(2) {
+        assert!(
+            pair[0] < pair[1],
+            "lib.rs must call `create_main_window` in `setup` and wire \
+             the navigation guard inside it (dev gate → dev URL read → \
+             `on_navigation`); marker positions: {positions:?}"
+        );
+    }
+}
+
+#[test]
+fn main_window_never_sets_the_https_scheme_spelling() {
+    // Arrange & Act: the real configuration file the app is built from.
+    let config = tauri_conf();
+    let window = main_window(&config);
+
+    // Assert: `useHttpsScheme` (serde alias `use-https-scheme`,
+    // default `false`, tauri-utils `src/config.rs:2223`) switches
+    // the Windows/Android embedded-assets origin to
+    // `https://tauri.localhost` — which `is_app_origin` deliberately
+    // does NOT admit (D-570 reading 2). Flipping it on would make
+    // the allow-list refuse the app's own first navigation and open
+    // a blank window: this pin turns that flip red here, forcing the
+    // allow-list to be widened consciously instead.
+    for key in ["useHttpsScheme", "use-https-scheme"] {
+        let forced = window.get(key).and_then(|value| value.as_bool());
+        assert!(
+            forced.is_none_or(|value| !value),
+            "the `main` window must not set `{key}: true`: the \
+             navigation allow-list admits the portless `http` spelling \
+             only (D-570) — widening it is a conscious decision, not a \
+             config side effect"
+        );
+    }
+}
+
+#[test]
 fn csp_is_set_and_defaults_to_self() {
     // Arrange & Act: the real configuration file the app is built from.
     let config = tauri_conf();

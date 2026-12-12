@@ -26,7 +26,12 @@
 //!    allow-list, no `src` attribute survives anywhere (SEC-005's
 //!    "External resources are not loaded"; D-022's CSP `img-src 'self'`
 //!    is the browser-side twin of that rule, and its deferred live
-//!    runtime check belongs to the frontend Preview tab task).
+//!    runtime check belongs to the frontend Preview tab task) — and no
+//!    navigation target either: with the `a` tag's attributes removed
+//!    (T-602, D-570), no `href` survives, so a link renders as its
+//!    text, inert by construction (the window-side navigation
+//!    allow-list, `lib.rs`'s `is_app_origin`, is the
+//!    defense-in-depth twin of this rule).
 //!
 //! Riding the same pass (step 1's event stream, T-057) the pipeline
 //! also collects the **warnings** D-15 and §7.3 LIB-002/009…016 ask
@@ -327,13 +332,22 @@ impl<'a> FenceWarnings<'a> {
     }
 }
 
-/// SEC-005's ammonia gate over the rendered HTML. The config, on top of
-/// the crate defaults:
+/// SEC-005's ammonia gate over the rendered HTML. The config, on top
+/// of the crate defaults:
 ///
 /// - `img` is removed from the allowed tags — no `<img>` (and no `src`
 ///   attribute) can survive, whatever produced it. No relative/external
 ///   image policy is needed because no image policy exists (§7.10's
 ///   preview carries text; D-022's CSP holds the browser side).
+/// - The `a` tag's default attributes (`href`, `hreflang` — the whole
+///   default set, ammonia 4.2.5) are removed: the preview is textual
+///   (T-602, D-570), so anchors render as their text with NO target —
+///   a live `a[href]` is a same-frame navigation away from the app
+///   window (the audit's P2), and no scheme filtering could make a
+///   kept `http` href safe. The anchor element itself and ammonia's
+///   forced `rel="noopener noreferrer"` stay; `tauri`'s window-side
+///   navigation allow-list (`is_app_origin`) is the defense-in-depth
+///   twin of this rule.
 /// - Task-list checkboxes get a closed carve-out: `input` joins the
 ///   allowed tags, `disabled`/`checked` are whitelisted as plain
 ///   attributes (boolean attributes of the checkboxes pulldown-cmark
@@ -352,15 +366,17 @@ impl<'a> FenceWarnings<'a> {
 /// contents are removed wholesale (`clean_content_tags`), HTML comments
 /// are stripped (`strip_comments` defaults to `true` in ammonia 4),
 /// URLs are limited to the default safe-scheme set
-/// (`http`/`https`/`mailto`/… — no `javascript:`, no `data:`), every
-/// kept link is forced to `rel="noopener noreferrer"` (`link_rel`), and
-/// `class` is not an allowed attribute, so even the code-fence language
-/// class of the render is dropped (the MVP preview styles fenced code
-/// as plain `<pre><code>`; no highlighting is in scope).
+/// (`http`/`https`/`mailto`/… — no `javascript:`, no `data:` — now
+/// moot for `a`, whose attributes are gone above, but the scheme set
+/// still guards every other attribute ammonia may keep), and `class`
+/// is not an allowed attribute, so even the code-fence language class
+/// of the render is dropped (the MVP preview styles fenced code as
+/// plain `<pre><code>`; no highlighting is in scope).
 fn sanitize(html: String) -> String {
     ammonia::Builder::new()
         .rm_tags(&["img"])
         .add_tags(&["input"])
+        .rm_tag_attributes("a", &["href", "hreflang"])
         .add_tag_attributes("input", &["disabled", "checked"])
         .add_tag_attribute_values("input", "type", &["checkbox"])
         .clean(&html)
@@ -562,23 +578,55 @@ mod tests {
     }
 
     #[test]
-    fn a_link_keeps_its_href_with_the_noopener_rel() {
-        // Arrange: links are the one external reference the preview
-        // keeps — inert on their own (nothing loads until clicked).
+    fn a_mailto_link_is_reduced_to_its_text() {
+        // Arrange: a `mailto:` target — a SAFE scheme in ammonia's
+        // default set, so the scheme gate alone would keep its href;
+        // the attribute gate (T-602, D-570) is scheme-agnostic and
+        // must drop it like every other, making "no href of ANY
+        // scheme" exact (the round-1 review's P3-7).
+        let html = preview("[write](mailto:someone@example.com)").html;
+
+        // Assert: no href, no address anywhere, the text survives
+        // with the forced rel on the inert anchor.
+        assert!(
+            !html.contains("href=") && !html.contains("mailto") && !html.contains("example.com"),
+            "no link attribute or target survives, whatever the scheme: {html}"
+        );
+        assert!(
+            html.contains(">write</a>"),
+            "the link text survives: {html}"
+        );
+        assert!(
+            html.contains("<a rel=\"noopener noreferrer\">"),
+            "the anchor keeps the noopener rel: {html}"
+        );
+    }
+
+    #[test]
+    fn an_http_link_is_reduced_to_its_text() {
+        // Arrange: a Markdown link with a SAFE-scheme target — the
+        // one external-reference form whose href the scheme gate
+        // lets through. T-602 (D-570): the preview is textual by
+        // spec, so even a safe-scheme href must not survive — a
+        // live `a[href]` is a same-frame navigation away from the
+        // app window (the audit's P2: the UI is replaced by the
+        // remote page until restart). The anchor element stays
+        // (the text is the preview's content), the href does not.
         let html = preview("[docs](https://example.com/guide)").html;
 
-        // Assert: the href survives with the forced `rel` (ammonia's
-        // `link_rel` default) — the pieces, not the attribute order,
-        // are pinned.
+        // Assert: no href anywhere (the scheme gate alone would
+        // have kept this one), no trace of the target URL, the link
+        // text survives inside the anchor, and ammonia's forced
+        // `rel` still rides the (now inert) anchor.
         assert!(
-            html.contains("href=\"https://example.com/guide\""),
-            "the link target survives: {html}"
-        );
-        assert!(
-            html.contains("rel=\"noopener noreferrer\""),
-            "every link carries the noopener rel: {html}"
+            !html.contains("href=") && !html.contains("example.com") && !html.contains("guide"),
+            "no link target may survive anywhere: {html}"
         );
         assert!(html.contains(">docs</a>"), "the link text survives: {html}");
+        assert!(
+            html.contains("<a rel=\"noopener noreferrer\">"),
+            "the anchor keeps the noopener rel: {html}"
+        );
     }
 
     #[test]
@@ -616,38 +664,51 @@ mod tests {
         // it a pre-built HTML string. Covers every policy lever the
         // gate documents: script/style content dropping, img removal,
         // event-handler stripping, comment stripping, the URL-scheme
-        // gate (`javascript:` and the `data:` smuggler), a
-        // non-allowlisted element (iframe), and the checkbox carve-out's
-        // negative half — a non-checkbox `type` is dropped, so no
-        // useful `<input>` survives this gate.
+        // gate (`javascript:` and the `data:` smuggler), the T-602
+        // attribute gate — a SAFE-scheme `href` (http) and a
+        // `hreflang` are dropped with the hostile ones, because the
+        // preview's anchors are inert by D-570 — a
+        // non-allowlisted element (iframe), and the checkbox
+        // carve-out's negative half — a non-checkbox `type` is
+        // dropped, so no useful `<input>` survives this gate.
         let hostile = "<script>alert(1)</script><img src=x onerror=alert(1)>\
 <p onclick=\"x\">hi</p><!-- c --><a href=\"javascript:alert(1)\">link</a>\
 <a href=\"data:text/html,<script>alert(2)</script>\">d</a>\
+<a href=\"https://phish.example/guide\" hreflang=\"en\">p</a>\
 <iframe src=\"https://evil.example/frame\"></iframe>\
 <input type=\"text\" value=\"smuggled\">";
 
         // Act
         let cleaned = sanitize(hostile.to_owned());
 
-        // Assert: nothing executable, loadable or smuggled survives —
-        // the script payloads and the hostile hrefs (`javascript:` and
-        // the `data:` smuggler) are gone with their attributes, the
-        // iframe is gone, the input's `type="text"` (outside the
-        // value-pinned carve-out) and its `value` are dropped — while
-        // the harmless text, its paragraph and the href-less anchors
-        // (with ammonia's forced `rel`, the crate's every-anchor
-        // default) are kept.
+        // Assert: nothing executable, loadable, smuggled or
+        // navigable survives — the script payloads and the hostile
+        // hrefs (`javascript:`, the `data:` smuggler, and the
+        // safe-scheme http href alike — no `href` of ANY scheme
+        // survives, nor does `hreflang`) are gone with their
+        // attributes, the iframe is gone, the input's `type="text"`
+        // (outside the value-pinned carve-out) and its `value` are
+        // dropped — while the harmless text, its paragraph and the
+        // href-less anchors (with ammonia's forced `rel`, the
+        // crate's every-anchor default) are kept.
         assert_eq!(
             cleaned,
             "<p>hi</p>\
 <a rel=\"noopener noreferrer\">link</a>\
 <a rel=\"noopener noreferrer\">d</a>\
+<a rel=\"noopener noreferrer\">p</a>\
 <input>",
             "the gate: {cleaned}"
         );
         assert!(
             !cleaned.contains("alert") && !cleaned.contains("javascript"),
             "no script payload or hostile scheme: {cleaned}"
+        );
+        assert!(
+            !cleaned.contains("href")
+                && !cleaned.contains("hreflang")
+                && !cleaned.contains("phish"),
+            "no link attribute or target survives, whatever the scheme: {cleaned}"
         );
         assert!(
             !cleaned.contains("evil.example") && !cleaned.contains("iframe"),

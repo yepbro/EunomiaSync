@@ -582,6 +582,33 @@ pub fn run() {
         .setup(move |app| {
             builder.mount_events(app);
 
+            // The main window, built HERE rather than by tauri's
+            // config-window pass (T-602, D-570): the config
+            // declaration stays the single source for the window's
+            // facts (`label`/`title`/sizes/`preventOverflow`, still
+            // pinned by `config_tests.rs`), but `create: false`
+            // stops the automatic build so the webview is created
+            // through [`create_main_window`] — with the navigation
+            // allow-list the config path cannot express
+            // (`WebviewWindowBuilder::from_config` +
+            // `on_navigation`, the pattern the `WindowConfig::create`
+            // doc itself prescribes). With no handler of our own,
+            // every navigation falls through to the plugins' hook,
+            // which allows all — a link click in a preview could
+            // replace the window with a remote page (the audit's P2:
+            // the UI lost until restart, a sync running unseen). Now
+            // every top-level navigation — the initial page load
+            // included, wry runs the handler for it too — is checked
+            // against [`is_app_origin`]. FIRST in the hook, before
+            // any early return: every mode (the healthy path, the
+            // corrupt-database recovery return, the parked-refusal
+            // returns below) opens into its own UI. A build failure
+            // aborts the launch through the hook's `Err` — the same
+            // failure class a config-window build failure had (tauri
+            // panics in the event loop's `Ready` handler with the
+            // cause, D-027's reporting path).
+            create_main_window(app)?;
+
             // Data directory (spec §5.5): resolve `app_local_data_dir()`
             // and create the layout (`db/`, `db-backups/`, `backups/`,
             // `logs/`) before any of the app's own code reads or writes
@@ -1157,6 +1184,107 @@ fn install_macos_quit_menu<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()>
     app.set_menu(menu).map(|_| ())
 }
 
+/// Builds the `main` window from its `tauri.conf.json` declaration,
+/// with the navigation allow-list attached (T-602, D-570).
+///
+/// The declaration is found by label, not position — the array may
+/// grow (the UI-002 modal windows are planned), and a missing `main`
+/// window is a config-integrity failure that aborts the launch
+/// through the setup hook's `Err` (the typed
+/// [`tauri::Error::WindowNotFound`], the same abort class a
+/// config-window build failure had before `create: false`). The
+/// window itself is built exactly as tauri's own config pass would
+/// build it (`WebviewWindowBuilder::from_config`) — same label,
+/// title, sizes, `preventOverflow` — with one addition the config
+/// path cannot express: `on_navigation`, the closure that decides
+/// every top-level navigation. The closure delegates to
+/// [`is_app_origin`] with the dev URL the config carries in dev
+/// builds (`cfg!(dev)` — the alias tauri-build emits into this
+/// crate — gates it, so a production build never admits the dev
+/// server's origin); `build()` is what sends the creation to the
+/// event loop, so a failure surfaces here, not later at first
+/// paint.
+fn create_main_window<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
+    let handle = app.handle();
+    let Some(window) = handle
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .cloned()
+    else {
+        // A config without the `main` window declaration: nothing
+        // this hook could open, and every mode below expects a
+        // window — the honest abort, not a silent headless session.
+        return Err(tauri::Error::WindowNotFound);
+    };
+    // The dev URL enters the allow-list only in dev builds (D-570
+    // reading 3): read from the merged config, never hardcoded —
+    // `cfg!(dev)` is tauri-build's alias, so a release build passes
+    // `None` and the dev origin stays refused there.
+    let dev_url = if cfg!(dev) {
+        handle.config().build.dev_url.clone()
+    } else {
+        None
+    };
+    tauri::WebviewWindowBuilder::from_config(handle, &window)?
+        .on_navigation(move |url| is_app_origin(url, dev_url.as_ref()))
+        .build()
+        .map(|_| ())
+}
+
+/// The navigation allow-list (T-602, D-570): `true` only for the
+/// origins the app itself is served from.
+///
+/// Admitted, under either production spelling of the embedded-assets
+/// origin (`protocol::origin`, tauri 2.12.6 `src/protocol/mod.rs:
+/// 32-40`): `tauri://localhost` (macOS, Linux) and
+/// `http://tauri.localhost` (Windows, Android) — matched by scheme
+/// and host, port-free (custom-protocol origins carry no port) and
+/// path-free (any path under the origin is the app's own document;
+/// the initial load and reloads carry real paths). Admitted in dev
+/// builds only: the dev server's origin, matched by scheme, host and
+/// port — a different port is a different origin, and the dev URL is
+/// whatever `build.devUrl` says (passed in by the caller, `None` in
+/// production).
+///
+/// Everything else is refused — `https://example.com`, an
+/// `http://tauri.localhost.evil.example` suffix trick, a
+/// `tauri://`-schemed URL with a foreign host, the assets hosts
+/// WITH a port (`tauri://localhost:9999` is a different URL — on
+/// `http` a loopback network address), the dev origin with the
+/// wrong port or in a production build, `mailto:`, `file:`,
+/// `about:`, every scheme a hostile link could carry. The list is
+/// deliberately exactly these origins: `https://tauri.localhost`
+/// (the `useHttpsScheme` spelling) is NOT admitted — this config
+/// never sets that key, and if it ever does the first navigation is
+/// refused and the window opens blank: a loud failure D-570 points
+/// at, not a silent widening here.
+fn is_app_origin(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool {
+    match (url.scheme(), url.host_str()) {
+        // The embedded-assets origin, both platform spellings — and
+        // portless, as the origin is: a custom-protocol URL with a
+        // port (`tauri://localhost:9999`, `http://tauri.localhost:9999`)
+        // is a DIFFERENT URL, not this origin, and is refused (the
+        // review's round-1 P2-2: on `http` it would be a loopback
+        // network URL, whatever local server listens there).
+        ("tauri", Some("localhost")) | ("http", Some("tauri.localhost"))
+            if url.port().is_none() =>
+        {
+            true
+        }
+        // The dev server's origin, when the caller carries one.
+        _ => matches!(
+            dev_url,
+            Some(dev)
+                if url.scheme() == dev.scheme()
+                    && url.host_str() == dev.host_str()
+                    && url.port() == dev.port()
+        ),
+    }
+}
+
 /// The session's state services — the dirty recalculation, the
 /// target-file watch, the availability recheck and the daily
 /// retention task — and their one-shot start.
@@ -1574,6 +1702,116 @@ mod startup_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The navigation allow-list table (T-602, D-570): every URL the
+    /// `on_navigation` closure will ever be asked about, through the
+    /// pure function the closure delegates to. The table is the
+    /// policy's whole surface — the app's own origins under both
+    /// production spellings (with paths: the initial load and
+    /// reloads carry real paths), the dev URL (read from
+    /// `tauri.conf.json`, as the dev build reads it) and the same
+    /// URL with a path, admitted only with the dev pass, and the
+    /// refusals: remote http(s), the `tauri.localhost` host-suffix
+    /// trick, the https spelling of the assets origin
+    /// (`useHttpsScheme` is never set here), a same-scheme foreign
+    /// host, the assets origin WITH a port (round 1's P2-2), the
+    /// dev origin's host with a wrong port, with no port, or with a
+    /// foreign host, and the classic hostile schemes a preview link
+    /// could carry. Mutating the predicate to `true` (or loosening
+    /// one arm) turns this red — that is the test's falsifiability
+    /// proof.
+    #[test]
+    fn the_navigation_allow_list_admits_only_the_app_origins() {
+        // Arrange: the dev URL exactly as a dev build reads it —
+        // from the same config file the app is built from
+        // (`build.devUrl`), not a hand-typed literal, so a port
+        // change in the config moves the fixture with it (the
+        // round-1 review's P3-2) — and a URL parser helper.
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("tauri.conf.json must parse as JSON");
+        let dev_url: tauri::Url = conf["build"]["devUrl"]
+            .as_str()
+            .expect("tauri.conf.json must carry build.devUrl")
+            .parse()
+            .expect("build.devUrl must parse as a URL");
+        let url = |raw: &str| -> tauri::Url {
+            raw.parse()
+                .unwrap_or_else(|error| panic!("`{raw}` must parse as a URL: {error}"))
+        };
+
+        // Assert: the admitted URLs — the embedded-assets origin
+        // under both spellings, with and without paths, in BOTH
+        // modes (production never loses its own origins); the dev
+        // URL and the same URL with a path, only when the dev URL
+        // is carried (the dev build's pass).
+        for raw in [
+            "tauri://localhost".to_owned(),
+            "tauri://localhost/index.html".to_owned(),
+            "http://tauri.localhost/".to_owned(),
+            "http://tauri.localhost/index.html".to_owned(),
+        ] {
+            let allowed = &url(&raw);
+            assert!(
+                is_app_origin(allowed, None) && is_app_origin(allowed, Some(&dev_url)),
+                "`{raw}` is the app's own origin and must be admitted, \
+                 with or without a dev URL: production never refuses \
+                 its own assets origin"
+            );
+        }
+        for raw in [
+            dev_url.as_str().to_owned(),
+            dev_url
+                .join("index.html")
+                .expect("joining a path onto the dev URL must work")
+                .to_string(),
+        ] {
+            assert!(
+                is_app_origin(&url(&raw), Some(&dev_url)),
+                "`{raw}` is the dev server's origin and must be admitted \
+                 in a dev build"
+            );
+            assert!(
+                !is_app_origin(&url(&raw), None),
+                "`{raw}` must stay refused without the dev pass: a \
+                 production build never admits the dev server"
+            );
+        }
+
+        // Assert: the refused URLs — none of them may pass in either
+        // mode. Remote pages in both schemes; the host-suffix
+        // forgery (`tauri.localhost.evil.example` is NOT the
+        // `tauri.localhost` host); the `useHttpsScheme` spelling of
+        // the assets origin (never enabled by this config); the
+        // `tauri` scheme with a foreign host; the assets origin WITH
+        // A PORT (a different URL — on `http` a loopback network
+        // URL, round 1's P2-2); the dev origin's host with a wrong
+        // port, with no port, or with a foreign host; and the
+        // schemes a hostile preview link could carry.
+        for raw in [
+            "https://example.com/",
+            "http://example.com/",
+            "http://tauri.localhost.evil.example/",
+            "https://tauri.localhost/",
+            "tauri://other-host/",
+            "http://tauri.localhost:9999/",
+            "tauri://localhost:9999/",
+            "http://localhost:9999/",
+            "http://localhost/",
+            "http://sub.localhost/",
+            "mailto:someone@example.com",
+            "about:blank",
+            "javascript:alert(1)",
+            "data:text/html;base64,PHNjcmlwdD4=",
+            "file:///etc/passwd",
+        ] {
+            let refused = &url(raw);
+            assert!(
+                !is_app_origin(refused, None) && !is_app_origin(refused, Some(&dev_url)),
+                "`{raw}` is not an app origin and must be refused by \
+                 the navigation allow-list, in either mode"
+            );
+        }
+    }
 
     /// Regenerates `src/bindings.ts` so `cargo test` keeps the committed
     /// bindings in sync with the Rust command definitions. Run

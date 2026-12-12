@@ -92178,3 +92178,230 @@ folded into this amended commit, the chain re-run:
 - P3-2 (taken, optional): the note's label wording disambiguated —
   the bounds are UPPER bounds and the label bound counts the TOTAL
   length, spaces included.
+
+### D-570 — T-602: preview links go inert at the sanitizer (`rm_tag_attributes("a", …)`) and the main window gains a navigation allow-list — the config window turns `create: false` and the setup hook builds it from Rust over `is_app_origin` — 2026-12-12
+
+Source: the 2026-12-10 backend audit, part 4
+(`.opencode/review/2026-12-10-backend/part-4-shell-ipc.md`, P2
+`webview-navigation-unguarded-preview-links-live`): ammonia's default
+keeps live `a[href]` (ammonia 4.2.5 `src/lib.rs:391-393`), and nothing
+stops the main webview from navigating away — with no navigation
+handler the manager's wrapper falls through to the plugins' hook,
+which answers `true` (tauri 2.12.6 `src/manager/webview.rs:601-627`,
+`src/plugin.rs:93-97`). A click on a link in the Preview tab or the
+File-preview modal replaces the app window — no address bar, the
+app's own chrome — with the remote page. No IPC leaks (the capability
+has no `remote` entry), but the UI is lost until restart while a sync
+may run unseen. Fix: both halves, defense in depth — inert links at
+the sanitizer, an origin allow-list at the window.
+
+Readings (rule 1; each fork was open to more than one form):
+
+1. **Strip the `a` attributes, not the tag.** The audit prescribes
+   `.rm_tag_attributes("a", &["href", "hreflang"])` and that spelling
+   is taken: the anchor element survives (its text is the preview's
+   content — the preview is textual by spec, §7.3's "Preview" tab
+   renders text), while the whole default `a` attribute set —
+   exactly `href`/`hreflang`, ammonia 4.2.5 `src/lib.rs:391-393` —
+   is removed (the default `tag_attribute_values` map is empty,
+   `src/lib.rs:447`, so the disjunction's other arm admits nothing
+   back). Removing the tag outright (`rm_tags("a")`) would drop the
+   element and restyle the text for no additional safety; ammonia's
+   own doc example for `rm_tag_attributes` is precisely this
+   href-less anchor shape (`src/lib.rs:780-784`). The forced
+   `rel="noopener noreferrer"` stays — `link_rel` applies to every
+   anchor (pinned by the direct-sanitizer test).
+2. **The allow-list's shape.** `is_app_origin(url, dev_url)` admits
+   exactly three origins: the embedded-assets origin in both
+   spellings — `tauri://localhost` (macOS/Linux) and
+   `http://tauri.localhost` (Windows/Android), `protocol::origin`,
+   tauri 2.12.6 `src/protocol/mod.rs:32-40` — matched by scheme+host
+   AND portless (round-1 review P2-2: a ported
+   `http://tauri.localhost:9999` is a different URL — a loopback
+   network address on `http`; the real assets URLs carry no port),
+   path-free (any path under the origin is the app's own document;
+   the initial load and reloads carry real paths), and the dev URL,
+   matched by scheme+host+port (a different port is a different
+   origin). `https://tauri.localhost`
+   is deliberately NOT admitted: it exists only under
+   `useHttpsScheme`, which this config never sets — a
+   `config_tests.rs` pin keeps that key unset so the flip is red
+   here, not a blank window at boot; if it is ever flipped
+   consciously, the allow-list must be widened with it. No scheme
+   wildcard, no host suffix match: `http://tauri.localhost.evil.example` and
+   `http://sub.localhost` are refused.
+3. **How the dev URL is determined.** Admission is gated by
+   `cfg!(dev)` — the alias tauri-build emits into THIS crate
+   (tauri-build 2.7.5 `src/lib.rs:727`, `cfg_alias("dev", is_dev())`
+   over the tauri crate's `cargo:dev` links instruction) — and the
+   URL VALUE is `app.config().build.dev_url` (`Option<Url>`,
+   tauri-utils 2.10.3 `src/config.rs:3853`), read from the merged
+   config, never hardcoded: production builds pass `None`, so the
+   dev URL never enters the allow-list there.
+4. **`create: false`, config stays the single source.** The config
+   window declaration stays (label/title/sizes/`preventOverflow`
+   — still pinned by `config_tests.rs`); `create: false` only stops
+   tauri's automatic build (tauri filters `w.create`, 2.12.6
+   `src/app.rs:2691`; the serde default is `true`, tauri-utils
+   `src/config.rs:1977,2412`), and the hook builds the window itself
+   through `WebviewWindowBuilder::from_config` + `on_navigation` +
+   `build` — the exact pattern the `WindowConfig::create` doc
+   prescribes (tauri-utils `src/config.rs:1966-1976`). The window is
+   built at the TOP of the hook (right after `mount_events`), so
+   every mode keeps its window — the healthy path, the
+   corrupt-database recovery return, the two parked-refusal returns
+   below it all open into their own UI.
+5. **Where the navigation test lives.** The allow-list is a pure
+   function, unit-tested over a URL table in `lib.rs`'s test module
+   (`is_app_origin`); the `on_navigation` closure is a one-line
+   delegate to it, and the WINDOW-SIDE WIRING (the hook's
+   `create_main_window(app)?` call, the `cfg!(dev)` gate, the
+   `build.dev_url` read, the `on_navigation` attach) is pinned by a
+   comment-stripped text pin in `config_tests.rs`, the house
+   wiring-pin shape — a wiring bug is red there, not undetected
+   (round-1 review P3-1). A real navigation is not drivable on the
+   mock runtime (MockRuntime has no webview policy machinery), and
+   no `verify-eunomia` skill exists yet (`create-verification-skill`
+   has not run; checked `.opencode/skills/`), so the runtime half
+   — the audit's "click does not navigate" acceptance — is the
+   manual smoke item (docs/manual-smoke.md, section 20), which
+   honestly observes the COMPOSITE outcome: the sanitizer has
+   already removed the `href`, so the click is not a navigation
+   request at all, and provoking a REAL navigation against the
+   guard (a dev-build trigger, the inspector's `location.assign`)
+   is the recorded RESIDUAL the future verify skill inherits
+   (round-1 review P2-1's reword path, taken over the devtools
+   trigger: an inspector-driven step in a release checklist would
+   test the engine, not the app a user runs).
+
+API facts verified in the installed sources (rule 2):
+`WebviewWindowBuilder::from_config(manager, &WindowConfig) -> Result<Self>`
+(tauri 2.12.6 `src/webview/webview_window.rs:150`); `on_navigation<F:
+Fn(&Url) -> bool + Send + 'static>` (`webview_window.rs:266-269`,
+false cancels, tauri's doc example is the dev-gated scheme check);
+the manager runs the user handler before the plugin hooks
+(`src/manager/webview.rs:601-627`); navigation handlers fire for
+every top-level navigation, the initial page load included, on all
+three shipped backends (wry 0.57.2: webkitgtk `decide_policy`/
+`NavigationAction`, `src/webkitgtk/mod.rs:562-592`; WebView2
+`NavigationStarting`, `src/webview2/mod.rs:754-773`; WKWebView
+`webView:decidePolicyForNavigationAction:`,
+`src/wkwebview/class/wry_navigation_delegate.rs:56-62` and
+`:118-123` — the round-1 review's P3-4) — the allow-list MUST admit
+the app's own first URL or the window would open blank; the
+single-instance ordering is unchanged (the plugin initializes in
+`Builder::build`, the internal setup — config windows plus the user
+hook — runs on the `Ready` event, `src/app.rs:1442-1446`, so a
+second instance still exits before any window exists).
+
+Solution (what landed):
+
+- `markdown.rs`: `sanitize` gains
+  `.rm_tag_attributes("a", &["href", "hreflang"])` — the second
+  gate's policy now holds even against markup that bypassed the
+  escaping transform: no `href` (of any scheme — `javascript:`,
+  `data:` AND the safe `http`/`mailto` alike, each pinned) and no
+  `hreflang` survive anywhere in the preview HTML; the anchor's
+  text survives. The old pin `a_link_keeps_its_href_with_the_
+noopener_rel` is REPLACED by `an_http_link_is_reduced_to_its_text`
+  — this task inverts that pin's premise (the audit's fix), and the
+  `rel` half of the old pin is kept in the new one; the
+  direct-sanitizer hostile input gains a safe-scheme `href` and a
+  `hreflang` anchor so the gate-2 defense-in-depth half is pinned
+  per gate; `a_mailto_link_is_reduced_to_its_text` (round 1's P3-7)
+  makes "any scheme" exact.
+- `lib.rs`: `create_main_window(app)` (setup-hook top) builds the
+  `main` window from its config declaration with the navigation
+  allow-list; `is_app_origin(url, dev_url)` is the tested predicate
+  (portless assets arm — round 1's P2-2; the dev URL's table rows
+  are derived from `tauri.conf.json`'s `build.devUrl`, round 1's
+  P3-2); the dev URL is `cfg!(dev)`-gated
+  `app.config().build.dev_url`. A build failure aborts the launch
+  through the hook's `Err` — the same failure class a
+  config-window build failure had (tauri panics in the `Ready`
+  handler, D-027's reporting path).
+- `tauri.conf.json`: the `main` window gains `"create": false`.
+- `config_tests.rs` (round 1's P3-1): three pins —
+  `main_window_is_built_by_the_setup_hook_not_the_config_pass`
+  (`create: false`), `the_setup_hook_wires_the_window_with_the_
+navigation_allow_list` (the comment-stripped wiring pin: the
+  hook's call, the dev gate, the `build.dev_url` read, the
+  `on_navigation` attach), and
+  `main_window_never_sets_the_https_scheme_spelling` (the
+  `useHttpsScheme` absent-key pin behind reading 2's refusal).
+- `docs/spec.md` (§13's SEC-005 row — not the §7.10 command note,
+  corrected per round 1's P3-3): links are inert — no `href`
+  survives the sanitizer, a link renders as its text — and the
+  window's navigation handler refuses every origin but the app's
+  own.
+- `docs/ARCHITECTURE.md`: the Data-directory parenthetical (the
+  hook builds the window itself now), the fallible-steps list (the
+  window build joins it), the Storage sentence (reworded to the
+  `Ready`-handler boundary, round 1's P3-5), and the
+  window/navigation guard paragraph in the shell section.
+- `docs/manual-smoke.md`: section 20 — click an http link in a
+  preview; the window must not navigate (the composite outcome,
+  with the real-navigation residual stated, round 1's P2-1).
+
+Follow-ups: the frontend half (a click interceptor in
+`MarkdownPreview.vue`) is unnecessary now that no `href` survives —
+the audit's Part-5 note about it is closed by this change. One
+residual goes to the orchestrator in the task report for its board
+card (round 1's P2-1; the executor never touches the board — the
+card is the main session's to create): when the
+`verify-eunomia` skill is generated, it should inherit
+manual-smoke §20's real-navigation half (a dev-build trigger or the
+inspector's `location.assign`), so the window guard's runtime
+behavior is provoked directly, not only through the composite
+click.
+
+Falsifiability (rule 4, each mutation run and reverted):
+
+- removing `.rm_tag_attributes("a", …)` reddens both
+  `an_http_link_is_reduced_to_its_text` and
+  `the_sanitizer_itself_strips_hostile_markup`;
+- mutating `is_app_origin` to `true` reddens
+  `the_navigation_allow_list_admits_only_the_app_origins`;
+- dropping the portless guard on the assets arm reddens the same
+  table (round 1's P2-2 rows);
+- deleting the hook's `create_main_window(app)?` call reddens the
+  `config_tests.rs` wiring pin (round 1's P3-1);
+- flipping `create` back to `true` (or dropping the key) reddens
+  `main_window_is_built_by_the_setup_hook_not_the_config_pass`.
+
+Checks: the card's chain, all exit-code gated, green on the
+amended tree — `cargo fmt --all`; `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings`; `CARGO_BUILD_JOBS=2
+cargo nextest run --workspace --no-fail-fast --test-threads=4`;
+`cargo test --doc --workspace`; `cargo deny check`; `pnpm run
+format:check`; `cargo check --workspace`. No frontend file was
+touched — the lint/typecheck/test front-half of the chain does not
+apply, and `src/bindings.ts` is unchanged (the command surface did
+not move; the committed-bindings pin stays green).
+
+Review rounds (both rounds' findings folded into this entry and the
+amended commit, re-verified):
+
+- Round 1 (`opencode-go/deepseek-v4.1-flash`, verdict
+  "request-changes", no P0/P1): P2-1 — the manual-smoke item
+  claimed to exercise the window-side half, but the sanitizer makes
+  the click a non-navigation; taken the reword path (the item
+  observes the composite outcome, the real-navigation residual
+  recorded here) plus the P3-1 wiring pin covering the
+  wiring-bug-detection half. P2-2 — the assets arm admitted any
+  port; the arm is now portless (`url.port().is_none()`) with two
+  port rows in the table. P3-1 — the wiring pin and the
+  `useHttpsScheme` absent-key pin added. P3-2 — the table's dev-URL
+  rows are derived from `tauri.conf.json`'s `build.devUrl`. P3-3 —
+  the spec edit's location corrected (§13 SEC-005, not the §7.10
+  note). P3-4 — the WKWebView initial-load citation added. P3-5 —
+  the Storage timing claim reworded to the `Ready`-handler boundary
+  (true in dev and production). P3-6 — the window build joined the
+  fallible-steps list. P3-7 — the `mailto:` sanitizer row added.
+- Round 2 (`opencode-go/hy4-flash`, verdict "approve", no P0/P1/
+  P2): one non-blocking P3 — this entry's follow-up sentence
+  claimed a board action ("reported to the board") that had not
+  happened (the card is the main session's to create); reworded to
+  the honest "goes to the orchestrator in the task report for its
+  board card". Every round-1 disposition verified in place; the
+  API citations re-checked against the installed sources.

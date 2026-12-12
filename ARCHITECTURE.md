@@ -763,6 +763,26 @@ the Rust side:
   manual smoke runs and the CI build matrix; the handler's window
   selection and missing-window case are unit-tested on the mock runtime.
 
+The `main` window is built by the `setup` hook, not by tauri's config
+pass (T-602, DECISIONS.md D-570): the `tauri.conf.json` declaration
+keeps the window's facts (label, title, sizes, `preventOverflow`) but
+carries `create: false`, and `create_main_window` builds it at the
+hook's top — before every mode's early return — through
+`WebviewWindowBuilder::from_config` with `on_navigation` attached, the
+one thing the config path cannot express. The handler delegates to
+`is_app_origin`, an allow-list of exactly the app's own origins
+(`tauri://localhost`, `http://tauri.localhost` — portless both, a
+ported URL is a different origin — and in dev builds the configured
+dev URL, port-exact): every top-level navigation — the initial page
+load included — outside those origins is cancelled, so a click on a
+link in a preview (the preview's links are already inert at the
+sanitizer, same decision) can never replace the app window with a
+remote page. The allow-list is unit-tested over a URL table, the
+hook wiring by a text pin in `config_tests.rs`; the live click is a
+manual smoke item (docs/manual-smoke.md, section 20), with the
+real-navigation residual recorded in D-570 for the future verify
+skill.
+
 The updater initializes from the live `plugins.updater` section
 (DECISIONS.md D-023, D-229): the embedded minisign public key and the one
 endpoint of the app's single update channel (stable, REL-004). Everything
@@ -786,13 +806,16 @@ any of the app's own code touches the directory, `src-tauri/src/data_dirs.rs`
 (`ensure_data_layout`) creates the root and its four subdirectories —
 `db/`, `db-backups/`, `backups/`, `logs/` — idempotently, so a first run,
 a restart and a partially deleted layout all converge to the same
-structure. (Tauri builds the config-declared windows before the `setup`
-hook runs, and their WebView data sits under this root on Windows and
-Linux, so the webview layer may create the root first; the layout step is
-idempotent, so that is harmless.) The per-OS path table is pinned by
+structure. (The `main` window is built by the hook itself — the
+config declaration carries `create: false` and `create_main_window`
+builds it at the hook's top, T-602/DECISIONS.md D-570 — so its WebView
+data still sits under this root on Windows and Linux, and the webview
+layer may create the root first; the layout step is idempotent, so that
+is harmless.) The per-OS path table is pinned by
 `config_tests.rs` (bundle identifier plus the unset
 `appDirectoriesOverride`), and the `setup` wiring — including that the
-fallible steps (path resolution, layout creation, config loading)
+fallible steps (the window build, path resolution, layout creation,
+config loading)
 propagate with `?` — by a text pin there. `config.toml` is
 not created by the layout — it is the config task's job (spec 5.8,
 SYS-011), which only needs the directory to exist first. Logs live in
@@ -1027,7 +1050,11 @@ logged through the facade (`logging::db_backup_daily_failed`, a
 `logging::db_backup_daily` `info` line, an existing same-day copy
 gets none), and every later command runs normally. The step runs
 synchronously in `setup`, so the first launch of a day pays one
-full-copy `VACUUM INTO` of I/O before the window exists — ERR-001's
+full-copy `VACUUM INTO` of I/O before the event loop leaves the
+`Ready` handler (the whole `setup` — the window build above included
+— runs inside it; whatever the webview loads next, the production
+assets through the custom protocol or the dev build's page from the
+external Vite server, is served only after it returns) — ERR-001's
 own cost, not a hang. These
 file-log lines remain the whole journal of daily-copy creation: the
 `action_log` journal exists (T-026), but LOG-001..004's "backup

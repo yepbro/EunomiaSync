@@ -1261,6 +1261,50 @@ restore a real `AGENTS.md` (one more sync after deleting the project,
 or a manual write) if the repo is to be reused, and drop the scratch
 repo with the scenario section's common-preparation cleanup.
 
+## 20. A preview link cannot navigate the window away (any OS)
+
+Source: D-570 (T-602, the 2026-12-10 backend audit part 4's P2
+`webview-navigation-unguarded-preview-links-live`), spec §13 SEC-005.
+The unit suite proves the two halves against code the mock runtime
+can drive: the sanitizer drops every `a` `href`/`hreflang`
+(`markdown.rs`), the allow-list predicate admits only the app's own
+origins (`lib.rs`'s `is_app_origin` over a URL table), and the
+window-side WIRING (the hook's `create_main_window` call, the
+`cfg!(dev)` gate, the `on_navigation` attach) is pinned by the text
+pin in `config_tests.rs`. This run observes the COMPOSITE outcome a
+real user gets — clicking a rendered link does nothing — which is
+the acceptance the audit asks for. Honest boundary (recorded in
+D-570 as the window-half residual): because the sanitizer has
+already removed the `href`, the click is not a navigation request at
+all, so this item does not by itself drive the webview's policy
+machinery (webkitgtk's `decide_policy`, WebView2's
+`NavigationStarting`, WKWebView's `decidePolicyForNavigationAction`);
+provoking a REAL navigation against the guard (a dev-build trigger
+or the inspector's `location.assign`) is the residual the future
+`verify-eunomia` skill inherits (no such skill exists yet; checked
+`.opencode/skills/`).
+
+**Prepare.** App running with one project and its target file synced.
+An instruction (or the target file's own text) carrying a Markdown
+link with an http target, e.g. `[Details](https://example.com/)`.
+Open the instruction editor's Preview tab (or the column "⋮" menu's
+"Preview file…" modal) so the link's text renders.
+
+**Do.** Click the rendered link text in the Preview tab; repeat in
+the File-preview modal.
+
+**Pass when.**
+
+- The window stays in the app: no navigation happens, the URL bar-less
+  frame keeps showing the app's own UI (the link renders as text —
+  with no `href` the click is inert by construction; the window-side
+  allow-list is the second, independent refusal).
+- The app keeps working afterwards: the matrix, sync and the modal
+  all answer normally (a canceled navigation must not disturb the
+  session).
+
+**Restore.** Nothing persists — the click leaves no state.
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for

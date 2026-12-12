@@ -903,7 +903,7 @@ Maximum supported scale for v1: 2000 projects, 5000 library items.
 Requirements SEC-001…003 are in 5.6. In addition:
 
 - **SEC-004 (P0).** The app stores no secrets. Network use is only checking for and downloading updates (NFR-012, NFR-013). There are no listening ports and no deep links.
-- **SEC-005 (P0).** The Markdown preview is built in Rust; the HTML is sanitized (`ammonia`); raw HTML from instruction text is escaped. External resources are not loaded.
+- **SEC-005 (P0).** The Markdown preview is built in Rust; the HTML is sanitized (`ammonia`); raw HTML from instruction text is escaped. External resources are not loaded, and links carry no target — an anchor renders as its text, no `href` survives the sanitizer — while the main window's navigation handler refuses every origin but the app's own (D-570).
 - **SEC-006 (P0).** Backup paths are built from the ID and the cleaned slug, not from arbitrary user strings. The target file name is only a value from the enum.
 - **SEC-007 (P0).** Rights: backups folder `0700`, DB file `0600` on Unix. On Windows, the user profile rights are inherited.
 - **SEC-008 (P0).** Instruction text and file content never go into logs. Paths do, so a reminder about this is shown when the logs folder is opened.
