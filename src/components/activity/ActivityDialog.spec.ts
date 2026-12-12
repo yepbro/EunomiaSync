@@ -17,8 +17,16 @@
 // The world is the REAL mock backend: `resetMockState` in
 // beforeEach, then the journal rows are REPLACED with hand-built
 // wire rows whose timestamps sit at exact offsets from the pinned
-// clock (fake `Date` only — the settle-drain's real `setTimeout`
-// stays real). The zone is pinned to America/Los_Angeles for the
+// clock (fake `Date` only — the pinned "now" the date arms read).
+// Every wait in the file is event-based (D-577): the settle-drain
+// pumps `flushPromises()`'s check-phase queue yield against a
+// settled-state predicate. The yield resolves through Node's
+// `setImmediate` — the probe-verified scheduler of @vue/test-utils
+// 2.6.0 in this worker (its non-Node `setTimeout` fallback would be
+// a wall-clock wait and does not exist here) — so the drain's round
+// count is the chain's depth, never the host's speed, and the
+// closing invariant pin of this file reddens on any timer shape
+// reintroduced. The zone is pinned to America/Los_Angeles for the
 // file (round-2 P3-F2: `process.env.TZ` at runtime — verified —
 // so the local-day boundaries and the DST transition-day pin are
 // deterministic on every host, not just DST-observing ones). The
@@ -29,6 +37,15 @@
 // window sends are recorded on a spy that keeps the original
 // implementation (the D-272 discipline: the original is captured
 // BEFORE the spy; one-shot replacements fall back to it).
+// @ts-expect-error node builtins are not part of the src tsconfig
+// project (it declares no node types; adding them is a tsconfig
+// change outside this task's file scope). At runtime vitest runs in
+// Node, so the import resolves — once node types are added this
+// directive becomes unused and typecheck FAILS until it is deleted
+// (the cue to remove it). The import serves the closing
+// event-based-waits invariant pin, which reads this file's own
+// source.
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -195,13 +212,17 @@ function mountWindow(): { wrapper: VueWrapper; dialog: WindowDialog } {
   return { wrapper, dialog }
 }
 
-/** Drains the macrotask queue until the predicate holds (the house
- * settle idiom): a settled answer IS the fetch's install. */
+/** Drains the queue until the predicate holds (the house settle
+ * idiom): a settled answer IS the fetch's install. Every round is a
+ * queue yield — `flushPromises`' check-phase hop (Node
+ * `setImmediate`), which drains all pending microtasks — never a
+ * wall-clock timer: the loop's bound is the safety bound (its
+ * exhaustion is a real red, a broken chain), and the round count is
+ * the chain's depth, not the host's speed (D-577). */
 async function settleUntil(predicate: () => boolean): Promise<void> {
   for (let round = 0; round < 100; round += 1) {
     await flushPromises()
     if (predicate()) return
-    await new Promise((resolve) => setTimeout(resolve, 0))
   }
   throw new Error('the window did not settle within the drain bound')
 }
@@ -1487,5 +1508,38 @@ describe('ActivityDialog parity pairs (D-492, T-571)', () => {
     expect(coded.get('.hist-when span[aria-hidden="true"]').text()).toBe(
       atName(coded.get('.hist-when')),
     )
+  })
+})
+
+describe('ActivityDialog — the event-based waits invariant (D-577)', () => {
+  // The path rides a parameter, not a literal: vite statically
+  // rewrites `new URL('<literal>', import.meta.url)` into an asset
+  // import whose URL is not a file URL at runtime (the
+  // "URL must be of scheme file" failure), while a variable
+  // argument stays untouched — the same indirection the source pins
+  // in theme.spec.ts / project-palette.spec.ts use.
+  const readSource = (name: string): string => readFileSync(new URL(name, import.meta.url), 'utf8')
+
+  it('the file holds no wall-clock timer shape in any wait', () => {
+    // The invariant, pinned structurally: every wait in this file is
+    // a settled-state predicate on queue yields (`flushPromises`'s
+    // check-phase hop — Node `setImmediate` here) or a microtask, and
+    // the clock is fake `Date` only. Reintroducing a timing window —
+    // the T-651 mutation — reddens THIS pin deterministically, with
+    // no load profile needed. The per-line scan names each offending
+    // line, and the net covers direct, member (`window.setTimeout`)
+    // and optional-call (`setTimeout?.`) call shapes; aliasing and
+    // bracket access (`const t = setTimeout`, `globalThis['setTimeout']`)
+    // stay outside its reach — review r2 P3 records that boundary.
+    // A documented call shape in a comment trips the pin
+    // deliberately (over-trigger beats a silent pass).
+    const source = readSource('./ActivityDialog.spec.ts')
+    const hits: string[] = []
+    source.split('\n').forEach((line, index) => {
+      if (/\b(?:setTimeout|setInterval|setImmediate)\s*\??\s*\(/.test(line)) {
+        hits.push(`${index + 1}: ${line.trim()}`)
+      }
+    })
+    expect(hits).toEqual([])
   })
 })

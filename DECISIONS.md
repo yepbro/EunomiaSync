@@ -92877,3 +92877,127 @@ production budget). Its two non-blocking P3 notes, both taken:
 
 The review phase closes with this round (no third round); the
 wording fixes ride the same amended commit.
+
+### D-577 — T-651: the ActivityDialog spec's settle-drain becomes event-based — the file holds no wall-clock timer; the load-flake mechanism is measured and it is NOT the timing window the card named — 2026-12-12
+
+Problem: the T-427/D-376 Load-more pager suite flaked 1–7 tests
+twice under the window's parallel cargo load (2026-12-12) while
+passing 41/41 isolated. The card attributed the flake to the file's
+timing windows on real timers (the drain's `setTimeout(resolve, 0)`
+plus the header's fake-`Date`-only clock) and asked for event-based
+waits in their place. The card's premise was tested and CORRECTED by
+measurement (rule 2) — see "The measured mechanism" below.
+
+Readings (rule 1; each open to more than one reading):
+
+1. **Event-based waits (taken).** The drain waits for a signal —
+   `flushPromises()`'s queue yield — pumped against the settled-state
+   predicate, and no wait in the file touches a wall-clock timer.
+   The facts that make it sound (verified, rule 2): `flushPromises`
+   resolves through Node's `setImmediate` when available —
+   @vue/test-utils 2.6.0, `dist/vue-test-utils.esm-bundler.mjs:6059`
+   (`const scheduler = typeof setImmediate === "function" ?
+setImmediate : setTimeout`); a probe in this repo's happy-dom
+   worker showed `setImmediate` is the real Node check-phase
+   primitive (`function setImmediate(callback, ...args) { ...
+return new Immediate(...) }`) and that it fires before a
+   same-turn 1 ms `setTimeout`. The settle chain itself has no
+   timers: `useActivityWindow.ts` and `ActivityDialog.vue` are
+   timer-free, and the mock's `activityList`
+   (`src/ipc/mock/commands.ts:2612`) is a pure async function —
+   the mock's only timers (`src/ipc/mock/state.ts:837, 991`) are the
+   file-watch and dirty-recalc paths the Activity window never
+   touches. One check-phase yield drains every microtask hop of the
+   fetch → install → render chain: measured, every pager-suite
+   settle exits on drain round 0–1 idle. The 100-round bound stays
+   as the safety bound: its exhaustion is a real red (a broken
+   chain), never a flake.
+2. **Fake timers + `advanceTimers` for the drain (rejected).** The
+   chain has no timers, so advancing virtual time moves nothing but
+   the drain's own timer — machinery aimed at itself. Widening
+   `toFake` past `Date` also leaves the ~10 direct `flushPromises()`
+   calls in the file on the real (unfaked) `setImmediate` — mixed
+   wait semantics in one file — and puts happy-dom's timer-backed
+   internals (its rAF shims) at risk of new stalls. A clock
+   abstraction is not a signal.
+3. **Isolated-file run in the merge chain (rejected).** A config
+   bypass masks the host-speed dependence instead of removing it;
+   the card ranks it last and conditions it on an owner ruling.
+
+Solution: `settleUntil` keeps its loop — `flushPromises()`, then the
+predicate — and drops the `setTimeout` line; the 100-round bound and
+its error stay. The file-wide waits are: the drain, direct
+`flushPromises()` calls (already queue yields), and `nextTick()`
+(a microtask). The header comment's clock paragraph states the new
+contract. Scope kept: the other suites of this file share the drain
+but their assertions are untouched (they were not the flakers);
+production `useActivityWindow.ts` untouched; no config or dependency
+change.
+
+The measured mechanism (this is the entry's core — the card's
+attribution did not survive contact with the numbers):
+
+- **Structurally first: the chain the drain pumps has no timers.**
+  `useActivityWindow.ts`, `ActivityDialog.vue`, the ipc facade and
+  the mock's `activityList` (`src/ipc/mock/commands.ts:2612`, a pure
+  async function) resolve entirely in microtasks, and
+  `flushPromises` (@vue/test-utils 2.6.0,
+  `dist/vue-test-utils.esm-bundler.mjs:6059`) resolves through Node's
+  `setImmediate` in this worker — probe-verified, including that it
+  fires before a same-turn 1 ms `setTimeout`. The old drain's
+  `setTimeout` line therefore ran only on rounds whose predicate
+  had already failed — measured, every pager-suite settle exits on
+  drain round 0–1 idle — so removing it changes no wait's semantics;
+  it removes a wall-clock shape the file should not have.
+- **The timing window is not the flake driver (A/B, caveat n=1 per
+  cell).** Idle: with the exact old line reintroduced (a verbatim
+  mutation), the file runs 14.5–15.1 s; with it removed, 14.3 s —
+  indistinguishable. Under the identical rebuild-load profile (touch
+  of every `src-tauri/src/**/*.rs` + `CARGO_BUILD_JOBS=2 cargo
+build` in parallel with the full vitest run): mutated file 35.2 s
+  summed test time, 0 red; event-based file 39.9 s summed, 1 red —
+  the same edge, run-to-run noise. Single runs each; the structural
+  argument above is the primary evidence, the A/B its confirmation.
+- **The real cost is the suite's own rendering.** Decomposed idle
+  (probe, single pager test): mount of the 500-row first page ≈
+  536 ms inside one `flushPromises` (the mock dial is ~1 ms; the
+  Vue → happy-dom render of ~10k table nodes is the body); the
+  pager click's 500-row append ≈ 550 ms; the drain's own round
+  predicate (`findAll('tbody tr')` — a wrapper per match, VTU
+  `esm-bundler.mjs:5246`) 0.35 ms per call; the 1100-row world's
+  build 5 ms; the final unmount 94 ms. The pager tests idle at
+  0.6–1.5 s each; under box contention (16 Gi already used, 6.3 Gi
+  swap — sibling executors' cargo builds and browsers) they inflate
+  ×3–4.5 to 2.1–5.2 s.
+- **The cap.** Vitest's default per-test timeout is 5000 ms
+  (`node_modules/vitest/dist/chunks/coverage.DM_a_rWm.js:538`,
+  `resolved.testTimeout ??= resolved.browser.enabled ? 15e3 : 5e3`;
+  the repo's test config lives in `vite.config.ts` (`test:` block)
+  and does not override it). A 1.5 s test at ×3.5 lands at 5.2 s.
+  The load-run acceptance (full vitest parallel to a cargo build,
+  ≥2 runs without this suite red) was attempted twice and FAILED
+  both times: run 1 — 1 in-suite red (`a superseded pager leaves
+the button working`, 5188 ms, `STACK_TRACE_ERROR`, 3013/3014
+  passed); run 2 — 2 in-suite reds (`a failed refresh blocks the
+pager…` 5738 ms, `a superseded pager…` 5186 ms). Any variant of
+  this suite's waits sits on the same edge: the dependence is the
+  test bodies' inherent render CPU versus a fixed wall cap under
+  host contention — not the wait shape.
+
+Residual (owner decision, reported not decided): the load-run
+acceptance cannot be GUARANTEED by any wait-shape change — the
+renders are the spec's own 500-row page and the pinned 1100-row
+worlds. The options on the table: (a) per-file timeout headroom
+(`vi.setConfig` in this spec — a tolerance widening, the
+config-bypass class the card subordinates to an owner ruling);
+(b) a production follow-up task on the per-cell render cost (why a
+500-row install costs ~0.5 s — per-row i18n/Intl work is the usual
+suspect); (c) accept the residual risk in hot windows with the
+isolated-run workaround. The event-based waits still land: zero
+wall-clock timer shapes is a structural property the file now holds
+— pinned by the file's own closing invariant test, which reads the
+source per line and reddens deterministically on any direct, member
+or optional-call timer shape (the card's mutation check, automated;
+demonstrated: with the old drain line re-added the pin goes red,
+without it green; aliasing and bracket access stay outside the net —
+review r2 P3's recorded boundary).
