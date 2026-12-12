@@ -69,7 +69,8 @@
 //! - [`AtomicWriteError::DiskFull`] — `E_DISK_FULL`, "no space … on
 //!   the project volume during the write". Two sources feed it: the
 //!   pre-write check (below) and the OS refusing a write-path step
-//!   with `ENOSPC` (`io::ErrorKind::StorageFull`).
+//!   with no space (`ENOSPC` / `io::ErrorKind::StorageFull`, or its
+//!   quota twin `EDQUOT` / `io::ErrorKind::QuotaExceeded` — D-554).
 //! - [`AtomicWriteError::WriteFailed`] — `E_WRITE_FAILED` for every
 //!   other refusal of a pipeline step (staging create, mode copy,
 //!   write/sync, replace, folder sync), each carrying which step
@@ -247,7 +248,8 @@
 //! battery: the new-file and overwrite happy paths against the FIPS
 //! "abc" oracle, the empty write, the mode copy (Unix), the
 //! disk-full shortage/exact-boundary/probe-failure decisions with a
-//! substituted source, `ENOSPC` mapped to `E_DISK_FULL`, a failure at
+//! substituted source, no-space kinds (`ENOSPC` and the quota twin
+//! `EDQUOT`, D-554) mapped to `E_DISK_FULL`, a failure at
 //! EVERY step leaving the original intact and the staging file
 //! removed (or the refusal carried), the refused cleanup, the digest
 //! check catching a corrupted settled file (it reads the disk, not
@@ -349,9 +351,10 @@ pub struct WrittenFile {
 /// - [`AtomicWriteError::DiskFull`]: the volume of `target` cannot
 ///   hold the content (the pre-write check's shortage verdict), or a
 ///   write-path step was refused with no space (`ENOSPC` /
-///   `StorageFull`). Before the staging file exists nothing was
-///   touched; after it, the staging file was removed unless even the
-///   removal failed (`cleanup`).
+///   `StorageFull`, or the quota twin `EDQUOT` /
+///   `QuotaExceeded` — D-554). Before the staging file exists nothing
+///   was touched; after it, the staging file was removed unless even
+///   the removal failed (`cleanup`).
 /// - [`AtomicWriteError::WriteFailed`]: any other refusal of a
 ///   pipeline step — staging create (including a missing folder, the
 ///   T-F7 shape, and exhausted token collisions), mode copy,
@@ -1489,9 +1492,10 @@ fn remove_staging(staging: StagingRemoval<'_>) -> Option<io::Error> {
 
 /// Fails the pipeline after a write-path step refused: removes the
 /// staging file, then classifies — a no-space refusal
-/// (`io::ErrorKind::StorageFull`) is the §10 write-time `E_DISK_FULL`
-/// even though it came from the OS mid-write, everything else is
-/// `E_WRITE_FAILED` with the step named. The mid-write `DiskFull`
+/// (`io::ErrorKind::StorageFull` or `io::ErrorKind::QuotaExceeded`)
+/// is the §10 write-time `E_DISK_FULL` even though it came from the
+/// OS mid-write, everything else is `E_WRITE_FAILED` with the step
+/// named. The mid-write `DiskFull`
 /// verdict reports the TARGET (§10's "path" is the project fact, and
 /// the staging file it just deleted must not be the logged path);
 /// `WriteFailed` keeps the path the failed step operated on.
@@ -1508,7 +1512,7 @@ fn abort(
         source,
         cleanup: _,
     } = failure;
-    if source.kind() == io::ErrorKind::StorageFull {
+    if is_no_space(source.kind()) {
         return AtomicWriteError::DiskFull(DiskFullFailure {
             path: target.to_owned(),
             step: Some(step),
@@ -1524,6 +1528,25 @@ fn abort(
         source,
         cleanup,
     })
+}
+
+/// The §10 no-space conditions of an `io::ErrorKind` — the kinds the
+/// write pipeline answers `E_DISK_FULL` with (D-554): std maps
+/// `ENOSPC` to [`io::ErrorKind::StorageFull`] on every Unix and
+/// `EDQUOT` to [`io::ErrorKind::QuotaExceeded`]
+/// (`sys/io/error/unix.rs:149,159`), Windows spells the same pair
+/// `ERROR_DISK_FULL | ERROR_HANDLE_DISK_FULL` and
+/// `ERROR_DISK_QUOTA_EXCEEDED` (`sys/io/error/windows.rs:56-58`) —
+/// an exhausted quota is §10's "No space … on the project volume
+/// during the write" exactly as much as an exhausted volume, so the
+/// kind-level check is portable and needs no cfg gate. Recovery's
+/// own classifier carries the same set (its delegation to this
+/// predicate is a recorded follow-up, D-554 reading 2).
+fn is_no_space(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
 }
 
 /// Step 4's failure path: removes the staging file, then classifies —
@@ -1668,7 +1691,8 @@ pub struct DiskFullFailure {
     /// length (§9.4's 20% margin belongs to the backup-volume check;
     /// no margin is pinned for the write).
     pub required: u64,
-    /// The OS no-space refusal (`ENOSPC` / `StorageFull`) when the
+    /// The OS no-space refusal (`ENOSPC` / `StorageFull`, or the
+    /// quota twin `EDQUOT` / `QuotaExceeded` — D-554) when the
     /// verdict came from the write path; `None` for the pre-write
     /// check's shortage verdict.
     pub source: Option<io::Error>,
@@ -2154,7 +2178,10 @@ mod tests {
         assert_eq!(fs::read(&target).expect("the file must exist"), b"abc");
     }
 
-    // ---- ENOSPC on the write path (§10 E_DISK_FULL, mid-write) ----------
+    // ---- no space on the write path (§10 E_DISK_FULL, mid-write) -------
+    // The two no-space kinds std answers with: ENOSPC (StorageFull)
+    // and the quota twin EDQUOT / ERROR_DISK_QUOTA_EXCEEDED
+    // (QuotaExceeded) — D-554.
 
     #[cfg(unix)]
     #[test]
@@ -2184,6 +2211,70 @@ mod tests {
         assert_eq!(
             err.os_code(),
             Some(28),
+            "the OS code rides for the §10 log line"
+        );
+        assert!(
+            failed.cleanup.is_none(),
+            "the staging file must be removed, not carried"
+        );
+        assert_eq!(
+            fs::read(&target).expect("the target must survive"),
+            b"untouched"
+        );
+        assert_eq!(entry_names(dir.path()), ["AGENTS.md"]);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn quota_exceeded_from_the_write_step_is_disk_full_and_cleans_the_staging_file() {
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"untouched");
+        // The quota twin of the ENOSPC verdict (D-554): std maps the
+        // per-target `libc::EDQUOT` (sys/io/error/unix.rs:149) and
+        // Windows' ERROR_DISK_QUOTA_EXCEEDED = 1295
+        // (sys/io/error/windows.rs:58) to ErrorKind::QuotaExceeded —
+        // the same no-space condition §10's E_DISK_FULL row names, so
+        // a quota refusal must answer DiskFull, never the plain
+        // write failure. EDQUOT's NUMBER is a libc fact, not a std
+        // one, and differs per Unix target (libc 0.2.183: 122 on
+        // Linux, 69 on macOS/BSD; the twin lesson — Windows' no-space
+        // 112 vs Unix's 28 — is the recorded CI incident in
+        // tests/fault_injection.rs), hence the per-OS gates.
+        #[cfg(all(unix, any(target_os = "macos", target_os = "ios")))]
+        let quota = 69;
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
+        let quota = 122;
+        #[cfg(windows)]
+        let quota = 1295;
+        // The constant's own fact, pinned where a wrong one fails
+        // with its own message instead of the misread
+        // "not classified DiskFull" panic (review round 1).
+        assert_eq!(
+            io::Error::from_raw_os_error(quota).kind(),
+            io::ErrorKind::QuotaExceeded,
+            "the test constant must be this target's quota errno"
+        );
+        let _fault = fault_injection::arm_atomic_fault(fault_injection::AtomicFault::Fail(
+            fault_injection::AtomicStep::WriteSync,
+            io::Error::from_raw_os_error(quota),
+        ));
+
+        let err =
+            write_target_file(&target, b"abc").expect_err("a no-space refusal must fail the write");
+
+        let AtomicWriteError::DiskFull(failed) = &err else {
+            panic!("an exhausted quota must be classified DiskFull, got: {err:?}");
+        };
+        assert_eq!(
+            failed.path, target,
+            "§10's path fact is the target, never the deleted staging file"
+        );
+        assert_eq!(failed.step, Some(WriteStep::WriteSync));
+        assert_eq!(failed.free, None, "no probe number exists mid-write");
+        assert_eq!(failed.required, 3);
+        assert_eq!(
+            err.os_code(),
+            Some(quota),
             "the OS code rides for the §10 log line"
         );
         assert!(

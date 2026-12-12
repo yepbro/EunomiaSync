@@ -89223,3 +89223,102 @@ two-pass shape). Also taken from the test audit's note (not a
 finding): a one-member patch object test pinning the absent-member =
 unchanged half of the DTO's Option semantics — the struct doc claims
 "null (or absent)", so the absent half is pinned too.
+
+### D-554 — T-643: the §10 no-space condition gets one classification — `QuotaExceeded` joins `StorageFull` in the write pipeline's `E_DISK_FULL` verdict, spelled once in `eunomia-fs` beside the pipeline it serves — 2026-12-11
+
+Problem: the 2026-12-10 backend audit, part-6 P3-2 (row 18). Two
+modules map an `io::Error` onto the §10 registry with divergent
+no-space sets: `atomic.rs`'s `abort` classifies only
+`io::ErrorKind::StorageFull` as the write-time `E_DISK_FULL`, while
+`recovery.rs`'s `RecoveryError::Io` classifies
+`StorageFull | QuotaExceeded`. std maps `EDQUOT` to `QuotaExceeded`
+and `ENOSPC` to `StorageFull` on every Unix (verified against the
+installed toolchain, rustc 1.99.1 stable:
+`library/std/src/sys/io/error/unix.rs:149` and `:159`, one
+cfg-free `decode_error_kind` match; Windows in
+`library/std/src/sys/io/error/windows.rs:56-58`:
+`ERROR_DISK_FULL | ERROR_HANDLE_DISK_FULL => StorageFull`,
+`ERROR_DISK_QUOTA_EXCEEDED => QuotaExceeded`, the constant is 1295
+per the vendored `windows-sys` `Foundation` module). A user/project
+quota exhausted mid-write therefore answers `E_WRITE_FAILED`
+("writing the target file failed") in phase 3, while the same OS
+condition in a recovery copy answers `E_DISK_FULL` — and §10's row
+names the CONDITION ("No space … on the project volume during the
+write"), not an errno; ERR-003 reserves `E_WRITE_FAILED` for the
+disconnected-drive/lost-network class.
+
+Readings, fixed before any code (rule 1):
+
+1. **The helper's home is `eunomia-fs`, beside the pipeline it
+   serves (`atomic.rs`), not `src-tauri/src/errors.rs`.** The audit
+   offered both. `ErrorCode` is a `src-tauri`-only type
+   (`errors.rs:100`, `pub(crate)`) and the layering contract
+   (ARCHITECTURE.md, machine-checked by `layering_tests.rs`) grants
+   `eunomia-fs` no edge back to the shell — a shell-side helper
+   could serve recovery only, leaving the atomic site unconsolidated.
+   The shared fact both sites classify is the no-space KIND SET, not
+   the full code table: recovery's other arms
+   (`PermissionDenied` → `E_NO_WRITE_ACCESS`, else the D-037
+   fallback) are command-context decisions the errors.rs module docs
+   pin as deliberately context-dependent ("no blanket
+   `From<std::io::Error>`", `errors.rs:13-18`). The set itself is
+   platform-portable (the kinds exist on both std targets), so the
+   helper takes an `io::ErrorKind` and needs no cfg gate; only the
+   tests' raw errno constants do (rule 3, D-548's E0425 class).
+2. **The recovery site stays untouched — it is `t-601`'s frozen
+   zone (rule 8 family), owner ruling 2026-12-11.** Its set
+   (`StorageFull | QuotaExceeded`) is already the §10-faithful
+   reference; the pipeline migrates to the same set, which removes
+   the divergence at the source. Delegating recovery's
+   classification to the shared helper is a follow-up card: it
+   requires widening the helper's visibility (`pub(crate)` → `pub`)
+   and editing `recovery.rs`, both out of this task's zone. No
+   delegate shape (a `From` impl, a constructor-side wrapper) can
+   change the verdict without editing that match body — the
+   stop-and-report escape hatch the brief provided was armed, and
+   the owner ruled consolidation-by-follow-up instead.
+3. **The helper is private to `atomic.rs` while its one consumer is
+   the pipeline.** A `pub` item with no external caller is exactly
+   the dead-public-API class the audit's census files (part-6);
+   visibility widens with the follow-up, not before. The name says
+   the predicate, not the audit's draft signature (`fs_error_code`
+   → `ErrorCode` cannot exist in fs): `is_no_space(kind)`.
+4. **`EFBIG` (`FileTooLarge`) stays outside the set.** It is a
+   different §10 conversation (a per-file size limit, often
+   RLIMIT_FSIZE, not a volume-exhaustion condition), recovery does
+   not carry it, and the audit did not ask for it; widening the set
+   beyond both sites' consensus would re-diverge the pair in the
+   other direction. Noted here as a possible future ruling.
+
+Implementation: one `is_no_space(kind: io::ErrorKind) -> bool`
+beside `abort` in `atomic.rs`, returning true for
+`StorageFull | QuotaExceeded`; `abort` calls it in place of its
+single-kind comparison; the module's doc claims that spell the
+no-space rule as `ENOSPC`/`StorageFull` alone now name both kinds
+(rule 11). Recovery keeps its own arms until the follow-up.
+
+Tests: the classification table is covered behaviorally through the
+public pipeline — the existing ENOSPC fault-injection test pins the
+`StorageFull` arm, the new quota test (per-target constants: `EDQUOT`
+122 on Linux and 69 on macOS — libc's per-OS errno numbers, not std's;
+Windows `ERROR_DISK_QUOTA_EXCEEDED` = 1295, each cfg-gated) pins the
+`QuotaExceeded` arm end-to-end (`DiskFull` verdict, target path,
+step, staging cleanup), and the existing EACCES test pins the
+false arm. Mutation checks: removing the `QuotaExceeded` arm from
+the helper redds the new quota test; the false arm is guarded by
+the EACCES test against a mutant that answers true for everything.
+
+Review round 1 (deepseek-v4.1-flash) — one P0 taken: the draft test
+hard-coded Linux's `EDQUOT` = 122 as a Unix-wide constant; Darwin
+carries 69 (`libc 0.2.183`, `bsd/apple/mod.rs:2266`) and errno 122 is
+unassigned there, so the macOS CI legs (which run the suite:
+`ci.yml` matrix, `fail-fast: false`) would have gone red. Fixed with
+per-OS cfg gates and a self-check pin — the test asserts the armed
+constant's kind IS `QuotaExceeded` before the fault, so a wrong
+platform constant fails with its own message; its mutation (a wrong
+number on the active target, e.g. the ENOSPC 28) redds the test.
+The comment, this record and the commit body no longer claim a
+Unix-wide number. One P3 (fault_injection.rs's docs and the old
+ENOSPC comment could name the quota twin) declined: the texts stand
+accurate as written (the reviewer's own reading), the module sits
+outside this task's zone, and a comment-only fix redds no pin.
