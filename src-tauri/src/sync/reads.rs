@@ -47,9 +47,9 @@
 //!   [`crate::dirty_recalc::DirtyState`] cache's last recorded
 //!   verdicts (the recalculation service's own state seam; absent ≡
 //!   the clean baseline) plus the row-decidable DB-014 archived half
-//!   — through the shared [`crate::commands::dirty_verdict`] helper,
-//!   so the count, the column and the `state://dirty` event can
-//!   never disagree about which projects are dirty.
+//!   — through the shared [`crate::app_support::dirty_verdict`]
+//!   helper, so the count, the column and the `state://dirty` event
+//!   can never disagree about which projects are dirty.
 //!
 //! **`sync_last_result`'s answer** (D-217 point 4): the newest
 //! TERMINAL run row's [`crate::sync::run::SyncRunSummary`] — D-138's
@@ -84,8 +84,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use eunomia_store::projects::ListScope;
 use eunomia_store::sync_runs::SyncRunStatus;
 
-use crate::app_support::{managed_db, managed_sync_flag, wire_i32};
-use crate::commands::dirty_verdict;
+use crate::app_support::{dirty_verdict, managed_db, managed_sync_flag, wire_i32};
 use crate::db::sync_runs_to_app_error;
 use crate::dirty_recalc::DirtyState;
 use crate::errors::AppError;

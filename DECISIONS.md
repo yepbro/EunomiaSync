@@ -95467,6 +95467,159 @@ finding folded into this amended commit:
 
 No third round per the house rule; the review phase is complete.
 
+### D-591 — T-683: `dirty_verdict` leaves `commands.rs` for the support layer — D-565 P3-4's one remaining sync-folder → command-layer edge closes (`sync/` imports `commands::` never again) — 2026-12-12
+
+Problem: D-565's split left exactly one sync→commands edge:
+`sync/reads.rs` imported `crate::commands::dirty_verdict` (the `use`
+at reads.rs:88, the call at :225 inside `sync_status_impl`, the
+module-doc mention at :50). `dirty_verdict` — T-254's DB-021 display
+verdict (commands.rs:1227, `pub(crate)`) — is a pure helper over
+`Option<&DirtyState>` + `&eunomia_store::projects::Project` with no
+command dependencies, and exactly two callers: `projects_list_impl`
+(commands.rs:1168) and `sync_status_impl` (sync/reads.rs:225). The
+round-1 review of T-593 (its P3-4) had noted the edge as pre-existing
+and out of that card's move set.
+
+Readings, fixed before any code (rule 1):
+
+1. **Destination: `app_support.rs`, not `dirty_recalc.rs`.** Three
+   criteria decided it:
+   - _The D-565 class test._ `app_support.rs` is the support layer —
+     "the items `commands.rs` owned while it was the only command
+     module" (D-565). `dirty_verdict` is exactly that class: born in
+     `commands.rs` (T-254/D-121), widened `pub(crate)` solely for its
+     second command consumer (its own doc's one-truth clause:
+     `sync_status` "aggregates the SAME verdicts … never a second
+     derivation"). It missed T-593's move set only by omission
+     (P3-4's note).
+   - _The role test._ The helper serves two command modules' DISPLAY
+     reads (the column's dot, the panel's count) — a read seam over
+     the session cache, not part of the recalculation service's pass.
+     `dirty_recalc.rs` is the background DB-022 service (pass, bus,
+     debounce, delivery contract); hosting the wire-serving verdict
+     there would mix the service's write-side identity with
+     command-layer read concerns — the same mixing D-565 unwound.
+   - _The import-direction test (D-565 point 5)._ Both homes satisfy
+     it, but `app_support.rs` already reaches into the owning state
+     modules (`crate::db::Db` via `use`, the other two as qualified
+     paths in signatures): `crate::data_dirs::DataRoot`,
+     `crate::sync::running::SyncRunning`; adding
+     `crate::dirty_recalc::DirtyState` continues that pattern, and
+     the module doc's rule — "never a command module" — stays true.
+     The dirty-domain semantics do not move conceptually: the helper's
+     doc travels verbatim (it carries DB-014 and the absent ≡ clean
+     baseline itself), and `dirty_recalc.rs`'s module doc already
+     narrates the read posture — it needs no edit. (The task card
+     cited a T-648 `admit_repo_root` precedent; no such item, commit
+     or record exists at this task's base 088801f — rule 2; the
+     reading rests on the criteria above.)
+
+2. **Pure move (D-565's class):** body and doc verbatim; the
+   destination's module doc gains the one item line and spells its
+   state-module import set honestly (rule 11); both callers repathed
+   — `commands.rs` adds `dirty_verdict` to its existing
+   `use crate::app_support` list, `sync/reads.rs` folds it into its
+   existing `use crate::app_support` list and drops the `commands::`
+   import; the four cross-module doc links re-spelled full-path
+   ([`crate::app_support::dirty_verdict`] at
+   `ProjectColumnEntry::dirty`'s field doc, the `projects_list` doc,
+   `watch_verdict`'s mirror sentence, and the `sync/reads.rs` module
+   doc) — the full-path spelling is the house style for cross-module
+   links (D-565's own landed bindings embed
+   `crate::sync::run::…` spellings). The bare-name mentions in plain
+   comments (commands.rs's staleness-rule comments, ipc_tests.rs's
+   :3434/:10224) stay accurate — the name survives; ipc_tests.rs is
+   outside this task's file set anyway.
+
+3. **Forced deviation (rule 10):** the two specta-embedded docs that
+   mention the helper (`ProjectColumnEntry`'s field doc and the
+   `projects_list` command doc) change their link spelling, so
+   `src/bindings.ts` regenerates (the D-579 export test) —
+   doc-comment text only, wire types byte-identical (the D-565
+   precedent for exactly this churn).
+
+4. **Oracles.** The compiler is the migration oracle (the D-556/
+   D-580 order); the greps: `use crate::commands` in
+   `src-tauri/src/sync/` → 0, `commands::dirty_verdict` in
+   `src-tauri/src` → 0. The split pins cannot double-count: the
+   `wire_i32` pin's needle is `i32::try_from` and the
+   `journal_and_record` pin's needle is `mirror.record(` over
+   comment-stripped source — neither occurs in the moved body; the
+   two-unreachable-arms pin scans `project_register.rs`, untouched.
+   Full check chain (fmt, clippy `-D warnings`, nextest, doc tests
+   per D-195, cargo-deny, prettier), exit-code gated.
+
+Honesty sweep (rule 11): `sync/running.rs`'s `AlreadyRunning` doc
+still renders the envelope "from (`commands::sync_running_refusal`)"
+— stale since D-565 moved that builder to `app_support.rs` (prose
+only, not a link; it compiles; `running.rs` is outside this task's
+file set) — reported as a follow-up card, not fixed here.
+
+Out of scope: the other `commands.rs` helpers; the watch-verdict
+pair (`watch_verdict`/`unwatched_reason` stay `commands.rs`-only —
+no second consumer; the card names the mirroring question as a
+separate wish); `sync/`'s structure; no signature or wire-type
+change.
+
+Outcome (T-683's close; the record of what landed): the move landed
+exactly as read — the doc + fn block (51 lines) byte-identical in
+`app_support.rs` (the round-1 reviewer brace-matched it out of both
+sides and compared md5s), the two callers repathed through
+`use crate::app_support`, the four cross-module doc links full-path,
+and `app_support`'s module doc naming the new item and its
+state-module import set. The forced deviation (reading 3) landed as
+predicted: `src/bindings.ts` regenerated twice — once for the link
+re-spelling, once for the review round's re-wraps — every hunk
+doc-comment text only, wire types byte-identical, proven red-then-
+green by the D-579 export test both times. The oracle greps:
+`use crate::commands` in `src-tauri/src/sync/` → 0;
+`commands::dirty_verdict` in `src-tauri/src` → 0. The pins'
+non-duplication held (the moved body contains neither needle; the
+unity pins' single expected homes unchanged). Layering note (the
+review's P3-4, recorded): the move makes the `app_support` ⇄
+`dirty_recalc` pair reciprocal — `dirty_recalc.rs` already imports
+`app_support::{managed_db, projects_store_to_app_error}` — legal and
+the existing `app_support` ⇄ `db` / ⇄ `sync::running` pattern; the
+"never a command module" rule stays true.
+
+Check chain, exit-code gated (re-run green after the review fixes
+were amended into the commit): `cargo fmt --all -- --check` 0;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --
+-D warnings` 0; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` 0 (1 213 passed; the first run's single red was the
+D-579 export test regenerating `src/bindings.ts`, green once the
+regenerated file landed in the commit); `CARGO_BUILD_JOBS=2 cargo
+test --doc --workspace` 0; `cargo deny check` 0 (no new ignores);
+`pnpm run format:check` 0.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`; report
+`/tmp/opencode/review-t-683-r1.md`): APPROVED — 0×P0/P1/P2, 7×P3.
+The reviewer verified the move's byte-identity mechanically, the
+complete caller rewrite, both oracle greps at 0, the three pins'
+needles counted with no double-count, all four re-spelled links with
+no alias-dependent survivor anywhere in the tree, the bindings hunks
+doc-only, the D-record's claims individually spot-checked (the
+`admit_repo_root` absence at base included), the `running.rs`
+staleness confirmed pre-existing, and the test audit (behavioral
+dirty-verdict coverage intact through both callers — six named IPC
+tests; no test touched; no check evasion). Taken and fixed in the
+amend: P3-1 (the four re-spelled passages re-wrapped to the house
+width, no text change — the bindings regenerate with the new
+wrapping), P3-2 (this outcome paragraph replaces the placeholder),
+P3-3 (the wording above now says "reaches into", matching the
+`use`/qualified-path mix), P3-4 (the reciprocal-edge note above).
+No action, recorded: P3-5 (rule-1 ordering rests on the record's own
+structure; nothing mechanically stronger exists for a single
+squashed commit). Reported, outside this commit: P3-6
+(`scan.rs:206`'s `use crate::commands::{AddedProject,
+ExistingProject}` is a real remaining command-layer edge, outside
+the card's scope — the D-565 ruling kept `project_add_manual_impl`
+in `commands.rs`, so scan's DTO import violates no stated rule;
+follow-up card material) and P3-7 (the branch sits behind the
+window's moving `main` — rebase/merge is the orchestrator's landing
+step; the D-591 number was issued from the same counter before the
+siblings' entries and is correct as issued).
+
 ### D-592 — T-678: the eunomia-load CI-sentence follow-up verified resolved-by-landing — T-608 rewrote the stale line first, no manifest change — 2026-12-13
 
 **Problem.** The triaged follow-up card (source: the T-237 executor

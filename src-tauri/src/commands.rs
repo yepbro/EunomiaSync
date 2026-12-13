@@ -106,7 +106,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use jiff::Timestamp;
 
 use crate::app_support::{
-    bounded_echo, bounded_param, data_root, journal_and_record, managed_db,
+    bounded_echo, bounded_param, data_root, dirty_verdict, journal_and_record, managed_db,
     projects_store_to_app_error, reject_during_sync, rejected_field,
 };
 use crate::data_dirs;
@@ -991,8 +991,9 @@ pub(crate) struct ProjectColumnEntry {
     /// half of D-09's marking; `None` when the folder is available.
     pub(crate) unavailable_reason: Option<String>,
     /// DB-021's unsynced-changes flag at this read (MAIN-028's dot
-    /// icon); see [`dirty_verdict`] for the cache-backed boundary
-    /// this command serves it under (D-121, closed by T-254).
+    /// icon); see [`crate::app_support::dirty_verdict`] for the
+    /// cache-backed boundary this command serves it under (D-121,
+    /// closed by T-254).
     pub(crate) dirty: bool,
     /// SYS-008's external-change flag at this read (MAIN-028's
     /// "externally modified" marking): the watch service's last known
@@ -1046,9 +1047,10 @@ pub(crate) struct ProjectColumnEntry {
 ///
 /// `dirty` is the dirty service's last known verdict per project
 /// (MAIN-028's dot icon), read from the managed [`DirtyState`]
-/// cache through [`dirty_verdict`] — the same session state the
-/// `state://dirty` diff is taken against (D-121, closed by T-254),
-/// so every served verdict is one the service truthfully recorded.
+/// cache through [`crate::app_support::dirty_verdict`] — the same
+/// session state the `state://dirty` diff is taken against (D-121,
+/// closed by T-254), so every served verdict is one the service
+/// truthfully recorded.
 /// The event is at-least-once and may carry a superseded change, so
 /// a consumer reconciling the two treats this read as the truth.
 /// The verdicts are read after the blocking availability probes, so
@@ -1191,58 +1193,6 @@ async fn projects_list_impl<R: Runtime>(
     Ok(entries)
 }
 
-/// DB-021's verdict as `projects_list` serves it (MAIN-028; D-121's
-/// routed follow-up, closed by T-254): the row-decidable DB-014 half
-/// plus the live flag read from the session cache the
-/// `state://dirty` service maintains.
-///
-/// An archived project is never counted as dirty (DB-014 — the
-/// rule's only half the §6.2 row decides alone, decided here
-/// whatever a stale cache entry might still say). An active
-/// project's verdict is the [`DirtyState`] cache's last recorded
-/// value — the same map the service diffs its next `state://dirty`
-/// event against, so a read is always consistent with the cache the
-/// service last recorded. The event itself is at-least-once and may
-/// carry a superseded change the cache no longer holds (the
-/// service's overlap contract), so a consumer reconciling the two
-/// treats this read as the truth — the event updates, the read
-/// corrects. The divergence is transient in both directions: the
-/// event may lead the cache by the service's emit→record window, and
-/// the read lags it exactly that long — the next read settles either
-/// way. A project the cache has not observed yet reads as the
-/// baseline **clean** (D-121's diff rule: absent ≡ clean), and so
-/// does a missing state entirely — `setup` manages it before
-/// anything that could fail (recovery mode included), so its absence
-/// is an uninitialized-app bug, and the honest degraded answer is
-/// the clean baseline, not a failed read over a display flag.
-///
-/// The lookups are per row, not one atomic snapshot (the round-1
-/// review's note): a concurrent pass recording between two rows can
-/// mix pre- and post-pass verdicts in one response — every value
-/// still a verdict the cache truthfully held, and cheaper than a
-/// map clone per read; the next read (or event) settles it.
-/// `pub(crate)`: the `sync_status` command (T-121, `sync/reads.rs`)
-/// aggregates the SAME verdicts into the panel's dirty count — one
-/// truth with the column and the event, never a second derivation.
-pub(crate) fn dirty_verdict(
-    cache: Option<&DirtyState>,
-    project: &eunomia_store::projects::Project,
-) -> bool {
-    match project.state {
-        // DB-014: an archived project takes part in no sync and is
-        // never counted as dirty — the rule's only row-decidable
-        // half, checked before the cache so a stale entry (archived
-        // after the last pass, before the next one prunes it) cannot
-        // leak a dot onto an archived column.
-        ProjectState::Archived => false,
-        // Active: the service's last known verdict, clean baseline
-        // for the not-yet-observed.
-        ProjectState::Active => cache
-            .map(|cache| cache.last_verdict(&project.id))
-            .unwrap_or(false),
-    }
-}
-
 /// §5.7's watch verdict pair as `projects_list` serves it (SYS-008/
 /// SYS-009, MAIN-028's "externally modified"/"target deleted"
 /// markings; D-137's round-1 P1-1, landed by T-257): the watch
@@ -1250,12 +1200,13 @@ pub(crate) fn dirty_verdict(
 /// [`file_watch::FileWatchState::snapshot`] map this command took
 /// after its blocking probes (the `dirty_verdict` staleness rule).
 ///
-/// The shape mirrors [`dirty_verdict`], with the watch set's own
-/// second row-decidable half: SYS-007's watch set is the ACTIVE,
-/// AVAILABLE projects', and the service's full pass PRUNES every
-/// leaver from its cache (an archived or unavailable project
-/// contributes no verdict — `blocking_half` excludes both from the
-/// covered set). This command probes availability itself, fresher
+/// The shape mirrors [`crate::app_support::dirty_verdict`], with the
+/// watch set's own second row-decidable half: SYS-007's watch set
+/// is the ACTIVE, AVAILABLE projects', and the service's full pass
+/// PRUNES every leaver from its cache (an archived or unavailable
+/// project contributes no verdict — `blocking_half` excludes both
+/// from the covered set). This command probes availability itself,
+/// fresher
 /// than the cache's last pass, so the row half is decided from the
 /// row's `state` AND this response's own `available` fact — BEFORE
 /// the cache — and the window between a folder dying (or a row being

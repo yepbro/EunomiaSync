@@ -786,9 +786,10 @@ export const commands = {
 	 * 
 	 *  `dirty` is the dirty service's last known verdict per project
 	 *  (MAIN-028's dot icon), read from the managed [`DirtyState`]
-	 *  cache through [`dirty_verdict`] — the same session state the
-	 *  `state://dirty` diff is taken against (D-121, closed by T-254),
-	 *  so every served verdict is one the service truthfully recorded.
+	 *  cache through [`crate::app_support::dirty_verdict`] — the same
+	 *  session state the `state://dirty` diff is taken against (D-121,
+	 *  closed by T-254), so every served verdict is one the service
+	 *  truthfully recorded.
 	 *  The event is at-least-once and may carry a superseded change, so
 	 *  a consumer reconciling the two treats this read as the truth.
 	 *  The verdicts are read after the blocking availability probes, so
@@ -3715,8 +3716,9 @@ export type ProjectColumnEntry_Deserialize = {
 	unavailable_reason?: string | null,
 	/**
 	 *  DB-021's unsynced-changes flag at this read (MAIN-028's dot
-	 *  icon); see [`dirty_verdict`] for the cache-backed boundary
-	 *  this command serves it under (D-121, closed by T-254).
+	 *  icon); see [`crate::app_support::dirty_verdict`] for the
+	 *  cache-backed boundary this command serves it under (D-121,
+	 *  closed by T-254).
 	 */
 	dirty: boolean,
 	/**
@@ -3799,8 +3801,9 @@ export type ProjectColumnEntry_Serialize = {
 	unavailable_reason: string | null,
 	/**
 	 *  DB-021's unsynced-changes flag at this read (MAIN-028's dot
-	 *  icon); see [`dirty_verdict`] for the cache-backed boundary
-	 *  this command serves it under (D-121, closed by T-254).
+	 *  icon); see [`crate::app_support::dirty_verdict`] for the
+	 *  cache-backed boundary this command serves it under (D-121,
+	 *  closed by T-254).
 	 */
 	dirty: boolean,
 	/**

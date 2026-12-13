@@ -14,17 +14,21 @@
 //! builder-level clamps (`bounded_param`, `bounded_echo`) and the
 //! one wire-count conversion `wire_i32`; the journaling pairing seam
 //! `journal_and_record` (T-391, D-228) and the typed §10 code
-//! conversion `registry_code`; and `projects_store_to_app_error` —
-//! the single-copy projects mapper D-564 kept out of
-//! `store_errors.rs` by D-149's second-copy ruling, whose home this
-//! module is since the split. The multi-copy store-error families
+//! conversion `registry_code`; the shared dirty-verdict read
+//! `dirty_verdict` (T-254's DB-021 display verdict over the
+//! recalculation service's session cache, D-591); and
+//! `projects_store_to_app_error` — the single-copy projects mapper
+//! D-564 kept out of `store_errors.rs` by D-149's second-copy
+//! ruling, whose home this module is since the split. The multi-copy
+//! store-error families
 //! stay consolidated in [`crate::store_errors`]; the `db.rs`
 //! sync-run pair keeps its D-149 home.
 //!
 //! Layering: imported by `commands.rs`, every service and command
 //! module, and `store_errors.rs` (the builders); imports only the
-//! state modules, the error module, the logging mirror and the
-//! store — never a command module.
+//! state modules (`data_dirs`, `db`, the dirty service's
+//! `dirty_recalc`, `sync::running`), the error module, the logging
+//! mirror and the store — never a command module.
 
 use std::num::TryFromIntError;
 use std::path::PathBuf;
@@ -33,11 +37,12 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use eunomia_store::action_log::LogEntry;
 use eunomia_store::action_log::insert;
-use eunomia_store::projects::ProjectsError;
+use eunomia_store::projects::{ProjectState, ProjectsError};
 use eunomia_store::storage::StorageError;
 
 use crate::data_dirs;
 use crate::db::{self, Db};
+use crate::dirty_recalc::DirtyState;
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging;
 
@@ -346,6 +351,58 @@ pub(crate) fn journal_and_record(
     let id = insert(transaction, entry)?;
     mirror.record(entry);
     Ok(id)
+}
+
+/// DB-021's verdict as `projects_list` serves it (MAIN-028; D-121's
+/// routed follow-up, closed by T-254): the row-decidable DB-014 half
+/// plus the live flag read from the session cache the
+/// `state://dirty` service maintains.
+///
+/// An archived project is never counted as dirty (DB-014 — the
+/// rule's only half the §6.2 row decides alone, decided here
+/// whatever a stale cache entry might still say). An active
+/// project's verdict is the [`DirtyState`] cache's last recorded
+/// value — the same map the service diffs its next `state://dirty`
+/// event against, so a read is always consistent with the cache the
+/// service last recorded. The event itself is at-least-once and may
+/// carry a superseded change the cache no longer holds (the
+/// service's overlap contract), so a consumer reconciling the two
+/// treats this read as the truth — the event updates, the read
+/// corrects. The divergence is transient in both directions: the
+/// event may lead the cache by the service's emit→record window, and
+/// the read lags it exactly that long — the next read settles either
+/// way. A project the cache has not observed yet reads as the
+/// baseline **clean** (D-121's diff rule: absent ≡ clean), and so
+/// does a missing state entirely — `setup` manages it before
+/// anything that could fail (recovery mode included), so its absence
+/// is an uninitialized-app bug, and the honest degraded answer is
+/// the clean baseline, not a failed read over a display flag.
+///
+/// The lookups are per row, not one atomic snapshot (the round-1
+/// review's note): a concurrent pass recording between two rows can
+/// mix pre- and post-pass verdicts in one response — every value
+/// still a verdict the cache truthfully held, and cheaper than a
+/// map clone per read; the next read (or event) settles it.
+/// `pub(crate)`: the `sync_status` command (T-121, `sync/reads.rs`)
+/// aggregates the SAME verdicts into the panel's dirty count — one
+/// truth with the column and the event, never a second derivation.
+pub(crate) fn dirty_verdict(
+    cache: Option<&DirtyState>,
+    project: &eunomia_store::projects::Project,
+) -> bool {
+    match project.state {
+        // DB-014: an archived project takes part in no sync and is
+        // never counted as dirty — the rule's only row-decidable
+        // half, checked before the cache so a stale entry (archived
+        // after the last pass, before the next one prunes it) cannot
+        // leak a dot onto an archived column.
+        ProjectState::Archived => false,
+        // Active: the service's last known verdict, clean baseline
+        // for the not-yet-observed.
+        ProjectState::Active => cache
+            .map(|cache| cache.last_verdict(&project.id))
+            .unwrap_or(false),
+    }
 }
 
 /// Maps a store failure of the `projects_list` read onto the §7.10
