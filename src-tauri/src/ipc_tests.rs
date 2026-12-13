@@ -11782,18 +11782,6 @@ const HUNG_WORLD_BUDGET: std::time::Duration = std::time::Duration::from_millis(
 /// reds pre-fix, but a red a developer cannot see in the test
 /// output is half a red). Orders of magnitude above the budget for
 /// scheduling headroom on a loaded runner.
-/// The OUTER bound for the hung-world tests' calls: a regression to
-/// an unbounded wait fails the test BY NAME at this
-/// ceiling — the call is dropped or detached mid-await and the
-/// assertion message names the hang — instead of stalling the whole
-/// suite until a job timeout (the round-1 review's P3-3; the
-/// mutation checks' outer `timeout` shells demonstrated the same
-/// reds pre-fix, but a red a developer cannot see in the test
-/// output is half a red). Orders of magnitude above the budget for
-/// scheduling headroom on a loaded runner. The HEALTHY world's call
-/// uses `HEALTHY_CEILING` below — budget + slack, computed at runtime
-/// (`Duration` addition is not const-stable) to keep the link to the
-/// production budget it exercises (the round-1 review's F3).
 const DEGRADE_CEILING: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[test]
