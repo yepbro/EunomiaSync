@@ -5,35 +5,36 @@
 //! (T-265/D-145).
 //!
 //! One snapshot, many projects, one shape per project: the §9.2 body
-//! ([`build_body`](crate::body::build_body)), the ALG-030 managed
-//! text around it ([`managed_text`](crate::target_file::managed_text)
-//! — scheme A's reading lines spliced in), the §9.4 phase-1-step-2
-//! target path, and the DB-020 build hash of it all
+//! (`build_body_from` over the project's own assignments), the ALG-030
+//! managed text around it
+//! ([`managed_text`](crate::target_file::managed_text) — scheme A's
+//! reading lines spliced in), the §9.4 phase-1-step-2 target path, and
+//! the DB-020 build hash of it all
 //! ([`build_hash`](crate::hash::build_hash)) — [`BuiltProject`]. The
 //! dirty pass adds DB-021's comparison
 //! ([`is_dirty`](crate::dirty::is_dirty)) over the stored
 //! `last_synced_hash` cells: [`compute_dirty_verdicts`].
 //!
-//! # The batching the §12.2 budget needs
+//! # The per-project scoping the §12.2 budget needs
 //!
-//! `build_body` is per-project and rescans the snapshot's whole
-//! assignment list every call — its own docs assign the multi-project
-//! reuse to the caller. This is that batching, on set L's numbers
-//! (D-121's measurements): calling it naively per project over one
-//! snapshot means 500 × 100,000 assignment comparisons (50M — the
-//! quadratic the 500 ms budget cannot hold), while one singleton
-//! snapshot per project means cloning and re-validating the
-//! 1,100-item library 500 times (four million short-lived
-//! allocations — measured at twice the budget in release). The
-//! middle: **scoped mini-snapshots of [`MINI_SNAPSHOT_PROJECTS`]
-//! projects** — the same items, only the chunk's assignments — so
-//! `selected_targets`' internal project filter meets a mostly-scoped
-//! list and both costs land in the flat middle. The scoping is
-//! body-equivalent by construction: filtering the assignment list by
-//! the project id is exactly what `selected_targets` does inside, so
-//! every project's built bytes are the full snapshot's bytes (pinned
-//! by the crossing-wires test and the full-snapshot equivalence test
-//! below).
+//! The body walk is per-project and its §9.2 `included` join reads
+//! the project's own assignments, so a pass over many projects must
+//! hand each project its assignments without rescanning the whole
+//! list per project (500 × 100,000 comparisons on set L — the
+//! quadratic the 500 ms budget cannot hold). The scoping is
+//! [`group_assignments`]: one pass over the assignments builds the
+//! per-project index lists, each project's `bodies_of_chunk` step
+//! turns its list into a borrowed `HashMap` of targets, and the
+//! §9.2 walk runs over the snapshot's items by reference — nothing
+//! is cloned, no mini-snapshot is re-validated, and the grouping is
+//! body-equivalent by construction (filtering assignments by project
+//! id is exactly the join the walk performs; the crossing-wires test
+//! and the full-snapshot equivalence test below pin it).
+//!
+//! [`MINI_SNAPSHOT_PROJECTS`] survives the D-121 era as the
+//! **parallel unit** only — the chunk boundary the pool consumers
+//! (the dirty service's `spawn_blocking` loop, the benchmark's
+//! `std::thread::scope`) spread their tasks over.
 //!
 //! # Boundary
 //!
@@ -103,29 +104,29 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::assignment::Assignment;
+use crate::assignment::AssignmentTarget;
 use crate::backup_name::target_file_name;
-use crate::body::build_body;
+use crate::body::build_body_from;
 use crate::dirty::{ProjectState, is_dirty};
 use crate::extra_files::extra_file_lines;
 use crate::hash::build_hash;
+use crate::library::ItemId;
 use crate::snapshot::{BuildSnapshot, SnapshotProject};
 use crate::target_file::managed_text;
 
-/// How many projects share one scoped mini-snapshot in
-/// [`build_projects`] and [`compute_dirty_verdicts`] — the batching
-/// knob of the §12.2 set-L budget, and the parallel unit of the
-/// consumers' passes (one pool task per chunk).
+/// How many projects one pool task of [`build_projects`] and
+/// [`compute_dirty_verdicts`] builds — the parallel unit of the
+/// §12.2 set-L budget: one task per chunk in the consumers' passes
+/// (the dirty service's `spawn_blocking` loop, the benchmark's
+/// `std::thread::scope`, both driving [`chunk_verdicts`]).
 ///
-/// 25 keeps the per-`build_body` assignment rescan at
-/// `25 × (assignments / projects)` (set L: 5,000 rows — 2.5M compares
-/// over the whole pass) while paying the item-list clone and the
-/// constructor's validation only `500 / 25 = 20` times instead of
-/// once per project. Smaller chunks trade clones for rescans and
-/// larger ones the reverse; 25 sits in the flat middle for both
-/// bounds (anything from ~10 to ~50 measures within noise of the
-/// same total on set L, D-121). The §12.2 budget rows were measured
-/// at this value; changing it re-opens the measurement.
+/// Since the per-project scoping runs through
+/// [`group_assignments`]'s borrowed maps (no item clones, no
+/// re-validation — the D-121 mini-snapshot era this constant was born
+/// in is superseded by T-612), the value weighs only task-granularity
+/// trade-offs: smaller chunks pay more task overhead, larger ones
+/// coarsen the pool's balance. The §12.2 budget rows were measured at
+/// 25; changing it re-opens the measurement.
 pub const MINI_SNAPSHOT_PROJECTS: usize = 25;
 
 /// The stored-hash half of the dirty pass: `last_synced_hash` per
@@ -198,37 +199,43 @@ pub fn group_assignments(snapshot: &BuildSnapshot) -> AssignmentsByProject {
     grouped
 }
 
-/// The chunk scoping both passes share: the chunk's project slice and
-/// its fresh scoped mini-snapshot — the same items, only the chunk's
-/// assignments (the body-equivalence the module docs argue). `None`
-/// names a `start` past the project list's end.
-fn scope_chunk<'a>(
+/// The per-chunk half every pass shares: the chunk's project slice
+/// (clamped at the list's end) with each project's §9.2 body, built
+/// from the snapshot's items **by reference** and the project's own
+/// assignments scoped from the grouped index lists — the pass's one
+/// spelling of "scope the assignments, walk the items" (the three
+/// mirrored chunk loops it replaces, D-145/T-265). `None` names a
+/// `start` past the project list's end.
+fn bodies_of_chunk<'a>(
     snapshot: &'a BuildSnapshot,
     grouped: &AssignmentsByProject,
     start: usize,
-) -> Option<(&'a [SnapshotProject], BuildSnapshot)> {
+) -> Option<Vec<(&'a SnapshotProject, String)>> {
     // The last chunk may be shorter — clamp the range end, or `get`
     // would answer None and silently drop the chunk's projects (the
     // release-suite catch D-121 records: every small fixture is one
     // partial chunk).
     let end = (start + MINI_SNAPSHOT_PROJECTS).min(snapshot.projects().len());
     let projects = snapshot.projects().get(start..end)?;
-    // This chunk's assignments, scoped once from the grouped indices.
-    let mut scoped: Vec<Assignment> = Vec::new();
+    let items = snapshot.items();
+    let assignments = snapshot.assignments();
+    let mut bodies: Vec<(&'a SnapshotProject, String)> = Vec::with_capacity(projects.len());
     for project in projects {
+        // This project's assignments, scoped once from the grouped
+        // indices into a borrowed target map — the body walk's join
+        // input (DB-012 validation made each index resolvable when
+        // the snapshot was assembled; D-02 keeps the map injective).
+        let mut assigned: HashMap<&ItemId, &AssignmentTarget> = HashMap::new();
         if let Some(indices) = grouped.get(project.id.as_str()) {
-            scoped.extend(
-                indices
-                    .iter()
-                    .map(|&index| snapshot.assignments()[index].clone()),
-            );
+            assigned.reserve(indices.len());
+            for &index in indices {
+                let assignment = &assignments[index];
+                assigned.insert(&assignment.instruction_id, &assignment.target);
+            }
         }
+        bodies.push((project, build_body_from(items, &assigned)));
     }
-    let mini = BuildSnapshot::new(projects.to_vec(), snapshot.items().to_vec(), scoped).expect(
-        "the full snapshot passed the same validation: a subset of its \
-         assignments and projects over the same items cannot fail it",
-    );
-    Some((projects, mini))
+    Some(bodies)
 }
 
 /// One project's built content over a body the caller already built
@@ -239,8 +246,8 @@ fn scope_chunk<'a>(
 /// [`build_body`](crate::body::build_body) output over a snapshot
 /// that holds the project — the composition does not re-derive it;
 /// the reasoned `expect`s guarding that live in the callers
-/// (`chunk_projects`'s mini-snapshot hold, the preview's own
-/// project lookup).
+/// (`bodies_of_chunk`'s project slice, the preview's own project
+/// lookup).
 pub fn build_one(project: &SnapshotProject, body: String) -> BuiltProject {
     let settings = &project.settings;
     // D-064's seam: the assembled managed block, marker excluded,
@@ -275,8 +282,8 @@ pub fn build_one(project: &SnapshotProject, body: String) -> BuiltProject {
 }
 
 /// Builds the projects of chunk `start..` (up to
-/// [`MINI_SNAPSHOT_PROJECTS`] of them): the §9.2 body over the scoped
-/// mini-snapshot, then [`build_one`], in chunk (=`sort_order`)
+/// [`MINI_SNAPSHOT_PROJECTS`] of them): the §9.2 body through
+/// [`bodies_of_chunk`], then [`build_one`], in chunk (=`sort_order`)
 /// order — the per-chunk half of [`build_projects`].
 ///
 /// # Preconditions
@@ -290,22 +297,18 @@ fn chunk_projects(
     grouped: &AssignmentsByProject,
     start: usize,
 ) -> Vec<BuiltProject> {
-    let Some((projects, mini)) = scope_chunk(snapshot, grouped, start) else {
+    let Some(bodies) = bodies_of_chunk(snapshot, grouped, start) else {
         // `start` is always a chunk boundary of the caller's loop.
         return Vec::new();
     };
-    projects
-        .iter()
-        .map(|project| {
-            let body = build_body(&mini, &project.id)
-                .expect("the mini-snapshot holds every project of its chunk");
-            build_one(project, body)
-        })
+    bodies
+        .into_iter()
+        .map(|(project, body)| build_one(project, body))
         .collect()
 }
 
 /// Computes the verdicts of the projects of chunk `start..`: the same
-/// build slice as [`chunk_projects`], then DB-020's comparison —
+/// build slice as `chunk_projects`, then DB-020's comparison —
 /// `is_dirty` over the stored hash, the current one, the managed text
 /// and the assignments fact (DB-021) — in chunk (=`sort_order`)
 /// order. The per-chunk half of [`compute_dirty_verdicts`] and the
@@ -325,15 +328,13 @@ pub fn chunk_verdicts(
     start: usize,
     stored_hashes: &StoredHashes,
 ) -> Vec<(String, bool)> {
-    let Some((projects, mini)) = scope_chunk(snapshot, grouped, start) else {
+    let Some(bodies) = bodies_of_chunk(snapshot, grouped, start) else {
         // `start` is always a chunk boundary of the caller's loop.
         return Vec::new();
     };
-    projects
-        .iter()
-        .map(|project| {
-            let body = build_body(&mini, &project.id)
-                .expect("the mini-snapshot holds every project of its chunk");
+    bodies
+        .into_iter()
+        .map(|(project, body)| {
             let built = build_one(project, body);
             let stored = stored_hashes
                 .get(project.id.as_str())
@@ -395,27 +396,24 @@ pub fn compute_dirty_verdicts(
 
 /// Builds every active project's §9.2 body from the snapshot, in
 /// `sort_order` — the sequential whole-snapshot bodies pass (the
-/// watch service's build step, T-267): the same chunked scoping as
-/// [`build_projects`] without the wrapping, because that consumer's
+/// watch service's build step, T-267): the same per-project scoping
+/// as [`build_projects`] without the wrapping, because that consumer's
 /// ALG-033 verdict is computed from the raw body through the
 /// per-scheme builders (`build_content`/`assemble`), not from the
 /// managed text — its classify contract is pinned by its own
-/// battery, so this seam hands it exactly the body half. The
-/// scoping is body-equivalent to the full snapshot by the same
-/// argument as every pass here (the crossing-wires and equivalence
-/// tests below).
+/// battery, so this seam hands it exactly the body half. The scoping
+/// is body-equivalent to the full snapshot by the same argument as
+/// every pass here (the crossing-wires and equivalence tests below).
 #[must_use]
 pub fn build_bodies(snapshot: &BuildSnapshot) -> Vec<(String, String)> {
     let grouped = group_assignments(snapshot);
     let mut bodies: Vec<(String, String)> = Vec::with_capacity(snapshot.projects().len());
     for start in chunk_starts(snapshot.projects().len()) {
-        let Some((projects, mini)) = scope_chunk(snapshot, &grouped, start) else {
+        let Some(chunk) = bodies_of_chunk(snapshot, &grouped, start) else {
             // `start` is always a chunk boundary of the caller's loop.
             return bodies;
         };
-        for project in projects {
-            let body = build_body(&mini, &project.id)
-                .expect("the mini-snapshot holds every project of its chunk");
+        for (project, body) in chunk {
             bodies.push((project.id.as_str().to_owned(), body));
         }
     }
@@ -434,7 +432,9 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::assignment::Assignment;
     use crate::assignment::AssignmentTarget;
+    use crate::body::build_body;
     use crate::library::{Instruction, InstructionState, ItemId, LibraryItem, Variant, VariantId};
     use crate::project::{
         BaseName, ExtraFile, ExtraFilePosition, ProjectId, ProjectWriteSettings, Scheme,
@@ -867,10 +867,10 @@ mod tests {
         // variants of one shared instruction, and each verdict
         // follows its OWN build — p1's stored hash (spelled over the
         // `Main` body) keeps it clean exactly because its scoped
-        // snapshot built that body, while p2, whose scoped build is
+        // pass built that body, while p2, whose scoped build is
         // the `Compact` body the same instruction also carries, does
         // not match p1's stored value and is dirty. A scoping bug
-        // that leaked p2's assignment into p1's mini-snapshot (or the
+        // that leaked p2's assignment into p1's map (or the
         // reverse) flips both cells.
         let shared = LibraryItem::Instruction(Instruction {
             id: ItemId::new("shared".to_owned()),

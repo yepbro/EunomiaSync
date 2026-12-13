@@ -32,6 +32,8 @@
 //! - an "empty line" is a line that is empty or holds only characters
 //!   of that ASCII class — the Markdown blank line.
 
+use std::borrow::Cow;
+
 /// The UTF-8 BOM character (spec D-22: built files carry none).
 const BOM: char = '\u{feff}';
 
@@ -75,9 +77,30 @@ const BOM: char = '\u{feff}';
 /// ```
 #[must_use]
 pub fn variant_text(content: &str) -> String {
+    variant_text_cow(content).into_owned()
+}
+
+/// The borrowing half of [`variant_text`]: the same ALG-002 rules,
+/// answering `Cow` so the build's hot path (spec §12.2's set-L pass,
+/// which normalizes every assigned text once per project) does not
+/// copy a text that already satisfies the rules.
+///
+/// A CR is the only input that forces the owned half — every other
+/// rule (the BOM, the leading empty lines, the trailing whitespace)
+/// is an edge trim a subslice of the input already satisfies, so a
+/// clean text returns `Cow::Borrowed` and only a CR-carrying one
+/// allocates (the conversion pass, then the join into `Owned`). The
+/// public [`variant_text`] stays the owning spelling.
+pub(crate) fn variant_text_cow(content: &str) -> Cow<'_, str> {
+    // No CR anywhere: the conversion is the identity, so run the
+    // edge rules directly on the borrowed input and answer a slice.
+    if !content.contains('\r') {
+        let trimmed = content.trim_end_matches(|c: char| c.is_ascii_whitespace());
+        return Cow::Borrowed(drop_leading_edge(trimmed));
+    }
     let converted = convert_line_breaks(content);
     let trimmed = converted.trim_end_matches(|c: char| c.is_ascii_whitespace());
-    drop_leading_edge(trimmed).to_owned()
+    Cow::Owned(drop_leading_edge(trimmed).to_owned())
 }
 
 /// Replaces CRLF and a lone CR with LF (spec ALG-002).
@@ -345,5 +368,33 @@ mod tests {
     fn a_windows_paste_is_normalized_in_one_call() {
         let pasted = "\u{feff}\r\n\r\nBe brief.\r\nUse tabs:\tinner.\r\n  \r\n\r\n";
         assert_eq!(variant_text(pasted), "Be brief.\nUse tabs:\tinner.");
+    }
+
+    // ---- The Cow seam (T-612): the borrowed fast path --------------
+
+    #[test]
+    fn clean_text_is_answered_borrowed_and_cr_text_owned() {
+        use std::borrow::Cow;
+        // A text that already satisfies ALG-002 answers as a borrow
+        // of the input itself; an edge-trimmed one as a subslice of
+        // it — only a CR-carrying text forces the owned half (the
+        // conversion pass). P3-5's allocation contract, falsifiable:
+        // an unconditional conversion answers `Owned` here. (The
+        // behavior side — what each input normalizes to — is the
+        // ALG-002 literal suite's job, already pinned through the
+        // public spelling above.)
+        assert!(matches!(
+            super::variant_text_cow("Be brief."),
+            Cow::Borrowed("Be brief.")
+        ));
+        assert!(matches!(
+            super::variant_text_cow("\n\nBe brief.\n\n"),
+            Cow::Borrowed("Be brief.")
+        ));
+        assert!(matches!(
+            super::variant_text_cow("\u{feff}\n\nBe brief."),
+            Cow::Borrowed("Be brief.")
+        ));
+        assert!(matches!(super::variant_text_cow("a\r\nb"), Cow::Owned(_)));
     }
 }

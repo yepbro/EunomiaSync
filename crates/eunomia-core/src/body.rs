@@ -121,6 +121,7 @@
 //! assert!(!body.contains("Release"));
 //! ```
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::assignment::AssignmentTarget;
@@ -143,12 +144,17 @@ pub(crate) const BLANK_LINE: &str = "\n\n";
 /// exactly one blank line; an empty half contributes nothing (D-13), and
 /// when both halves are empty the cell contributes nothing — the empty
 /// string, which the block collection skips like any empty variant.
-fn compose_extend(base: &str, supplement: &str) -> String {
+///
+/// The halves arrive as [`Cow`]s from
+/// [`normalize::variant_text_cow`](crate::normalize) — a clean half
+/// rides along borrowed, so only the joined case (both halves
+/// non-empty) allocates.
+fn compose_extend<'a>(base: Cow<'a, str>, supplement: Cow<'a, str>) -> Cow<'a, str> {
     match (base.is_empty(), supplement.is_empty()) {
-        (false, false) => format!("{base}\n\n{supplement}"),
-        (false, true) => base.to_owned(),
-        (true, false) => supplement.to_owned(),
-        (true, true) => String::new(),
+        (false, false) => Cow::Owned(format!("{base}\n\n{supplement}")),
+        (false, true) => base,
+        (true, false) => supplement,
+        (true, true) => Cow::Borrowed(""),
     }
 }
 
@@ -169,9 +175,12 @@ fn compose_extend(base: &str, supplement: &str) -> String {
 ///
 /// The body is scheme-independent (A, B and C write the same body;
 /// see the module docs), so the project's write settings are not read.
-/// The call is linear in the snapshot's item and assignment counts; a
-/// full sync building many projects calls it per project, and batching
-/// that reuse belongs to the sync pipeline, not to this function.
+/// The resolution runs through `assigned_targets` and the §9.2 walk
+/// through `build_body_from` — the seam the multi-project passes
+/// call directly with a per-project map they already grouped, skipping
+/// this function's whole-list assignment scan. The single-project
+/// contract stays the simple one: linear in the snapshot's item and
+/// assignment counts.
 ///
 /// An empty result is a legitimate outcome — a project whose every
 /// section is empty or hidden builds an empty body, which the sync
@@ -250,27 +259,85 @@ pub fn build_body(snapshot: &BuildSnapshot, project: &ProjectId) -> Option<Strin
         return None;
     }
 
-    let selected = selected_targets(snapshot, project);
-    let items = snapshot.items();
-    let mut blocks: Vec<String> = Vec::new();
+    let assigned = assigned_targets(snapshot, project);
+    Some(build_body_from(snapshot.items(), &assigned))
+}
+
+/// Builds one project's body from the item list and the project's own
+/// assignment targets (spec §9.2) — the borrowing seam the
+/// multi-project passes of
+/// [`content_build`](crate::content_build) call per project: items by
+/// reference, the project's assignments as a map keyed by instruction
+/// id (built once per pass by
+/// [`group_assignments`](crate::content_build::group_assignments),
+/// looked up per project), so nothing is cloned, re-validated or
+/// re-scanned per project.
+///
+/// The §9.2 `included` test — active AND assigned (D-11/DB-013) — is
+/// evaluated at the lookups themselves, one walk of the items: an
+/// instruction's block builds only when the item is active and the
+/// map holds its target, and a heading's section-inclusion scan asks
+/// the same question of every item in the range. The assignment join
+/// is HashMap lookups only (no per-project vector search), so the
+/// call is linear in the item count plus the map's size; resolving a
+/// target's variant remains a linear scan of that one instruction's
+/// variants — a pre-existing, D-593-deferred shape the store's schema
+/// does not cap. Blocks are collected as [`Cow`]s — a text that
+/// already satisfies ALG-002 rides along borrowed
+/// ([`normalize::variant_text_cow`](crate::normalize)) — and joined
+/// once at the end; only a heading block, a CR-carrying text or an
+/// extend join allocates.
+///
+/// The map's keys may borrow from either side of the join — the
+/// assignments' instruction ids or the items' own — DB-012 validation
+/// guarantees the referenced instruction exists, so both spellings
+/// resolve identically.
+///
+/// # Panics
+///
+/// Panics if an assignment's variant — a variant target or an extend
+/// cell's base — is missing from its instruction's variants: the map
+/// must come from a snapshot that passed
+/// [`BuildSnapshot::new`](crate::snapshot::BuildSnapshot::new)'s
+/// validation (DB-012); the panic marks a broken invariant, not a
+/// data condition.
+pub(crate) fn build_body_from<'a>(
+    items: &'a [LibraryItem],
+    assigned: &HashMap<&'a ItemId, &'a AssignmentTarget>,
+) -> String {
+    let mut blocks: Vec<Cow<'a, str>> = Vec::new();
 
     for (index, item) in items.iter().enumerate() {
         match item {
             LibraryItem::Heading(heading) => {
                 // §9.2: end = first j > k with a heading of level <= L,
                 // else len(items); the heading goes in when any item of
-                // items[k+1..end) is included.
+                // items[k+1..end) is included — an active instruction
+                // with an assignment (the join, evaluated here).
                 let level = heading.level.as_u8();
                 let end = section_end(items, index, level);
-                let section_includes = items[index + 1..end]
-                    .iter()
-                    .any(|section_item| selected.contains_key(section_item.item_id()));
+                let section_includes =
+                    items[index + 1..end]
+                        .iter()
+                        .any(|section_item| match section_item {
+                            LibraryItem::Instruction(instruction) => {
+                                instruction.is_active() && assigned.contains_key(&instruction.id)
+                            }
+                            LibraryItem::Heading(_) => false,
+                        });
                 if section_includes {
-                    blocks.push(heading_block(level, &heading.title));
+                    blocks.push(Cow::Owned(heading_block(level, &heading.title)));
                 }
             }
             LibraryItem::Instruction(instruction) => {
-                let text = selected.get(&instruction.id).map(|target| match target {
+                // The `included` test at the instruction's own lookup:
+                // the map holds the assignment, the item supplies the
+                // active half (a hidden instruction is never selected —
+                // D-11/DB-013).
+                let text = assigned
+                    .get(&instruction.id)
+                    .filter(|_| instruction.is_active())
+                    .map(|target| match target {
                     AssignmentTarget::Variant(variant_id) => {
                         let variant = instruction
                             .variants
@@ -279,9 +346,9 @@ pub fn build_body(snapshot: &BuildSnapshot, project: &ProjectId) -> Option<Strin
                             .expect(
                                 "snapshot validation guarantees the assigned variant belongs to its instruction",
                             );
-                        normalize::variant_text(&variant.content)
+                        normalize::variant_text_cow(&variant.content)
                     }
-                    AssignmentTarget::Custom(custom) => normalize::variant_text(custom),
+                    AssignmentTarget::Custom(custom) => normalize::variant_text_cow(custom),
                     AssignmentTarget::Extend { base, supplement } => {
                         // ALG-023: the base is read at BUILD time — its
                         // current text in this snapshot — so library
@@ -294,8 +361,8 @@ pub fn build_body(snapshot: &BuildSnapshot, project: &ProjectId) -> Option<Strin
                                 "snapshot validation guarantees the extend base belongs to its instruction",
                             );
                         compose_extend(
-                            &normalize::variant_text(&variant.content),
-                            &normalize::variant_text(supplement),
+                            normalize::variant_text_cow(&variant.content),
+                            normalize::variant_text_cow(supplement),
                         )
                     }
                 });
@@ -308,40 +375,34 @@ pub fn build_body(snapshot: &BuildSnapshot, project: &ProjectId) -> Option<Strin
         }
     }
 
-    Some(blocks.join(BLANK_LINE))
+    blocks
+        .iter()
+        .map(|block| &**block)
+        .collect::<Vec<&str>>()
+        .join(BLANK_LINE)
 }
 
-/// Resolves the project's build set: the `included` set of §9.2 plus
-/// each included instruction's single assignment target.
+/// Resolves the project's assignment targets from the snapshot's
+/// whole assignment list — the per-project scoping of §9.2.
 ///
-/// This is the per-project resolution D-042 keeps out of the snapshot
-/// state: assignments scoped to one project, joined with active
-/// instructions (a hidden instruction is never selected — D-11/DB-013).
-/// D-02 and snapshot assembly guarantee one target per instruction;
-/// DB-012 validation guarantees every variant target resolves.
-fn selected_targets<'a>(
+/// The returned map is the input half of [`build_body_from`]: this
+/// project's assignments keyed by instruction id, targets borrowed
+/// from the snapshot. The active-instruction join (the `included` set
+/// proper) happens inside [`build_body_from`], over the items — the
+/// §9.2 canon keeps its single home there. D-02 and snapshot assembly
+/// guarantee one assignment per (project, instruction), so the map
+/// holds at most one target per key.
+fn assigned_targets<'a>(
     snapshot: &'a BuildSnapshot,
     project: &ProjectId,
 ) -> HashMap<&'a ItemId, &'a AssignmentTarget> {
-    let mut assigned: HashMap<&ItemId, &AssignmentTarget> = HashMap::new();
+    let mut assigned: HashMap<&'a ItemId, &'a AssignmentTarget> = HashMap::new();
     for assignment in snapshot.assignments() {
         if assignment.project_id == *project {
             assigned.insert(&assignment.instruction_id, &assignment.target);
         }
     }
-
-    let mut selected = HashMap::with_capacity(assigned.len());
-    for item in snapshot.items() {
-        let LibraryItem::Instruction(instruction) = item else {
-            continue;
-        };
-        if instruction.is_active()
-            && let Some(&target) = assigned.get(&instruction.id)
-        {
-            selected.insert(&instruction.id, target);
-        }
-    }
-    selected
+    assigned
 }
 
 /// The exclusive end of the heading's section: the index of the first

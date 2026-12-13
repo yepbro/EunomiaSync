@@ -231,6 +231,11 @@ pub enum ReorderError {
 /// index strictly between them is rejected as "inside itself"
 /// (ALG-060, LIB-034). The input slice is never modified.
 ///
+/// The answer is composed from `move_range_order` — the move's
+/// index permutation, which a caller that wants only the order (the
+/// P3-4 migration, pending on its owning zone) can take without the
+/// item clones.
+///
 /// # Errors
 ///
 /// In order of precedence: [`ReorderError::InvalidRange`] when
@@ -279,22 +284,33 @@ pub fn move_range(
     range: Range<usize>,
     target: usize,
 ) -> Result<Vec<LibraryItem>, ReorderError> {
+    let order = move_range_order(items.len(), range, target)?;
+    Ok(order.iter().map(|&old| items[old].clone()).collect())
+}
+
+/// The sparse form of [`move_range`]: the move's permutation as old
+/// indices in new order — `order[i]` is the input index whose item
+/// lands at position `i`, so the new numbering (DB-005) is the
+/// permutation read positionally. The validation is the public
+/// function's own, over `len` alone; a valid answer is a permutation
+/// of `0..len` (every item exactly once — pinned below).
+pub(crate) fn move_range_order(
+    len: usize,
+    range: Range<usize>,
+    target: usize,
+) -> Result<Vec<usize>, ReorderError> {
     let Range { start, end } = range;
-    if start >= end || end > items.len() {
-        return Err(ReorderError::InvalidRange {
-            start,
-            end,
-            len: items.len(),
-        });
+    if start >= end || end > len {
+        return Err(ReorderError::InvalidRange { start, end, len });
     }
-    if target > items.len() {
-        return Err(ReorderError::TargetOutOfBounds {
-            target,
-            len: items.len(),
-        });
+    if target > len {
+        return Err(ReorderError::TargetOutOfBounds { target, len });
     }
     if start < target && target < end {
-        return Err(ReorderError::TargetInsideMovedRange { range, target });
+        return Err(ReorderError::TargetInsideMovedRange {
+            range: Range { start, end },
+            target,
+        });
     }
 
     // "Cut the range, insert it at the target position": the target
@@ -302,22 +318,24 @@ pub fn move_range(
     // neighbourhood in the cut-up remainder. A target at or before
     // `start` lands between the head items; a target at or past `end`
     // lands between the tail items — everything the cut did not take
-    // keeps its relative order, and the range's own items keep theirs.
-    let mut reordered = Vec::with_capacity(items.len());
+    // keeps its relative order, and the range's own items keep
+    // theirs. The permutation spells the same four segments the
+    // composed `Vec` spelled: [head, mid, moved, tail].
+    let mut order = Vec::with_capacity(len);
     if target >= end {
-        reordered.extend_from_slice(&items[..start]);
-        reordered.extend_from_slice(&items[end..target]);
-        reordered.extend_from_slice(&items[start..end]);
-        reordered.extend_from_slice(&items[target..]);
+        order.extend(0..start);
+        order.extend(end..target);
+        order.extend(start..end);
+        order.extend(target..len);
     } else {
         // target <= start: the strictly interior targets never reach
         // here.
-        reordered.extend_from_slice(&items[..target]);
-        reordered.extend_from_slice(&items[start..end]);
-        reordered.extend_from_slice(&items[target..start]);
-        reordered.extend_from_slice(&items[end..]);
+        order.extend(0..target);
+        order.extend(start..end);
+        order.extend(target..start);
+        order.extend(end..len);
     }
-    Ok(reordered)
+    Ok(order)
 }
 
 /// The same move addressed to a heading's ALG-060 branch: the range
@@ -901,6 +919,75 @@ mod tests {
             )
             .unwrap(),
             items
+        );
+    }
+
+    // ---- the permutation seam (T-612) ----------------------------------
+
+    #[test]
+    fn move_range_order_answers_the_cut_and_insert_permutation() {
+        // The permutation spells the new order as OLD indices (the
+        // DB-005 renumbering read positionally: `order[i]` is the
+        // input index whose item lands at position `i`).
+        assert_eq!(move_range_order(3, 1..2, 0).unwrap(), [1, 0, 2]);
+        assert_eq!(move_range_order(3, 1..2, 3).unwrap(), [0, 2, 1]);
+        // A whole-branch move over the shared tree's indices: alpha's
+        // 0..4 below gamma, target 6 — head [4, 5], moved [0..4],
+        // tail [6, 7] (the id order the moving-down test pins).
+        assert_eq!(
+            move_range_order(8, 0..4, 6).unwrap(),
+            [4, 5, 0, 1, 2, 3, 6, 7]
+        );
+        // Upward move: gamma's 6..8 to 0 — moved first, then the rest.
+        assert_eq!(
+            move_range_order(8, 6..8, 0).unwrap(),
+            [6, 7, 0, 1, 2, 3, 4, 5]
+        );
+        // The no-op boundary targets answer the identity permutation.
+        assert_eq!(move_range_order(4, 1..3, 1).unwrap(), [0, 1, 2, 3]);
+        assert_eq!(move_range_order(4, 1..3, 3).unwrap(), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn move_range_order_answers_a_full_renumbering_or_rejects() {
+        // Every valid move over the shared tree's shape is a
+        // permutation of 0..len — DB-005's every-item-exactly-once,
+        // read straight off the permutation (the same law
+        // `assert_full_renumbering` pins on the composed items).
+        for (range, target) in [(0..4usize, 6usize), (6..8, 0), (2..4, 5), (0..8, 8)] {
+            let order = move_range_order(8, range.clone(), target)
+                .unwrap_or_else(|error| panic!("({range:?} → {target}) is a valid move: {error}"));
+            let mut sorted = order.clone();
+            sorted.sort_unstable();
+            assert_eq!(sorted, (0..8).collect::<Vec<_>>(), "({range:?} → {target})");
+        }
+        // The rejections surface from `len` alone, no items needed.
+        assert_eq!(
+            move_range_order(3, 1..1, 0),
+            Err(ReorderError::InvalidRange {
+                start: 1,
+                end: 1,
+                len: 3
+            })
+        );
+        assert_eq!(
+            move_range_order(3, 1..4, 0),
+            Err(ReorderError::InvalidRange {
+                start: 1,
+                end: 4,
+                len: 3
+            })
+        );
+        assert_eq!(
+            move_range_order(3, 1..2, 4),
+            Err(ReorderError::TargetOutOfBounds { target: 4, len: 3 })
+        );
+        assert_eq!(
+            move_range_order(3, 1..3, 2),
+            Err(ReorderError::TargetInsideMovedRange {
+                range: 1..3,
+                target: 2
+            })
         );
     }
 }

@@ -283,7 +283,10 @@ pub enum LevelError {
 ///
 /// The input slice is never modified; the answer is a NEW `Vec`
 /// holding the same items, the one heading rebuilt with its new
-/// level.
+/// level — `change_heading_level_ops` computes the sparse diff
+/// (the `(index, level)` pairs) this function then applies, so a
+/// caller that wants the change set itself (the P3-4 migration,
+/// pending on its owning zone) can take it without the clone.
 ///
 /// # Errors
 ///
@@ -333,6 +336,20 @@ pub fn change_heading_level(
     index: usize,
     new_level: u8,
 ) -> Result<Vec<LibraryItem>, LevelError> {
+    let ops = change_heading_level_ops(items, index, new_level)?;
+    Ok(apply_level_ops(items, &ops))
+}
+
+/// The sparse form of [`change_heading_level`]: the `(item index,
+/// new level)` pairs the operation changes — exactly one pair, the
+/// point-wise command's own answer. The validation is the public
+/// function's (index, heading, then the 2–6 range), so a rejection
+/// answers before any pair exists.
+pub(crate) fn change_heading_level_ops(
+    items: &[LibraryItem],
+    index: usize,
+    new_level: u8,
+) -> Result<Vec<(usize, HeadingLevel)>, LevelError> {
     let Some(item) = items.get(index) else {
         return Err(LevelError::IndexOutOfBounds {
             index,
@@ -346,12 +363,30 @@ pub fn change_heading_level(
         index,
         value: new_level,
     })?;
+    Ok(vec![(index, new_level)])
+}
 
+/// Applies a level operation's sparse pairs to a clone of the items:
+/// the shared second half of every level operation's public form.
+///
+/// # Panics
+///
+/// Panics when a pair's index is at least `items.len()` — the ops
+/// builders only answer indices the branch resolution validated, so
+/// this marks a broken invariant, not a data condition. A pair whose
+/// index addresses an instruction is skipped by the `if let` (the
+/// builders never emit one; the guard keeps it so).
+pub(crate) fn apply_level_ops(
+    items: &[LibraryItem],
+    ops: &[(usize, HeadingLevel)],
+) -> Vec<LibraryItem> {
     let mut changed = items.to_vec();
-    if let LibraryItem::Heading(heading) = &mut changed[index] {
-        heading.level = new_level;
+    for (index, new_level) in ops {
+        if let LibraryItem::Heading(heading) = &mut changed[*index] {
+            heading.level = *new_level;
+        }
     }
-    Ok(changed)
+    changed
 }
 
 /// The ALG-062 "Shift branch level ±1": change the levels of ALL
@@ -381,7 +416,12 @@ pub fn change_heading_level(
 /// error, whatever the branch's levels are.
 ///
 /// The input slice is never modified; the answer is a NEW `Vec`
-/// holding the same items with the shifted levels.
+/// holding the same items with the shifted levels —
+/// `shift_branch_level_ops` computes the sparse pairs (every
+/// heading of the branch, its shifted level) this function then
+/// applies, so a caller that wants the change set itself (the P3-4
+/// migration, pending on its owning zone) can take it without the
+/// clone.
 ///
 /// # Errors
 ///
@@ -448,7 +488,8 @@ pub fn shift_branch_level(
     if delta != -1 && delta != 1 {
         return Err(LevelError::InvalidDelta { delta });
     }
-    shift_branch_validated(items, index, delta, &branch)
+    let ops = shift_branch_level_ops(items, index, delta, &branch)?;
+    Ok(apply_level_ops(items, &ops))
 }
 
 /// Aligns a whole heading branch so its root has `new_root_level`,
@@ -481,23 +522,28 @@ pub fn shift_branch_to_level(
         })?;
     let difference = i16::from(new_root.as_u8()) - i16::from(branch.level.as_u8());
     let delta = i8::try_from(difference).expect("heading levels 2 to 6 differ by at most 4");
-    shift_branch_validated(items, index, delta, &branch)
+    let ops = shift_branch_level_ops(items, index, delta, &branch)?;
+    Ok(apply_level_ops(items, &ops))
 }
 
-/// The shared all-or-nothing implementation for manual ±1 shifts and
-/// automatic drop alignment. The caller has resolved the branch and
-/// validated the operation's closed input set.
-fn shift_branch_validated(
+/// The sparse form of [`shift_branch_level`] and
+/// [`shift_branch_to_level`]: the `(item index, new level)` pair for
+/// every heading of the branch, in collection order — the change set
+/// the public functions then apply over a clone. The validation is
+/// all-or-nothing as ALG-062 fixes it: every heading of the branch
+/// is checked BEFORE any pair is answered, so a rejection (the first
+/// offender, deterministically) leaves no partial ops.
+pub(crate) fn shift_branch_level_ops(
     items: &[LibraryItem],
     index: usize,
     delta: i8,
     branch: &HeadingBranch,
-) -> Result<Vec<LibraryItem>, LevelError> {
+) -> Result<Vec<(usize, HeadingLevel)>, LevelError> {
     // All-or-nothing (ALG-062): validate EVERY heading of the branch
-    // before writing any level, so a rejection leaves nothing behind.
-    // The scan runs in collection order, which makes the reported
-    // offender the first one — deterministic rejection.
-    let mut new_levels: Vec<HeadingLevel> = Vec::new();
+    // before answering any pair. The scan runs in collection order,
+    // which makes the reported offender the first one — deterministic
+    // rejection.
+    let mut ops: Vec<(usize, HeadingLevel)> = Vec::new();
     for item_index in branch.range.clone() {
         if let LibraryItem::Heading(heading) = &items[item_index] {
             let Some(shifted_level) = shifted(heading.level, delta) else {
@@ -508,20 +554,10 @@ fn shift_branch_validated(
                     offender_level: heading.level.as_u8(),
                 });
             };
-            new_levels.push(shifted_level);
+            ops.push((item_index, shifted_level));
         }
     }
-
-    let mut shifted_items = items.to_vec();
-    let mut new_levels = new_levels.into_iter();
-    for item_index in branch.range.clone() {
-        if let LibraryItem::Heading(heading) = &mut shifted_items[item_index] {
-            heading.level = new_levels
-                .next()
-                .expect("the validation pass collected a level for every heading");
-        }
-    }
-    Ok(shifted_items)
+    Ok(ops)
 }
 
 /// The level one ±1 shift lands on: `None` when the result would
@@ -1264,6 +1300,80 @@ mod tests {
         // heading just sits one level deeper inside it.
         assert_eq!(heading_branch(&shifted, 0).unwrap().range, 0..4);
         assert_eq!(heading_branch(&shifted, 2).unwrap().range, 2..4);
+    }
+
+    // ---- the sparse seam (T-612): the ops the public forms apply ----
+
+    #[test]
+    fn change_ops_answer_exactly_one_index_level_pair() {
+        // The point-wise command's change set is the one pair; a
+        // rejection answers before any pair exists.
+        let items = tree();
+        assert_eq!(
+            change_heading_level_ops(&items, 2, 5).unwrap(),
+            vec![(2, HeadingLevel::H5)]
+        );
+        assert_eq!(
+            change_heading_level_ops(&items, 4, 2).unwrap(),
+            vec![(4, HeadingLevel::H2)]
+        );
+        assert_eq!(
+            change_heading_level_ops(&items, 0, 1),
+            Err(LevelError::LevelOutOfRange { index: 0, value: 1 })
+        );
+        assert_eq!(
+            change_heading_level_ops(&items, 8, 3),
+            Err(LevelError::IndexOutOfBounds { index: 8, len: 8 })
+        );
+        assert_eq!(
+            change_heading_level_ops(&items, 1, 3),
+            Err(LevelError::NotAHeading { index: 1 })
+        );
+    }
+
+    #[test]
+    fn shift_ops_answer_every_heading_of_the_branch_and_nothing_else() {
+        // Alpha's branch 0..4 holds exactly the H2 root and the
+        // nested H3 — the ops name both, in collection order, and no
+        // instruction and no other heading.
+        let items = tree();
+        let branch = heading_branch(&items, 0).unwrap();
+        assert_eq!(branch.range, 0..4);
+        assert_eq!(
+            shift_branch_level_ops(&items, 0, 1, &branch).unwrap(),
+            vec![(0, HeadingLevel::H3), (2, HeadingLevel::H4)]
+        );
+        // The nested branch alone names only its own heading.
+        let nested = heading_branch(&items, 2).unwrap();
+        assert_eq!(
+            shift_branch_level_ops(&items, 2, 1, &nested).unwrap(),
+            vec![(2, HeadingLevel::H4)]
+        );
+        // A rejection answers no ops at all (all-or-nothing, ALG-062).
+        assert_eq!(
+            shift_branch_level_ops(&items, 0, -1, &branch),
+            Err(LevelError::BranchLevelOutOfRange {
+                index: 0,
+                delta: -1,
+                offender: 0,
+                offender_level: 2
+            })
+        );
+    }
+
+    #[test]
+    fn applying_level_ops_rebuilds_the_tree_the_pairs_name() {
+        // The apply half over concrete pairs: the shape helper (an
+        // independent reader of the answer's levels) answers the
+        // level sequence the pairs spell, and the input keeps its
+        // own shape (purity).
+        let items = tree();
+        let applied = apply_level_ops(&items, &[(0, HeadingLevel::H3), (2, HeadingLevel::H4)]);
+        assert_eq!(shape(&applied), "3.4.2.2.");
+        assert_eq!(shape(&items), "2.3.2.2.");
+        // An empty ops list is the identity — the valid no-op of
+        // setting a level the heading already has.
+        assert_eq!(apply_level_ops(&items, &[]), items);
     }
 }
 

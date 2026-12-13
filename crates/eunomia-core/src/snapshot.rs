@@ -265,16 +265,22 @@ impl BuildSnapshot {
         use std::collections::HashSet;
         use std::collections::hash_map::Entry;
 
-        let mut project_ids = HashSet::with_capacity(projects.len());
+        // The membership sets key by reference (P3-5, T-612): a
+        // validation of a set-L-sized snapshot used to clone one id
+        // per project, per item and two per assignment into these
+        // sets — ~400,000 short-lived strings on one pass — while
+        // the borrowed forms answer the same questions in the same
+        // expected O(1) lookups.
+        let mut project_ids: HashSet<&ProjectId> = HashSet::with_capacity(projects.len());
         for project in &projects {
-            if !project_ids.insert(project.id.clone()) {
+            if !project_ids.insert(&project.id) {
                 return Err(SnapshotError::DuplicateProjectId);
             }
         }
 
-        let mut items_by_id = HashMap::with_capacity(items.len());
+        let mut items_by_id: HashMap<&ItemId, &LibraryItem> = HashMap::with_capacity(items.len());
         for item in &items {
-            match items_by_id.entry(item.item_id().clone()) {
+            match items_by_id.entry(item.item_id()) {
                 Entry::Vacant(slot) => {
                     slot.insert(item);
                 }
@@ -310,7 +316,8 @@ impl BuildSnapshot {
             }
         }
 
-        let mut assigned_pairs = HashSet::with_capacity(assignments.len());
+        let mut assigned_pairs: HashSet<(&ProjectId, &ItemId)> =
+            HashSet::with_capacity(assignments.len());
         for assignment in &assignments {
             if !project_ids.contains(&assignment.project_id) {
                 return Err(SnapshotError::UnknownProject);
@@ -321,10 +328,7 @@ impl BuildSnapshot {
             let LibraryItem::Instruction(_) = item else {
                 return Err(SnapshotError::AssignmentToHeading);
             };
-            if !assigned_pairs.insert((
-                assignment.project_id.clone(),
-                assignment.instruction_id.clone(),
-            )) {
+            if !assigned_pairs.insert((&assignment.project_id, &assignment.instruction_id)) {
                 return Err(SnapshotError::DuplicateAssignment);
             }
             if let Some(variant_id) = match &assignment.target {

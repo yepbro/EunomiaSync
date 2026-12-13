@@ -10487,6 +10487,25 @@ closed — the recovery commands now run the same session tail the
 one shared function). The sentence above stands as the record of what
 T-101 found.
 
+Addendum (2026-12-13, T-612/D-593): the chunked mini-snapshot
+machinery this entry designed is superseded. `build_body`'s
+signature was the root cause the entry worked around — it accepts a
+validated `&BuildSnapshot` and rescans the whole assignment list per
+call — so the passes paid scoped deep copies of the library
+(`scope_chunk`, `items().to_vec()` ×20 per set-L pass, ≈40 MB of
+transient text) plus a re-validation per chunk. `content_build` now
+scopes through `group_assignments`'s per-project index lists into a
+borrowed target map and calls the new `build_body_from(items,
+assigned)` seam directly: no clones, no mini-snapshots, no
+re-validation, one `bodies_of_chunk` helper replacing the three
+mirrored chunk loops. `MINI_SNAPSHOT_PROJECTS` survives as the
+pass's parallel unit only (the pool consumers' task boundary); the
+budget holds with margin (the set-L whole pass 307.7 ms after vs
+383.4–406 ms before, D-593's numbers). The entry's verdict-order and
+equivalence contracts are unchanged and still pinned by the same
+tests; the "one partial chunk" clamp rule D-121 recorded survives
+inside `bodies_of_chunk`.
+
 ### D-122 — Backup retention as a store service: the ok-only window per "project—file" pair, delete-first marking, and best-effort FS failures reported not raised — 2026-11-21
 
 Problem: T-114 lands BKP-003/BKP-006 — after a run finishes, at
@@ -95707,6 +95726,209 @@ eunomiasync-load`" names no package (the crate is `eunomia-load`;
 
 No second round per the house rule (the md-only ruling waives it);
 the review phase is complete.
+
+### D-593 — T-612: the hot-path clones go — `build_body_from` takes the items and the per-project assignment map by reference, the validator keys by reference, `variant_text` answers `Cow`, and the level/move operations gain sparse seams with the public surface byte-compatible — 2026-12-13
+
+Problem: the 2026-12-10 audit's part-1 P3-3/P3-4/P3-5 (REPORT.md).
+The multi-project passes compensated for `build_body`'s
+validated-snapshot-only signature with D-121's mini-snapshots —
+each chunk deep-copied the whole library and re-validated it, three
+call sites spelled the same chunk loop, and a tuning constant
+(`MINI_SNAPSHOT_PROJECTS`) traded clones against rescans. The
+level/move operations returned full cloned vectors so the caller
+(`src-tauri/src/headings.rs`) diffs before/after to recover facts the
+core function knew. `BuildSnapshot::new`'s validator cloned ~400k
+short strings per set-L pass into its membership sets, and
+`variant_text` allocated twice per touched text (the CR conversion
+allocates unconditionally; the trim copies again).
+
+The readings, taken before the code (rule 1 — the card's sketch
+against the frozen-zone law):
+
+- **The card's sketch cannot hold as written; the public surface
+  stays byte-compatible.** "Level operations return
+  `Vec<(usize, HeadingLevel)>`, `move_range` returns the index
+  permutation" changes the public signature of five functions
+  consumed by `src-tauri/src/headings.rs` — a frozen zone this
+  window (sibling t-683). Deviation, recorded here before any edit:
+  the five public functions keep their exact signatures and
+  behavior; the sparse forms land as `pub(crate)` seams
+  (`change_heading_level_ops`, `shift_branch_level_ops`,
+  `apply_level_ops`, `move_range_order`) that the public functions
+  delegate to, so the migration is a later task's one-line swap per
+  call site when `headings.rs`'s zone opens. New public surface with
+  zero production callers would recreate exactly the dead-surface
+  pattern D-588 just removed, hence `pub(crate)` over `pub`.
+- **`build_body_from` is the internal seam; the parameter is named
+  `assigned`, not the card's `selected`.** The card's
+  `selected: &HashMap<&ItemId, &AssignmentTarget>` describes the
+  map built from `group_assignments` — the project's assignments
+  before the §9.2 active join. In body.rs's vocabulary "selected"
+  is the POST-join set (D-11's active check applied), so the seam
+  takes `assigned` and performs the join inside: the §9.2 canon
+  keeps its single home, `content_build` stays free of body rules.
+- **A CR is the only owned case in normalization.** The audit's
+  "fast path or a `Cow`" resolves to: without a CR the conversion
+  is the identity, so trim/drop answer a subslice of the input —
+  `Cow::Borrowed` — and only a CR-carrying text allocates. The
+  public `variant_text` stays `-> String` (delegating, one
+  allocation when borrowed).
+
+Solution (crates/eunomia-core only; one commit):
+
+- _The borrowing build seam._ `body::build_body_from(items:
+&'a [LibraryItem], assigned: &HashMap<&'a ItemId, &'a
+AssignmentTarget>) -> String` — the §9.2 emit walk with the
+  `included` test (active AND assigned) evaluated at the lookups
+  themselves, blocks collected as `Cow<'a, str>`: variant and
+  custom texts ride borrowed through `normalize::variant_text_cow`,
+  `compose_extend` passes the non-joined halves through as Cows,
+  and only heading blocks, CR-carrying texts and extend joins
+  allocate. `build_body` keeps its contract (membership check,
+  `Option`) and delegates; `selected_targets` dissolves into the
+  pre-join `assigned_targets` plus the in-seam test. (The first
+  landed form built a joined map in a second walk; the round-1
+  review's P3-1 folded that into the lookups — one walk, no
+  per-project map allocation.)
+- _The passes stop cloning._ `content_build::bodies_of_chunk`
+  replaces `scope_chunk` and the three mirrored loops
+  (`chunk_projects`, `chunk_verdicts`, `build_bodies` — D-145's
+  mirrors): each project's grouped index list becomes a borrowed
+  target map, the body comes from `build_body_from` over the
+  snapshot's items, and the mini-snapshots, their deep copies and
+  the per-chunk `BuildSnapshot::new` re-validation die.
+  `MINI_SNAPSHOT_PROJECTS` remains as the pool consumers' parallel
+  unit (chunk boundaries unchanged, so `chunk_starts`' schedule and
+  the consumers' task shapes are untouched); `group_assignments`,
+  `chunk_starts`, `chunk_verdicts`, `build_projects`,
+  `build_bodies`, `build_one` and their signatures are unchanged —
+  the src-tauri and bench callers compile unmodified (verified:
+  `cargo clippy --workspace --all-targets` green with no caller
+  edit).
+- _The validator keys by reference._ `snapshot.rs`'s membership
+  structures become `HashSet<&ProjectId>`,
+  `HashMap<&ItemId, &LibraryItem>` and
+  `HashSet<(&ProjectId, &ItemId)>` — the same checks in the same
+  order with zero id clones (the set-L single validation's ~400k
+  short-lived strings go; the store's read path benefits too, see
+  the read bench below).
+- _The sparse seams._ `change_heading_level` answers
+  `vec![(index, new_level)]` from `change_heading_level_ops`;
+  `shift_branch_level`/`shift_branch_to_level` share
+  `shift_branch_level_ops` (the all-or-nothing validation walk now
+  collects the pairs directly — the old two-walk
+  `new_levels`/`expect` coupling dies with it);
+  `move_range` composes from `move_range_order(len, range, target)`,
+  the cut-and-insert permutation as old indices in new order. All
+  are `pub(crate)`, pinned by in-crate tests (below), documented as
+  the P3-4 migration's future entry points.
+
+Rule-10 deviation (the D-578 convention): the "mini-snapshot"
+vocabulary survives in docs of zones frozen for this task by the
+window's file-independence rule — `src-tauri/**` (sibling t-683's
+window; `sync/phase0.rs` :87, :96, :316, `dirty_recalc.rs` :34,
+`sync_phase0_tests.rs` :441, :632 — comments about the dead
+mechanism) and `benches/**` (sibling t-678 owns the bench crate's
+manifest this window; `benches/dirty_recalc.rs` :8,
+`tests/mirror_pins.rs` :5). Nothing behavioral breaks there (the
+passes they name still exist with the same signatures, and the
+harness's own equivalence pins run green against the redesigned
+core); the words describe a mechanism that no longer exists.
+
+- **Reconciliation:** the doc lines are rewritten by the first task
+  allowed to edit each zone (t-683's own pass may cover
+  dirty_recalc.rs; the rest — a doc-sweep task or the P3-4
+  migration task itself, which must touch exactly those files).
+- **Board:** the orchestrator owes a follow-up card for the
+  headings.rs migration (P3-4's consumer half: consume
+  `change_heading_level_ops`/`shift_branch_level_ops`/
+  `move_range_order` and diff the sparse answers instead of the
+  cloned vectors) with the doc sweep folded in — the stale
+  mini-snapshot wording in `src-tauri` and `benches` (the sites the
+  deviation bullet names) plus the rename of
+  `MINI_SNAPSHOT_PROJECTS` itself (the name now describes a dead
+  mechanism; its consumers are exactly the files this migration
+  touches, so the rename rides the same card); reported in T-612's
+  final report.
+
+Testing: the existing suites are the oracle and were not weakened —
+the §9.2 unit suite, the body/levels/reorder property suites
+(untouched: they call the public functions and spell the oracle
+through `normalize::variant_text`), and content_build's equivalence
+battery (the chunked-vs-full-snapshot and crossing-wires pins now
+exercise `bodies_of_chunk` and the borrowed scoping through the same
+public seams). New pins for the seams: the change-ops pair and its
+rejections, the shift-ops pairs over a real branch (and the
+all-or-nothing rejection answering no ops), `apply_level_ops` over
+concrete pairs through the independent `shape` reader plus the
+empty-ops identity, the `move_range_order` permutations for both
+directions and the no-op boundaries, the permutation's
+every-index-once law, its four rejections from `len` alone, and the
+Cow contract (clean/edge-trimmed text answered `Borrowed`,
+CR-carrying `Owned`, both agreeing with the public spelling).
+Mutation-verified red (rule 4), each reverted after the failure was
+observed: swapping `move_range_order`'s mid/moved segments fails the
+permutation pin; disabling the Cow fast path fails the borrow pin;
+restricting the shift-ops walk to the branch root fails the ops pin.
+
+Checks (all exit 0): `cargo fmt --all -- --check`;
+`cargo clippy --workspace --all-targets -- -D warnings`;
+`cargo nextest run --no-fail-fast --test-threads=4` (full workspace);
+`cargo test --doc --workspace`; `cargo deny check`; `pnpm run
+format:check`. Benches (criterion, this 8-core box under the same
+unrelated-load conditions, before → after, mean [CI]):
+`project_build/one_project_1000_items` 22.99 ms [21.37, 24.71] →
+**11.55 ms [11.13, 11.99]** (−50%; D-135's record 12.19 ms);
+`dirty_recalc/full_pass_set_L` 406.44 ms [396.34, 423.14] →
+**307.71 ms [304.28, 311.20]** (−24%; D-135's record 383.4 ms) —
+both rows land at-or-better than both baselines, and the compute
+half (full pass minus the read transaction) drops from ~102 ms to
+~20 ms; `dirty_recalc/snapshot_read_set_L` 304.16 ms [298.18,
+310.01] → 288.10 ms [284.51, 291.45] (−5.3%, inside the runs' CI
+overlap — attributed to the validator's borrowed sets, since the
+read is store-side but assembles a `BuildSnapshot`).
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, verdict
+"approve", 0 P0/P1/P2, 8×P3; report `/tmp/opencode/review-t-612-r1.md`
+— the report file itself is ephemeral, its findings live here). All
+eight taken into the amended commit: the §9.2 join folded into the
+lookups (P3-1 — one walk, no per-project joined map; the matched A/B
+below answers the "is it slower" question the loaded box could not),
+the Cow pin's tautological equality loop dropped (P3-2 —
+`variant_text` IS `variant_text_cow(...).into_owned()`, the loop
+compared a value with itself), the frozen-zone rationale for the
+bench-crate stale docs and the `MINI_SNAPSHOT_PROJECTS` rename
+planning written into the Board bullet (P3-3/P3-5), the `# Panics`
+section on `apply_level_ops` (P3-4), the module-doc link reduced to a
+code span (P3-6), the read-delta percentage corrected to −5.3% inside
+the CI overlap (P3-7). Deferred (P3-8, the reviewer's own
+recommendation): the per-instruction `variants.find` linear scan in
+the emit walk — pre-existing, unbounded by the schema, out of the
+card's scope; goes to the board as a follow-up observation.
+
+Review round 2 (`opencode-go/hy4-flash`, verdict "approve", 0
+P0/P1/P2, 1×P3; report `/tmp/opencode/review-t-612-r2.md`). The
+reviewer re-verified the fold's semantics line by line, the full
+suite (490/490 in-crate, 2463/2463 workspace), the arithmetic of the
+bench paragraph against D-135/§12.2, and the four test-audit checks
+(all pass). The one finding (P3-1): `build_body_from`'s
+stated-complexity sentence claimed "no vector searches" while the
+same function resolves variants by a linear scan — fixed here by
+scoping the claim to the join and naming the deferred scan. No third
+round per the house rule.
+
+The before/after pair above was measured on the first landed form;
+the round-1 review's P3-1 fold (the join moved into the lookups)
+landed afterwards, and its re-measurement hit a rebooted, noisier
+box — the read-only control alone swung 288–424 ms across runs, a
+±40 % noise band — so the fold's verdict rests on the matched
+back-to-back A/B instead: single-project row, one load state, fold
+14.60 ms [13.81, 15.46] vs two-walk 14.02 ms [12.23, 15.86] —
+parity inside the CIs, with the fold's removed work (one items walk
+plus a per-project map build) scaling with the project count that
+the single-project row has one of. Both budget rows sit inside
+§12.2's 20 ms / 500 ms with margin; the reference-machine
+confirmation stays the release-gate rerun's business (D-527/D-135's
+standing caveat).
 
 ### D-594 — T-687: ARCHITECTURE.md's layout tree names the `fixtures` feature beside `fault_injection` — D-588's optional doc row lands — 2026-12-13
 
