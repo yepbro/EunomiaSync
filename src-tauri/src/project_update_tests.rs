@@ -412,8 +412,10 @@ fn synced_hash_of(scheme: Scheme, path: &std::path::Path, body: &str) -> String 
     build_hash(
         core_scheme(scheme),
         path,
-        core_extra_off(),
-        core_extra_off(),
+        eunomia_core::project::ExtraFilePair {
+            local: core_extra_off(),
+            project: core_extra_off(),
+        },
         body,
     )
 }

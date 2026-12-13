@@ -226,6 +226,41 @@ pub struct ExtraFile {
     pub position: ExtraFilePosition,
 }
 
+/// The two extra-file options as one value (D-603/T-615): the pair
+/// [`extra_file_lines`](crate::extra_files::extra_file_lines) shapes
+/// and [`build_hash`](crate::hash::build_hash) fingerprints. The two
+/// spec orders the pair's halves appear in live on the FIELDS, not on
+/// call sites: §7.5's tie order names the `.project.md` line before
+/// the `.local.md` one, while DB-020's field order (the §6.2 column
+/// order) feeds `extra_local` first — the functions read the pair by
+/// name, so a swapped call cannot compile (the audit's P3-10: both
+/// functions took the same-typed pair in different positional orders,
+/// and only discipline held `build_one`'s two calls straight).
+///
+/// Constructed as a struct literal — field names are the contract —
+/// or projected from a whole [`ProjectWriteSettings`] through
+/// [`ProjectWriteSettings::extra_file_pair`].
+///
+/// # Examples
+///
+/// ```
+/// use eunomia_core::project::{ExtraFile, ExtraFilePair, ExtraFilePosition};
+///
+/// let extras = ExtraFilePair {
+///     project: ExtraFile { enabled: true, position: ExtraFilePosition::Start },
+///     local: ExtraFile { enabled: false, position: ExtraFilePosition::End },
+/// };
+/// assert!(extras.project.enabled);
+/// assert!(!extras.local.enabled);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExtraFilePair {
+    /// The `<STEM>.project.md` option (§7.5 Scheme A).
+    pub project: ExtraFile,
+    /// The `<STEM>.local.md` option (§7.5 Scheme A).
+    pub local: ExtraFile,
+}
+
 /// How a project's target file is written (spec §7.5, PRJ-012).
 ///
 /// Every project carries its own copy of these choices (spec PRJ-012);
@@ -260,6 +295,21 @@ pub struct ProjectWriteSettings {
     pub extra_local: ExtraFile,
     /// The `<STEM>.project.md` option (§7.5 Scheme A).
     pub extra_project: ExtraFile,
+}
+
+impl ProjectWriteSettings {
+    /// The two extra-file options as one [`ExtraFilePair`] (D-603) —
+    /// the value [`extra_file_lines`](crate::extra_files::extra_file_lines)
+    /// and [`build_hash`](crate::hash::build_hash) take, so a caller
+    /// holding the settings hands both functions the same pair without
+    /// spelling the two fields positionally at either call.
+    #[must_use]
+    pub const fn extra_file_pair(&self) -> ExtraFilePair {
+        ExtraFilePair {
+            project: self.extra_project,
+            local: self.extra_local,
+        }
+    }
 }
 
 /// A project color from the fixed palette (spec §6.8 DB-040).
@@ -496,6 +546,29 @@ mod tests {
             settings
         );
         assert!(json.contains(r#""scheme":"B""#));
+    }
+
+    #[test]
+    fn the_settings_pair_projection_keeps_each_option_its_own_field() {
+        // The pair's whole point (D-603): the projection routes the
+        // `.local` option into `local` and the `.project` option into
+        // `project`. The two options carry different shapes here, so a
+        // swapped projection reddens both asserts.
+        let settings = ProjectWriteSettings {
+            scheme: Scheme::A,
+            base_name: BaseName::AgentsMd,
+            extra_local: ExtraFile {
+                enabled: true,
+                position: ExtraFilePosition::Start,
+            },
+            extra_project: ExtraFile {
+                enabled: false,
+                position: ExtraFilePosition::End,
+            },
+        };
+        let pair = settings.extra_file_pair();
+        assert_eq!(pair.local, settings.extra_local);
+        assert_eq!(pair.project, settings.extra_project);
     }
 
     #[test]

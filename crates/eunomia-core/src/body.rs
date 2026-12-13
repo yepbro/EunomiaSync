@@ -269,7 +269,7 @@ pub fn build_body(snapshot: &BuildSnapshot, project: &ProjectId) -> Option<Strin
 /// [`content_build`](crate::content_build) call per project: items by
 /// reference, the project's assignments as a map keyed by instruction
 /// id (built once per pass by
-/// [`group_assignments`](crate::content_build::group_assignments),
+/// [`BuildSnapshot::group_assignments`](crate::snapshot::BuildSnapshot::group_assignments),
 /// looked up per project), so nothing is cloned, re-validated or
 /// re-scanned per project.
 ///

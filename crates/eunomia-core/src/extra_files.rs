@@ -3,9 +3,9 @@
 //!
 //! A scheme-A project may add two "read this file" lines to its main
 //! file — one for `<STEM>.project.md`, one for `<STEM>.local.md` —
-//! each with an "Include" flag and a Start or End position (the
-//! [`ExtraFile`] pair of
-//! [`ProjectWriteSettings`](crate::project::ProjectWriteSettings)).
+//! each with an "Include" flag and a Start or End position (the two
+//! [`ExtraFile`](crate::project::ExtraFile) options, carried as one
+//! [`ExtraFilePair`](crate::project::ExtraFilePair)).
 //! The app only ever writes these lines: it does not create, read, or
 //! change the extra files themselves (spec D-01, closing OUT-A-004).
 //!
@@ -36,14 +36,16 @@
 //!
 //! ```
 //! use eunomia_core::extra_files::extra_file_lines;
-//! use eunomia_core::project::{BaseName, ExtraFile, ExtraFilePosition};
+//! use eunomia_core::project::{BaseName, ExtraFile, ExtraFilePair, ExtraFilePosition};
 //!
 //! // Both extra files enabled at the same position: `.project.md`
 //! // first, then `.local.md` (§7.5).
 //! let lines = extra_file_lines(
 //!     BaseName::AgentsMd,
-//!     ExtraFile { enabled: true, position: ExtraFilePosition::Start },
-//!     ExtraFile { enabled: true, position: ExtraFilePosition::Start },
+//!     ExtraFilePair {
+//!         project: ExtraFile { enabled: true, position: ExtraFilePosition::Start },
+//!         local: ExtraFile { enabled: true, position: ExtraFilePosition::Start },
+//!     },
 //! );
 //! assert_eq!(lines.start.len(), 2);
 //! assert!(lines.end.is_empty());
@@ -53,13 +55,15 @@
 //! // Nothing enabled: no lines at all.
 //! let off = extra_file_lines(
 //!     BaseName::ClaudeMd,
-//!     ExtraFile { enabled: false, position: ExtraFilePosition::End },
-//!     ExtraFile { enabled: false, position: ExtraFilePosition::End },
+//!     ExtraFilePair {
+//!         project: ExtraFile { enabled: false, position: ExtraFilePosition::End },
+//!         local: ExtraFile { enabled: false, position: ExtraFilePosition::End },
+//!     },
 //! );
 //! assert!(off.start.is_empty() && off.end.is_empty());
 //! ```
 
-use crate::project::{BaseName, ExtraFile, ExtraFilePosition};
+use crate::project::{BaseName, ExtraFilePair, ExtraFilePosition};
 
 /// The extra-file reading lines of one project, split by position
 /// (spec §7.5 "Scheme A"; consumed by ALG-030).
@@ -104,7 +108,7 @@ impl ExtraFileLines {
 /// [`ExtraFileLines::end`] by the option's position. A disabled option
 /// contributes nothing: its position is ignored while `enabled` is
 /// false (see
-/// [`ExtraFile`]). When both options are
+/// [`ExtraFile`](crate::project::ExtraFile)). When both options are
 /// enabled in the same position, the `.project.md` line goes first and
 /// the `.local.md` line follows — local rules are read last and take
 /// priority (§7.5).
@@ -113,22 +117,27 @@ impl ExtraFileLines {
 /// only (ALG-030), and the by-scheme builder makes that choice — this
 /// pure shaping of the two options stays scheme-blind on purpose.
 ///
-/// The argument order is project-then-local — the §7.5 tie order, and
-/// the reverse of `ProjectWriteSettings`' field order (`extra_local`
-/// is declared first). Both arguments share a type, so keep the order
-/// straight at the call site; the oracle tests here catch an internal
-/// swap, not a swapped call.
+/// The pair arrives as one [`ExtraFilePair`] (D-603/T-615): the two
+/// options share a type, and the two spec orders they appear in —
+/// §7.5's tie order (project-then-local) here against DB-020's field
+/// order (local-then-project) in
+/// [`build_hash`](crate::hash::build_hash) — live on the pair's FIELD
+/// NAMES, never on a call site. A swapped call cannot compile; the
+/// oracle tests here catch an implementation that reads the wrong
+/// field.
 ///
 /// # Examples
 ///
 /// ```
 /// use eunomia_core::extra_files::extra_file_lines;
-/// use eunomia_core::project::{BaseName, ExtraFile, ExtraFilePosition};
+/// use eunomia_core::project::{BaseName, ExtraFile, ExtraFilePair, ExtraFilePosition};
 ///
 /// let lines = extra_file_lines(
 ///     BaseName::AgentsMd,
-///     ExtraFile { enabled: true, position: ExtraFilePosition::Start },
-///     ExtraFile { enabled: true, position: ExtraFilePosition::End },
+///     ExtraFilePair {
+///         project: ExtraFile { enabled: true, position: ExtraFilePosition::Start },
+///         local: ExtraFile { enabled: true, position: ExtraFilePosition::End },
+///     },
 /// );
 /// assert_eq!(
 ///     lines.start,
@@ -140,11 +149,7 @@ impl ExtraFileLines {
 /// );
 /// ```
 #[must_use]
-pub fn extra_file_lines(
-    base_name: BaseName,
-    extra_project: ExtraFile,
-    extra_local: ExtraFile,
-) -> ExtraFileLines {
+pub fn extra_file_lines(base_name: BaseName, extras: ExtraFilePair) -> ExtraFileLines {
     let mut lines = ExtraFileLines {
         start: Vec::new(),
         end: Vec::new(),
@@ -158,8 +163,8 @@ pub fn extra_file_lines(
     // file carries; the local file's name is the stem plus the
     // `.local.md` suffix.
     for (extra, file_name) in [
-        (extra_project, base_name.project_file_name().to_owned()),
-        (extra_local, format!("{}.local.md", base_name.stem())),
+        (extras.project, base_name.project_file_name().to_owned()),
+        (extras.local, format!("{}.local.md", base_name.stem())),
     ] {
         if !extra.enabled {
             continue;
@@ -185,6 +190,7 @@ fn reading_line(file_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project::ExtraFile;
 
     // The D-21 oracle literals: the spec sentence verbatim with each
     // file name the settings can produce (§7.5: `<STEM>.project.md`
@@ -205,34 +211,45 @@ mod tests {
     fn the_line_is_the_d_21_sentence_with_the_file_name_bound() {
         // One option enabled at a time; the single line produced must
         // equal the spec literal byte for byte, for all four names.
+        // The pair is spelled field-by-field, so each case names the
+        // option it enables — the field identity is part of what the
+        // oracle pins.
         let agents_project = extra_file_lines(
             BaseName::AgentsMd,
-            extra(true, ExtraFilePosition::Start),
-            extra(false, ExtraFilePosition::End),
+            ExtraFilePair {
+                project: extra(true, ExtraFilePosition::Start),
+                local: extra(false, ExtraFilePosition::End),
+            },
         );
         assert_eq!(agents_project.start, [AGENTS_PROJECT_LINE]);
         assert!(agents_project.end.is_empty());
 
         let agents_local = extra_file_lines(
             BaseName::AgentsMd,
-            extra(false, ExtraFilePosition::Start),
-            extra(true, ExtraFilePosition::End),
+            ExtraFilePair {
+                project: extra(false, ExtraFilePosition::Start),
+                local: extra(true, ExtraFilePosition::End),
+            },
         );
         assert!(agents_local.start.is_empty());
         assert_eq!(agents_local.end, [AGENTS_LOCAL_LINE]);
 
         let claude_project = extra_file_lines(
             BaseName::ClaudeMd,
-            extra(true, ExtraFilePosition::End),
-            extra(false, ExtraFilePosition::Start),
+            ExtraFilePair {
+                project: extra(true, ExtraFilePosition::End),
+                local: extra(false, ExtraFilePosition::Start),
+            },
         );
         assert_eq!(claude_project.end, [CLAUDE_PROJECT_LINE]);
         assert!(claude_project.start.is_empty());
 
         let claude_local = extra_file_lines(
             BaseName::ClaudeMd,
-            extra(false, ExtraFilePosition::End),
-            extra(true, ExtraFilePosition::Start),
+            ExtraFilePair {
+                project: extra(false, ExtraFilePosition::End),
+                local: extra(true, ExtraFilePosition::Start),
+            },
         );
         assert!(claude_local.end.is_empty());
         assert_eq!(claude_local.start, [CLAUDE_LOCAL_LINE]);
@@ -248,8 +265,10 @@ mod tests {
         // Both ties, both stems.
         let agents_both_start = extra_file_lines(
             BaseName::AgentsMd,
-            extra(true, ExtraFilePosition::Start),
-            extra(true, ExtraFilePosition::Start),
+            ExtraFilePair {
+                project: extra(true, ExtraFilePosition::Start),
+                local: extra(true, ExtraFilePosition::Start),
+            },
         );
         assert_eq!(
             agents_both_start.start,
@@ -259,8 +278,10 @@ mod tests {
 
         let claude_both_end = extra_file_lines(
             BaseName::ClaudeMd,
-            extra(true, ExtraFilePosition::End),
-            extra(true, ExtraFilePosition::End),
+            ExtraFilePair {
+                project: extra(true, ExtraFilePosition::End),
+                local: extra(true, ExtraFilePosition::End),
+            },
         );
         assert!(claude_both_end.start.is_empty());
         assert_eq!(
@@ -276,16 +297,20 @@ mod tests {
         // scope here (ALG-030, a later task).
         let split = extra_file_lines(
             BaseName::AgentsMd,
-            extra(true, ExtraFilePosition::Start),
-            extra(true, ExtraFilePosition::End),
+            ExtraFilePair {
+                project: extra(true, ExtraFilePosition::Start),
+                local: extra(true, ExtraFilePosition::End),
+            },
         );
         assert_eq!(split.start, [AGENTS_PROJECT_LINE]);
         assert_eq!(split.end, [AGENTS_LOCAL_LINE]);
 
         let mirrored = extra_file_lines(
             BaseName::ClaudeMd,
-            extra(true, ExtraFilePosition::End),
-            extra(true, ExtraFilePosition::Start),
+            ExtraFilePair {
+                project: extra(true, ExtraFilePosition::End),
+                local: extra(true, ExtraFilePosition::Start),
+            },
         );
         assert_eq!(mirrored.start, [CLAUDE_LOCAL_LINE]);
         assert_eq!(mirrored.end, [CLAUDE_PROJECT_LINE]);
@@ -298,8 +323,10 @@ mod tests {
         // while enabled is false — see project::ExtraFile).
         let none = extra_file_lines(
             BaseName::AgentsMd,
-            extra(false, ExtraFilePosition::Start),
-            extra(false, ExtraFilePosition::End),
+            ExtraFilePair {
+                project: extra(false, ExtraFilePosition::Start),
+                local: extra(false, ExtraFilePosition::End),
+            },
         );
         assert!(none.is_empty());
 
@@ -307,16 +334,20 @@ mod tests {
         // in either pairing and either position.
         let only_local = extra_file_lines(
             BaseName::AgentsMd,
-            extra(false, ExtraFilePosition::Start),
-            extra(true, ExtraFilePosition::Start),
+            ExtraFilePair {
+                project: extra(false, ExtraFilePosition::Start),
+                local: extra(true, ExtraFilePosition::Start),
+            },
         );
         assert_eq!(only_local.start, [AGENTS_LOCAL_LINE]);
         assert!(only_local.end.is_empty());
 
         let only_project = extra_file_lines(
             BaseName::ClaudeMd,
-            extra(true, ExtraFilePosition::End),
-            extra(false, ExtraFilePosition::Start),
+            ExtraFilePair {
+                project: extra(true, ExtraFilePosition::End),
+                local: extra(false, ExtraFilePosition::Start),
+            },
         );
         assert!(only_project.start.is_empty());
         assert_eq!(only_project.end, [CLAUDE_PROJECT_LINE]);
@@ -331,7 +362,10 @@ mod tests {
         // 32 cases. The expectation restates §7.5 by hand from the
         // oracle literals: an enabled line lands at its position, a
         // disabled one nowhere, and inside one position `.project.md`
-        // precedes `.local.md`.
+        // precedes `.local.md`. The pair is assembled field-by-field
+        // from the loop's own variables, so the matrix also pins the
+        // field identity: routing `local_enabled` into the pair's
+        // `project` field reddens the per-case comparisons.
         let positions = [ExtraFilePosition::Start, ExtraFilePosition::End];
         for (base, project_line, local_line) in [
             (BaseName::AgentsMd, AGENTS_PROJECT_LINE, AGENTS_LOCAL_LINE),
@@ -343,8 +377,10 @@ mod tests {
                         for &local_position in &positions {
                             let lines = extra_file_lines(
                                 base,
-                                extra(project_enabled, project_position),
-                                extra(local_enabled, local_position),
+                                ExtraFilePair {
+                                    project: extra(project_enabled, project_position),
+                                    local: extra(local_enabled, local_position),
+                                },
                             );
 
                             let (mut want_start, mut want_end): (Vec<&str>, Vec<&str>) =

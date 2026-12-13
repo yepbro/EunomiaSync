@@ -17,11 +17,11 @@
 //! DECISIONS.md entry.
 
 use std::hint::black_box;
+use std::sync::Arc;
 use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 
-use eunomia_core::content_build::build_projects;
 use eunomia_load::{LoadFixture, ONE_PROJECT_1000_ITEMS, read_snapshot};
 
 /// Criterion applies the measurement time per benchmark: 50 samples
@@ -39,7 +39,7 @@ fn build_one_project_1000_items(c: &mut Criterion) {
         b.iter(|| {
             let snapshot = read_snapshot(fixture.connection())
                 .expect("the snapshot read cannot fail on the bench fixture");
-            let built = build_projects(&snapshot);
+            let built = Arc::new(snapshot).group_assignments().build_projects();
             assert_eq!(built.len(), 1, "the fixture holds one project");
             black_box(built)
         })

@@ -162,7 +162,7 @@ use crate::project::Scheme;
 ///
 /// ```
 /// use eunomia_core::extra_files::extra_file_lines;
-/// use eunomia_core::project::{BaseName, ExtraFile, ExtraFilePosition, Scheme};
+/// use eunomia_core::project::{BaseName, ExtraFile, ExtraFilePair, ExtraFilePosition, Scheme};
 /// use eunomia_core::target_file::build_content;
 ///
 /// const MARKER: &str = "<!-- Created by EunomiaSync 2026-11-17 14:03:22 Europe/Prague +01:00 -->";
@@ -170,8 +170,10 @@ use crate::project::Scheme;
 /// // AGENTS.md with `.project.md` at start and `.local.md` at end.
 /// let extra = extra_file_lines(
 ///     BaseName::AgentsMd,
-///     ExtraFile { enabled: true, position: ExtraFilePosition::Start },
-///     ExtraFile { enabled: true, position: ExtraFilePosition::End },
+///     ExtraFilePair {
+///         project: ExtraFile { enabled: true, position: ExtraFilePosition::Start },
+///         local: ExtraFile { enabled: true, position: ExtraFilePosition::End },
+///     },
 /// );
 /// let file = build_content(Scheme::A, "Be brief.", &extra, MARKER);
 /// assert_eq!(
@@ -381,7 +383,7 @@ fn push_lines_part(parts: &mut Vec<String>, lines: &[String]) {
 mod tests {
     use super::*;
     use crate::extra_files::extra_file_lines;
-    use crate::project::{BaseName, ExtraFile, ExtraFilePosition};
+    use crate::project::{BaseName, ExtraFile, ExtraFilePair, ExtraFilePosition};
 
     // The oracle literals, hardcoded from the spec and independent of
     // the code under test: the ALG-032 / D-23 example marker line,
@@ -410,13 +412,15 @@ mod tests {
     fn fully_enabled() -> ExtraFileLines {
         extra_file_lines(
             BaseName::AgentsMd,
-            ExtraFile {
-                enabled: true,
-                position: ExtraFilePosition::Start,
-            },
-            ExtraFile {
-                enabled: true,
-                position: ExtraFilePosition::End,
+            ExtraFilePair {
+                project: ExtraFile {
+                    enabled: true,
+                    position: ExtraFilePosition::Start,
+                },
+                local: ExtraFile {
+                    enabled: true,
+                    position: ExtraFilePosition::End,
+                },
             },
         )
     }

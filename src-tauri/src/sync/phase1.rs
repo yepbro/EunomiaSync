@@ -378,11 +378,13 @@ where
 {
     // Step A — one read transaction: `sync.skip_identical` and each
     // project's scheme (the module docs' second-home ruling: the
-    // E_SYNC_RUNNING gate makes the table the snapshot's equal).
+    // E_SYNC_RUNNING gate makes the table the snapshot's equal). The
+    // ids convert to the store's row-id strings here (D-603: core's
+    // product carries `ProjectId`).
     let project_ids = phase0
         .projects
         .iter()
-        .map(|project| project.project_id.clone())
+        .map(|project| project.project_id.as_str().to_owned())
         .collect::<Vec<_>>();
     let (skip_identical, schemes) = database
         .run(move |transaction| {
@@ -416,7 +418,10 @@ where
                 .zip(schemes)
                 .map(|(project, scheme)| {
                     let verdict = preflight_one(project, scheme, skip_identical, now);
-                    (project.project_id.clone(), verdict)
+                    // The store-facing row id (D-603: `ProjectId` in
+                    // the build product, `String` across the store
+                    // seam).
+                    (project.project_id.as_str().to_owned(), verdict)
                 })
                 .collect::<Vec<_>>()
         });
@@ -710,7 +715,7 @@ fn preflight_one(
             WritePlan::WholeFile { .. } => bytes,
         };
         if contents_match(existing_side, &markerless) {
-            sweep_stale(&target, &project.project_id, now);
+            sweep_stale(&target, project.project_id.as_str(), now);
             return PreflightVerdict::Unchanged;
         }
     }
@@ -722,7 +727,7 @@ fn preflight_one(
 
     // Step 7 — the stale-tmp sweep (D-088) in the resolved folder,
     // best-effort; then the ready product.
-    sweep_stale(&target, &project.project_id, now);
+    sweep_stale(&target, project.project_id.as_str(), now);
     PreflightVerdict::Ready(ReadyProject {
         resolved_path: target.path().to_owned(),
         plan,

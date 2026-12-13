@@ -56,7 +56,10 @@
 //! - **extra-file flags and positions**: both extra files, in the §6.2
 //!   column order (`extra_local` first, then `extra_project`), each as
 //!   its enabled flag (`"true"`/`"false"`, the §6.5 JSON spelling)
-//!   followed by its position (`"start"`/`"end"`). They are included
+//!   followed by its position (`"start"`/`"end"`). They arrive as one
+//!   [`ExtraFilePair`](crate::project::ExtraFilePair) — the byte order
+//!   is this function's own reading of the pair's fields (D-603), not
+//!   a positional call-site contract. They are included
 //!   under every scheme: the formula has no scheme qualifier, and
 //!   DB-023's "changing the scheme or the file name makes the project
 //!   dirty" is the same reading — the hash fingerprints the project's
@@ -83,20 +86,26 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use crate::project::{ExtraFile, Scheme};
+use crate::project::{ExtraFilePair, Scheme};
 
 /// The formula-version tag of DB-020's hash: `'v1'`.
 const VERSION_TAG: &[u8] = b"v1";
 
 /// Computes a project's build hash (spec §6.6 DB-020, §9.3 ALG-033).
 ///
-/// The five inputs are exactly DB-020's fields, in the formula's
-/// order: the write scheme, the target file's path, both extra-file
-/// options, and the managed text **without the creation marker** (see
-/// the module docs for the byte stream and each field's encoding).
-/// There is deliberately no time, zone or marker parameter: ALG-032's
-/// run time must not reach the hash, and the marker never being an
-/// input is what makes that a structural guarantee.
+/// The inputs are exactly DB-020's fields: the write scheme, the
+/// target file's path, the two extra-file options as ONE
+/// [`ExtraFilePair`] (D-603: the pair's field names, not positional
+/// arguments, carry the halves — the two functions that consume it
+/// follow two different spec orders, §6.2's column order here against
+/// §7.5's tie order in
+/// [`extra_file_lines`](crate::extra_files::extra_file_lines), and a
+/// swapped call no longer compiles), and the managed text **without
+/// the creation marker** (see the module docs for the byte stream
+/// and each field's encoding). There is deliberately no time, zone or
+/// marker parameter: ALG-032's run time must not reach the hash, and
+/// the marker never being an input is what makes that a structural
+/// guarantee.
 ///
 /// The call is pure — no clock, no I/O — so the same inputs always
 /// produce the same 64-character lowercase hex string, which is what
@@ -109,15 +118,15 @@ const VERSION_TAG: &[u8] = b"v1";
 /// use std::path::Path;
 ///
 /// use eunomia_core::hash::build_hash;
-/// use eunomia_core::project::{ExtraFile, ExtraFilePosition, Scheme};
+/// use eunomia_core::project::{ExtraFile, ExtraFilePair, ExtraFilePosition, Scheme};
 ///
-/// let (local, project) = (
-///     ExtraFile { enabled: true, position: ExtraFilePosition::Start },
-///     ExtraFile { enabled: false, position: ExtraFilePosition::End },
-/// );
+/// let extras = ExtraFilePair {
+///     local: ExtraFile { enabled: true, position: ExtraFilePosition::Start },
+///     project: ExtraFile { enabled: false, position: ExtraFilePosition::End },
+/// };
 ///
 /// let hash =
-///     build_hash(Scheme::A, Path::new("/repos/demo/AGENTS.md"), local, project, "Be brief.");
+///     build_hash(Scheme::A, Path::new("/repos/demo/AGENTS.md"), extras, "Be brief.");
 /// // Sixty-four lowercase hex characters:
 /// assert_eq!(hash.len(), 64);
 /// assert!(hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
@@ -125,30 +134,33 @@ const VERSION_TAG: &[u8] = b"v1";
 /// // The same input hashes to the same value…
 /// assert_eq!(
 ///     hash,
-///     build_hash(Scheme::A, Path::new("/repos/demo/AGENTS.md"), local, project, "Be brief.")
+///     build_hash(Scheme::A, Path::new("/repos/demo/AGENTS.md"), extras, "Be brief.")
 /// );
 /// // …and a managed-text change alone changes it:
 /// assert_ne!(
 ///     hash,
-///     build_hash(Scheme::A, Path::new("/repos/demo/AGENTS.md"), local, project, "Be very brief.")
+///     build_hash(Scheme::A, Path::new("/repos/demo/AGENTS.md"), extras, "Be very brief.")
 /// );
 /// ```
 #[must_use]
 pub fn build_hash(
     scheme: Scheme,
     target_path: &Path,
-    extra_local: ExtraFile,
-    extra_project: ExtraFile,
+    extras: ExtraFilePair,
     managed_without_marker: &str,
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(VERSION_TAG);
     feed_framed(&mut hasher, scheme.as_str().as_bytes());
     feed_framed(&mut hasher, target_path.as_os_str().as_encoded_bytes());
-    feed_framed(&mut hasher, flag_bytes(extra_local.enabled));
-    feed_framed(&mut hasher, extra_local.position.as_str().as_bytes());
-    feed_framed(&mut hasher, flag_bytes(extra_project.enabled));
-    feed_framed(&mut hasher, extra_project.position.as_str().as_bytes());
+    // DB-020's field order feeds `extra_local` first, then
+    // `extra_project` (§6.2's column order) — read from the pair by
+    // NAME, so the order lives only here, in the formula's own
+    // spelling (D-603).
+    feed_framed(&mut hasher, flag_bytes(extras.local.enabled));
+    feed_framed(&mut hasher, extras.local.position.as_str().as_bytes());
+    feed_framed(&mut hasher, flag_bytes(extras.project.enabled));
+    feed_framed(&mut hasher, extras.project.position.as_str().as_bytes());
     feed_framed(&mut hasher, managed_without_marker.as_bytes());
     to_lowercase_hex(&hasher.finalize())
 }
@@ -266,31 +278,27 @@ mod tests {
     use super::*;
     use crate::marker::MarkerTime;
     use crate::marker::creation_marker_line;
+    use crate::project::ExtraFile;
     use crate::project::ExtraFilePosition;
 
     const PATH: &str = "/repos/demo/AGENTS.md";
     const MANAGED: &str = "## Style\n\nBe brief.";
 
-    fn extras() -> (ExtraFile, ExtraFile) {
-        (
-            ExtraFile {
+    fn extras() -> ExtraFilePair {
+        ExtraFilePair {
+            local: ExtraFile {
                 enabled: true,
                 position: ExtraFilePosition::Start,
             },
-            ExtraFile {
+            project: ExtraFile {
                 enabled: false,
                 position: ExtraFilePosition::End,
             },
-        )
+        }
     }
 
-    fn hash_with(
-        scheme: Scheme,
-        path: &str,
-        extras: (ExtraFile, ExtraFile),
-        managed: &str,
-    ) -> String {
-        build_hash(scheme, Path::new(path), extras.0, extras.1, managed)
+    fn hash_with(scheme: Scheme, path: &str, extras: ExtraFilePair, managed: &str) -> String {
+        build_hash(scheme, Path::new(path), extras, managed)
     }
 
     #[test]
@@ -364,19 +372,20 @@ mod tests {
 
     #[test]
     fn changing_each_extra_flag_or_position_alone_changes_the_hash() {
-        let (local, project) = extras();
+        let pair = extras();
+        let (local, project) = (pair.local, pair.project);
         // extra_local.enabled:
         assert_ne!(
             hash_with(
                 Scheme::A,
                 PATH,
-                (
-                    ExtraFile {
+                ExtraFilePair {
+                    local: ExtraFile {
                         enabled: false,
                         ..local
                     },
                     project
-                ),
+                },
                 MANAGED
             ),
             hash_with(Scheme::A, PATH, extras(), MANAGED)
@@ -386,13 +395,13 @@ mod tests {
             hash_with(
                 Scheme::A,
                 PATH,
-                (
-                    ExtraFile {
+                ExtraFilePair {
+                    local: ExtraFile {
                         position: ExtraFilePosition::End,
                         ..local
                     },
                     project
-                ),
+                },
                 MANAGED
             ),
             hash_with(Scheme::A, PATH, extras(), MANAGED)
@@ -402,13 +411,13 @@ mod tests {
             hash_with(
                 Scheme::A,
                 PATH,
-                (
+                ExtraFilePair {
                     local,
-                    ExtraFile {
+                    project: ExtraFile {
                         enabled: true,
                         ..project
                     }
-                ),
+                },
                 MANAGED
             ),
             hash_with(Scheme::A, PATH, extras(), MANAGED)
@@ -418,13 +427,13 @@ mod tests {
             hash_with(
                 Scheme::A,
                 PATH,
-                (
+                ExtraFilePair {
                     local,
-                    ExtraFile {
+                    project: ExtraFile {
                         position: ExtraFilePosition::Start,
                         ..project
                     }
-                ),
+                },
                 MANAGED
             ),
             hash_with(Scheme::A, PATH, extras(), MANAGED)
@@ -436,16 +445,56 @@ mod tests {
             hash_with(
                 Scheme::B,
                 PATH,
-                (
+                ExtraFilePair {
                     local,
-                    ExtraFile {
+                    project: ExtraFile {
                         enabled: true,
                         ..project
                     }
-                ),
+                },
                 MANAGED
             ),
-            hash_with(Scheme::B, PATH, (local, project), MANAGED)
+            hash_with(Scheme::B, PATH, pair, MANAGED)
+        );
+    }
+
+    #[test]
+    fn swapping_the_pair_s_fields_between_two_shapes_changes_the_hash() {
+        // D-603's pair discipline, the implementation-side complement
+        // of the compiler's call-site guarantee: the formula must NOT
+        // be symmetric in the pair's two fields — the same two
+        // `ExtraFile` values crossed between `local` and `project`
+        // feed different byte-stream slots, so the hash moves. An
+        // implementation that treats the pair as an unordered pair
+        // (sorting the two options, hashing them through an
+        // order-insensitive structure) makes the two spellings
+        // collide and reddens exactly this pin. The FEED ORDER itself
+        // (§6.2's column order, `local` first) is a different fact,
+        // pinned by the independently computed oracle vector above.
+        let (on_start, off_end) = (
+            ExtraFile {
+                enabled: true,
+                position: ExtraFilePosition::Start,
+            },
+            ExtraFile {
+                enabled: false,
+                position: ExtraFilePosition::End,
+            },
+        );
+        let as_is = ExtraFilePair {
+            local: on_start,
+            project: off_end,
+        };
+        let swapped = ExtraFilePair {
+            local: off_end,
+            project: on_start,
+        };
+        // The premise: these are different values in different
+        // fields, not two spellings of one input.
+        assert_ne!(as_is, swapped);
+        assert_ne!(
+            hash_with(Scheme::A, PATH, as_is, MANAGED),
+            hash_with(Scheme::A, PATH, swapped, MANAGED)
         );
     }
 
@@ -657,40 +706,48 @@ mod tests {
         // so the test carries its own proof.
         let left = (
             "/r",
-            (
-                ExtraFile {
+            ExtraFilePair {
+                local: ExtraFile {
                     enabled: false,
                     position: ExtraFilePosition::End,
                 },
-                ExtraFile {
+                project: ExtraFile {
                     enabled: false,
                     position: ExtraFilePosition::End,
                 },
-            ),
+            },
             "trueendtrueendX",
         );
         let right = (
             "/rfalseendfalseend",
-            (
-                ExtraFile {
+            ExtraFilePair {
+                local: ExtraFile {
                     enabled: true,
                     position: ExtraFilePosition::End,
                 },
-                ExtraFile {
+                project: ExtraFile {
                     enabled: true,
                     position: ExtraFilePosition::End,
                 },
-            ),
+            },
             "X",
         );
 
-        let plain = |path: &str, (local, project): (ExtraFile, ExtraFile), text: &str| {
+        let plain = |path: &str, extras: ExtraFilePair, text: &str| {
             format!(
                 "v1A{path}{}{}{}{}{text}",
-                if local.enabled { "true" } else { "false" },
-                local.position.as_str(),
-                if project.enabled { "true" } else { "false" },
-                project.position.as_str(),
+                if extras.local.enabled {
+                    "true"
+                } else {
+                    "false"
+                },
+                extras.local.position.as_str(),
+                if extras.project.enabled {
+                    "true"
+                } else {
+                    "false"
+                },
+                extras.project.position.as_str(),
             )
         };
         assert_eq!(

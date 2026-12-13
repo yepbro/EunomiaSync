@@ -52,8 +52,9 @@ use std::time::{Duration, Instant};
 use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
+use eunomia_core::content_build::StoredHashes;
 use eunomia_core::hash::build_hash;
-use eunomia_core::project::{ExtraFile, ExtraFilePosition, Scheme};
+use eunomia_core::project::{ExtraFile, ExtraFilePair, ExtraFilePosition, ProjectId, Scheme};
 use eunomia_store::projects::{ListScope, NewProject};
 use eunomia_store::storage::{open_db, run_migrations};
 
@@ -295,7 +296,15 @@ fn edit_variant(database: &Db, variant_id: String, content: String) {
 /// (ALG-030 joins no reading lines around it), so the body string is
 /// the hash's managed input verbatim.
 fn synced_hash_of(path: &str, body: &str) -> String {
-    build_hash(Scheme::A, Path::new(path), off(), off(), body)
+    build_hash(
+        Scheme::A,
+        Path::new(path),
+        ExtraFilePair {
+            local: off(),
+            project: off(),
+        },
+        body,
+    )
 }
 
 /// The extras-off option of the fixture settings.
@@ -1310,13 +1319,14 @@ fn set_l_recalculation_answers_the_dirty_list_within_the_budget() {
     }))
     .expect("the set-L read must work");
     let read_elapsed = read_start.elapsed();
-    let stored_hashes: std::collections::HashMap<String, Option<String>> = rows
+    let stored_hashes: StoredHashes = rows
         .into_iter()
-        .map(|project| (project.id, project.last_synced_hash))
+        .map(|project| (ProjectId::from(project.id), project.last_synced_hash))
         .collect();
     let compute_start = Instant::now();
-    let precomputed =
-        eunomia_core::content_build::compute_dirty_verdicts(&snapshot, &stored_hashes);
+    let precomputed = std::sync::Arc::new(snapshot)
+        .group_assignments()
+        .compute_dirty_verdicts(&stored_hashes);
     let compute_elapsed = compute_start.elapsed();
     eprintln!(
         "set L phases: read {read_elapsed:?}, compute (sequential reference) \

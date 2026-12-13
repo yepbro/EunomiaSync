@@ -926,15 +926,20 @@ fn facts_of(snapshot: &BuildSnapshot, rows: &[Project]) -> Vec<ProjectFact> {
 
 /// Builds the §9.2 bodies of the wanted projects over the snapshot,
 /// in snapshot order — the shared chunked pass
-/// (`eunomia_core::content_build::build_bodies`) over a snapshot
-/// scoped to the wanted subset: the same items, only those projects
-/// and their assignments (D-121's §12.2 set-L reasoning, owned by
-/// core since T-265/D-145). The scoping is body-equivalent to the
-/// full snapshot: filtering projects and assignments by project id
-/// preserves each project's assignment sequence, which is all
-/// `build_body` reads. Pure; CPU-heavy, so the pass runs it on the
-/// blocking pool.
-fn bodies_of(snapshot: &BuildSnapshot, wanted: &HashSet<&str>) -> Vec<(String, String)> {
+/// (`AssignmentGroups::build_bodies`, the grouping owning its
+/// snapshot since D-603) over a snapshot scoped to the wanted subset:
+/// the same items, only those projects and their assignments (D-121's
+/// §12.2 set-L reasoning, owned by core since T-265/D-145). The
+/// scoping is body-equivalent to the full snapshot: filtering
+/// projects and assignments by project id preserves each project's
+/// assignment sequence, which is all `build_body` reads. The ids come
+/// back as core's `ProjectId` values (D-603) and convert to this
+/// module's string-keyed routing facts at the boundary. Pure;
+/// CPU-heavy, so the pass runs it on the blocking pool.
+fn bodies_of(
+    snapshot: &BuildSnapshot,
+    wanted: &HashSet<&str>,
+) -> Vec<(eunomia_core::project::ProjectId, String)> {
     let scoped_projects: Vec<SnapshotProject> = snapshot
         .projects()
         .iter()
@@ -956,7 +961,9 @@ fn bodies_of(snapshot: &BuildSnapshot, wanted: &HashSet<&str>) -> Vec<(String, S
         scoped_assignments,
     )
     .expect("the full snapshot passed the same validation: a subset cannot fail it");
-    eunomia_core::content_build::build_bodies(&scoped)
+    std::sync::Arc::new(scoped)
+        .group_assignments()
+        .build_bodies()
 }
 
 // ---- the pass -------------------------------------------------------------
@@ -1113,17 +1120,26 @@ fn blocking_half<B: WatchBackend>(
     }
     let classified = available;
     let wanted: HashSet<&str> = classified.iter().map(|fact| fact.id.as_str()).collect();
-    let bodies: HashMap<String, String> = bodies_of(snapshot, &wanted).into_iter().collect();
+    let bodies: HashMap<String, String> = bodies_of(snapshot, &wanted)
+        .into_iter()
+        .map(|(id, body)| (id.as_str().to_owned(), body))
+        .collect();
     let mut verdicts = Vec::with_capacity(classified.len());
     for fact in &classified {
         let Some(body) = bodies.get(fact.id.as_str()) else {
             continue;
         };
-        // Project-then-local — §7.5's tie order and the signature's
-        // argument order, the reverse of `ProjectWriteSettings`'s
-        // field order (`extra_local` is declared first; the two
-        // arguments share a type, so the order lives only here).
-        let lines = extra_file_lines(fact.base_name, fact.extra_project, fact.extra_local);
+        // §7.5's tie order rides the pair's field names (D-603): the
+        // two options share a type, so the pair — one value, named
+        // fields — is what keeps `.project.md` before `.local.md`
+        // here without a positional contract to keep straight.
+        let lines = extra_file_lines(
+            fact.base_name,
+            eunomia_core::project::ExtraFilePair {
+                project: fact.extra_project,
+                local: fact.extra_local,
+            },
+        );
         let target = targets
             .get(fact.id.as_str())
             .expect("every classified fact has a resolved target");
@@ -4584,13 +4600,15 @@ mod tests {
         // reading lines spliced in — no hand-rolled join is involved.
         let lines = eunomia_core::extra_files::extra_file_lines(
             BaseName::AgentsMd,
-            ExtraFile {
-                enabled: true,
-                position: ExtraFilePosition::Start,
-            },
-            ExtraFile {
-                enabled: true,
-                position: ExtraFilePosition::End,
+            eunomia_core::project::ExtraFilePair {
+                project: ExtraFile {
+                    enabled: true,
+                    position: ExtraFilePosition::Start,
+                },
+                local: ExtraFile {
+                    enabled: true,
+                    position: ExtraFilePosition::End,
+                },
             },
         );
         let file = build_content(Scheme::A, "Be brief.", &lines, &real_marker());
@@ -4996,7 +5014,7 @@ mod tests {
         let bodies = bodies_of(&snapshot, &wanted);
         assert_eq!(
             bodies,
-            vec![("p2".to_owned(), "Be brief.".to_owned())],
+            vec![(ProjectId::new("p2".to_owned()), "Be brief.".to_owned())],
             "only the wanted project is built, in snapshot order — the \
              bare instruction's body is its variant text (§9.2: the \
              heading line belongs to assigned headings, and this \

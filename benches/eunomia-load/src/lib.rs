@@ -85,11 +85,12 @@
 //! * **No Tauri runtime.** Production spreads the build chunks over
 //!   `tauri::async_runtime::spawn_blocking`; the parallel spelling
 //!   here ([`compute_verdicts_parallel`]) spreads the same chunks —
-//!   `eunomia_core::content_build::chunk_verdicts`, the very
-//!   per-chunk call the production pass makes — over
+//!   `AssignmentGroups::chunk_verdicts`, the very per-chunk call the
+//!   production pass makes — over
 //!   `std::thread::scope`: the same shape (one OS task per chunk,
 //!   collected in chunk order), without an app handle. The
-//!   sequential spelling lives in core (`compute_dirty_verdicts`)
+//!   sequential spelling lives in core
+//!   (`AssignmentGroups::compute_dirty_verdicts`)
 //!   and remains the reference the tests pin the parallel one
 //!   against (D-121's own cross-check pattern).
 //! * **A plain `rusqlite::Connection`.** Production reads through the
@@ -206,6 +207,7 @@ use std::fs;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use rusqlite::Connection;
@@ -214,9 +216,7 @@ use tempfile::TempDir;
 use eunomia_core::assembly_b::splice;
 use eunomia_core::backup_name::{BackupTime, target_file_name};
 use eunomia_core::compare::contents_match;
-use eunomia_core::content_build::{
-    AssignmentsByProject, BuiltProject, StoredHashes, build_projects, chunk_verdicts,
-};
+use eunomia_core::content_build::{AssignmentGroups, BuiltProject, StoredHashes};
 use eunomia_core::marker::{MarkerTime, creation_marker_line};
 use eunomia_core::markers;
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
@@ -687,7 +687,7 @@ impl AssignmentToggle {
 /// One measured iteration of the `full_pass_100_projects` bench is
 /// the pipeline's measurable core in §9.4's phase order — one read
 /// transaction for the ALG-001 snapshot and
-/// [`content_build::build_projects`] (phase 0's pure half), then per
+/// `AssignmentGroups::build_projects` (phase 0's pure half), then per
 /// project in `sort_order`: the availability probe, the D-092 target
 /// resolution (the entry-kind verdict included since T-589/D-532),
 /// the D-094 write-access probe,
@@ -1000,7 +1000,7 @@ impl SyncFixture {
     /// The [`read_snapshot`] errors.
     pub fn build_content(&mut self) -> Result<Vec<BuiltProject>, LoadError> {
         let snapshot = read_snapshot(self.fixture.connection())?;
-        Ok(build_projects(&snapshot))
+        Ok(Arc::new(snapshot).group_assignments().build_projects())
     }
 
     /// Removes the backups tree — the unmeasured between-iterations
@@ -1289,7 +1289,7 @@ pub fn read_snapshot_and_hashes(
     tx.commit().map_err(LoadError::Transaction)?;
     let stored = rows
         .into_iter()
-        .map(|project| (project.id, project.last_synced_hash))
+        .map(|project| (ProjectId::from(project.id), project.last_synced_hash))
         .collect();
     Ok((snapshot, stored))
 }
@@ -1301,29 +1301,27 @@ pub fn read_snapshot_and_hashes(
 /// verdicts stay in `sort_order` however the tasks interleave. This is
 /// what the `dirty_recalc` benchmark measures as §12.2's set-L pass.
 ///
-/// The per-chunk half is core's own [`chunk_verdicts`] — the very
-/// function the production pass's blocking tasks call (T-265/D-145);
+/// The per-chunk half is core's own
+/// [`AssignmentGroups::chunk_verdicts`] — the very function the
+/// production pass's blocking tasks call (T-265/D-145);
 /// only the substrate differs (scoped threads, no app handle). A
 /// panicked chunk surfaces as the honest join failure (the
 /// blocking-join error production maps); the fixture data cannot panic
 /// the chunks — the reasoned `expect`s name composition bugs, loudly.
 #[must_use]
 pub fn compute_verdicts_parallel(
-    snapshot: &BuildSnapshot,
+    groups: &AssignmentGroups,
     stored_hashes: &StoredHashes,
-) -> Vec<(String, bool)> {
-    let grouped: AssignmentsByProject = eunomia_core::content_build::group_assignments(snapshot);
-    // Shared-ref copies, so every `move`d chunk task captures the
-    // references (Copy), not the maps behind them.
-    let grouped = &grouped;
-    let starts = eunomia_core::content_build::chunk_starts(snapshot.projects().len());
+) -> Vec<(ProjectId, bool)> {
+    let starts = eunomia_core::content_build::chunk_starts(groups.project_count());
     std::thread::scope(|scope| {
+        // The scoped threads borrow the groups (the grouping owns its
+        // snapshot since D-603 — the same value production's
+        // `spawn_blocking` tasks share as an `Arc`).
         let tasks: Vec<_> = starts
-            .map(|start| {
-                scope.spawn(move || chunk_verdicts(snapshot, grouped, start, stored_hashes))
-            })
+            .map(|start| scope.spawn(move || groups.chunk_verdicts(start, stored_hashes)))
             .collect();
-        let mut verdicts = Vec::with_capacity(snapshot.projects().len());
+        let mut verdicts = Vec::with_capacity(groups.project_count());
         for task in tasks {
             let chunk = task
                 .join()
@@ -1532,7 +1530,7 @@ mod tests {
             read_snapshot(fixture.connection()).expect("the snapshot read succeeds on the fixture");
         assert_eq!(snapshot.projects().len(), 1);
         assert_eq!(snapshot.assignments().len(), 1000);
-        let built = eunomia_core::content_build::build_projects(&snapshot);
+        let built = Arc::new(snapshot).group_assignments().build_projects();
         assert_eq!(built.len(), 1);
         assert!(
             !built[0].managed.is_empty(),

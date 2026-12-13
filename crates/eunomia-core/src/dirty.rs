@@ -114,15 +114,15 @@ pub enum ProjectState {
 ///
 /// use eunomia_core::dirty::{ProjectState, is_dirty};
 /// use eunomia_core::hash::build_hash;
-/// use eunomia_core::project::{ExtraFile, ExtraFilePosition, Scheme};
+/// use eunomia_core::project::{ExtraFile, ExtraFilePair, ExtraFilePosition, Scheme};
 ///
-/// let (local, project) = (
-///     ExtraFile { enabled: true, position: ExtraFilePosition::Start },
-///     ExtraFile { enabled: false, position: ExtraFilePosition::End },
-/// );
+/// let extras = ExtraFilePair {
+///     local: ExtraFile { enabled: true, position: ExtraFilePosition::Start },
+///     project: ExtraFile { enabled: false, position: ExtraFilePosition::End },
+/// };
 /// let path = Path::new("/repos/demo/AGENTS.md");
 /// let build = "## Style\n\nBe brief.";
-/// let current = build_hash(Scheme::A, path, local, project, build);
+/// let current = build_hash(Scheme::A, path, extras, build);
 ///
 /// // Active, has assignments, never synced, and something to write:
 /// // dirty (DB-021, first clause).
@@ -169,7 +169,7 @@ mod tests {
 
     use super::*;
     use crate::hash::build_hash;
-    use crate::project::{ExtraFile, ExtraFilePosition, Scheme};
+    use crate::project::{ExtraFile, ExtraFilePair, ExtraFilePosition, Scheme};
 
     /// A non-empty build text in the `hash` module's fixture shape.
     const BUILD: &str = "## Style\n\nBe brief.";
@@ -313,34 +313,22 @@ mod tests {
         // moves the current hash and the difference clause fires.
         // Pinned through the real `build_hash`, with the stored value
         // from scheme A over AGENTS.md:
-        let (local, project) = (
-            ExtraFile {
+        let extras = ExtraFilePair {
+            local: ExtraFile {
                 enabled: true,
                 position: ExtraFilePosition::Start,
             },
-            ExtraFile {
+            project: ExtraFile {
                 enabled: false,
                 position: ExtraFilePosition::End,
             },
-        );
-        let stored = build_hash(
-            Scheme::A,
-            Path::new("/repos/demo/AGENTS.md"),
-            local,
-            project,
-            BUILD,
-        );
+        };
+        let stored = build_hash(Scheme::A, Path::new("/repos/demo/AGENTS.md"), extras, BUILD);
         // Same configuration: clean.
         assert!(!is_dirty(
             Active,
             Some(&stored),
-            &build_hash(
-                Scheme::A,
-                Path::new("/repos/demo/AGENTS.md"),
-                local,
-                project,
-                BUILD
-            ),
+            &build_hash(Scheme::A, Path::new("/repos/demo/AGENTS.md"), extras, BUILD),
             BUILD,
             true,
         ));
@@ -349,13 +337,7 @@ mod tests {
         assert!(is_dirty(
             Active,
             Some(&stored),
-            &build_hash(
-                Scheme::B,
-                Path::new("/repos/demo/AGENTS.md"),
-                local,
-                project,
-                BUILD
-            ),
+            &build_hash(Scheme::B, Path::new("/repos/demo/AGENTS.md"), extras, BUILD),
             BUILD,
             true,
         ));
@@ -363,13 +345,7 @@ mod tests {
         assert!(is_dirty(
             Active,
             Some(&stored),
-            &build_hash(
-                Scheme::A,
-                Path::new("/repos/demo/CLAUDE.md"),
-                local,
-                project,
-                BUILD
-            ),
+            &build_hash(Scheme::A, Path::new("/repos/demo/CLAUDE.md"), extras, BUILD),
             BUILD,
             true,
         ));
@@ -382,18 +358,18 @@ mod tests {
         // turns dirty — the successful sync stores the new hash
         // (DB-024) and it is clean again — the next edit turns it
         // dirty again.
-        let (local, project) = (
-            ExtraFile {
+        let extras = ExtraFilePair {
+            local: ExtraFile {
                 enabled: false,
                 position: ExtraFilePosition::End,
             },
-            ExtraFile {
+            project: ExtraFile {
                 enabled: false,
                 position: ExtraFilePosition::End,
             },
-        );
+        };
         let path = Path::new("/repos/demo/AGENTS.md");
-        let hash_of = |build: &str| build_hash(Scheme::A, path, local, project, build);
+        let hash_of = |build: &str| build_hash(Scheme::A, path, extras, build);
 
         let build_one = "## Style\n\nBe brief.";
         let build_two = "## Style\n\nBe very brief.";

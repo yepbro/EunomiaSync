@@ -33,7 +33,7 @@ use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
 use eunomia_core::hash::build_hash;
-use eunomia_core::project::{ExtraFile, ExtraFilePosition, Scheme};
+use eunomia_core::project::{ExtraFile, ExtraFilePair, ExtraFilePosition, ProjectId, Scheme};
 use eunomia_store::projects::NewProject;
 use eunomia_store::storage::open_db;
 
@@ -340,7 +340,15 @@ fn mid_run_edit_stays_out_of_the_run(
     // build as it stands NOW (spelled through the public core seam,
     // never through the code under test).
     let target = Path::new("/repos/repo-1").join("AGENTS.md");
-    let synced = build_hash(Scheme::A, &target, off(), off(), "Original.");
+    let synced = build_hash(
+        Scheme::A,
+        &target,
+        ExtraFilePair {
+            local: off(),
+            project: off(),
+        },
+        "Original.",
+    );
     simulate_sync(app, project.clone(), synced.clone());
     // The pre-run world is clean — the service says so.
     let before = tauri::async_runtime::block_on(recalc_and_emit(app.handle()))
@@ -366,12 +374,12 @@ fn mid_run_edit_stays_out_of_the_run(
     } else {
         edit_variant(app, variant, "Changed.".to_owned());
     }
-    let prepared = phase0::build_projects(&snapshot);
+    let prepared = phase0::build_projects(snapshot);
     let inputs = prepared
         .iter()
         .map(|built| {
             (
-                built.project_id.clone(),
+                built.project_id.as_str().to_owned(),
                 built
                     .target_path
                     .to_str()
@@ -439,7 +447,7 @@ fn run_takes_the_flag_records_the_run_and_builds_every_project() {
     let second = seed_project(&app, 2, eunomia_store::settings::Scheme::B);
     // One shared instruction, two variants, one per project — the
     // crossing-wires pin: a scoping bug that leaks one project's
-    // assignment into the other's mini-snapshot flips both managed
+    // assignment into the other's scoped build flips both managed
     // texts (the D-121 suite pins the verdict side; this pins the
     // content side).
     let (instruction, main_variant) = seed_instruction(&app, "Shared", "Main body.");
@@ -470,19 +478,35 @@ fn run_takes_the_flag_records_the_run_and_builds_every_project() {
     );
     let first_target = Path::new("/repos/repo-1").join("AGENTS.md");
     let second_target = Path::new("/repos/repo-2").join("AGENTS.md");
-    let first_hash = build_hash(Scheme::A, &first_target, off(), off(), "Main body.");
-    let second_hash = build_hash(Scheme::B, &second_target, off(), off(), "Compact body.");
+    let first_hash = build_hash(
+        Scheme::A,
+        &first_target,
+        ExtraFilePair {
+            local: off(),
+            project: off(),
+        },
+        "Main body.",
+    );
+    let second_hash = build_hash(
+        Scheme::B,
+        &second_target,
+        ExtraFilePair {
+            local: off(),
+            project: off(),
+        },
+        "Compact body.",
+    );
     assert_eq!(
         outcome.projects,
         vec![
             PreparedProject {
-                project_id: first.clone(),
+                project_id: ProjectId::from(first.clone()),
                 managed: "Main body.".to_owned(),
                 target_path: first_target.clone(),
                 build_hash: first_hash.clone(),
             },
             PreparedProject {
-                project_id: second.clone(),
+                project_id: ProjectId::from(second.clone()),
                 managed: "Compact body.".to_owned(),
                 target_path: second_target.clone(),
                 build_hash: second_hash.clone(),
@@ -578,13 +602,15 @@ fn scheme_c_claude_md_and_enabled_extras_build_over_their_own_shape() {
     let first_hash = build_hash(
         Scheme::A,
         &first_target,
-        ExtraFile {
-            enabled: true,
-            position: ExtraFilePosition::Start,
-        },
-        ExtraFile {
-            enabled: true,
-            position: ExtraFilePosition::Start,
+        ExtraFilePair {
+            local: ExtraFile {
+                enabled: true,
+                position: ExtraFilePosition::Start,
+            },
+            project: ExtraFile {
+                enabled: true,
+                position: ExtraFilePosition::Start,
+            },
         },
         &first_managed,
     );
@@ -593,13 +619,15 @@ fn scheme_c_claude_md_and_enabled_extras_build_over_their_own_shape() {
     let second_hash = build_hash(
         Scheme::C,
         &second_target,
-        ExtraFile {
-            enabled: true,
-            position: ExtraFilePosition::Start,
-        },
-        ExtraFile {
-            enabled: true,
-            position: ExtraFilePosition::End,
+        ExtraFilePair {
+            local: ExtraFile {
+                enabled: true,
+                position: ExtraFilePosition::Start,
+            },
+            project: ExtraFile {
+                enabled: true,
+                position: ExtraFilePosition::End,
+            },
         },
         "Be brief.",
     );
@@ -607,13 +635,13 @@ fn scheme_c_claude_md_and_enabled_extras_build_over_their_own_shape() {
         outcome.projects,
         vec![
             PreparedProject {
-                project_id: first,
+                project_id: ProjectId::from(first),
                 managed: first_managed,
                 target_path: first_target,
                 build_hash: first_hash,
             },
             PreparedProject {
-                project_id: second,
+                project_id: ProjectId::from(second),
                 managed: "Be brief.".to_owned(),
                 target_path: second_target,
                 build_hash: second_hash,
@@ -630,9 +658,8 @@ fn the_chunk_boundary_never_crosses_projects_wires() {
     // straddling the chunk boundary, odd projects on the `Main`
     // variant, even on `Compact`. Every project's built text must
     // follow ITS OWN assignment across the boundary; a scoping bug
-    // that leaks another chunk's assignment into a mini-snapshot
-    // either builds the wrong text or fails the mini's validation
-    // outright.
+    // that leaks another chunk's assignment into this project's
+    // scoped build builds the wrong text.
     let (_temp, app, _db_path) = phase0_app();
     let (instruction, main_variant) = seed_instruction(&app, "Shared", "Main body.");
     let compact_variant = seed_extra_variant(&app, &instruction, "Compact body.");

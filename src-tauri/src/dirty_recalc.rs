@@ -31,8 +31,8 @@
 //! transaction reads the ALG-001 build snapshot (SYS-005/D-105) and
 //! the projects' `last_synced_hash` cells together, then the blocking
 //! pool runs the shared content-build pass
-//! ([`eunomia_core::content_build`] — the chunked mini-snapshots of
-//! 25 and the per-chunk build/hash/verdict slice this module once
+//! ([`eunomia_core::content_build`] — the 25-project chunks and the
+//! per-chunk build/hash/verdict slice this module once
 //! mirrored; consolidated there by T-265/D-145, its verdict
 //! semantics pinned by that module's own suite), which builds every
 //! project's markerless managed text, hashes it (DB-020) and compares
@@ -166,7 +166,8 @@ use specta::Type;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_specta::Event;
 
-use eunomia_core::content_build::{chunk_verdicts, group_assignments};
+use eunomia_core::content_build::{StoredHashes, chunk_starts};
+use eunomia_core::project::ProjectId;
 use eunomia_store::build_snapshot::read as read_build_snapshot;
 use eunomia_store::projects::ListScope;
 
@@ -350,10 +351,13 @@ impl DirtyState {
     /// verdict differs from the recorded one — or from the implicit
     /// clean baseline when it was never observed this session. The
     /// verdicts keep the snapshot's `sort_order`, so the diff does
-    /// too. Read-only against the cache (the write half is
+    /// too. The verdict pairs speak [`ProjectId`] (D-603 — core's
+    /// result type); the cache itself stays keyed by the row-id
+    /// string, the wire-side projection [`ProjectDirtyChange`]
+    /// serializes. Read-only against the cache (the write half is
     /// [`Self::record`], called after a successful emit; the module
     /// docs explain the at-least-once ordering).
-    fn diff_against_last(&self, verdicts: &[(String, bool)]) -> Vec<ProjectDirtyChange> {
+    fn diff_against_last(&self, verdicts: &[(ProjectId, bool)]) -> Vec<ProjectDirtyChange> {
         let last = self
             .last
             .lock()
@@ -361,11 +365,11 @@ impl DirtyState {
         verdicts
             .iter()
             .filter_map(|(id, dirty)| {
-                if last.verdicts.get(id).copied().unwrap_or(false) == *dirty {
+                if last.verdicts.get(id.as_str()).copied().unwrap_or(false) == *dirty {
                     None
                 } else {
                     Some(ProjectDirtyChange {
-                        project_id: id.clone(),
+                        project_id: id.as_str().to_owned(),
                         dirty: *dirty,
                     })
                 }
@@ -386,8 +390,10 @@ impl DirtyState {
     /// reviews). Pruning emits nothing: an
     /// archived project has no column to mark anymore (archiving
     /// re-renders the matrix), and a stale entry would resurface as a
-    /// phantom change if the project is restored later.
-    fn record(&self, verdicts: &[(String, bool)], ticket: u64) {
+    /// phantom change if the project is restored later. The verdict
+    /// pairs speak [`ProjectId`] (D-603); the cache keys convert to
+    /// the row-id string here, the one boundary the wire edge reads.
+    fn record(&self, verdicts: &[(ProjectId, bool)], ticket: u64) {
         let mut last = self
             .last
             .lock()
@@ -399,7 +405,7 @@ impl DirtyState {
         let live: HashSet<&str> = verdicts.iter().map(|(id, _)| id.as_str()).collect();
         last.verdicts.retain(|id, _| live.contains(id.as_str()));
         for (id, dirty) in verdicts {
-            last.verdicts.insert(id.clone(), *dirty);
+            last.verdicts.insert(id.as_str().to_owned(), *dirty);
         }
     }
 
@@ -526,9 +532,9 @@ pub(crate) async fn recalc_and_emit<R: Runtime>(
             Ok((snapshot, rows))
         })
         .await?;
-    let stored_hashes: HashMap<String, Option<String>> = rows
+    let stored_hashes: StoredHashes = rows
         .into_iter()
-        .map(|project| (project.id, project.last_synced_hash))
+        .map(|project| (ProjectId::from(project.id), project.last_synced_hash))
         .collect();
 
     // The build+hash half is CPU over the whole library (§12.2's
@@ -536,23 +542,28 @@ pub(crate) async fn recalc_and_emit<R: Runtime>(
     // the D-096 ordering — with the chunks of
     // [`eunomia_core::content_build`] (the shared pass, T-265/D-145)
     // as parallel units; the sequential spelling of the same pass is
-    // `content_build::compute_dirty_verdicts`. Awaiting the handles
-    // in chunk order keeps the verdicts in `sort_order` however the
-    // tasks interleave, and a panicked chunk surfaces as the honest
+    // `AssignmentGroups::compute_dirty_verdicts`. The grouping owns
+    // the snapshot (D-603): `group_assignments` consumes the `Arc`,
+    // the chunk tasks share one `Arc<AssignmentGroups>`, so the
+    // indices can never meet a foreign assignment list — and each
+    // task is `'static` exactly the way the former
+    // snapshot-plus-grouped pair was. Awaiting the handles in chunk
+    // order keeps the verdicts in `sort_order` however the tasks
+    // interleave, and a panicked chunk surfaces as the honest
     // blocking-join failure.
+    let project_count = snapshot.projects().len();
     let snapshot = std::sync::Arc::new(snapshot);
-    let grouped = std::sync::Arc::new(group_assignments(&snapshot));
-    let chunk_tasks: Vec<_> = eunomia_core::content_build::chunk_starts(snapshot.projects().len())
+    let groups = std::sync::Arc::new(snapshot.group_assignments());
+    let chunk_tasks: Vec<_> = chunk_starts(project_count)
         .map(|start| {
-            let snapshot = std::sync::Arc::clone(&snapshot);
-            let grouped = std::sync::Arc::clone(&grouped);
+            let groups = std::sync::Arc::clone(&groups);
             let stored_hashes = stored_hashes.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                chunk_verdicts(&snapshot, &grouped, start, &stored_hashes)
+                groups.chunk_verdicts(start, &stored_hashes)
             })
         })
         .collect();
-    let mut verdicts: Vec<(String, bool)> = Vec::with_capacity(snapshot.projects().len());
+    let mut verdicts: Vec<(ProjectId, bool)> = Vec::with_capacity(project_count);
     for task in chunk_tasks {
         let chunk = task.await.map_err(join_failure_to_app_error)?;
         verdicts.extend(chunk);
@@ -823,8 +834,8 @@ mod tests {
 
     use super::*;
 
-    fn verdict(id: &str, dirty: bool) -> (String, bool) {
-        (id.to_owned(), dirty)
+    fn verdict(id: &str, dirty: bool) -> (ProjectId, bool) {
+        (ProjectId::new(id.to_owned()), dirty)
     }
 
     #[test]

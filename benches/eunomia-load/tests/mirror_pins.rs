@@ -2,7 +2,7 @@
 //! every measured half is checked against an oracle that does not run
 //! through this crate's plumbing.
 //!
-//! * The chunked mini-snapshot scoping is pinned against an
+//! * The chunked pass's per-project scoping is pinned against an
 //!   independent full-snapshot build on a boundary-crossing fixture:
 //!   every project's chunked bytes must equal the bytes
 //!   `build_body` produces over the whole snapshot (D-121's
@@ -25,11 +25,14 @@
 //! (rule 4) — the seam is pinned where it lives, against the D-21
 //! and ALG-030 spec literals.
 
+use std::sync::Arc;
+
 use eunomia_core::body::build_body;
 use eunomia_core::content_build::{
-    BuiltProject, MINI_SNAPSHOT_PROJECTS, StoredHashes, build_projects, compute_dirty_verdicts,
+    AssignmentGroups, BuiltProject, MINI_SNAPSHOT_PROJECTS, StoredHashes,
 };
 use eunomia_core::hash::build_hash;
+use eunomia_core::project::ProjectId;
 use eunomia_core::target_file::managed_text;
 use eunomia_store::data_sets::DataSetSpec;
 
@@ -58,7 +61,7 @@ fn extras_on_projects_carry_the_d21_reading_lines() {
     let mut fixture = LoadFixture::create(&crossing_spec(), "eunomia-load-d21")
         .expect("the crossing fixture builds");
     let snapshot = read_snapshot(fixture.connection()).expect("the snapshot read succeeds");
-    let built = build_projects(&snapshot);
+    let built = Arc::new(snapshot).group_assignments().build_projects();
     let with_lines: Vec<&BuiltProject> = built
         .iter()
         .filter(|project| {
@@ -122,8 +125,9 @@ fn crossing_spec() -> DataSetSpec {
 fn chunked_builds_equal_the_full_snapshot_builds() {
     let mut fixture = LoadFixture::create(&crossing_spec(), "eunomia-load-pins")
         .expect("the crossing fixture builds");
-    let snapshot = read_snapshot(fixture.connection()).expect("the snapshot read succeeds");
-    let chunked = build_projects(&snapshot);
+    let snapshot =
+        Arc::new(read_snapshot(fixture.connection()).expect("the snapshot read succeeds"));
+    let chunked = Arc::clone(&snapshot).group_assignments().build_projects();
 
     // The oracle: each project rebuilt over the full snapshot, the
     // same core seams the pass composes, spelled independently here.
@@ -136,8 +140,7 @@ fn chunked_builds_equal_the_full_snapshot_builds() {
             let settings = &project.settings;
             let lines = eunomia_core::extra_files::extra_file_lines(
                 settings.base_name,
-                settings.extra_project,
-                settings.extra_local,
+                settings.extra_file_pair(),
             );
             let managed = managed_text(settings.scheme, &body, &lines);
             let target_path = project
@@ -149,12 +152,11 @@ fn chunked_builds_equal_the_full_snapshot_builds() {
             let hash = build_hash(
                 settings.scheme,
                 &target_path,
-                settings.extra_local,
-                settings.extra_project,
+                settings.extra_file_pair(),
                 &managed,
             );
             BuiltProject {
-                project_id: project.id.as_str().to_owned(),
+                project_id: project.id.clone(),
                 managed,
                 target_path,
                 build_hash: hash,
@@ -187,7 +189,7 @@ fn read_snapshot_and_hashes_pins_the_stored_hash_map() -> Result<(), LoadError> 
         .iter()
         .map(|project| project.id.as_str())
         .collect();
-    let mut stored_ids: Vec<&str> = stored.keys().map(String::as_str).collect();
+    let mut stored_ids: Vec<&str> = stored.keys().map(ProjectId::as_str).collect();
     stored_ids.sort_unstable();
     let mut sorted_ids = ids.clone();
     sorted_ids.sort_unstable();
@@ -210,7 +212,7 @@ fn read_snapshot_and_hashes_pins_the_stored_hash_map() -> Result<(), LoadError> 
         "the snapshot drops the archived project (ALG-001/DB-014)"
     );
     assert!(
-        !stored_after.contains_key(&archived_id),
+        !stored_after.contains_key(&ProjectId::from(archived_id)),
         "the stored-hash read drops the archived project (ListScope::Active)"
     );
     Ok(())
@@ -232,8 +234,8 @@ fn a_project_without_assignments_reads_clean() -> Result<(), LoadError> {
         assignments_per_project: 0,
     };
     let mut fixture = LoadFixture::create(&zero_assignments, "eunomia-load-zero")?;
-    let snapshot = read_snapshot(fixture.connection())?;
-    let built = build_projects(&snapshot);
+    let snapshot = Arc::new(read_snapshot(fixture.connection())?);
+    let built = Arc::clone(&snapshot).group_assignments().build_projects();
     assert!(
         built.iter().any(|project| !project.managed.is_empty()),
         "the fixture carries projects whose managed text is non-empty"
@@ -241,9 +243,11 @@ fn a_project_without_assignments_reads_clean() -> Result<(), LoadError> {
     let never_synced: StoredHashes = snapshot
         .projects()
         .iter()
-        .map(|project| (project.id.as_str().to_owned(), None))
+        .map(|project| (project.id.clone(), None))
         .collect();
-    let verdicts = compute_dirty_verdicts(&snapshot, &never_synced);
+    let verdicts = Arc::clone(&snapshot)
+        .group_assignments()
+        .compute_dirty_verdicts(&never_synced);
     assert!(
         verdicts.iter().all(|&(_, dirty)| !dirty),
         "no assignments: every project reads clean despite the non-empty \
@@ -277,15 +281,18 @@ fn the_production_chunk_size_is_still_twenty_five() {
 #[test]
 fn verdicts_follow_the_stored_hashes_and_stay_in_order() -> Result<(), LoadError> {
     let mut fixture = LoadFixture::create(&crossing_spec(), "eunomia-load-verdicts")?;
-    let snapshot = read_snapshot(fixture.connection())?;
+    let snapshot = Arc::new(read_snapshot(fixture.connection())?);
     let never_synced: StoredHashes = snapshot
         .projects()
         .iter()
-        .map(|project| (project.id.as_str().to_owned(), None))
+        .map(|project| (project.id.clone(), None))
         .collect();
 
-    let sequential = compute_dirty_verdicts(&snapshot, &never_synced);
-    let parallel = compute_verdicts_parallel(&snapshot, &never_synced);
+    let sequential = Arc::clone(&snapshot)
+        .group_assignments()
+        .compute_dirty_verdicts(&never_synced);
+    let groups: AssignmentGroups = Arc::clone(&snapshot).group_assignments();
+    let parallel = compute_verdicts_parallel(&groups, &never_synced);
     assert_eq!(
         parallel, sequential,
         "the parallel pass is the sequential one"
@@ -305,17 +312,19 @@ fn verdicts_follow_the_stored_hashes_and_stay_in_order() -> Result<(), LoadError
 
     // The synced half: stored = the current build hash (DB-024 after a
     // sync) — every verdict flips to clean.
-    let built = build_projects(&snapshot);
+    let built = Arc::clone(&snapshot).group_assignments().build_projects();
     let synced: StoredHashes = built
         .into_iter()
         .map(|project| (project.project_id, Some(project.build_hash)))
         .collect();
-    let clean = compute_dirty_verdicts(&snapshot, &synced);
+    let clean = Arc::clone(&snapshot)
+        .group_assignments()
+        .compute_dirty_verdicts(&synced);
     assert_eq!(
         clean,
         expected_ids
             .iter()
-            .map(|&id| (id.to_owned(), false))
+            .map(|&id| (ProjectId::new(id.to_owned()), false))
             .collect::<Vec<_>>(),
         "a stored matching hash reads clean (DB-021's second clause)"
     );

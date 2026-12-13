@@ -96899,6 +96899,201 @@ paragraph already marks the whole variant-(c) posture as superseded).
 Test audit: vacuous as briefed (no test in the diff). No second
 round per the md-only ruling; the review phase is complete.
 
+### D-603 — T-615: the extra-file pair becomes one named struct (`ExtraFilePair`), core's map/result keys become `ProjectId`, the assignment grouping becomes a `BuildSnapshot` method whose value owns the snapshot (the foreign-snapshot abort becomes unrepresentable), and `MarkerClock`'s field accessors are deleted — 2026-12-13
+
+Problem: the 2026-12-10 backend audit, REPORT.md part-1 P3-10. Four
+raw-seam facts on the task's base b21ae1d, verified live (rule 2):
+
+1. `extra_file_lines(base_name, extra_project, extra_local)`
+   (crates/eunomia-core/src/extra_files.rs:143) and
+   `build_hash(scheme, target_path, extra_local, extra_project, managed)`
+   (crates/eunomia-core/src/hash.rs:137) take the same-typed pair in
+   DIFFERENT orders — §7.5's tie order (project-then-local; spec line
+   526: "the line for `.project.md` goes first, then the one for
+   `.local.md`") against DB-020's field order (local-then-project, the
+   §6.2 column order; hash.rs's module docs, :56-58, record it).
+   `build_one` calls both in one function
+   (crates/eunomia-core/src/content_build.rs:257-261 and :269-275):
+   correct today, held there by nothing but review discipline.
+2. `StoredHashes = HashMap<String, …>` (content_build.rs:135),
+   `AssignmentsByProject = HashMap<String, Vec<usize>>` (:144),
+   `BuiltProject.project_id: String` (:157) and the verdict vectors
+   `Vec<(String, bool)>` — raw row-id strings where `ProjectId`
+   exists (crates/eunomia-core/src/project.rs:45).
+3. The grouping's indices index the snapshot's assignment list
+   (content_build.rs:186-199, consumed at :232), while the chunk
+   functions take the snapshot and the grouped map as two separate
+   parameters (:325-330, :295-299) — a map built from a foreign
+   snapshot either panics on the index (the workspace `panic =
+"abort"`) or silently mis-scopes; the pairing is one call away.
+4. `MarkerClock` hides its fields (marker_clock.rs:94-105) but its
+   three accessors published them (:216-241). T-609/D-588 already
+   `cfg(test)`'d the accessors; the deletion this card owns remained.
+
+Readings, fixed before any code (rule 1):
+
+1. **The pair type is a named two-field struct, not
+   `&ProjectWriteSettings`.** The card offers both; the code facts
+   pick the struct: `extra_file_lines` is documented scheme-blind on
+   purpose (extra_files.rs:112-114 — the reading lines exist on
+   scheme A only, the by-scheme builder decides), and a settings
+   parameter would drag `scheme` into its input;
+   `build_hash`'s docs pin "the base name reaches the hash through
+   the target path only" (hash.rs:53-55) — a settings parameter
+   would offer a `base_name` the formula refuses to read; and
+   dirty.rs/hash.rs/extra_files.rs suites plus the ipc oracle battery
+   call with extras independent of any settings value. The type is
+   `ExtraFilePair { project: ExtraFile, local: ExtraFile }`
+   (crates/eunomia-core/src/project.rs, beside `ExtraFile`), both
+   functions take it by value (`Copy`), construction is a struct
+   literal or `ProjectWriteSettings::extra_file_pair()` — field
+   names, not positions, carry §7.5's and DB-020's orders, and a
+   swapped call no longer compiles.
+2. **`ProjectId` keys core's map/result surfaces; the wire edge stays
+   string-keyed.** `StoredHashes = HashMap<ProjectId, Option<String>>`,
+   the grouping keyed by `ProjectId`, `BuiltProject.project_id:
+ProjectId`, the verdict vectors `Vec<(ProjectId, bool)>`. The
+   src-tauri session cache (`DirtyState`'s `DiffCache`) and the
+   store-facing maps (phase 0's `record_run` inputs, phase 3's
+   fingerprint map) keep row-id strings: they ARE the wire/store
+   boundary (`ProjectDirtyChange` is the specta event, the store
+   speaks `&str`), one conversion at each boundary, the allocation
+   count identical to the `String` clones it replaces — with one
+   recorded exception (round-1 review's P3-1): the watch pass's
+   bodies boundary converts core's `ProjectId` back into the routing
+   fact's row-id string, paying one transient `String` per wanted
+   project the pre-change pass did not (negligible against the body
+   walk; D-593's hot path is untouched). The card's
+   four named surfaces are core's; the src-tauri caches are their
+   projections.
+3. **The grouping is a `BuildSnapshot` method whose value OWNS the
+   snapshot.** `group_assignments(self: Arc<Self>) ->
+AssignmentGroups` (the stable `Arc` receiver, compile-verified);
+   the struct holds `Arc<BuildSnapshot>` +
+   `HashMap<ProjectId, Vec<usize>>` behind private fields, and every
+   pass — the chunk half `chunk_verdicts` and the sequential
+   `build_projects`/`compute_dirty_verdicts`/`build_bodies` — becomes
+   a method on it. No function takes a snapshot and a grouping
+   together, so the foreign-snapshot abort is unrepresentable. The
+   card's other option (cloned `Assignment` values) was rejected: it
+   multiplies the grouping's allocations about fourfold against
+   D-593's just-landed hot-path posture, while owned indices cost
+   exactly today's (a `ProjectId` key clone per assignment, the
+   `String` clone it replaces). The parallel consumers
+   (dirty_recalc's `spawn_blocking` tasks, the bench's scoped
+   threads) share `Arc<AssignmentGroups>` — `'static`, and D-121's
+   one-pass grouping survives (no per-chunk rescan, no borrowed
+   grouping that could not cross into the `'static` tasks).
+4. **`MarkerClock`'s accessors are deleted outright** (they were
+   `cfg(test)` since D-588): the in-crate suite reads the private
+   fields directly (same module), the only public way to a line
+   stays `marker_line()`. `creation_marker_line` remains marker.rs's
+   public pure formatter — the audit's "one call away" exposure
+   shrinks to that formatter's own contract, which marker.rs's suite
+   pins.
+
+Deviation (rule 10, recorded for the orchestrator): the brief's file
+scope (`crates/**` + the `src-tauri/**` call sites) omits
+`benches/eunomia-load/**`, but the mandated signature changes break
+that crate's compile — mirror_pins.rs constructs `StoredHashes` and
+`BuiltProject` and drives the chunk machinery, lib.rs's
+`compute_verdicts_parallel` drives `group_assignments` +
+`chunk_verdicts` — and `cargo clippy --workspace --all-targets` is a
+mandatory check, so the task is unfinishable without the bench
+call-site updates. No sibling in this window owns benches (t-692:
+running.rs comments; t-694: spec.md wording), so the edits create no
+conflict; they are the forced-deviation mechanism rule 10 names, and
+the report flags them for the orchestrator to reject wholesale if
+the scope reading is wrong. Precedent: T-265, the task that created
+these seams, edited the benches mirrors as its own zone.
+
+Oracles:
+
+- **The compiler is the acceptance's first half** (D-556's shape): a
+  swapped pair call, and a snapshot+grouping pairing, no longer
+  compile — every call site repoints or fails.
+- **The build_hash/extra_files suites stay green over the new
+  signatures** — the acceptance's second half: the
+  independently-computed Python oracle vector (hash.rs), the D-21
+  four-name spec literals (extra_files.rs), and §7.5's tie pins.
+- **New pin** (hash.rs): the formula is not symmetric in the pair's
+  fields — the same two `ExtraFile` values crossed between `local`
+  and `project` move the hash. An order-insensitive spelling of the
+  two options (sorting them before feeding) reddens it
+  (mutation-verified); the FEED order itself (§6.2's column order,
+  `local` first) stays pinned by the independently computed Python
+  oracle vector.
+- **Grep:** the free-function call shapes `group_assignments(snapshot`
+  / `chunk_verdicts(&snapshot` are gone from the workspace; the three
+  accessors are gone from marker_clock.rs; `HashMap<String,`
+  no longer appears in content_build.rs.
+- The content_build equivalence suite (chunked pass == independent
+  full-snapshot oracle, both spellings) stays green through the
+  groups plumbing.
+
+Mutation (rule 4, run before the review; each mutation applied,
+run, reddened its pin, and was reverted):
+
+1. extra_files.rs — the §7.5 visit loop reordered (local before
+   project): `the_same_position_puts_project_before_local` and
+   `every_flag_and_position_combination_for_both_stems_matches_the_spec`
+   red.
+2. hash.rs — build_hash feeds `.project` before `.local` (DB-020's
+   field order inverted): the independently computed oracle vector
+   `oracle_vector_matches_an_independently_computed_sha256` red
+   (the feed order is that pin's fact). A second mutation made the
+   formula symmetric over the pair (the two options sorted before
+   feeding): the new
+   `swapping_the_pair_s_fields_between_two_shapes_changes_the_hash`
+   pin red — its own falsifiability proof.
+3. content_build.rs — `group_assignments` drops every second
+   assignment: `chunked_builds_equal_the_full_snapshot_builds`,
+   `build_bodies_equal_the_full_snapshot_bodies`,
+   `a_partial_last_chunk_keeps_every_project_in_order`,
+   `per_project_verdicts_follow_the_snapshot_order` and
+   `group_assignments_indexes_every_assignment_once` red.
+4. marker_clock.rs — `marker_line` stops deriving the offset from the
+   captured field (hardcoded `0`): 13 tests red, including the
+   delegation pin
+   `one_capture_gives_every_file_of_the_run_the_same_line` (the
+   in-crate suite reads the private fields directly now that the
+   accessors are gone — the pin still proves the line IS
+   `creation_marker_line` over the three captured fields).
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-13;
+APPROVE — 0×P0, 0×P1, 0×P2, 4×P3; report
+`/tmp/opencode/review-t-615-r1.md`). The reviewer re-ran check,
+clippy, fmt, the doc tests and per-crate nextest (2465 listed), and
+verified the grep-level facts: no remaining positional pair at any
+call site, the Python oracle vector byte-identical (DB-020 output
+compatibility), no `HashMap<String,` left in content_build.rs, no
+snapshot-plus-grouping parameter pair anywhere, the frozen zones
+untouched, and the D-603 number unique on this tree. All four P3s
+fixed in the amend: P3-1 — D-603's "allocation count identical"
+now names the watch bodies boundary's one transient id string (the
+commit message claim corrected with it); P3-2 — the stale
+"mini-snapshot" wording in phase0.rs's and dirty_recalc.rs's module
+docs (and two test comments, plus mirror_pins.rs's doc line)
+reworded to the grouping-era terms, closing a rule-11
+self-contradiction; P3-3 — dirty_recalc.rs and
+dirty_recalc_tests.rs import `StoredHashes`/`ProjectId` and spell
+the short names; P3-4 — the benches' `use std::sync::Arc;` moved
+into each file's std-import block.
+
+Review round 2 (`opencode-go/hy4-flash`, 2026-12-13; APPROVE — no
+findings at P0/P1/P2/P3; report `/tmp/opencode/review-t-615-r2.md`).
+The reviewer verified the amend's minimality (`d99d9fc` → `8b368f3`:
+exactly the four P3 fixes plus the matching D-603/commit-message
+rewording, nothing else), re-derived the field routing at every
+converted call site against the OLD signatures (every positional
+argument landed on its named field), confirmed the wire/store
+conversions lossless, the grouping's one-constructor ownership, the
+per-project loop free of new clones (D-593 posture), the private
+MarkerClock fields with no outside readers, the byte-identical feed
+order and oracle vector, and the test audit (+2 pins, −0, 0 ignored,
+2498 → 2500 `#[test]` lines against base b21ae1d). The review phase
+is complete (two rounds, no third).
+
 ### D-604 — T-699: the fixtures-feature enablement gets its standing structural pin — `no_non_dev_dependency_table_enables_fixtures` walks the five member manifests' production dependency tables — 2026-12-13
 
 **Problem.** The T-609 follow-up (review round 1's P3-6; the

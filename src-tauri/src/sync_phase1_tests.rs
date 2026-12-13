@@ -1433,12 +1433,12 @@ fn phase_1_without_a_database_is_unrepresentable() {
     let started_at = eunomia_store::values::now_utc();
     let snapshot = tauri::async_runtime::block_on(phase0::read_snapshot(&database))
         .expect("the snapshot read must work");
-    let prepared = phase0::build_projects(&snapshot);
+    let prepared = phase0::build_projects(snapshot);
     let inputs = prepared
         .iter()
         .map(|built| {
             (
-                built.project_id.clone(),
+                built.project_id.as_str().to_owned(),
                 built
                     .target_path
                     .to_str()

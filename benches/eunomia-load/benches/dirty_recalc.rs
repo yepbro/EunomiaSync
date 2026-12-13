@@ -4,8 +4,8 @@
 //! The measured iteration is the full pass of the T-101 service minus
 //! its UI plumbing (the card's seam): **one read transaction** for the
 //! ALG-001 snapshot and the stored hashes together (SYS-005/D-105),
-//! then every project's build slice — §9.2 body over the scoped
-//! mini-snapshot, ALG-030 managed text, DB-020 hash — and DB-021's
+//! then every project's build slice — §9.2 body over the grouped
+//! snapshot, ALG-030 managed text, DB-020 hash — and DB-021's
 //! `is_dirty` comparison, the chunks of 25 spread over parallel
 //! threads and collected in chunk order (the `spawn_blocking` shape,
 //! mirrored through `std::thread::scope` over the shared core pass's
@@ -52,7 +52,11 @@ fn dirty_recalc_set_l(c: &mut Criterion) {
         b.iter(|| {
             let (snapshot, stored_hashes) = read_snapshot_and_hashes(fixture.connection())
                 .expect("the pass read cannot fail on the bench fixture");
-            let verdicts = compute_verdicts_parallel(&snapshot, &stored_hashes);
+            // The grouping owns the snapshot (D-603) and the scoped
+            // threads borrow it — one grouping per measured pass, the
+            // same shape production's spawn_blocking tasks share.
+            let groups = std::sync::Arc::new(snapshot).group_assignments();
+            let verdicts = compute_verdicts_parallel(&groups, &stored_hashes);
             black_box(verdicts)
         })
     });

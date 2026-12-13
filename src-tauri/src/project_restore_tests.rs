@@ -1306,7 +1306,15 @@ fn synced_hash_of(target: &std::path::Path, body: &str) -> String {
         enabled: false,
         position: eunomia_core::project::ExtraFilePosition::End,
     };
-    build_hash(eunomia_core::project::Scheme::A, target, off, off, body)
+    build_hash(
+        eunomia_core::project::Scheme::A,
+        target,
+        eunomia_core::project::ExtraFilePair {
+            local: off,
+            project: off,
+        },
+        body,
+    )
 }
 
 /// One repository directory with a `.git` entry (the watch pass's

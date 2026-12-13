@@ -280,8 +280,7 @@ fn a_flipped_pass_backs_up_and_rewrites_with_the_real_builders_bytes() -> Result
                     build_body(&snapshot, &project.id).expect("the snapshot holds the project");
                 let lines = extra_file_lines(
                     project.settings.base_name,
-                    project.settings.extra_project,
-                    project.settings.extra_local,
+                    project.settings.extra_file_pair(),
                 );
                 let expected = build_content(scheme, &body, &lines, &marker);
                 assert_eq!(

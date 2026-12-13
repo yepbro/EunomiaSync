@@ -83,8 +83,8 @@
 //! **The build mechanics are the shared core pass (T-265/D-145).**
 //! Step 3's per-project content — the §9.2 body, ALG-030's managed
 //! text around it, the §9.4 target path, the DB-020 hash — is
-//! [`eunomia_core::content_build::build_projects`]: the chunked
-//! mini-snapshot pass this module once mirrored from `dirty_recalc`
+//! [`AssignmentGroups::build_projects`](eunomia_core::content_build::AssignmentGroups::build_projects):
+//! the chunked pass this module once mirrored from `dirty_recalc`
 //! (D-121/D-130) now lives once in `eunomia-core`, with its verdict
 //! semantics pinned by that crate's own suite. What stays here is the
 //! phase's composition: the transactions, the run record, the
@@ -93,8 +93,8 @@
 //! **The set-L budget is the shared pass's.** `build_body` rescans
 //! the snapshot's assignment list per call; called naively per
 //! project, set L (500 × 100,000) is the measured ~725 ms quadratic.
-//! The chunked mini-snapshots of the shared pass (25 projects per
-//! chunk: the same items, only the chunk's assignments) hold the
+//! The shared pass's chunks (25 projects per chunk, each scoped to
+//! its own projects' assignments through the grouping) hold the
 //! flat-middle budget the dirty pass measured (D-121), and phase 0 —
 //! which builds every project's content at every sync start —
 //! inherits the constraint through it.
@@ -124,6 +124,8 @@
 //! other phase and are drivable over `Db::open(temp)` with no
 //! runtime at all (the entry resolves the database once, after the
 //! flag, and threads it down).
+
+use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -278,21 +280,25 @@ async fn run_impl<R: Runtime>(
 
     // Step 3 — the content build on the blocking pool, over the
     // immutable snapshot value only. `spawn_blocking` moves the value
-    // in; nothing here can see the database again until step 4.
+    // in (the wrapper takes it by value and the grouping owns it —
+    // D-603: `Arc::new`, `group_assignments`, then the pass methods);
+    // nothing here can see the database again until step 4.
     let build = {
-        let build_handle = spawn_blocking(move || build_projects(&snapshot));
+        let build_handle = spawn_blocking(move || build_projects(snapshot));
         build_handle.await.map_err(join_failure_to_app_error)?
     };
 
     // Step 4 — the one-transaction record. The owned triples ride
     // the `'static` executor closure; the store's borrowed inputs are
-    // built inside it.
+    // built inside it. The ids cross into the store's row-id strings
+    // here (D-603: core's result carries `ProjectId`; the store
+    // speaks `&str`).
     let inputs = build
         .iter()
         .map(|project| {
             target_path_text(&project.target_path).map(|target| {
                 (
-                    project.project_id.clone(),
+                    project.project_id.as_str().to_owned(),
                     target,
                     project.build_hash.clone(),
                 )
@@ -328,20 +334,22 @@ pub(crate) async fn read_snapshot(database: &Db) -> Result<BuildSnapshot, AppErr
 }
 
 /// §9.4 phase 0's build half: every active project's content from the
-/// snapshot alone — [`eunomia_core::content_build::build_projects`],
-/// the shared chunked pass (T-265/D-145), pure (no clock, no I/O, no
-/// database), so the SYS-005 guarantee is structural: this function
-/// *cannot* observe an edit that committed after the snapshot's
-/// transaction, whatever connection committed it.
+/// snapshot alone — the shared chunked pass (T-265/D-145), pure (no
+/// clock, no I/O, no database), so the SYS-005 guarantee is
+/// structural: this function *cannot* observe an edit that committed
+/// after the snapshot's transaction, whatever connection committed
+/// it. Takes the snapshot by value (D-603): the grouping that scopes
+/// the pass owns it — `Arc::new` here, `group_assignments`, then the
+/// pass methods.
 ///
 /// The projects come back in the snapshot's `sort_order` (the
 /// pipeline's processing order, §9.4 phase 1's "in order"), batched
-/// over scoped mini-snapshots of
+/// over chunks of
 /// [`MINI_SNAPSHOT_PROJECTS`](eunomia_core::content_build::MINI_SNAPSHOT_PROJECTS)
-/// projects per chunk (D-121's set-L arithmetic — see the module
+/// projects per pool task (D-121's set-L arithmetic — see the module
 /// docs).
-pub(crate) fn build_projects(snapshot: &BuildSnapshot) -> Vec<PreparedProject> {
-    eunomia_core::content_build::build_projects(snapshot)
+pub(crate) fn build_projects(snapshot: BuildSnapshot) -> Vec<PreparedProject> {
+    Arc::new(snapshot).group_assignments().build_projects()
 }
 
 /// §9.4 phase 0's write half: the `running` run and its `not_started`

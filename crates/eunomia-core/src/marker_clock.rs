@@ -210,36 +210,6 @@ impl MarkerClock {
         }
     }
 
-    /// The captured local wall-clock time — a test-only accessor
-    /// (T-609: zero production readers; the in-crate suite reads the
-    /// capture through it, so it compiles only under `cfg(test)`).
-    #[cfg(test)]
-    #[must_use]
-    pub fn time(&self) -> MarkerTime {
-        self.time
-    }
-
-    /// The zone's IANA name, `None` when the zone has none — the case
-    /// D-23's `UTC±hh:mm` fallback exists for — a test-only accessor
-    /// (T-609: zero production readers; the in-crate suite reads the
-    /// capture through it, so it compiles only under `cfg(test)`).
-    #[cfg(test)]
-    #[must_use]
-    pub fn iana_zone(&self) -> Option<&str> {
-        self.iana_zone.as_deref()
-    }
-
-    /// The zone's offset at the captured instant, whole minutes east of
-    /// UTC (`+60` is `+01:00`, `-300` is `-05:00`) — a test-only
-    /// accessor (T-609: zero production readers; the in-crate suite
-    /// reads the capture through it, so it compiles only under
-    /// `cfg(test)`).
-    #[cfg(test)]
-    #[must_use]
-    pub fn offset_minutes(&self) -> i32 {
-        self.offset_minutes
-    }
-
     /// Formats the marker line for this capture via
     /// [`creation_marker_line`] — the single owner of the template
     /// (D-061). Calling it any number of times returns the same line:
@@ -413,11 +383,11 @@ mod tests {
             instant("2026-06-21T12:00:00Z"),
             TimeZone::get("Europe/Berlin").expect("Europe/Berlin is in the tzdb"),
         );
-        assert_eq!(clock.iana_zone(), Some("Europe/Berlin"));
+        assert_eq!(clock.iana_zone.as_deref(), Some("Europe/Berlin"));
         // Summer: Berlin is on CEST, +02:00 — the offset at the
         // instant, not the zone's standard-time +01:00.
-        assert_eq!(clock.offset_minutes(), 120);
-        assert_eq!(clock.time().hour, 14);
+        assert_eq!(clock.offset_minutes, 120);
+        assert_eq!(clock.time.hour, 14);
     }
 
     #[test]
@@ -426,7 +396,7 @@ mod tests {
         // the name-and-offset template applies. D-23's UTC±hh:mm form
         // is for a zone whose name is unknown, not for UTC itself.
         let utc = MarkerClock::from_instant(instant("2026-11-17T13:03:22Z"), TimeZone::UTC);
-        assert_eq!(utc.iana_zone(), Some("UTC"));
+        assert_eq!(utc.iana_zone.as_deref(), Some("UTC"));
         assert_eq!(
             utc.marker_line(),
             "<!-- Created by EunomiaSync 2026-11-17 13:03:22 UTC +00:00 -->"
@@ -438,7 +408,7 @@ mod tests {
             instant("2026-11-17T13:03:22Z"),
             TimeZone::get("Etc/UTC").expect("Etc/UTC is in the tzdb"),
         );
-        assert_eq!(etc_utc.iana_zone(), Some("Etc/UTC"));
+        assert_eq!(etc_utc.iana_zone.as_deref(), Some("Etc/UTC"));
         assert_eq!(
             etc_utc.marker_line(),
             "<!-- Created by EunomiaSync 2026-11-17 13:03:22 Etc/UTC +00:00 -->"
@@ -455,8 +425,8 @@ mod tests {
             instant("2026-11-17T13:03:22Z"),
             Offset::constant(1).to_time_zone(),
         );
-        assert_eq!(clock.iana_zone(), None);
-        assert_eq!(clock.offset_minutes(), 60);
+        assert_eq!(clock.iana_zone.as_deref(), None);
+        assert_eq!(clock.offset_minutes, 60);
         assert_eq!(
             clock.marker_line(),
             "<!-- Created by EunomiaSync 2026-11-17 14:03:22 UTC+01:00 -->"
@@ -471,7 +441,7 @@ mod tests {
             instant("2026-11-17T13:03:22Z"),
             Offset::constant(-5).to_time_zone(),
         );
-        assert_eq!(clock.offset_minutes(), -300);
+        assert_eq!(clock.offset_minutes, -300);
         assert_eq!(
             clock.marker_line(),
             "<!-- Created by EunomiaSync 2026-11-17 08:03:22 UTC-05:00 -->"
@@ -489,7 +459,7 @@ mod tests {
         assert_eq!(zone.iana_name(), None);
         // Winter instant: +01:00 (CET).
         let winter = MarkerClock::from_instant(instant("2026-11-17T13:03:22Z"), zone.clone());
-        assert_eq!(winter.offset_minutes(), 60);
+        assert_eq!(winter.offset_minutes, 60);
         assert_eq!(
             winter.marker_line(),
             "<!-- Created by EunomiaSync 2026-11-17 14:03:22 UTC+01:00 -->"
@@ -497,7 +467,7 @@ mod tests {
         // Summer instant: the rule's DST leg, +02:00 (CEST) — the
         // offset follows the instant even without a name.
         let summer = MarkerClock::from_instant(instant("2026-06-21T12:00:00Z"), zone);
-        assert_eq!(summer.offset_minutes(), 120);
+        assert_eq!(summer.offset_minutes, 120);
         assert_eq!(
             summer.marker_line(),
             "<!-- Created by EunomiaSync 2026-06-21 14:00:00 UTC+02:00 -->"
@@ -518,7 +488,7 @@ mod tests {
                 .expect("inside jiff's offset domain")
                 .to_time_zone(),
         );
-        assert_eq!(east.offset_minutes(), 345);
+        assert_eq!(east.offset_minutes, 345);
         assert_eq!(
             east.marker_line(),
             "<!-- Created by EunomiaSync 2026-11-17 18:48:52 UTC+05:45 -->"
@@ -530,7 +500,7 @@ mod tests {
                 .expect("inside jiff's offset domain")
                 .to_time_zone(),
         );
-        assert_eq!(west.offset_minutes(), -345);
+        assert_eq!(west.offset_minutes, -345);
         assert_eq!(
             west.marker_line(),
             "<!-- Created by EunomiaSync 2026-11-17 07:17:52 UTC-05:45 -->"
@@ -543,8 +513,8 @@ mod tests {
         // fails; the clock must degrade with it — no name (hence the
         // UTC form), zero offset, wall clock equal to UTC.
         let clock = MarkerClock::from_instant(instant("2026-11-17T13:03:22Z"), TimeZone::unknown());
-        assert_eq!(clock.iana_zone(), None);
-        assert_eq!(clock.offset_minutes(), 0);
+        assert_eq!(clock.iana_zone.as_deref(), None);
+        assert_eq!(clock.offset_minutes, 0);
         assert_eq!(
             clock.marker_line(),
             "<!-- Created by EunomiaSync 2026-11-17 13:03:22 UTC+00:00 -->"
@@ -573,7 +543,7 @@ mod tests {
             TimeZone::get("Europe/Berlin").expect("Europe/Berlin is in the tzdb"),
         );
         // The same wall time 02:30, one hour of offsets apart.
-        assert_eq!(after.time(), before.time());
+        assert_eq!(after.time, before.time);
         assert_eq!(
             after.marker_line(),
             "<!-- Created by EunomiaSync 2026-10-25 02:30:00 Europe/Berlin +01:00 -->"
@@ -612,9 +582,11 @@ mod tests {
         // every ask is identical is structural (an immutable capture),
         // so the falsifiable core of the criterion is what the
         // identity is made of: the line must be exactly
-        // creation_marker_line over the three published fields, for
-        // every zone shape the clock can capture — if marker_line()
-        // ever stops deriving from the accessors (a cache, formatting
+        // creation_marker_line over the three captured fields (read
+        // directly — the accessors are gone, D-603, and the fields are
+        // this same module's), for every zone shape the clock can
+        // capture — if marker_line()
+        // ever stops deriving from the fields (a cache, formatting
         // of its own), the files of a run could diverge while an
         // identity-only loop stayed green. (The across-a-real-run
         // oracle — many files, one capture — belongs to the
@@ -647,7 +619,7 @@ mod tests {
         ] {
             assert_eq!(
                 clock.marker_line(),
-                creation_marker_line(clock.time(), clock.iana_zone(), clock.offset_minutes()),
+                creation_marker_line(clock.time, clock.iana_zone.as_deref(), clock.offset_minutes),
                 "marker_line stopped delegating for {clock:?}"
             );
         }
@@ -697,7 +669,7 @@ mod tests {
         assert_eq!(time.len(), 8);
         assert_eq!(time.as_bytes()[2], b':');
         // the zone is a name+offset pair or the UTC±hh:mm form.
-        if let Some(name) = clock.iana_zone() {
+        if let Some(name) = clock.iana_zone.as_deref() {
             assert_eq!(fields.next(), Some(name));
             let offset = fields.next().expect("an offset field");
             assert!(offset.starts_with('+') || offset.starts_with('-'));
@@ -712,7 +684,7 @@ mod tests {
         assert_eq!(fields.next(), None);
         // the offset accessor and the line agree in shape: within the
         // marker's domain, sign explicit either way.
-        let offset = clock.offset_minutes();
+        let offset = clock.offset_minutes;
         assert!(offset.unsigned_abs() <= 24 * 60);
     }
 
@@ -782,7 +754,7 @@ mod tests {
             let at = instant(rfc3339);
             assert_eq!(
                 BackupTime::from_timestamp(at).time,
-                MarkerClock::from_instant(at, TimeZone::UTC).time(),
+                MarkerClock::from_instant(at, TimeZone::UTC).time,
                 "the two decompositions diverged at {rfc3339}"
             );
         }
@@ -879,7 +851,7 @@ mod tests {
             .expect("a well-formed POSIX rule with a >24h offset parses");
         let instant = instant("2026-11-17T13:03:22Z"); // the rule's standard time
         let raw = MarkerClock::from_instant(instant, zone.clone());
-        assert_eq!(raw.offset_minutes(), 24 * 60 + 59); // outside the domain
+        assert_eq!(raw.offset_minutes, 24 * 60 + 59); // outside the domain
         let captured = capture_run_clock(instant, zone);
         assert_eq!(
             captured,
