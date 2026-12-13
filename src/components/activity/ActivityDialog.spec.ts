@@ -65,6 +65,27 @@ import { BASE_TS_MS } from '../../ipc/fixtures/generator'
 import { useActivityFilters } from './useActivityWindow'
 import { useLibraryStore } from '../../stores/library/store'
 
+// The file's timeout ceiling (the D-577 residual; the owner ruling
+// (a) 2026-12-13, superseding D-421's decline for this file): the
+// suite's ~550 ms 500-row render installs (each pager test's two —
+// mount + append — plus the truncation pin's single one) inflate
+// ×3–4.5 under parallel cargo load — the D-577 load runs measured a
+// 5.7 s worst — against vitest's 5 s default. 20 s is 5.7 s × ~3.5
+// headroom: a ceiling for the measured load band, not a license to be
+// slow (the per-cell render-cost option stays the reported follow-up).
+// The placement is file-level: vi.setConfig has no describe scope in
+// vitest 4.1.12 (it does Object.assign onto the one shared worker
+// config from the call's registration-order position; the runner
+// stamps `options.timeout ?? config.testTimeout` when a test
+// registers — probed, plus read in the installed sources), and the
+// describe-scoped alternative — the suite-option describe(name,
+// { timeout }, fn) — would cover only its own describe, while this
+// file's third 500-row install (the truncation pin) sits outside the
+// pager describe. So the call sits before every describe and honestly
+// covers the whole file. A ceiling, not an oracle (the App.spec.ts
+// precedent): no assertion is touched.
+vi.setConfig({ testTimeout: 20000 })
+
 /** A small pinned world: 4 active projects and 1 archived (the
  * name-table arm needs an archived row; the filter options must not
  * offer it). */

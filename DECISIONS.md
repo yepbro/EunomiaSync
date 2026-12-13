@@ -93412,6 +93412,84 @@ demonstrated: with the old drain line re-added the pin goes red,
 without it green; aliasing and bracket access stay outside the net —
 review r2 P3's recorded boundary).
 
+Addendum (2026-12-13, T-651/D-577 — the completion of this card):
+the owner ruled option (a) — the per-file timeout headroom lands
+now, as this card's completion commit; option (c) is not taken;
+option (b), the per-cell render cost, stays the separate render-cost
+follow-up (reported to the owner for its card — the board is the
+main session's; the card should carry a drift oracle — a duration
+budget pin or a measurement step — since the widened cap no longer
+reddens a slow creep inside the band).
+
+The setConfig semantics (read in the installed vitest 4.1.12
+sources, then probed): `vi.setConfig` is
+`Object.assign(state().config, ...)`
+(`node_modules/vitest/dist/chunks/test.DNmyFkvJ.js:3661`) — one
+shared worker config with no describe stack; the worker state's
+`config` is `ctx.config` by reference
+(`node_modules/vitest/dist/chunks/init.k9zZ9sLh.js:141`), the same
+object the runner holds (`testRunner.config = config`,
+`node_modules/vitest/dist/chunks/index.DXx9Dtk7.js:109`), and each
+test's timeout is stamped from it at REGISTRATION time (`const
+timeout = options.timeout ?? runner.config.testTimeout`,
+`@vitest/runner` 4.1.12 `dist/chunk-artifact.js:1734`). The mutation
+is therefore effective from the call's position in module-evaluation
+order to the file's end — `vi.resetConfig()` runs only after the
+file's tests (`node_modules/vitest/dist/chunks/base.B6Opl8PE.js:95`).
+The probe (a throwaway spec pair outside the repo, not committed;
+five pins reading `ctx.task.timeout`) confirmed the two placements:
+a top-level call before every describe covers the whole file; a
+call inside a describe callback leaves earlier describes at the 5 s
+default while later describes inherit the mutation. (The review's
+P1 corrected this paragraph's first draft, which had generalised
+past its probe: `vi.setConfig` has no describe scope, but a
+describe-scoped ceiling DOES exist in 4.1.12 as a suite option —
+`describe(name, { timeout }, fn)`: `SuiteOptions extends
+TestOptions`, `@vitest/runner` 4.1.12 `dist/tasks.d-DEYaIMIu.d.ts:
+776-780, 833, 1200-1201`, tests inherit it at
+`dist/chunk-artifact.js:1804-1806`; probe-confirmed as well — the
+option'd describe resolves to its timeout while its neighbours stay
+at the default.) The suite-option form was NOT taken: it scopes
+only its own describe, and the file's third 500-row install — the
+truncation pin (`ActivityDialog.spec.ts:798`) — sits outside the
+pager describe, while the owner's ruling is worded per-file. The
+landed shape is the file-level `vi.setConfig({ testTimeout:
+20000 })` before every describe (the App.spec.ts:16-21 precedent,
+T-430/D-394): 20 s = the 5.7 s worst under load × ~3.5 headroom,
+covering all three installs with one statement. No assertion was
+touched.
+
+The D-421 relationship: D-421's blanket ruling (the 5 s default
+stays; the per-file ceilings were among the declined options) is
+superseded for THIS file only by the owner's 2026-12-13 ruling
+above. The rest of D-421 stays in force everywhere else: the 5 s
+default, no pool or worker caps, and the rerun-once policy — this
+file's ceiling changes none of them (`vite.config.ts` carries no
+timeout; the vue-warn-gate's D-421 note is untouched). The opposite
+earlier ruling recorded on the T-697 board card (variant (c) —
+accept the hot-window risk; the per-file timeout declined) is the
+one this addendum supersedes; correcting that card is the main
+session's board action.
+
+The acceptance (this entry's load-run profile, completed): two full
+`pnpm run test` runs, each with a bounded `CARGO_BUILD_JOBS=2 cargo
+build` in the same invocation's background (the rs tree touched
+first so the rebuild is real), both sides waited, both exit codes 0 —
+run 1: 116 files / 3030 tests passed (wall 75.7 s, tests summed
+196.0 s); run 2: 116 files / 3030 tests passed — zero in-suite reds
+where the pre-headroom runs of this entry reddened 1–2 pager tests
+at the 5 s cap; plus the isolated file solo: 42/42, exit 0. The
+review's fixes are comments and this addendum only; the full check
+chain was re-run green on the amended tree (lint, format, typecheck,
+the isolated file, both load composites — exit 0 each).
+
+The honest boundary: the headroom covers the measured load band (the
+~550 ms installs at ×3–4.5); it is a ceiling, not a license to be
+slow — the per-cell render cost (option b) stays tracked by the
+reported follow-up card, and a future red inside this file's suites
+under load beyond the band is a reported finding, not a reason to
+widen the ceiling again.
+
 ### D-578 — T-644: a rule-10 deviation record must carry its reconciliation line and its board card — the convention, and the audit's four residues written to it — 2026-12-12
 
 Problem: the 2026-12-10 audit's part-6 P3-3
