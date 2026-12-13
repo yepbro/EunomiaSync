@@ -27,8 +27,11 @@
 //   five literals are the card's scope — strict MODE itself can still
 //   be weakened by sibling strict-family flags set false alongside
 //   (`noImplicitAny: false` et al. keep all five literals true with
-//   zero diagnostics — probed); a broader strict-family oracle is the
-//   reported follow-up, not this pin's claim;
+//   zero diagnostics — probed); the sibling-flags absence oracle below
+//   (T-702) pins the card's six-key SUBSET of that defeat surface —
+//   `strictNullChecks`, `strictBuiltinIteratorReturn` and
+//   `alwaysStrict` complete the strict umbrella and stay unpinned (the
+//   reported residual);
 // - `exclude` stays absent — it filters the compiled list AFTER
 //   `include` (verified on the installed compiler: excluding ONE spec
 //   leaves 19 files and zero config errors, a chain-invisible loss), so
@@ -84,6 +87,19 @@ const STRICT_FLAGS = [
   'noUnusedParameters',
   'noFallthroughCasesInSwitch',
   'noEmit',
+] as const
+
+// The strict-family siblings (T-702, closing the D-585 round-2 limit):
+// with `strict: true` pinned above, a sibling set `false` weakens
+// strict mode with zero diagnostics, and a sibling set `true` is
+// redundant. Neither may appear — the pin below holds them ABSENT.
+const STRICT_FAMILY_SIBLINGS = [
+  'noImplicitAny',
+  'strictFunctionTypes',
+  'strictBindCallApply',
+  'strictPropertyInitialization',
+  'noImplicitThis',
+  'useUnknownInCatchVariables',
 ] as const
 
 const e2eTsconfig: Record<string, unknown> = JSON.parse(readSource('../tsconfig.e2e.json'))
@@ -153,6 +169,32 @@ describe('the e2e typecheck project pin: tsconfig.e2e.json (T-676)', () => {
         e2eTsconfig,
         `tsconfig.e2e.json gained a \`${key}\` key — it can silently un-compile e2e files beside the pinned include; extend this pin deliberately instead`,
       ).not.toHaveProperty(key)
+    }
+  })
+})
+
+// The strict-family sibling absence pin (T-702). D-585's round-2
+// record states the limit: strict MODE itself can be weakened beside
+// the pinned five literals — `noImplicitAny: false` et al. keep them
+// all true with zero diagnostics (probed at the time). This pin holds
+// the six siblings the card scopes; `strictNullChecks`,
+// `strictBuiltinIteratorReturn` and `alwaysStrict` complete the strict
+// umbrella (the installed compiler's strict-implied flag set) and stay
+// unpinned — the reported residual, documented rather than silently
+// covered. Absence, not
+// value (the exclude/extends oracle style): a sibling `false` silently
+// weakens strict mode — the compiler accepts it and the gate stays
+// green — and a sibling `true` is redundant with the pinned `strict`.
+// Any appearance reddens here with the cue to extend this pin
+// deliberately.
+describe('the strict-family sibling absence pin: tsconfig.e2e.json (T-702)', () => {
+  it('no strict-family sibling flag may appear beside the pinned strict: true', () => {
+    const compilerOptions = section(e2eTsconfig, 'compilerOptions')
+    for (const flag of STRICT_FAMILY_SIBLINGS) {
+      expect(
+        compilerOptions,
+        `tsconfig.e2e.json gained a \`${flag}\` strict-family sibling — with \`strict: true\` pinned, \`false\` silently weakens strict mode with zero diagnostics and \`true\` is redundant; extend this pin deliberately instead`,
+      ).not.toHaveProperty(flag)
     }
   })
 })
