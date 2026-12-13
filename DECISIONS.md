@@ -91491,7 +91491,12 @@ Readings (rule 1; each was open to more than one form):
    integration-test root added without the attribute is NOT caught by
    either guard (the pin does not walk `tests/`) — reported to the
    orchestrator as a follow-up-card candidate, not smuggled into this
-   commit.
+   commit. Addendum (2026-12-12, T-680/D-589): the follow-up above is
+   accepted — a second pin,
+   `the_unsafe_forbid_reaches_every_store_test_root`, now walks the
+   flat `crates/eunomia-store/tests/` listing and holds the attribute
+   in every root; the scope of this reading stands for that time
+   only.
 4. **Test-root attribute form mirrors the crate roots:** a short
    rationale comment, then the attribute, at the very top of each
    root (before the `//!` module docs or the `use` lines) — inner
@@ -94839,3 +94844,119 @@ Taken into the amended commit:
   the pre-review chain's 36.5 s/26.6 s runs; both are real
   measurements of the same static compile, the variance is run noise,
   the record's numbers are accurate as stated.
+
+### D-589 — T-680: the D-566 reading-3 gap closes — the config-tests pin walks `crates/eunomia-store/tests/`, every integration-test root must carry `#![forbid(unsafe_code)]`, the count is a `>=` floor and the attribute check moves into one shared helper — 2026-12-12
+
+Source: the DRAFT triage of 2026-12-12 took the T-653 follow-up as
+T-680 — D-566 reading 3 (the new pin "does not walk `tests/`") plus
+the informational P3 of D-566's review round 1, commit `8bf50df`; the
+owner's ruling took it as a task, wait-for-signal declined. Problem:
+cargo compiles each `tests/*.rs` root as its own crate, the lib
+roots' `forbid` never reaches them (the per-root comment lines since
+T-653), and on HEAD neither the compiler-at-build nor the D-566 pin
+catches a NEW `tests/*.rs` added without the attribute — the store's
+unsafe-free guarantee would silently stop covering the new crate.
+
+Census (rule 2, re-counted on this tree at T-680, not just the card's
+HEAD): `crates/eunomia-store/tests/` holds exactly 19 `.rs` files, no
+subdirectories (`find -mindepth 1 -type d` is empty), each carrying
+`#![forbid(unsafe_code)]` at line 4, after the three-line rationale
+comment — grep verified per file, anchored to line-start so the
+comment that merely MENTIONS the attribute cannot false-positive (the
+first census grep lacked the anchor and misread the comment as the
+attribute; the count held, the line number did not).
+
+Readings (rule 1; fixed before any code):
+
+1. **Count form: `>=` floor, not exact equality.** The fork:
+   (а) `roots.len() >= N` — a future root added WITH the attribute
+   passes without touching the pin; (б) `== 19` — every addition
+   forces a conscious pin edit. The attribute scan is the real guard
+   in both readings; the count check exists only as the non-vacuity
+   half — a shrunken or emptied directory listing must not read as
+   compliance (the shape the D-566 round-1 review put on the lib-root
+   list). Taken: (а), floor `N = 19` (the live census above). Exact
+   equality would add deliberate churn per legitimate root with zero
+   added protection. The lib-roots pin keeps its exact `== 2` form:
+   that list is a fixed two-entry const where a shrink means an entry
+   was deleted by hand — precisely the deliberate-edit signal the
+   D-566 review wanted there; a directory listing is a different
+   animal.
+2. **Subdirectories fail closed; non-`.rs` files are ignored.** The
+   scan reads a flat `tests/*.rs` list (the card's shape; no
+   subdirectories on HEAD — verified). At scan time a subdirectory
+   turns the pin red naming the path: cargo compiles
+   `tests/*/main.rs` roots that a flat list never sees, and silently
+   skipping the directory would let such a root escape the attribute
+   guard — the conservative direction, the same fail-closed choice
+   the lib-roots pin makes for block comments. Non-`.rs`, non-dir
+   entries (fixtures, droppings) are ignored: cargo's autodiscovery
+   cannot make them crate roots. A subdirectory appearing on this
+   tree would have stopped the task (brief's stop rule) — it did not.
+3. **One fact per test carries over (D-566 reading 1).** The scan
+   lands in a NEW pin beside
+   `the_unsafe_forbid_stays_at_both_gated_crate_roots` —
+   `the_unsafe_forbid_reaches_every_store_test_root` — not inside it:
+   each pin's failure message points at its own guarantee. The
+   attribute-locate + precedence check moves verbatim into one shared
+   helper both loops call; no duplicated pin body.
+4. **Scope unchanged:** `crates/eunomia-fs/tests/` stays out (the
+   D-555 sanctioned-unsafe zone, ruling card in INBOX), as do the
+   fs/shell roots, doc-test targets and benches; a future `tests/`
+   under `eunomia-core` is a separate card, not this scan.
+
+Mutation checks (rule 4; the pin IS the deliverable — each probe ran
+red against this worktree, then reverted byte-identically, then the
+pin pair re-ran green, exit 0):
+
+- **Probe A — attribute deleted from one of the 19 roots.** Line 4
+  (`#![forbid(unsafe_code)]`) was removed from
+  `tests/settings.rs`; the new pin failed with the helper's message
+  naming exactly that file — "must carry `#![forbid(unsafe_code)]`"
+  — exit 101, the lib-roots pin staying green. Restored
+  (`git checkout`), `git status` clean on `crates/`, both pins green.
+  (A first probe attempt deleted line 2 — the rationale comment that
+  MENTIONS the attribute, the census grep's own false positive — and
+  the pin correctly stayed green: it requires the line to START with
+  the attribute. The comment was restored before the real probe.)
+- **Probe B — a new root without the attribute** (the D-566 reading-3
+  scenario): a temporary `tests/zz_probe.rs`
+  (`#[test] fn mutation_b_probe`, no attribute) made the scan fail
+  with the same message naming `zz_probe.rs`, exit 101 — the floor
+  passed (20 ≥ 19) and the per-file check caught the new root, which
+  on the pre-T-680 tree neither the compiler nor the old pin would
+  have flagged. Removed; `crates/` clean; both pins green.
+- **Probe C — the floor is live.** `STORE_TESTS_ROOTS_FLOOR` raised
+  19 → 20 failed with "the scan must see at least 20 store test
+  roots (the T-680 census), found 19: <the 19 paths>; a shrunken
+  listing must not read as compliance", exit 101; reverted to 19 by
+  edit (a `git checkout` here would have wiped the uncommitted
+  implementation), the constant verified back at 19, both pins
+  green. Re-proven after the round-1 fix gave the floor message the
+  listing (see the review section): same red naming all 19 roots,
+  same revert, green again.
+- **The precedence branch is live and inherited, not new.** The
+  attribute-must-precede-any-item check (helper part 2) moved
+  verbatim from the D-566 pin; none of the three probes above
+  targets it, so it is covered by the D-566-era shape plus the
+  round-1 reviewer's own simulation: a `use` item placed ahead of
+  the attribute reds with "line 1: `#![forbid(unsafe_code)]` must
+  precede any item", exit 101 (recorded here per the round-1 review
+  P3-3).
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, report
+`/tmp/opencode/review-t-680-r1.md`): APPROVE. Taken and fixed:
+P2-1 — D-566 reading 3 still read as an open gap ("the pin does not
+walk `tests/`"), contradicting this entry at HEAD (rule 11); an
+inline addendum now points the D-566 reader at T-680/D-589. P3-2 —
+the floor failure named no file (a bare count over a shrunken
+listing); the panic now lists the found count and all root paths.
+P3-3 — the precedence branch had no recorded red; the note above
+records its inherited coverage and the reviewer's own simulation
+(M-G, exit 101). Declined: P3-1 (a fixture-only subdirectory would
+red even though cargo compiles no target from it) — the deliberate
+D-589 reading-2 fail-closed choice, the reviewer's own verdict being
+"none required"; the pin stays conservative on purpose. Probe C was
+re-run against the reworded floor message (red, revert, green) so
+this entry's quotes stay truthful. The check chain re-ran green
+after the fixes; everything rides the amended commit.

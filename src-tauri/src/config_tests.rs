@@ -2709,6 +2709,19 @@ const GATED_CRATE_ROOTS: [&str; 2] = [
     "crates/eunomia-store/src/lib.rs",
 ];
 
+/// The store integration-tests directory the scan below walks: flat,
+/// one integration-test crate per top-level `.rs` file (path relative
+/// to the workspace root).
+const STORE_TESTS_DIR: &str = "crates/eunomia-store/tests";
+
+/// The non-vacuity floor of the store-tests scan (D-589 reading 1):
+/// the flat listing must hold at least the roots counted at T-680 —
+/// a shrunken or emptied listing must not read as compliance. A
+/// floor, not equality: a future root added WITH the attribute
+/// passes without a pin edit — the per-file check below is the real
+/// guard.
+const STORE_TESTS_ROOTS_FLOOR: usize = 19;
+
 #[test]
 fn the_unsafe_forbid_stays_at_both_gated_crate_roots() {
     // Arrange: the D-555 guarantee is structural — `forbid` (unlike
@@ -2735,48 +2748,123 @@ fn the_unsafe_forbid_stays_at_both_gated_crate_roots() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join(root);
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("reading `{}` must work: {error}", path.display()));
+        assert_root_carries_forbid_unsafe_code(&path);
+    }
+}
 
-        // Act: locate the first line carrying the attribute. Requiring
-        // the trimmed line to START with the attribute excludes the
-        // roots' own rationale comment and any doc example that merely
-        // mentions the attribute.
-        let attribute_line = text
-            .lines()
-            .enumerate()
-            .find(|(_, line)| line.trim_start().starts_with("#![forbid(unsafe_code)]"));
-
-        // Assert, part 1: the attribute is there at all.
-        let Some((attribute_index, _)) = attribute_line else {
-            panic!(
-                "`{}` must carry `#![forbid(unsafe_code)]`: the crate's \
-                 unsafe-free guarantee (D-555) is structural and a \
-                 silent deletion would leave it unguarded — deleting or \
-                 moving the attribute is a conscious, D-recorded edit",
-                path.display()
-            );
-        };
-
-        // Assert, part 2: the attribute precedes any item. Inner
-        // attributes and comments may interleave only before the first
-        // item, so everything ahead of the attribute must be blank, a
-        // comment, or another inner attribute — real code up top would
-        // silently strip the attribute of its crate-wide reach. The
-        // scan is line-based and models no `/* */` comments: a block
-        // comment before the attribute fails closed, the conservative
-        // direction for a pin.
-        for (index, line) in text.lines().enumerate().take(attribute_index) {
-            let trimmed = line.trim_start();
-            assert!(
-                trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("#!["),
-                "`{}` line {}: `#![forbid(unsafe_code)]` must precede any \
-                 item — an item before it drops the crate-wide gate \
-                 (D-555); move the attribute to the top of the file",
-                path.display(),
-                index + 1
-            );
+#[test]
+fn the_unsafe_forbid_reaches_every_store_test_root() {
+    // Arrange: each `tests/*.rs` root compiles as its own crate — the
+    // gated lib roots' `#![forbid(unsafe_code)]` never reaches it
+    // (the per-root rationale comments since T-653) — and the pin
+    // above reads only the two lib roots, so a new root added without
+    // the attribute escapes both guards (D-566 reading 3; T-680).
+    // This pin walks the flat directory and holds the attribute in
+    // every root; adding an attributed root is free, deleting or
+    // un-attributing one is a conscious, D-recorded edit.
+    let tests_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(STORE_TESTS_DIR);
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    for entry in std::fs::read_dir(&tests_dir)
+        .unwrap_or_else(|error| panic!("reading `{}` must work: {error}", tests_dir.display()))
+    {
+        let entry = entry
+            .unwrap_or_else(|error| panic!("reading `{}` must work: {error}", tests_dir.display()));
+        let path = entry.path();
+        // Fail closed on a subdirectory: cargo compiles
+        // `tests/*/main.rs` roots a flat list never sees — silently
+        // skipping the directory would let such a root escape the
+        // attribute guard (D-589 reading 2).
+        let metadata = std::fs::metadata(&path)
+            .unwrap_or_else(|error| panic!("stating `{}` must work: {error}", path.display()));
+        assert!(
+            !metadata.is_dir(),
+            "`{}` is a subdirectory of the store tests directory: the \
+             scan reads a flat `tests/*.rs` list, and a `main.rs` \
+             root inside it would escape the attribute guard (D-589) \
+             — extend the scan consciously",
+            path.display()
+        );
+        if path.extension().and_then(|extension| extension.to_str()) == Some("rs") {
+            roots.push(path);
         }
+    }
+    // A deterministic order so the same breach always fails the same
+    // way (read_dir's order is the OS's to choose).
+    roots.sort();
+
+    // Floor: the listing must hold at least the counted roots — a
+    // shrunken or emptied listing must not read as compliance
+    // (D-589 reading 1). The message names what the scan saw, so a
+    // shrink is diagnosable without diffing the directory by hand
+    // (round-1 review P3-2).
+    let root_names: Vec<String> = roots
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    assert!(
+        roots.len() >= STORE_TESTS_ROOTS_FLOOR,
+        "the scan must see at least {} store test roots (the T-680 \
+         census), found {}: {}; a shrunken listing must not read as \
+         compliance",
+        STORE_TESTS_ROOTS_FLOOR,
+        roots.len(),
+        root_names.join(", ")
+    );
+
+    // Act & Assert: the same attribute check the lib roots get, per
+    // test root; the failure names the file.
+    for path in &roots {
+        assert_root_carries_forbid_unsafe_code(path);
+    }
+}
+
+/// The attribute check both pins share (D-589 reading 3): `path` must
+/// carry `#![forbid(unsafe_code)]`, and everything ahead of it must
+/// be blank, a comment, or another inner attribute (D-555, D-566).
+fn assert_root_carries_forbid_unsafe_code(path: &std::path::Path) {
+    let text = std::fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("reading `{}` must work: {error}", path.display()));
+
+    // Act: locate the first line carrying the attribute. Requiring
+    // the trimmed line to START with the attribute excludes the
+    // roots' own rationale comment and any doc example that merely
+    // mentions the attribute.
+    let attribute_line = text
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.trim_start().starts_with("#![forbid(unsafe_code)]"));
+
+    // Assert, part 1: the attribute is there at all.
+    let Some((attribute_index, _)) = attribute_line else {
+        panic!(
+            "`{}` must carry `#![forbid(unsafe_code)]`: the crate's \
+             unsafe-free guarantee (D-555) is structural and a \
+             silent deletion would leave it unguarded — deleting or \
+             moving the attribute is a conscious, D-recorded edit",
+            path.display()
+        );
+    };
+
+    // Assert, part 2: the attribute precedes any item. Inner
+    // attributes and comments may interleave only before the first
+    // item, so everything ahead of the attribute must be blank, a
+    // comment, or another inner attribute — real code up top would
+    // silently strip the attribute of its crate-wide reach. The
+    // scan is line-based and models no `/* */` comments: a block
+    // comment before the attribute fails closed, the conservative
+    // direction for a pin.
+    for (index, line) in text.lines().enumerate().take(attribute_index) {
+        let trimmed = line.trim_start();
+        assert!(
+            trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("#!["),
+            "`{}` line {}: `#![forbid(unsafe_code)]` must precede any \
+             item — an item before it drops the crate-wide gate \
+             (D-555); move the attribute to the top of the file",
+            path.display(),
+            index + 1
+        );
     }
 }
 
