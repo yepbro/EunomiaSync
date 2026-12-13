@@ -1773,20 +1773,33 @@ fn replace_target(staging_path: &Path, target: &Path) -> Result<(), ReplaceRefus
 /// cfg gates stay on the code that sleeps and classifies.
 const LOCK_RETRY_PAUSES_MS: [u64; 3] = [100, 300, 900];
 
-/// `ERROR_SHARING_VIOLATION` (32): another process holds the target
-/// open without `FILE_SHARE_DELETE` — the editor/antivirus shape of
-/// §10's `E_FILE_LOCKED` row. Spelled here as a number because the
-/// crate's windows-sys feature set is exactly
-/// `Win32_Storage_FileSystem` (D-095); the named constant lives in
-/// the not-enabled `Win32_Foundation`.
-#[cfg(any(windows, test, feature = "fault-injection"))]
+/// `ERROR_SHARING_VIOLATION`: another process holds the target open
+/// without `FILE_SHARE_DELETE` — the editor/antivirus shape of §10's
+/// `E_FILE_LOCKED` row. On Windows the value is windows-sys's own
+/// named constant, not a hand-copied number: the crate's
+/// `Win32_Storage_FileSystem` feature transitively enables
+/// `Win32_Foundation` (the windows-sys 0.61.2 feature closure —
+/// FileSystem → Storage → Win32 → Foundation, the windows-sys
+/// manifest's own features table; verified by `cargo tree -e features
+/// --target x86_64-pc-windows-msvc`, T-604/D-538 — which disproved
+/// the D-099-era "Foundation is not enabled" premise an earlier
+/// spelling of this comment carried).
+/// The Unix test/fault-injection channel drives the same loop with
+/// refusals injected by raw number — no target but Windows names a
+/// Win32 code, and windows-sys itself is target-gated — so the
+/// non-Windows spelling stays the literal the tests' external-vector
+/// pins use (32; [`ERROR_ACCESS_DENIED`] is 5).
+#[cfg(windows)]
+const ERROR_SHARING_VIOLATION: i32 = windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32;
+#[cfg(all(not(windows), any(test, feature = "fault-injection")))]
 const ERROR_SHARING_VIOLATION: i32 = 32;
 
-/// `ERROR_ACCESS_DENIED` (5): the target's ACL or attributes refuse
-/// the delete-on-replace; §9.5 step 4 retries it alongside the
-/// sharing violation. Same spelling note as
-/// [`ERROR_SHARING_VIOLATION`].
-#[cfg(any(windows, test, feature = "fault-injection"))]
+/// `ERROR_ACCESS_DENIED`: the target's ACL or attributes refuse the
+/// delete-on-replace; §9.5 step 4 retries it alongside the sharing
+/// violation. Same spelling note as [`ERROR_SHARING_VIOLATION`].
+#[cfg(windows)]
+const ERROR_ACCESS_DENIED: i32 = windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32;
+#[cfg(all(not(windows), any(test, feature = "fault-injection")))]
 const ERROR_ACCESS_DENIED: i32 = 5;
 
 /// Whether `source` is one of §9.5 step 4's two retried lock
@@ -2944,6 +2957,30 @@ mod tests {
             panic!("access denied exhausts into the same typed refusal: {refusal:?}");
         };
         assert_eq!(source.raw_os_error(), Some(5));
+    }
+
+    /// The named constants' external-vector pins, spelled where they
+    /// compile (run by the CI Windows legs; compile-verified from
+    /// Linux with `cargo check --all-targets --target
+    /// x86_64-pc-windows-msvc`). The literals are the verified
+    /// windows-sys 0.61.2 facts (`Win32/Foundation/mod.rs:3853`
+    /// ERROR_SHARING_VIOLATION = 32u32, `:1008` ERROR_ACCESS_DENIED =
+    /// 5u32), so a mutation of either named alias — or a windows-sys
+    /// bump drifting a value — reddens this pin instead of silently
+    /// re-pointing the §9.5 step-4 classification.
+    #[test]
+    #[cfg(windows)]
+    fn the_named_lock_codes_carry_the_platforms_own_values() {
+        assert_eq!(
+            super::ERROR_SHARING_VIOLATION,
+            32,
+            "windows-sys's sharing violation must stay the verified 32"
+        );
+        assert_eq!(
+            super::ERROR_ACCESS_DENIED,
+            5,
+            "windows-sys's access denied must stay the verified 5"
+        );
     }
 
     #[test]

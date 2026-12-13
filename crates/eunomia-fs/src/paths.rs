@@ -1569,7 +1569,8 @@ fn is_filesystem_loop(raw_os_error: Option<i32>) -> bool {
 /// so the platform's own spelling is used, not a hand-copied number
 /// (T-604/D-538 — the review round corrected the D-095-era
 /// "Foundation is not enabled" premise that atomic.rs's
-/// `ERROR_SHARING_VIOLATION` comment still carries).
+/// `ERROR_SHARING_VIOLATION` comment carried until T-671/D-584
+/// rewrote it in the same named-constant shape).
 #[cfg(windows)]
 const ERROR_CANT_RESOLVE_FILENAME: i32 =
     windows_sys::Win32::Foundation::ERROR_CANT_RESOLVE_FILENAME as i32;

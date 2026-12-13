@@ -8044,6 +8044,32 @@ re-measured the test counts (13 new / 39 total / 37 on Linux legs),
 and confirmed the root-skip is the documented house precedent, not
 evasion.
 
+Addendum (2026-12-12, T-671/D-584): the bullet above spells the two
+codes "as local constants because ... the named ERROR_* constants
+live in the not-enabled `Win32_Foundation`" — that premise is
+DISPROVEN by D-538's review-round-1 correction (P2-1): windows-sys's
+feature closure (`Win32_Storage_FileSystem` → `Win32_Storage` →
+`Win32` → `Win32_Foundation`, the windows-sys manifest's own features
+table, confirmed by `cargo tree -e features --target
+x86_64-pc-windows-msvc`) enables `Win32_Foundation` in this crate's
+Windows build already. The
+premise is D-095-era (2026-11-20, the same day as this entry) and
+the triage card for T-671 attributed it to D-095; the false sentence
+itself lives in THIS entry's bullet (it cites D-095 for the feature
+set), so the reconciliation lands here. The atomic.rs site has been
+corrected by T-671 in the e48abfd (T-604/D-538) shape: on Windows the
+constants are windows-sys's own `Win32::Foundation` items aliased to
+`i32` under `#[cfg(windows)]` (values pinned by a `#[cfg(windows)]`
+test against the verified literals 32/5, windows-sys 0.61.2
+`Win32/Foundation/mod.rs:3853` and `:1008`); on the Unix
+test/fault-injection channel the spelling stays the literal — the
+dependency is target-gated, and no target but Windows names a Win32
+code — which is where the tests' external-vector pins (32/5) live.
+The bullet's original text above is left untouched (the historical
+record; this dated addendum is the reconciliation, the D-578
+convention). The retried SET — exactly 32 and 5, never 33 — is
+unchanged by the correction.
+
 ### D-100 — `dialog_pick_folder` and the SEC-003 session allowlist — 2026-11-20
 
 Problem: T-073 turns §7.10's System-module `dialog_pick_folder`
@@ -87295,6 +87321,12 @@ and dispositions:
   member, so a future info line would be a new contract needing its
   own decision, not an evasion of this pin.
 
+Addendum (2026-12-12, T-671/D-584): the KNOWN OPEN (the D-538
+posture) above — atomic.rs's false "Foundation is not enabled"
+premise, left for the carded follow-up — is CLOSED by T-671/D-584
+(the named windows-sys constants landed; the premise retracted; the
+D-099 addendum records the reconciliation).
+
 ### D-542 — T-613: BackupTime composes MarkerTime — the six civil fields, their domain check and the ±24:00 offset bound are each spelled once, and `BackupTime::from_timestamp` replaces the shell's bare-cast conversion — 2026-12-11
 
 Problem: the 2026-12-10 backend audit, part-1 P3-7. `MarkerTime`
@@ -94173,3 +94205,97 @@ Mutation note: no test changed — the post-review diff is comment
 and record text only, re-verified by the same check chain
 (lint:workflows, ensure tests 13/13, format:check, grep oracle at
 ci.yml:274).
+
+### D-584 — T-671: atomic.rs's lock codes carry windows-sys's own named constants — the D-099-era "not-enabled Foundation" premise dies, the 32/5 test literals stay the external vectors — 2026-12-12
+
+Problem: the D-538 follow-up (its KNOWN OPEN posture) and the triage
+round 2026-12-12. `atomic.rs`'s `ERROR_SHARING_VIOLATION` /
+`ERROR_ACCESS_DENIED` were hand-copied numbers (`= 32` / `= 5`) whose
+doc carried the premise "the named constant lives in the not-enabled
+`Win32_Foundation`" — the exact premise D-538's review round 1
+(P2-1) disproved for paths.rs: windows-sys's feature closure
+(`Win32_Storage_FileSystem` → `Win32_Storage` → `Win32` →
+`Win32_Foundation`, the dependency's own `Cargo.toml` features
+table) enables `Win32_Foundation` in this crate's Windows build
+already. The card named DECISIONS.md's D-095 as carrying the same
+premise; verified against the text (rule 2), the false sentence
+lives in **D-099** (the "EXACTLY TWO RETRIED CODES" bullet, which
+cites D-095 for the feature set — D-095's own range carries no
+Foundation claim), so the dated addendum landed on D-099, not D-095
+(both entries are 2026-11-20, the same day — hence "D-095-era").
+
+Solution: the e48abfd (T-604/D-538) shape applied to the second
+site. On Windows both constants are windows-sys's own
+`Win32::Foundation` items aliased to `i32` under `#[cfg(windows)]`
+(`ERROR_SHARING_VIOLATION`, `ERROR_ACCESS_DENIED` — windows-sys
+0.61.2 `Win32/Foundation/mod.rs:3853` = 32u32, `:1008` = 5u32,
+`WIN32_ERROR = u32`, verified in the installed sources). On the Unix
+test/fault-injection channel the spelling stays the literal
+(`#[cfg(all(not(windows), any(test, feature = "fault-injection")))]`
+`: i32 = 32` / `= 5`): the dependency is `[target.'cfg(windows)'.dependencies]`-gated
+(Cargo.toml outside this task's file scope, and no new feature —
+rule 9), and no target but Windows names a Win32 code. `is_lock_refusal`
+and the retry loop keep their `#[cfg(any(windows, test, feature =
+"fault-injection"))]` and their retried SET unchanged — exactly 32
+and 5, never 33 (the D-099 P2-1 posture).
+
+Falsifiability (rule 4): the tests' injected refusals were already
+raw literals (`io::Error::from_raw_os_error(32)` / `(5)`) — they
+ARE the external vectors and stay untouched; a new `#[cfg(windows)]`
+test pins the named constants to those same verified literals (run
+by the CI Windows legs, compile-verified from Linux by the
+cross-target check with `--all-targets`, the T-604 posture), so a
+mutation of either named alias — or a windows-sys bump drifting a
+value — reddens the pin instead of silently re-pointing the §9.5
+step-4 classification. Mutation-checked on this box (rule 4): the
+non-Windows spelling `= 32` mutated to `= 33` reddens
+`a_sharing_violation_rides_the_full_schedule_then_refuses_locked`
+(the injected 32 no longer classifies as a lock); restored green.
+The named-alias direction's red is CI-Windows-only (the pin is
+`#[cfg(windows)]`, not runnable from this Linux box — the T-604
+round-1 P3-2 posture): what this box proves is the compile
+(`--all-targets` on the Windows target) and the literal-side
+mutation above, not the pin's own execution.
+
+Checks: `CARGO_BUILD_JOBS=2 cargo fmt --all -- --check` 0; clippy
+`--workspace --all-targets -D warnings` 0; nextest
+`--no-fail-fast --test-threads=4` 0; `cargo test --doc --workspace`
+0 (D-195); `cargo deny check` 0, no new ignores; `cargo check -p
+eunomia-fs --target x86_64-pc-windows-msvc` 0 AND the same with
+`--all-targets` 0 (the pin test compiles on the Windows target);
+`pnpm run format:check` 0 (DECISIONS.md in the diff). Doc rider
+(rule 11): the constants' comment rewritten honestly — the premise
+sentence replaced by the verified closure statement naming T-604
+and D-538; the module-doc value mentions (32/5) stay, they remain
+true of the named constants.
+
+Round-1 review (deepseek-v4.1-flash) — CHANGES REQUESTED, no
+P0/P1/P2, three P3; all three fixed, plus the reviewer's optional
+D-541 cross-reference taken:
+
+- P3-1 taken: paths.rs's `ERROR_CANT_RESOLVE_FILENAME` doc said the
+  premise "still carries" — a claim THIS change made false (rule
+  11). One-line reword to the past tense naming T-671/D-584.
+  paths.rs is card-out-of-scope: this one-liner is a rule-10 forced
+  deviation recorded HERE — the falsified sentence is the change's
+  own collateral (the D-538 fork-5 rider precedent: collateral doc
+  fixes under rule 11 land in the same change; reviewer-sanctioned),
+  and T-604's subject matter is untouched.
+- P3-2 taken: the verification citation said "the crate's own
+  `Cargo.toml` features table" — the closure lives in the
+  WINDOWS-SYS manifest (eunomia-fs's own manifest has no Win32_*
+  feature table), and the cited `cargo tree -e features` recipe
+  lacked the `--target` flag that makes the target-gated edge
+  visible on the Linux host. Fixed in both the atomic.rs comment
+  and the D-099 addendum; the corrected recipe run firsthand (the
+  Storage → Win32 → Foundation chain shows).
+- P3-3 taken: the Falsifiability paragraph now states the
+  named-alias red is CI-Windows-only (the pin is `#[cfg(windows)]`,
+  not runnable from this box — the T-604 round-1 P3-2 posture);
+  this box proves the compile and the literal-side mutation.
+- Optional, taken: D-541's KNOWN OPEN (the D-538 posture) — closed
+  by this task — got a dated one-line cross-reference to D-584.
+- P3-4 declined (the reviewer's own "no change requested"): the pin
+  cannot catch a regression to a hand-written literal (identical
+  value — the same T-604 limit), and the literal arm's one-line doc
+  stays unwritten (the cfg-gate comment above the block covers it).
