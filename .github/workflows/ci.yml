@@ -274,6 +274,43 @@ jobs:
           $exes | ForEach-Object { Copy-Item $manifest -Destination "$($_.FullName).manifest" -Force }
       - name: Rust tests
         run: cargo test --workspace
+      # The startup-share observability channel (T-679, D-609 — the
+      # candidate D-563 noted for the same ruling): the budget
+      # assert's eprintln ("the set-L startup sequence took …") is
+      # captured by libtest whenever the suite is green, so no
+      # per-runner history of the share exists in any prior windows
+      # log — the red run 48962195582 was diagnosable only through
+      # its own failure message. This step re-runs exactly that one
+      # test with --nocapture on the windows leg (the leg whose
+      # margin D-609 recalibrated to ×3), so every green run's log
+      # carries the share as an observable series — an isolated
+      # single-test baseline, systematically at or below the suite's
+      # own in-suite draw (the gated run executes under the whole
+      # suite's parallel load), read as the margin's trend line, not
+      # as the gated value. A dedicated step
+      # rather than RUST_TEST_NOCAPTURE=1 on the "Rust tests" step
+      # above: a step-level env cannot be OS-scoped inside the
+      # matrix and would un-capture the whole workspace suite's
+      # stdout on every leg (D-336's log-flood history), while this
+      # step costs one extra run of a single deterministic test —
+      # the set-L generation dominates, ~40 s on the runners — and
+      # reuses the test binary the Windows DLL-staging prerequisite
+      # above already built and staged. The step gates normally (no
+      # continue-on-error): it runs the same deterministic test the
+      # suite step already ran, so a red here is the same class of
+      # red, not a new gate. GitHub's bash shell runs with -e and
+      # pipefail, so a red test fails the step before the grep runs;
+      # the grep is the rename guard — a libtest filter that matches
+      # nothing exits 0, so a renamed test would otherwise silently
+      # empty the channel. Loud, not silent: the staging step's own
+      # precedent.
+      - name: Startup budget observability (Windows, --nocapture)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo test -p eunomia-sync --lib startup_on_set_l_fits_the_ci_budget_bound -- --nocapture \
+            2>&1 | tee startup-nocapture.log
+          grep -F "the set-L startup sequence took" startup-nocapture.log
       # The release half of the transaction-contract oracle (D-535):
       # every covered operation's entry check is a `debug_assert!`, so
       # the debug `Rust tests` run above cannot see the hardening

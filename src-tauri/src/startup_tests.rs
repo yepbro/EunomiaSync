@@ -1044,9 +1044,31 @@ fn startup_on_an_existing_database_recovers_and_converges() {
 /// loaded runners, where the sequence's measured share is several
 /// times its release-profile cost, so the hard CI bound is the spec
 /// number times [`CI_TOLERANCE`] — tight enough that a synchronous
-/// step growing past ~3 s of work goes red, generous enough that a
-/// slow runner does not flake the gate. The dev-box measurement and
-/// the release-gate rerun obligation are recorded in the task's
+/// step growing past ~3 s of work goes red on the ×2 legs (the
+/// windows leg's 6 s bound moves that to ~2 s on the worst observed
+/// runner and ~4.5–4.8 s on a fast one), generous enough that a
+/// slow runner does not flake the gate.
+///
+/// That margin is platform-dependent (D-609): the windows CI leg
+/// carries ×3 ([`CI_TOLERANCE`]'s windows branch) where every other
+/// leg keeps ×2. Why that leg alone: D-563's workup of the red run
+/// 48962195582 measured the share at 4.02 s there against the
+/// then-uniform 4 s bound while the same batch's dev-box median was
+/// 1.28 s — the windows shared runners swing wide (that leg's
+/// lib-suite durations swung 149–220 s across adjacent runs, ×1.47),
+/// and the share itself had drifted +42 % over two weeks (916 ms →
+/// 1.30 s) before the batch: runner noise over an eroded margin,
+/// not a regression. ×3 (a 6 s bound) keeps ×1.49 headroom over the
+/// worst share any runner has shown, while staying tight enough
+/// that the assert's mutation class — a seconds-scale synchronous
+/// stall (D-239's M5: 5 s) — still goes red on every platform
+/// (4.02 + 5 > 6 on the slowest observed windows runner, ~1.2–1.5 +
+/// 5 > 6 on a fast one, ~1.3 + 5 > 4 on the ×2 legs). A runner
+/// slower still would redden the leg again; the answer there is
+/// trimming the share, not widening the margin further (D-239
+/// follow-up (3) — the release gate's 2 s verdict is unaffected
+/// either way). The dev-box measurement and the release-gate rerun
+/// obligation are recorded in the task's
 /// DECISIONS.md entry of this task, D-239 (the D-135 "reference machine, honestly"
 /// reading — the actual 2 s verdict is a release-profile rerun on
 /// the reference machine, the same standing ruling the benches
@@ -1054,7 +1076,15 @@ fn startup_on_an_existing_database_recovers_and_converges() {
 const WINDOW_READY_BUDGET: Duration = Duration::from_secs(2);
 
 /// The margin the CI assert grants over [`WINDOW_READY_BUDGET`] —
-/// see its docs for the reading.
+/// see its docs for the reading, including the platform split this
+/// constant carries (windows ×3, everything else ×2, D-609).
+#[cfg(windows)]
+const CI_TOLERANCE: u32 = 3;
+
+/// The margin the CI assert grants over [`WINDOW_READY_BUDGET`] —
+/// see its docs for the reading, including the platform split this
+/// constant carries (windows ×3, everything else ×2, D-609).
+#[cfg(not(windows))]
 const CI_TOLERANCE: u32 = 2;
 
 /// Builds data set L (§12.2: 500 projects, 1000 instructions, 100
@@ -1660,7 +1690,10 @@ mod memory_row {
         // constants are the budget test's own, this is the same
         // sequence re-measured in a fresh process, not a forked
         // policy). A synchronous step growing past ~3 s of work goes
-        // red here exactly as it does above.
+        // red here exactly as the ×2 branch above does on this
+        // platform. The platform split (D-609) does not fork this
+        // either: the module is Linux-gated, so this assert always
+        // compiles the non-windows ×2 branch.
         let elapsed_ms = report_field(report_line, "elapsed_ms");
         assert!(
             Duration::from_millis(elapsed_ms) <= WINDOW_READY_BUDGET * CI_TOLERANCE,

@@ -97725,3 +97725,275 @@ exception); docs/manual-smoke.md:1218 mentions the paths.rs
 self-symlink pin; the pre-existing rustdoc unresolved links above;
 src-tauri/eunomia-store `# Testing plan` sections (same audit
 family, different blast radius).
+
+### D-609 — T-679: the windows CI leg's §12.2 startup margin goes platform-split (`CI_TOLERANCE` ×3 on windows, ×2 elsewhere) with a `--nocapture` observability step — 2026-12-13
+
+Problem: the 2026-12-12 triage's escalation of CI 48962195582 (owner
+ruling: variant (a) of D-563's remedy list — a platform-specific CI
+margin for the windows leg plus a `--nocapture` channel). The red run:
+the windows leg's `startup_tests::startup_on_set_l_fits_the_ci_budget
+_bound` measured the backend's synchronous share at 4.0224842 s against
+the 4.0 s CI bound (`WINDOW_READY_BUDGET` 2 s × `CI_TOLERANCE` 2).
+D-563's workup: runner noise over an eroded margin — the share had
+drifted 916 ms → 1.30 s (+42 %) on the dev box before the batch, the
+windows legs' lib-suite durations swing 149.1–219.9 s (×1.47) with
+per-test +19 % on the failing run, and the batch's own contribution is
+bounded at ≤ 0.1 s (T-597's durability gain, D-557) — not a regression.
+With the healer rerunning only cancelled legs, every push was a coin
+flip at the bound's edge and every red cost an incident workup. Out of
+scope (the card's fence): trimming the synchronous share (D-239
+follow-up (3): the DB-016 prefilter, the §6.3 sweep off the tail), the
+release gate (§12.2's literal 2 s on the reference machine,
+D-135/D-239), the ubuntu/macOS margins, the other §12.2 rows.
+
+Readings fixed before code (rule 1):
+
+1. **The margin's form: a cfg-gated constant pair.** `CI_TOLERANCE`
+   becomes two items — `#[cfg(windows)] const CI_TOLERANCE: u32 = 3;`
+   and `#[cfg(not(windows))] const CI_TOLERANCE: u32 = 2;` — the
+   platform fact lives behind a cfg gate (rule 3), the assert's form
+   (`WINDOW_READY_BUDGET * CI_TOLERANCE`, both sites) is untouched so
+   the bound stays computed in one place, and the reading's prose lives
+   on `WINDOW_READY_BUDGET`'s docs (extended with the platform
+   paragraph). Alternatives rejected: a per-OS helper function — a
+   lookup table to express what a cfg pair states at the item level,
+   and cfg keeps the windows value from even existing in the other
+   legs' binaries; widening the tolerance for ALL platforms — the
+   ubuntu ×2 and macos ×2 legs passed the very run the windows leg
+   reddened (D-563's own matrix evidence), so only the windows margin
+   is eroded; skipping the assert on windows — weakens a gate.
+2. **The magnitude: ×3 on windows (a 6 s bound), ×2 elsewhere.** The
+   observed worst share on any CI runner is 4.0224842 s (run
+   48962195582); ×3 grants ×1.49 headroom over it — matching the
+   observed leg spread (the failing run was already +19 % per-test
+   over the prior greens; the legs' whole-suite durations swung
+   ×1.47), and stays tight enough that the mutation class this assert
+   exists for (D-239's M5: a seconds-scale synchronous stall — 5 s)
+   still reddens: the observed worst 4.02 s + 5 s = 9.02 s > 6 s, a
+   fast leg's ~1.3 s + 5 s = 6.3 s > 6 s, and on the ×2 platforms
+   ~1.3 s + 5 s = 6.3 s > 4 s. ×2.5 (a 5 s bound) would leave only
+   ×1.24 over the observed worst — inside the observed leg swing,
+   still flake-prone; ×4 (8 s) would absorb a genuine +4 s share
+   regression on windows before reddening, and the share itself is
+   what the assert watches (D-563 measured +42 % drift in two weeks —
+   the bound must stay within reach of the drift it exists to catch).
+   Residual risk, recorded: a windows runner slower than 48962195582's
+   (beyond ×1.49 over its share) can still redden the leg; the answer
+   then is D-239 follow-up (3)'s trimming, out of scope here. The
+   release gate (§12.2's literal 2 s, release profile, reference
+   machine) is untouched — D-135/D-239's standing ruling. The split's
+   blast radius on the memory-row child (T-140's `memory_row` module,
+   the second `WINDOW_READY_BUDGET * CI_TOLERANCE` assert): that module
+   is `#[cfg(target_os = "linux")]`, so it always compiles the
+   non-windows ×2 branch — its bound is unchanged everywhere it
+   compiles, and the comment at its assert says so.
+3. **The nocapture channel: a dedicated windows-leg step running only
+   this one test with `-- --nocapture`, gating normally — not
+   `RUST_TEST_NOCAPTURE=1` on the existing suite step.** The blind
+   spot D-563 named is the GREEN runs: libtest captures the test's
+   `eprintln!` ("the set-L startup sequence took …"), so no per-runner
+   history exists in any prior windows log (the red run at least
+   carried the number inside its own assert message — that is how
+   4.0224842 s became known). `RUST_TEST_NOCAPTURE=1` on the "Rust
+   tests" step would un-capture the whole workspace suite's stdout on
+   every leg (a step-level env cannot be OS-scoped inside the matrix)
+   — the D-336 log-flood history makes that volume a real risk, and it
+   buries the one line that matters. The dedicated step
+   (`if: runner.os == 'Windows'`, placed after "Rust tests" so the
+   DLL-staging prerequisite's build and staged artifacts are already
+   in place — cargo reuses the built test binary, no rebuild) costs
+   one extra run of a single deterministic test (~45–60 s on windows:
+   the set-L generation dominates — 40.0 s on the failed runner,
+   43.96 s measured locally for this entry) and puts the series into
+   every green run's log — an isolated single-test baseline,
+   systematically at or below the suite's own in-suite draw (the
+   gated run executes under the whole suite's parallel load), so it
+   is the margin's trend line, not the gated value; a rising
+   baseline still predicts a red suite draw. The step gates
+   normally (no
+   `continue-on-error`): it runs the same deterministic test the
+   suite step already ran, so a red here is the same class of red as
+   the suite's own, not a new gate — and the extra clock draw is what
+   the ×3 tolerance absorbs. Default success-gating (not `always()`):
+   on red runs the assert message itself carries the elapsed; an
+   `always()` step would also fire after unrelated earlier failures
+   (e.g. DLL staging) as build noise on top of the real failure.
+   Rename guard ("loud, not silent" — the staging step's own
+   precedent): the step greps its captured log for the `eprintln!`
+   line and reddens if it is missing, so a renamed test cannot
+   silently kill the channel (a libtest filter that matches nothing
+   exits 0).
+
+Solution (the tolerance split, the doc truth, the channel):
+
+- `src-tauri/src/startup_tests.rs`: `CI_TOLERANCE` is now a cfg-gated
+  pair — `#[cfg(windows)] … = 3`, `#[cfg(not(windows))] … = 2` — with
+  both consumers' assert FORMS byte-identical (the budget test's
+  Assert 2 and the memory-row child's Assert 1: the bound stays the
+  one computed expression `WINDOW_READY_BUDGET * CI_TOLERANCE`).
+  `WINDOW_READY_BUDGET`'s docs gain the platform paragraph (why the
+  windows leg alone, D-563's facts verbatim; the ×3 arithmetic; the
+  residual risk — a slower runner reddens again and the answer is
+  trimming, not widening; the release gate untouched); the memory-row
+  child's assert comment gains the sentence that the module is
+  Linux-gated and so always compiles the ×2 branch.
+- `.github/workflows/ci.yml`: the "Startup budget observability
+  (Windows, --nocapture)" step on the test-matrix windows leg, after
+  "Rust tests" (so the DLL-staging prerequisite's build and staged
+  artifacts are in place — cargo reuses the built test binary, no
+  rebuild): `cargo test -p eunomia-sync --lib
+startup_on_set_l_fits_the_ci_budget_bound -- --nocapture`, stdout
+  and stderr teed to a log file, then `grep -F "the set-L startup
+sequence took"` over it. GitHub's bash shell (`-e -o pipefail`)
+  makes a red test fail the step before the grep runs; the grep is
+  the rename guard (a libtest filter matching nothing exits 0).
+  No existing step or gate is modified.
+
+Mutation (M5's clock-teeth class, D-239; reverted byte-for-byte after
+each run):
+
+- **Linux side, live**: `std::thread::sleep(Duration::from_secs(5))`
+  inserted inside the measured window (immediately after
+  `let started = Instant::now();`) → the assert red, exit 101, its
+  message carrying the stalled share "the backend's synchronous share
+  alone took 5.952716085s" (the ~0.95 s true share + the 5 s stall)
+  against the ×2 branch's 4 s bound. Reverted; the working diff
+  afterwards contains no sleep line.
+- **Windows side, by documented arithmetic** (cross-compiling to run
+  windows tests is out of scope for this task; the branch is the same
+  expression over the same types, differing only in the constant):
+  the ×3 branch's bound is 2 s × 3 = 6 s; the worst windows share any
+  runner has shown (4.0224842 s, run 48962195582) + 5 s = 9.02 s >
+  6 s, and a fast leg's ~1.3 s + 5 s = 6.3 s > 6 s — the same stall
+  reddens under the windows tolerance too. The split pin:
+  `rg -n 'cfg\(windows\)' src-tauri/src/startup_tests.rs` answers
+  `1081:#[cfg(windows)]` — the CI_TOLERANCE branch, the file's only
+  cfg(windows) item.
+- **Incidental guard proof**: a first local simulation of the CI step
+  that omitted `-- --nocapture` left the eprintln captured by
+  libtest, the grep found nothing, and the pipeline exited 1 — the
+  missing-line guard reddens the step exactly as designed. The
+  round-2 review then found the class live: the COMMITTED run block
+  had itself omitted the flag (the executor's local verifications
+  typed the flag by hand, testing a different command than the one
+  shipped — the step would have reddened every green windows run and
+  the channel would have produced nothing; hy4-flash reproduced both
+  behaviors, exit 1 without the flag, exit 0 with it, and the fix
+  appended `-- --nocapture` to the command). The guard's invariant —
+  the line's presence in the log — covers flag loss exactly as it
+  covers renames, which is why the always-red step was a loud broken
+  channel, not a silent one.
+
+Checks (synchronous, every exit code gated, `CARGO_BUILD_JOBS=2` on
+every cargo command, 19 GB free at start): `cargo fmt --all --
+--check` 0; `cargo clippy --workspace --all-targets -- -D warnings` 0
+(3m52s); `cargo nextest run -p eunomia-sync --no-fail-fast
+--test-threads=4` 1214/1214 passed (both startup_tests rows green,
+the memory-row child included — the split left its ×2 bound intact);
+`cargo test --doc --workspace` 0 (92 + 9 passed, 0 failed); `cargo
+deny check` ok (advisories, bans, licenses, sources); `pnpm run
+lint:workflows` 0 (actionlint over the edited ci.yml); `pnpm run
+format:check` 0 (prettier over the edited ci.yml). The CI step's
+exact mechanics re-run locally in GitHub's bash shape
+(`bash --noprofile --norc -e -o pipefail -c '… 2>&1 | tee …; grep …'`):
+exit 0 with "the set-L startup sequence took 991.158062ms" visible in
+the teed log. The dev-box share post-change: 993 ms / 991 ms across
+two runs (inside D-563's dev-box band for this base).
+
+Follow-ups (cards are the orchestrator's, per the window rules):
+
+- **The channel's first CI observation awaits the next push**: this
+  task commits but does not push (the standing push policy); the
+  standing CI control on the next batch push watches the windows leg
+  for the line "the set-L startup sequence took" in the green log —
+  that is the acceptance the card spells for the channel.
+- **If a windows runner still reddens under ×3**: the recorded next
+  step is D-239 follow-up (3)'s trimming (the DB-016 prefilter, the
+  §6.3 sweep off the synchronous tail), NOT a further widening — the
+  margin's headroom is calibrated to the observed runner spread, and
+  widening past it would blind the assert to real share regressions.
+- The ubuntu/macOS margins stay ×2 by D-563's own matrix evidence
+  (those legs passed the red run); re-calibrating them needs their
+  own red run, not this entry.
+- **Round-1 P3-1 (accepted as a follow-up, outside this task's file
+  fence)**: `scripts/measure-startup.sh`'s prose (:17, :50) still says
+  "the documented CI margin (2 s x 2)" — correct for that Linux-only
+  harness (its `STARTUP_BUDGET_MS=4000` is the ×2 branch's bound),
+  but it now names one of two documented margins; a one-word
+  qualification ("the Linux legs' CI margin") belongs to a card, not
+  to this task's fenced diff.
+- **Round-1 P3-4 (accepted as a candidate follow-up)**: the channel
+  covers the windows leg only — by the card's scope. If the owner
+  wants the ×2 legs' series too, extending the same step to
+  `ubuntu-latest` costs no new design.
+
+Round-1 review addendum (D-609, same task; report
+`/tmp/opencode/review-t-679-r1.md`, deepseek-v4.1-flash, exit 0 —
+VERDICT: APPROVE WITH NITS — 0×P0, 0×P1, 3×P2, 5×P3; the reviewer
+independently re-ran the budget test green through the exact CI step
+pipeline (share 1.184 s), verified the rename guard live with a
+bogus filter (cargo exits 0, the grep reddens the step — loud, as
+designed), checked the cfg gate with `rustc --print cfg` on both
+targets, actionlint and prettier over the diff, found no mutation
+residue, and cross-checked every D-563 number D-609 cites) — findings
+processed:
+
+- **P2-1 (the observable series is an isolated single-test run, not
+  the in-suite draw the assert gates on — the suite runs tests in
+  parallel and that contention is part of why 48962195582 happened)
+  TAKEN**: reading 3 and the ci.yml step comment now state the series
+  is an isolated baseline, systematically at or below the suite's
+  own draw — the margin's trend line, not the gated value.
+- **P2-2 (the doc's "~3 s of work goes red" sentence read as
+  universal while the windows ×3 leg moves it to ~2–4.8 s — rule 11)
+  TAKEN**: the sentence now scopes the number per leg; the
+  memory-row twin's "exactly as it does above" now says "exactly as
+  the ×2 branch above does on this platform".
+- **P2-3 ("swing the widest of the matrix" went beyond D-563, which
+  measured the windows leg only; and ×1.5 rounded ×1.47 in the
+  argument's favor) TAKEN**: the superlative is dropped ("swing
+  wide"), the swing is ×1.47 everywhere, and the headroom numbers
+  are ×1.49 consistently (both in this entry and the code doc).
+- **P3-1 (measure-startup.sh's "the documented CI margin (2 s x 2)")
+  TAKEN as the follow-up card note above** (the file is outside this
+  task's fence — not edited here).
+- **P3-2 (the windows leg now draws the gated assert twice per run)
+  NOTED, no action**: reading 3 already records the double draw and
+  what absorbs it (the ×3 tolerance's ×1.49 headroom).
+- **P3-3 (M5 headroom on a fast windows runner is thin — 1.2 s share
+  - 5 s = 6.2 s against the 6 s bound) NOTED, no action**: the card
+    prescribes exactly this arithmetic; the doc now spells the
+    windows-fast case instead of leaving it implicit.
+- **P3-4 (the channel covers only the windows leg) TAKEN as the
+  candidate follow-up note above** (out of scope by the card).
+- **P3-5 (the CI_TOLERANCE doc block is duplicated verbatim across
+  both cfg arms) NOTED, no action**: two items need two doc blocks;
+  the alternative (one item + `cfg!`) would put the windows value
+  into every binary and weaken the rule-3 gate — reading 1's
+  rejection.
+
+Round-2 review addendum (D-609, same task; report
+`/tmp/opencode/review-t-679-r2.md`, hy4-flash, exit 0 — VERDICT:
+REQUEST CHANGES — 1×P0, 1×P3; the reviewer verified the fence, both
+assert forms byte-identical, `CI_TOLERANCE`'s exactly two consumers,
+the memory-row module's Linux gate, the D-number sequence
+(D-609 after D-608), every D-563 figure the docs cite, no mutation
+residue, and reproduced the P0 both ways live) — findings processed:
+
+- **P0 (the committed ci.yml run block was missing `-- --nocapture`:
+  the step's name and comment and this entry's Solution all promised
+  it, the command lacked it — libtest would capture the eprintln on
+  every green run, the grep would exit 1, and the step would redden
+  every green windows run while the channel produced nothing) TAKEN,
+  fixed by appending the flag to the command**: the executor's local
+  proofs had typed the flag by hand, verifying a different command
+  than the one committed — the round-1 reviewer's pipeline run did
+  the same. The shipped command is now re-verified by extracting the
+  run block from the committed YAML and executing THAT text verbatim
+  (green, line visible, grep exit 0); the guard-proof paragraph above
+  records the class. The guard's invariant (the line's presence in
+  the log) is what made this a loud failure instead of a silent
+  one.
+- **P3 (the entry's split-pin line number said 1079 while the
+  round-1 doc expansion had moved the item to 1081 — rule 11) TAKEN**:
+  corrected to 1081.
