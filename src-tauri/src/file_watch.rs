@@ -307,18 +307,22 @@ const REARM_FOLLOW_UP_DELAY: Duration = Duration::from_secs(2);
 
 /// The watch read's size cap (T-589/D-532): a target file larger than
 /// this is treated as unreadable — the project keeps its last known
-/// flags (silently, the unreadable posture: no log line names it) and
-/// the next pass retries, so the flags unfreeze when the file
-/// shrinks — instead of being read whole into memory. The value is a
-/// heuristic ceiling, not a spec bound: the store caps one
-/// instruction's CONTENT at 262 144 characters (up to ~1 MiB of
-/// UTF-8 bytes), and no spec rule names a target file's size, so the
-/// ceiling sits well above any plausible managed file while keeping a
-/// pass's memory bounded. The read itself is hard-bounded
-/// ([`read_bounded`]): a file growing between the gate's stat and EOF
-/// is still read at most one byte past the cap. A named constant, not
-/// a setting — the `MUTATION_REFRESH_BUDGET` precedent (§5.8's
-/// constants-not-config ruling for this class).
+/// flags (the unreadable posture) and the next pass retries, so the
+/// flags unfreeze when the file shrinks — instead of being read whole
+/// into memory. The over-cap freeze is not silent (T-674): every pass
+/// that freezes a target for this cap warns one class-only line
+/// ([`logging::file_watch_target_over_cap`]) with the size it
+/// observed and this cap; the posture's other causes (a non-regular
+/// entry, a failed read) stay unnamed — they are not this constant's
+/// facts. The value is a heuristic ceiling, not a spec bound: the
+/// store caps one instruction's CONTENT at 262 144 characters (up to
+/// ~1 MiB of UTF-8 bytes), and no spec rule names a target file's
+/// size, so the ceiling sits well above any plausible managed file
+/// while keeping a pass's memory bounded. The read itself is
+/// hard-bounded ([`read_bounded`]): a file growing between the gate's
+/// stat and EOF is still read at most one byte past the cap. A named
+/// constant, not a setting — the `MUTATION_REFRESH_BUDGET` precedent
+/// (§5.8's constants-not-config ruling for this class).
 const TARGET_READ_CAP_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The capacity of the command bus: room for a burst of debounced
@@ -1140,12 +1144,26 @@ fn blocking_half<B: WatchBackend>(
             PassTarget::Readable(path) => match read_watch_target(path) {
                 ReadOutcome::Bytes(bytes) => Some(bytes),
                 ReadOutcome::Absent => None,
-                ReadOutcome::KeepLast => {
+                ReadOutcome::KeepLast { over_cap } => {
                     // An unreadable file (permissions, a dying drive,
                     // a non-regular entry, a file over the cap) is
                     // not a verdict: keep the last known state and
                     // let the next pass try again — claiming "deleted"
-                    // or "matches" here would be a guess.
+                    // or "matches" here would be a guess. The over-cap
+                    // freeze is not silent (T-674): ONE class-only
+                    // line per freeze episode — per pass, per file,
+                    // the D-541 sweep-warn discipline — with the two
+                    // measured facts (the observed size, the cap);
+                    // rule 8/SEC-008 — no file content, no arbitrary
+                    // text, the path rides the facade's field.
+                    if let Some(observed) = over_cap {
+                        logging::file_watch_target_over_cap(
+                            &fact.id,
+                            target.path(),
+                            observed,
+                            TARGET_READ_CAP_BYTES,
+                        );
+                    }
                     continue;
                 }
             },
@@ -1270,7 +1288,9 @@ fn target_of(fact: &ProjectFact) -> PassTarget {
 /// fact), and a regular file above [`TARGET_READ_CAP_BYTES`] refuses
 /// with the same posture — the classification cannot honestly
 /// compute a verdict it cannot read, so the project keeps its last
-/// known flags and the next pass retries.
+/// known flags and the next pass retries. The over-cap refusal
+/// carries the size it observed (T-674): the freeze warn's numeric
+/// fact, measured at the refusing seam.
 enum ReadOutcome {
     /// The file was read.
     Bytes(Vec<u8>),
@@ -1278,7 +1298,14 @@ enum ReadOutcome {
     Absent,
     /// Not a regular file, over the cap, or unreadable: keep the last
     /// known flags (the `blocking_half` unreadable posture).
-    KeepLast,
+    /// `over_cap` is `Some(observed)` exactly when the freeze's cause
+    /// is the cap — the size the gate stat measured, or the length
+    /// the bounded read stopped at one byte past the cap (the growth
+    /// race) — the freeze warn's fact (T-674); every other cause (a
+    /// non-regular entry, a failed read) carries `None` — those
+    /// freezes are not the cap's facts, and stay unnamed (the
+    /// card's scope: the cap freeze only).
+    KeepLast { over_cap: Option<u64> },
 }
 
 /// The gated watch read: one no-follow stat answers the entry kind
@@ -1294,30 +1321,42 @@ fn read_watch_target(path: &Path) -> ReadOutcome {
             match read_bounded(path) {
                 Ok(Some(bytes)) => within_cap(bytes),
                 Ok(None) => ReadOutcome::Absent,
-                Err(_unseen) => ReadOutcome::KeepLast,
+                Err(_unseen) => ReadOutcome::KeepLast { over_cap: None },
             }
         }
+        // A regular file above the cap: the freeze-until-shrinks
+        // posture, and the stat's length rides as the observed size —
+        // the freeze warn's numeric fact (T-674), the truth the read
+        // would have allocated.
+        Ok(metadata) if metadata.is_file() => ReadOutcome::KeepLast {
+            over_cap: Some(metadata.len()),
+        },
         // Not a regular file (a FIFO, socket, device node — or a
-        // symlink the resolution already refused), or a regular file
-        // above the cap: no verdict, keep the last known flags.
-        Ok(_) => ReadOutcome::KeepLast,
+        // symlink the resolution already refused): no verdict, keep
+        // the last known flags. No size fact exists for a non-regular
+        // entry — this freeze is not the cap's.
+        Ok(_) => ReadOutcome::KeepLast { over_cap: None },
         // Absent at the gate: the creation case — the read loop's
         // `None` (the deleted/missing verdict).
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => ReadOutcome::Absent,
-        Err(_unseen) => ReadOutcome::KeepLast,
+        Err(_unseen) => ReadOutcome::KeepLast { over_cap: None },
     }
 }
 
 /// The bounded read's verdict: bytes that stayed within the cap are
 /// the answer; a read that crossed it (a file growing between the
 /// gate's stat and EOF — [`read_bounded`] stops one byte past the
-/// cap) takes the keep-the-flags posture. Pure so the cap's edge is
+/// cap) takes the keep-the-flags posture, with the stopped length
+/// riding as the observed size (the same over-cap fact the gate
+/// carries — T-674's freeze warn). Pure so the cap's edge is
 /// unit-testable without a growth race (the round-2 review's P3-3).
 fn within_cap(bytes: Vec<u8>) -> ReadOutcome {
     if (bytes.len() as u64) <= TARGET_READ_CAP_BYTES {
         ReadOutcome::Bytes(bytes)
     } else {
-        ReadOutcome::KeepLast
+        ReadOutcome::KeepLast {
+            over_cap: Some(bytes.len() as u64),
+        }
     }
 }
 
@@ -2806,14 +2845,14 @@ mod tests {
             .expect("writing the fixture file must work");
         match read_watch_target(&regular) {
             ReadOutcome::Bytes(bytes) => assert_eq!(bytes, b"a healthy target\n"),
-            ReadOutcome::Absent | ReadOutcome::KeepLast => {
+            ReadOutcome::Absent | ReadOutcome::KeepLast { .. } => {
                 panic!("a regular file under the cap must be read")
             }
         }
 
         match read_watch_target(&dir.path().join("absent.md")) {
             ReadOutcome::Absent => {}
-            ReadOutcome::Bytes(_) | ReadOutcome::KeepLast => {
+            ReadOutcome::Bytes(_) | ReadOutcome::KeepLast { .. } => {
                 panic!("an absent target must answer Absent (the deleted verdict's input)")
             }
         }
@@ -2823,7 +2862,17 @@ mod tests {
             .and_then(|file| file.set_len(TARGET_READ_CAP_BYTES + 1))
             .expect("extending the sparse fixture must work");
         match read_watch_target(&huge) {
-            ReadOutcome::KeepLast => {}
+            ReadOutcome::KeepLast {
+                over_cap: Some(observed),
+            } => assert_eq!(
+                observed,
+                TARGET_READ_CAP_BYTES + 1,
+                "the freeze carries the gate stat's observed size (the \
+                 freeze warn's numeric fact, T-674)"
+            ),
+            ReadOutcome::KeepLast { over_cap: None } => {
+                panic!("an over-cap freeze must carry the observed size")
+            }
             ReadOutcome::Bytes(_) | ReadOutcome::Absent => {
                 panic!("a file above the cap must keep the last known flags")
             }
@@ -2842,7 +2891,7 @@ mod tests {
                 TARGET_READ_CAP_BYTES,
                 "the boundary file is read whole"
             ),
-            ReadOutcome::Absent | ReadOutcome::KeepLast => {
+            ReadOutcome::Absent | ReadOutcome::KeepLast { .. } => {
                 panic!("a file at exactly the cap must be read")
             }
         }
@@ -2862,16 +2911,187 @@ mod tests {
                 TARGET_READ_CAP_BYTES,
                 "a read at exactly the cap is the answer"
             ),
-            ReadOutcome::Absent | ReadOutcome::KeepLast => {
+            ReadOutcome::Absent | ReadOutcome::KeepLast { .. } => {
                 panic!("a read at exactly the cap must be the bytes")
             }
         }
         match within_cap(vec![0u8; TARGET_READ_CAP_BYTES as usize + 1]) {
-            ReadOutcome::KeepLast => {}
+            ReadOutcome::KeepLast {
+                over_cap: Some(observed),
+            } => assert_eq!(
+                observed,
+                TARGET_READ_CAP_BYTES + 1,
+                "the crossed read carries its stopped length (the freeze \
+                 warn's numeric fact, T-674)"
+            ),
+            ReadOutcome::KeepLast { over_cap: None } => {
+                panic!("a crossed read's freeze must carry the observed size")
+            }
             ReadOutcome::Bytes(_) | ReadOutcome::Absent => {
                 panic!("a read that crossed the cap must keep the flags")
             }
         }
+    }
+
+    #[test]
+    fn an_over_cap_freeze_warns_the_class_and_both_sizes_once() {
+        // T-674's wiring: the freeze that `KeepLast` kept silent now
+        // leaves ONE class-only warn line per freeze episode — per
+        // pass, per file (the D-541 sweep-warn discipline). The
+        // fixture is real, over the REAL `blocking_half` under a warn
+        // capture: TWO sparse files one byte over the cap (the
+        // per-file half: one pass over two frozen files warns twice),
+        // a file at EXACTLY the cap (read whole, no freeze — the
+        // boundary file must not warn: warn iff frozen) and a healthy
+        // sibling; the pass is driven TWICE over the same snapshot
+        // (the per-pass half: the second pass warns again — a standing
+        // over-cap file repeats per pass, no once-per-process gate).
+        // An implementation that drops the freeze warn reddens this on
+        // the empty capture (the mutation check); one that dedupes per
+        // pass or per process, or warns for the in-cap siblings too,
+        // reddens the counts. The frozen target's path VALUE is pinned
+        // (canonical, the spelling the pass composes — the a19fe45
+        // class), the verdict ids pin the warn's frame (the huge
+        // projects contribute no verdict, the in-cap siblings
+        // classified), and the full message sentence is pinned
+        // contiguous so a broken literal junction cannot slip. The
+        // gate's own edges are the tests above; the numeric literals
+        // are the pin, independent of the constant (its value has its
+        // own literal pin above).
+        let temp = tempfile::tempdir().expect("a temp directory must be creatable");
+        let huge_root = repo_root(&temp, "huge");
+        let huge_two_root = repo_root(&temp, "huge-two");
+        let atcap_root = repo_root(&temp, "atcap");
+        let healthy_root = repo_root(&temp, "healthy");
+        for root in [&huge_root, &huge_two_root] {
+            std::fs::File::create(root.join("AGENTS.md"))
+                .and_then(|file| file.set_len(TARGET_READ_CAP_BYTES + 1))
+                .expect("extending the sparse fixture must work");
+        }
+        std::fs::File::create(atcap_root.join("AGENTS.md"))
+            .and_then(|file| file.set_len(TARGET_READ_CAP_BYTES))
+            .expect("extending the sparse boundary fixture must work");
+        std::fs::write(healthy_root.join("AGENTS.md"), b"a healthy target\n")
+            .expect("writing the healthy fixture must work");
+
+        let project = |id: &str, root: &std::path::Path| SnapshotProject {
+            id: ProjectId::new(id.to_owned()),
+            name: format!("project {id}"),
+            root: root.to_owned(),
+            settings: ProjectWriteSettings {
+                scheme: Scheme::A,
+                base_name: BaseName::AgentsMd,
+                extra_local: off(),
+                extra_project: off(),
+            },
+        };
+        let snapshot = BuildSnapshot::new(
+            vec![
+                project("huge", &huge_root),
+                project("huge2", &huge_two_root),
+                project("atcap", &atcap_root),
+                project("healthy", &healthy_root),
+            ],
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("the fixture is a valid snapshot");
+        let facts = facts_of(&snapshot, &[]);
+        // The empty plan: the fake backend refuses nothing, so the
+        // watch set arms for every wanted path and the pass's only
+        // possible warns are the freezes'.
+        let plan = std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
+        let watcher = Arc::new(Mutex::new(TargetWatcher::with_backend(RefusingBackend {
+            plan,
+            kind: WatchRefusalKind::Limit,
+        })));
+
+        let capture = crate::ipc_tests::WarnCapture::new();
+        let subscriber = crate::ipc_tests::warn_capture_subscriber(&capture);
+        let outcome = tracing::subscriber::with_default(subscriber, || {
+            blocking_half(&watcher, &snapshot, &facts, None)
+        });
+
+        // The full message sentence, contiguous — the junction of the
+        // literal's two halves is part of the format; the boundary is
+        // "within the cap (or gone)": a file at EXACTLY the cap is
+        // read again (`<=`), and deletion unfreezes into the deleted
+        // verdict (the review round 1's P3-2).
+        const FROZEN_LINE: &str = "the target file is over the read cap; its flags \
+             keep their last known state until the file is back within \
+             the cap (or gone)";
+        let log = capture.text();
+        assert_eq!(
+            log.matches(" WARN ").count(),
+            2,
+            "exactly one warn per frozen file in the pass — the \
+             over-cap freeze's line; the at-cap file is read (no \
+             freeze, no warn) and the healthy sibling's classification \
+             stays silent, got: {log}"
+        );
+        assert!(
+            log.contains(" WARN ")
+                && log.contains("project=\"huge\"")
+                && log.contains("project=\"huge2\"")
+                && log.matches("observed=16777217").count() == 2
+                && log.matches("cap=16777216").count() == 2
+                && log.matches(FROZEN_LINE).count() == 2,
+            "each freeze warn must carry the project, the file path and \
+             both sizes, got: {log}"
+        );
+        // The frozen target's path VALUE: the resolved (canonical)
+        // spelling the pass composes, not just a field label.
+        let huge_canonical = eunomia_fs::paths::canonicalize(&huge_root)
+            .expect("the fixture root must canonicalize")
+            .join("AGENTS.md");
+        assert!(
+            log.contains(&format!("file={}", huge_canonical.display())),
+            "the freeze warn must carry the frozen target's resolved \
+             path, got: {log}"
+        );
+        // The warn's frame: the frozen projects contributed NO verdict
+        // (flags kept — the freeze posture, unchanged); the at-cap
+        // file was read whole and the healthy sibling classified; all
+        // four stay covered. The ids are pinned, not the count — a
+        // swap (a frozen project classified, a sibling lost) must
+        // redden.
+        let verdict_ids: Vec<&str> = outcome
+            .verdicts
+            .iter()
+            .map(|(id, _flags)| id.as_str())
+            .collect();
+        assert_eq!(
+            verdict_ids,
+            ["atcap", "healthy"],
+            "the frozen projects contribute no verdict (flags kept); \
+             the in-cap siblings are classified, in snapshot order"
+        );
+        assert_eq!(
+            outcome.covered.len(),
+            4,
+            "all four projects stay covered (the prune set keeps the \
+             frozen projects' last known flags)"
+        );
+
+        // The per-pass half: the same standing freeze warns again on
+        // the next pass — no once-per-process or once-per-episode
+        // gate (a pass is the episode; the D-541 sweep-warn shape).
+        let capture_two = crate::ipc_tests::WarnCapture::new();
+        let subscriber_two = crate::ipc_tests::warn_capture_subscriber(&capture_two);
+        tracing::subscriber::with_default(subscriber_two, || {
+            blocking_half(&watcher, &snapshot, &facts, None)
+        });
+        let log_two = capture_two.text();
+        assert_eq!(
+            log_two.matches(" WARN ").count(),
+            2,
+            "the second pass warns once per frozen file again — the \
+             episode is the pass, got: {log_two}"
+        );
+        assert!(
+            log_two.contains("project=\"huge\"") && log_two.contains("project=\"huge2\""),
+            "the second pass's warns name the same frozen projects, got: {log_two}"
+        );
     }
 
     #[cfg(unix)]
@@ -2905,8 +3125,10 @@ mod tests {
             ),
         };
         assert!(
-            matches!(outcome, ReadOutcome::KeepLast),
-            "a FIFO must answer KeepLast, never a read"
+            matches!(outcome, ReadOutcome::KeepLast { over_cap: None }),
+            "a FIFO must answer KeepLast, never a read, and its freeze \
+             is not the cap's — no size fact rides (T-674: only the \
+             over-cap freeze warns)"
         );
         worker.join().expect("the probe worker must not panic");
     }

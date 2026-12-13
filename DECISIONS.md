@@ -94481,3 +94481,146 @@ third round). Taken into the amended commit:
   in-memory exclude probe was tagged "M-C (round 1)" while M-C named
   the pin-reddening mutation); the labels now state when each
   mutation ran and cite the reviewers' probes by their own names.
+
+### D-586 — T-674: the over-cap freeze stops being silent — one class-only warn per freeze episode (per pass, per file) with the observed size and the cap — 2026-12-12
+
+Problem: T-589/D-532's over-cap freeze posture (a watch target above
+`TARGET_READ_CAP_BYTES` keeps its last known flags until a pass sees
+it within the cap) left no diagnostic trace: the `KeepLast` verdict's
+`continue` was mute, the constant's own doc carried the silence as a
+claim ("no log line names it"), and the user-observable fact — the
+file stops being tracked until it shrinks — was unprovable from the
+log. The round-2 review of T-589 (D-532) filed the diagnostics gap;
+T-674 (the owner's ruling: add the diagnostics) closes it.
+
+Readings recorded BEFORE coding (rule 1):
+
+- _The warn's shape: the D-541 sweep-warn template, at the freeze
+  site._ `blocking_half`'s read loop warns through the new facade
+  edge `logging::file_watch_target_over_cap(project, file, observed,
+cap)` the moment the freeze is recognized — the same
+  at-the-operation-site shape `sweep_stale` warns through
+  (`logging::sync_tmp_sweep_*`), not a fact carried out to
+  `finish_pass`: the fact is local to the loop (id, path, observed
+  size), and the sweep template's episode discipline (ONE line per
+  troubled sweep) translates to per pass, per file here. `warn`, not
+  `error`: no OS call failed — the gate refused by design; the line
+  exists for the user-observable freeze. Target
+  `eunomia::file_watch`, the module's established vocabulary. ONE
+  line per freeze episode — a pass is the episode: a standing
+  over-cap file warns on every pass that sees it over the cap, a
+  pass that sees it within the cap (or gone) logs nothing (the
+  no-line policy).
+- _The payload: class words + §10's structured facts, rule 8/SEC-008._
+  The project id (a machine identity — the D-541 precedent), the
+  target file's path (SEC-008 permits paths, never content — the
+  recovery lines' vocabulary), and the two measured numbers (the
+  observed size — the gate stat's length, or the bounded read's stop
+  one byte past the cap — and the cap itself). The message is a
+  class-only sentence naming the posture ("the target file is over
+  the read cap; its flags keep their last known state until the file
+  is back within the cap (or gone)" — the review round 1's P3-2
+  rewording: a file at EXACTLY the cap is read again (`<=`), and
+  deletion unfreezes into the deleted verdict, so "shrinks below the
+  cap" was false at the boundary and silent about the gone case).
+  The `&str` id parameter is the D-553
+  sanctioned free-text parameter (a new (function, parameter) entry
+  in `config_tests.rs`'s list, reason recorded there): the pass's
+  internal fact shape carries the id as a `String`, so wrapping it in
+  the `ProjectId` newtype at the warn boundary would fabricate the
+  typing, not add a guarantee — the sweep warns' `&str` id is the
+  precedent shape.
+- _The freeze's cause rides the outcome enum, not a side channel._
+  `ReadOutcome::KeepLast` grows a payload: `KeepLast { over_cap:
+Option<u64> }` — `Some(observed)` exactly when the cause is the cap
+  (both over-cap seams: the gate's stat arm and `within_cap`'s
+  crossed-read arm), `None` for every other freeze cause (a
+  non-regular entry, a failed read). The posture is ONE variant — a
+  separate `OverCap` variant would split the keep-flags semantics
+  across two arms every posture-level check must repeat; the payload
+  keeps the freeze warn's scope mechanically honest: only a freeze
+  that CARRIES a size warns, and the FIFO pin asserts the non-regular
+  freeze carries none (the scope boundary: the other causes stay
+  unnamed — the card's own out-of-scope line).
+- _Docs trued in the same change (rule 11)._ The constant's doc no
+  longer claims the silence ("no log line names it" → the warn's
+  mention); `ReadOutcome`/`KeepLast` and the loop's arm comment carry
+  the line's discipline. docs/spec.md names no freeze silence — no
+  spec edit (verified by grep).
+
+File-ownership note (rule 10): the granted zone is
+`src-tauri/src/file_watch.rs` (+ its test module),
+`src-tauri/src/logging.rs` (the facade edge, the brief's explicit
+grant per the D-541 template), DECISIONS.md, docs. Compile/test-
+forced outside the grant: `src-tauri/src/config_tests.rs` — the
+D-553 facade pin (`logging_facade_signatures_carry_no_free_text_
+payloads`) refuses any unsanctioned `&str` facade parameter, and the
+pin's own message prescribes the sanctioned-list entry; the touch is
+the one (function, parameter) pair + its recorded reason, no other
+edit rides. None of the three touched files is owned by the cycle's
+parallel tasks (t-609: `crates/**` + fixture test modules; t-676: a
+frontend tsconfig spec).
+
+Mutation plan (rule 4) — OBSERVED results:
+
+- Pre-implementation red (the acceptance order): the wiring pin
+  written against the untouched loop FAILED with the empty capture
+  before the loop warned (nextest exit 100) — the red-first
+  demonstration; the facade line test passed immediately after the
+  edge landed (it pins the format the edge owns).
+- M1 (the freeze site drops the facade call → the wiring pin
+  reddens): the loop's `if let Some(observed)` block reduced to a
+  discard — `an_over_cap_freeze_warns_the_class_and_both_sizes_once`
+  FAILED on the empty capture (left 0, right 2 — one assert per the
+  two frozen fixtures), the facade line test stayed green (untouched
+  by M1), nextest exit 100; restored green. (Re-observed on the
+  FINAL post-review code — the first observation, left 0 right 1,
+  ran on the pre-review fixture; the amendment strengthened the
+  counts, not the mechanism.)
+- M2 (the facade body emptied → both pins redden): the
+  `tracing::warn!` replaced by a discard — the line test
+  `the_over_cap_freeze_warn_carries_the_class_and_both_sizes` FAILED
+  (the one-warn count assert) AND the wiring pin FAILED (the empty
+  capture), 2 failed, nextest exit 100; restored green (the 3-test
+  filtered run, both pins + the D-553 facade pin, exit 0). Also
+  re-observed on the final post-review code.
+
+KNOWN OPEN: none. Out of scope, recorded: the cap's value, the
+freeze semantics (D-532's posture unchanged), the other freeze
+causes' silence (a non-regular entry, a failed read — the FIFO pin
+now asserts their payload is `None`), the other watch verdicts. No
+specta surface moved (no command/event signatures changed) — no
+bindings impact (D-579's check: the export pin stays in the suite).
+
+Review round 1 (deepseek-v4.1-flash, APPROVE — no P0/P1/P2; report
+`/tmp/opencode/review-t-674-r1.md`) — four P3 polish findings, all
+taken, the task's single commit amended in place:
+
+- **P3-1, taken.** The wiring pin proved "one file, one pass" only;
+  the per-file and per-pass halves of the episode discipline were
+  claims without pins. The fixture now carries TWO over-cap projects
+  (one pass over two frozen files warns twice) and the pass is
+  driven TWICE (the second pass warns again — a pass is the episode,
+  no once-per-process gate); a dedupe regression reddens the counts.
+- **P3-2, taken.** The line's "until the file shrinks below the cap"
+  was strictly false at the boundary (a file at EXACTLY the cap is
+  read again — the `<=` comparison) and omitted the gone case (the
+  facade doc's own "(or gone)"). The message and both pins' oracles
+  now spell "until the file is back within the cap (or gone)"; the
+  rewording is recorded in reading 2 above.
+- **P3-3, taken.** The wiring pin checked `file=` as a bare label
+  (a wrong path stayed green) and both pins asserted the message in
+  two separated fragments (a broken literal junction stayed green).
+  The wiring pin now asserts the frozen target's RESOLVED path value
+  (canonical, the a19fe45 fixture spelling class) and both pins
+  assert the full message sentence contiguous.
+- **P3-4, taken.** The warn's frame was asserted by verdict COUNT
+  only; the pin now asserts the verdict id set exactly
+  (`["atcap", "healthy"]`, snapshot order) — a swap (a frozen
+  project classified, a sibling lost) reddens.
+
+The review re-ran the chain's Rust halves itself (fmt 0, clippy 0,
+nextest --lib 1212 passed exit 0, doc-tests 0, deny ok, format:check 0) and audited the tests by the four checks (real coverage: the
+P3-1/P3-3/P3-4 gaps it filed; match to the task, no useless tests,
+no check evasion: clean). The post-fix re-verification runs in the
+executor's own final chain run.

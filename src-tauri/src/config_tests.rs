@@ -539,7 +539,7 @@ const FREE_TEXT_PARAM_TYPES: [&str; 7] = [
 /// parameter NOT on this list, and on a list entry that no longer
 /// matches a live signature (a removed sanction must be deleted
 /// here, so the list cannot rot).
-const SANCTIONED_FREE_TEXT_PARAMS: [(&str, &str); 4] = [
+const SANCTIONED_FREE_TEXT_PARAMS: [(&str, &str); 5] = [
     // D-028: the config loader's own diagnostic text — the one
     // recorded exception to "no file content in logs".
     ("config_load_warning", "message"),
@@ -552,6 +552,12 @@ const SANCTIONED_FREE_TEXT_PARAMS: [(&str, &str); 4] = [
     ("sync_tmp_sweep_listing_failed", "project"),
     // The same machine id on the per-file twin.
     ("sync_tmp_sweep_files_refused", "project"),
+    // T-674's over-cap freeze warn: the same machine-generated
+    // project id (the D-541 reading), on the pass's internal fact
+    // shape — the id reaches the facade as the pass's own String, so
+    // wrapping it in the `ProjectId` newtype at the warn boundary
+    // would fabricate the typing, not add a guarantee.
+    ("file_watch_target_over_cap", "project"),
 ];
 
 /// Extracts every `pub(crate) [async] [const] [unsafe] fn name<…>(…)`

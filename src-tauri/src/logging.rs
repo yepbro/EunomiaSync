@@ -3053,6 +3053,41 @@ pub(crate) fn file_watch_refused(gone: usize, limit: usize, other: usize) {
     );
 }
 
+/// A pass's gated watch read froze a target's flags because the file
+/// is over the read cap (T-674; the D-532 posture unchanged — the
+/// freeze-until-shrinks semantics are not this line's subject): the
+/// classification cannot honestly compute a verdict it cannot read,
+/// so the project keeps its last known flags until a pass sees the
+/// file within the cap again. `warn`, not `error`: no OS call failed
+/// — the gate refused by design — but the user-observable fact (the
+/// file stops being tracked until it shrinks) must leave a
+/// diagnostic trace, which the silent freeze did not (the line is
+/// the card's whole point). ONE line per freeze episode — per pass,
+/// per file (the D-541 sweep-warn discipline): a standing over-cap
+/// file warns on every pass that sees it over the cap, and a pass
+/// that sees it within the cap (or gone) logs nothing. The payload
+/// is class words and structured facts only (rule 8, SEC-008): the
+/// project id (a machine identity, the D-541 precedent), the target
+/// file's path (the log vocabulary — paths ride, never content), and
+/// the two numbers — the size the read observed (the gate stat's
+/// length, or the bounded read's stop one byte past the cap) and the
+/// cap itself, both measured facts of this freeze. The `&str` id is
+/// the sanctioned free-text parameter (the D-553 list): the pass's
+/// own machine-generated project id — the sweep warns' precedent —
+/// never stored or user text; the path and the two numbers are typed.
+pub(crate) fn file_watch_target_over_cap(project: &str, file: &Path, observed: u64, cap: u64) {
+    tracing::warn!(
+        target: "eunomia::file_watch",
+        project,
+        file = %file.display(),
+        observed,
+        cap,
+        "the target file is over the read cap; its flags keep their \
+         last known state until the file is back within the cap (or \
+         gone)"
+    );
+}
+
 /// The mutation-initiated watch refresh degraded (T-278, D-144's
 /// silent-degrade gap; the D-156 addendum records the class set): the
 /// awaiting command's own durable half for the seam it called — the
@@ -4963,6 +4998,63 @@ mod tests {
                 && log.contains("failed=3")
                 && log.contains("the next sync's sweep retries"),
             "the counted refusal must carry both counts, got: {log}"
+        );
+    }
+
+    #[test]
+    fn the_over_cap_freeze_warn_carries_the_class_and_both_sizes() {
+        // T-674: the over-cap freeze's literal line format, driven the
+        // way its producer calls it (the blocking_half read loop after
+        // the gate refused a file over the cap). The synthetic id and
+        // path pin the field set — project, file, and the two numbers
+        // (the observed size and the cap, 16 MiB + 1 over exactly
+        // 16 MiB, the values D-532 records); the producer-side rule 8
+        // shape (machine id, path and numbers only, never file
+        // content) is structural — the signatures take &str, &Path and
+        // two u64s, so user text has no channel onto the line. ONE
+        // line per freeze episode: this test drives one freeze and
+        // pins exactly one warn. The numeric literals here are the
+        // pin, independent of the constant (the cap's own value has
+        // its literal pin in file_watch.rs).
+        let (_temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Warn)
+            .expect("building the subscriber must work");
+
+        tracing::subscriber::with_default(subscriber, || {
+            file_watch_target_over_cap(
+                "0198a1b2-watch",
+                Path::new("/repos/alpha/AGENTS.md"),
+                16 * 1024 * 1024 + 1,
+                16 * 1024 * 1024,
+            );
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert_eq!(
+            log.matches(" WARN ").count(),
+            1,
+            "one warn per freeze episode, got: {log}"
+        );
+        // The full message sentence, contiguous — the junction of the
+        // literal's two halves is part of the format; the boundary is
+        // spelled "within the cap (or gone)": a file that shrinks to
+        // EXACTLY the cap is read again (`<=`), and deletion unfreezes
+        // into the deleted verdict — "below the cap" would be false at
+        // both (the review round 1's P3-2).
+        assert!(
+            log.contains(" WARN ")
+                && log.contains("project=\"0198a1b2-watch\"")
+                && log.contains("file=/repos/alpha/AGENTS.md")
+                && log.contains("observed=16777217")
+                && log.contains("cap=16777216")
+                && log.contains(
+                    "the target file is over the read cap; its flags \
+                     keep their last known state until the file is back \
+                     within the cap (or gone)"
+                ),
+            "the freeze warn must be a warn with the class, the project, \
+             the file path and both sizes, got: {log}"
         );
     }
 
