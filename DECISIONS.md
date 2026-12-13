@@ -95436,6 +95436,17 @@ scoped the TS-PRODUCTION surface, and the mock is dev/e2e harness;
 a follow-up card migrates it onto the same constants or gives it its
 own pin (reported to the board with this task's report).
 
+Addendum (2026-12-13, T-704): the "One THIRD spelling of these §6.9
+bounds survives deliberately deferred" claim above is no longer true —
+false since the mock's migration onto the constants: T-690 (17ea59c)
+rewrote `src/ipc/mock/commands.ts` to import
+`NAME_LIMIT`/`LABEL_LIMIT`/`DESCRIPTION_LIMIT` from
+`src/components/projects/settings-facts` (commands.ts:110-114 on this
+tree); its validators compare against, and its refusal texts
+interpolate, the same mirror the production validators read — no
+third spelling remains. The closure record and the
+second-ipc-consumer trigger live in D-605.
+
 Acceptance method: the check chain exit-gated (format:check; the
 targeted spec run, the projects' suites, the full run; typecheck
 both projects; lint; the pin-grep — `'length > 100'`/`'> 6'`/
@@ -97017,3 +97028,73 @@ the token reserved workspace-wide. Test audit: all four checks pass
 (the reviewer broke the pin and it reddened naming member, table path
 and edge). One round per the task brief; the review phase is
 complete.
+
+### D-605 — T-704: the mock's settings-facts import gets its durable record — the first ipc→components-direction edge named legal (the only restricted-imports gate is the test-only-modules rule), the second-consumer trigger written, D-590's "THIRD spelling survives" claim closed — 2026-12-13
+
+**Problem.** The 2026-12-13 DRAFT triage took the mock-IPC review
+follow-up as a micro-md recording task (source: both review rounds'
+P3-3; the owner's ruling — record the trigger, not rule on the
+boundary). Verified on HEAD 3d6b9ec by the triage and re-verified
+first-hand on this worktree's base 6cb1f69: the dev-only mock IPC
+backend (`src/ipc/mock/commands.ts`) imports
+`NAME_LIMIT`/`LABEL_LIMIT`/`DESCRIPTION_LIMIT` from
+`src/components/projects/settings-facts` (:110-114; T-690, commit
+17ea59c) — the FIRST edge in the ipc→components direction (grep over
+`src/ipc/` for imports of `components/`: this file, this import
+only). Nothing forbids it: the eslint config's single
+restricted-imports gate is the test-only-modules rule
+(`eunomia/test-only-modules`, eslint.config.js:134-158, D-450/T-510;
+the `testOnlyModules` list is `['mount-app', 'warn-filter']`, :26 —
+settings-facts is not on it), so the import lints green. The trigger
+lived nowhere durable: the review reports are /tmp files, and
+D-590's own text still claims the mock "survives deliberately
+deferred" (false since 17ea59c — the dated closing annotation now
+sits beside that sentence).
+
+**Reading (rule 1).** The edge is recorded as legal, not routed
+around: the mock mirrors the §6.9 validators and reads the same
+constants the production validators read — T-690's own comment
+(commands.ts:101-109) rejects an ipc-layer re-export bridge because
+it would carry the same mock→components edge one file over while
+this file is the constants' only ipc consumer; a raised Rust limit
+now propagates through one mirror (the parity pin reddens, the
+mirror updates, the mock follows). The single-consumer posture is
+today's fact, not a rule: the structural question (an eslint
+import-boundary rule) stays open until the trigger fires.
+
+**Trigger (the record's payload, verbatim).** «второй
+ipc-потребитель limit-констант → вынос констант в слой-нейтральный
+модуль» — a SECOND ipc consumer of the limit constants appearing
+means the constants move to a layer-neutral module (out of both
+`src/ipc/` and `src/components/`); whether to also raise an eslint
+import-boundary rule at that point is the owner's decision at
+trigger time.
+
+**Out of scope (the card's exclusions).** The constants themselves,
+the parity spec, the eslint config.
+
+**Checks.** md-only diff (this file: one entry appended + one dated
+annotation inside D-590): test suites NOT run per the md discipline
+(owner rulings 2026-11-22 / 2026-12-13, D-579); `pnpm run
+format:check` green (exit 0). Oracles: `rg -n 'слой-нейтральный'
+DECISIONS.md` → ≥1 (the trigger, quoted as issued); `rg -n
+'survives' DECISIONS.md` → the D-590 sentence with the dated closing
+annotation beside it; the branch diff touches DECISIONS.md only.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-13;
+APPROVE — 0×P0, 0×P1, 0×P2, 1×P3; report
+/tmp/opencode/review-t-704-r1.md). The reviewer re-verified
+first-hand: the single-commit DECISIONS.md-only diff (63 insertions),
+both oracles, the trigger's word-for-word match to the card, the
+cited coordinates (commands.ts:101-114; eslint.config.js:26,
+:134-158), 17ea59c's subject and ancestry, the first-edge uniqueness,
+the no-other-boundary-rule claim, the D-180 addendum-shape match, and
+the green prettier state. Test audit: nothing to audit — the diff
+carries no tests (md-only). One finding, declined with reason:
+**P3-1 (DECLINED — recorded)** — the trigger quote sits hard-wrapped
+mid-phrase, so a whole-phrase grep (`rg 'второй ipc-потребитель'`)
+finds nothing; the task's own oracle («слой-нейтральный») is intact
+and greppable, a one-line 82-char quote would break the file's
+~78-80-col prose-wrap idiom, and the reviewer itself marked the fix
+optional ("leave it as is") — word-level quoting is the convention
+here. One round per the md-only ruling; the review phase is complete.
