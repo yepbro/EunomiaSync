@@ -96406,3 +96406,84 @@ the reviewer's proposed naming comment above :8 is declined inside
 this task's frozen one-line scope and recorded here instead. Both go
 back to the main session as follow-up cards per the board rules; the
 review text rides in this amended commit.
+
+### D-600 — T-691: the bench crate's fixtures comment names the real package — `cargo bench -p eunomiasync-load` → `-p eunomia-load`, the T-678 review's P3-3 typo retired — 2026-12-13
+
+**Problem.** A pre-existing typo (source: T-678's review round 1,
+finding P3-3 — the record quotes it verbatim as historical trail and
+it is NOT fixed there; the 2026-12-13 DRAFT triage accepted the
+follow-up as T-691, the owner's ruling — a one-token docs fix). The
+card verified it on HEAD 44656b0; re-verified on this worktree's base
+607685a: `benches/eunomia-load/Cargo.toml:28`, the `[features]`
+section's fixtures-enablement comment, invited `cargo bench -p
+eunomiasync-load` — no package of that name exists (the package is
+`eunomia-load`, the directory name; the comment's own next line :29
+invites `cargo test -p eunomia-load` correctly). The command as
+written fails ("package ID specification `eunomiasync-load` did not
+match any packages"). Docs-only: the comment's enablement mechanics
+(the self dev-dependency auto-enablement, T-609/D-588/D-101) are
+accurate and stay; out of scope likewise: the crate code and the
+T-678 record's quote of the typo (a historical citation, not a live
+claim).
+
+**Solution.** One token at :28: `eunomiasync-load` → `eunomia-load`
+(four characters dropped — the card's «односимвольная правка» reads
+as one token; the card's own oracle is the grep below). Comment-only
+diff in a non-md text file → the md discipline per the 2026-11-22
+owner ruling (harmonized 2026-12-13, D-579): test suites are NOT run —
+stated, not executed (no code, no .rs doc-comment, no specta surface
+in the diff; cargo fmt --check does not reach Cargo.toml comments);
+format checks still apply; ONE review round.
+
+**Oracle.** The typo grep is its own literal oracle (before — 2 hits:
+the comment :28 plus the T-678 quote; after — 0 in the bench crate);
+no mutation needed, the edit is the asserted fact (bench crate
+1 → 0). Repo-wide the pattern survives only as citations inside
+DECISIONS.md — the T-678 quote at :95719 plus this entry's own
+mentions: `rg -l` names exactly one file, DECISIONS.md, and the
+mention count moves with this record's own prose, so it is stated by
+class, not by number (scoped per the T-678 record's own P3-2
+precedent: an "exactly one hit" figure here was the pre-append
+measurement, and once this entry landed its own text re-quotes the
+typo). None is a live claim: the only command-bearing occurrence in
+the tree outside citations is the fixed :28. Exit-code gated,
+synchronous: `rg -n 'eunomiasync-load' benches/` exits 1 —
+no match is the assertion; `pnpm run format:check` exits 0. The
+Problem's failure quote is probe-proven: `cargo pkgid -p
+eunomiasync-load` exits 101 ("error: package ID specification
+`eunomiasync-load` did not match any packages"), while
+`cargo pkgid -p eunomia-load` exits 0 (resolves to
+`.../benches/eunomia-load#0.1.0`).
+Logs: /tmp/opencode/t-691-{bench-scan.txt,repo-scan.txt,
+format-check.log,pkgid-typo.log,pkgid-real.log}.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-13;
+REQUEST_CHANGES — 0×P0, 0×P1, 1×P2, 1×P3; report
+/tmp/opencode/review-t-691-r1.md). The reviewer verified first-hand:
+the patch identity (`git show 3f7c859` ≡ `607685a..HEAD`, PATCHES
+IDENTICAL), the word-diff of the comment edit (the sole delta is the
+one token; every context line untouched; the file stays 107 lines),
+the DECISIONS.md edit as a pure append (one hunk, 0 deletions; the
+T-678 quote read in place and unchanged), the greps (bench-crate scan
+exit 1; repo-wide hits all DECISIONS.md citations, including
+`--hidden --no-ignore`), prettier (format:check exit 0; prettier
+cannot parse TOML, so the hook's sweep skips the manifest —
+consistent with this entry's fmt note), the commit message (69
+chars, no Cyrillic), and the D-600 hygiene (exactly one header; the
+D-101/D-109/D-588 anchors exist; the Cyrillic card-quote precedent
+accepted). Both findings folded into this amended commit: the P2 —
+the pre-fix Oracle section had pinned a repo-wide "exactly one hit"
+measured before this entry existed, and the committed tree
+contradicted it (this record's own text re-quotes the typo) —
+restated by class (`rg -l` names exactly one file, DECISIONS.md;
+mention counts move with prose; none a live claim), the exact defect
+class the T-678 record's own P3-2 already taught. The P3 — the
+verbatim cargo failure quote had no saved probe — closed with a real
+probe pair (pkgid on the typo name exits 101 with the quoted
+message; pkgid on the real name exits 0, resolving to
+benches/eunomia-load#0.1.0; both logs added to the Logs line). The
+reviewer's own count figure ("7 hits") itself drifted once the fix
+added a probe mention — the class form was chosen precisely to
+survive that. Test audit: vacuous as briefed (no test in the diff).
+No second round per the md-only ruling; the review phase is
+complete.

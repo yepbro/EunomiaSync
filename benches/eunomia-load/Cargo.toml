@@ -25,7 +25,7 @@ default = []
 # this crate as an empty lib; only the crate's test/bench targets
 # resolve dev-dependencies and see the real one). The only automatic
 # enablement is the self dev-dependency below (the eunomia-fs
-# precedent, D-101), so `cargo bench -p eunomiasync-load` and
+# precedent, D-101), so `cargo bench -p eunomia-load` and
 # `cargo test -p eunomia-load` — and the workspace's test and clippy
 # runs — build the harness with the feature on, no command-line flag
 # needed (ci.yml's and perf.yml's plain invocations stay as they
