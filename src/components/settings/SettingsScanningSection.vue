@@ -3,8 +3,8 @@
 // D-05): the depth number LIVE through the shared M4 field
 // (SettingNumberField.vue) and the excluded folder names as an
 // EDITABLE chip list — DEF-001's own sentence: "add with the button or
-// Enter, remove with the chip's cross; empty values and duplicates are
-// rejected".
+// Enter, remove with the chip's cross; empty values, duplicates, and
+// values longer than 256 characters are rejected".
 //
 // THE FOLD TARGET: the section renders and commits whole scan groups,
 // no state beyond the add row's typed text — every edit emits the next
