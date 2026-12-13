@@ -77,11 +77,14 @@
 ///
 /// One variant on purpose: the channel set is closed at one, and the
 /// type says so. The plugin's 2.14.1 API has no channel mechanism (see
-/// the module docs), so this type is the app-side truth — the About
-/// line's channel name (UPD-005) and any future channel-aware logic
-/// read it from here instead of a bare string.
+/// the module docs), so this type is the app-side truth — when
+/// channel-aware logic arrives, it reads the fact from here instead
+/// of a bare string. Nothing reads it today: UPD-005's About channel
+/// line landed as static catalog text (T-212/D-326 reading 2) and
+/// renders a bare locale string, so the only consumers are the test
+/// pins.
 #[allow(dead_code)]
-// constructed only by tests today; UPD-005's About line (T-212/T-213's card) is the future production consumer (the sync/phase2.rs/phase4.rs future-card precedent)
+// constructed only by updater_tests today (the_only_channel_is_stable pin): UPD-005's About channel line landed as static catalog text (T-212/D-326 reading 2) and reads this module not, so no production reader exists — the live pin over the closed one-variant shape is the justification
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UpdateChannel {
     /// The one channel this app ships: `stable` (REL-004). Its feed is
@@ -92,7 +95,7 @@ pub(crate) enum UpdateChannel {
 impl UpdateChannel {
     /// The channel's name as spec text spells it (UPD-005's "Update
     /// channel: stable" About line; REL-004's channel table row).
-    #[allow(dead_code)] // UPD-005's About line (the UI card's) is the future consumer; pinned by updater_tests.rs today
+    #[allow(dead_code)] // no production caller: pinned by updater_tests.rs (the_only_channel_is_stable); the About channel line landed as static catalog text (T-212/D-326), never a reader of this type
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Stable => "stable",
@@ -113,7 +116,7 @@ impl UpdateChannel {
 /// this URL (the plugin reads its endpoints from there, not from here);
 /// `config_tests.rs` pins the two against each other, so they cannot
 /// drift apart.
-#[allow(dead_code)] // the plugin reads the endpoint from tauri.conf.json; the About line (UPD-005) is the future production reader — today this constant is the module-owned truth the config pin checks against
+#[allow(dead_code)] // the plugin reads the endpoint from tauri.conf.json and no production code reads this constant — it is the module-owned truth the config pin (config_tests.rs) checks the conf's endpoints against; the About line (UPD-005) landed as static catalog text (T-212/D-326) and is not a reader (the pin's dependence is mutation-proven: deleting this constant fails the tests' compilation)
 pub(crate) const STABLE_ENDPOINT: &str =
     "https://github.com/yepbro/EunomiaSync/releases/latest/download/latest.json";
 

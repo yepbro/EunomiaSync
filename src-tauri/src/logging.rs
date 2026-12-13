@@ -2469,7 +2469,7 @@ pub(crate) enum RetentionLine {
 /// [`sync_run_degraded`] event (derived `Debug` — which the
 /// dead-code lint deliberately ignores, hence the allow).
 #[derive(Debug)]
-#[allow(dead_code)] // read through the event's Debug rendering; tested today
+#[allow(dead_code)] // read through the event's Debug rendering; constructed only by phase 4's journal swallow (no test constructs it — the suite pins the report's emptiness)
 pub(crate) enum JournalLine {
     /// A per-project `sync.project_result` entry could not be
     /// journaled.
@@ -3209,10 +3209,13 @@ pub(crate) fn dirty_emit_failed(error: &tauri::Error) {
 /// outcomes in the `action_log` journal, mirrored commit-aware
 /// through the mirror buffer (D-051/D-228), plus the `sync_*`
 /// diagnostic facets, and the phase-2 backups record
-/// theirs in `backup_records` rows — so the prospective consumers are
-/// the pending file-operation producers outside the sync journal (the
-/// variant library tasks, `backup_restore`/BKP-007). The first such
-/// producer either adopts this helper (removing the `allow`) or
+/// theirs in `backup_records` rows. The variant-library commands
+/// landed the same way (a restore is a row transition journaled as
+/// `Action::VariantRestored`, no target-file write), so the remaining
+/// prospective consumer is the pending producer of a target-file
+/// write outside the sync journal (`backup_restore`/BKP-007 —
+/// explicitly pending, the `commands.rs` gate comment). The first
+/// such producer either adopts this helper (removing the `allow`) or
 /// consciously retires the primitive by its own ruling.
 // SEC-008: no content parameter, by design — see `file_event` docs.
 #[allow(dead_code)]
@@ -3236,10 +3239,12 @@ pub(crate) fn file_event(op: FileOp, path: &Path, entity_id: Option<u64>) {
 /// strings) keeps these operations' *paths* safe too.
 ///
 /// Same status as [`file_event`]: tested today, unused in production
-/// (D-163). The landed sync/backup producers routed around it (the
-/// journal and `backup_records`), leaving the `Synced`/`BackedUp`
-/// members already superseded — the adopt-or-retire ruling decides
-/// their fate along with the enum's.
+/// (D-163). Every landed producer routed around it — sync and the
+/// phase-2 backups (the journal and `backup_records`), and the
+/// variant-library commands (row transitions journaled through
+/// `action_log`, no target-file write) — leaving the `Synced`/
+/// `BackedUp` members already superseded; the adopt-or-retire ruling
+/// decides their fate along with the enum's.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileOp {

@@ -95981,3 +95981,240 @@ anchor pointed at the `"dep:tempfile",` line instead of the two library
 edges (the declaration is :33, the edges :35-36; blame shows no drift) —
 is folded into this amended commit: the citation now reads
 `:15/:35-36`.
+
+### D-595 — T-686: the app-shell `allow(dead_code)` audit — all nine sites kept with load-bearing allows (the compiler's own census), the three updater "future consumer" claims retired as false (UPD-005 landed as static catalog text, D-326), the two line-enum comments made test-honest, the D-163 docs updated for the landed variant library, and `SessionPaths::len` joins the shell's existing `#[cfg(test)]` seams — 2026-12-13
+
+Problem: T-609/D-588's dead-surface audit applied to the app shell —
+D-588's "Scope — kept out" list named "the ten app-side
+`allow(dead_code)` sites (src-tauri production files outside this
+task's window)"; the triage census on HEAD 44656b0 found exactly
+NINE sites in three files (updater.rs:83, :95, :116; logging.rs:2443,
+:2472, :3218, :3243, :3258; session_paths.rs:112 — grep-verified:
+no other `allow(dead_code)` exists under `src-tauri/src`). Each
+site's comment states its own status, but the statuses had not been
+verified since the 2026-12-10 audit, and one landing since then
+changes three of them.
+
+Readings verified before any edit (rule 2; every fact below was
+probed on this worktree at 44656b0, not assumed):
+
+- **The compiler's census: every one of the nine allows is
+  load-bearing.** Probe: all nine `#[allow(dead_code)]` lines
+  deleted, `cargo check -p eunomia-sync` (the plain lib build) —
+  exactly ten `dead_code` warnings fire, one per item plus the two
+  field-level ones: `method len is never used` (session_paths.rs),
+  `fields kind, record_id, and path are never read`
+  (RetentionLine), `field code is never read` twice (JournalLine's
+  two variants), `function file_event is never used`,
+  `enum FileOp is never used`, `method as_str is never used`
+  (FileOp's), `enum UpdateChannel is never used`,
+  `method as_str is never used` (UpdateChannel's), and
+  `constant STABLE_ENDPOINT is never used`. Zero items turned out
+  production-consumed (the false-in-the-other-direction case the
+  card allowed for never occurred); every allow suppresses a real
+  warning and comes back. Files restored byte-identical (`cmp`)
+  after the probe.
+- **UPD-005's About line landed — as static catalog text, not a
+  reader.** `AboutDialog.vue:175-176` renders the channel row from
+  the locale file (`locales/en/about.json`: `channelValue` = "stable
+  — signed updates via the Tauri updater from GitHub Releases"),
+  `AboutDialog.spec.ts` pins the rendered string, and the wire
+  carries no channel field (bindings.ts has none). This is the
+  recorded owner ruling D-326 (T-212) reading 2: the Update channel
+  line is STATIC, "the D-27 posture; the catalog's landed wording is
+  the prototype's rendering". Consequence: the three updater
+  comments that name "UPD-005's About line (…)'s card" as the FUTURE
+  production consumer of `UpdateChannel`/`as_str`/`STABLE_ENDPOINT`
+  are now false in the precise sense that the named future arrived
+  and consciously chose catalog text. The claims "no production
+  reader exists today" remain true on all three sites (the only
+  consumers are the pins).
+- **The pins are alive.** `updater_tests.rs:160-183`
+  (`the_only_channel_is_stable`) pins `UpdateChannel::Stable.as_str()
+== "stable"`; `config_tests.rs:2260` pins the real
+  `tauri.conf.json` `plugins > updater > endpoints` against
+  `[crate::updater::STABLE_ENDPOINT.to_string()]` (the conf carries
+  exactly that one URL — re-read today). Per the card's boundary,
+  pinned items are not deleted; only the allow justifications are
+  re-verified.
+- **RetentionLine/JournalLine are production-alive with Debug-only
+  field reads.** Constructed in production by phase 4
+  (`sync/phase4.rs:398/410/413` for RetentionLine's all three
+  variants; `:471/:504` for JournalLine's two); the only field reads
+  are the derived-`Debug` renderings in `sync_run_degraded`
+  (`?retention`/`?journal`, logging.rs:2515-2516), which the
+  dead-code lint deliberately ignores — hence the allows, exactly as
+  the comments claim. "tested today" is TRUE for RetentionLine
+  (`sync_phase4_tests.rs:1730` constructs `KeepUnreadable`;
+  `:957-975` drives the REAL `sync_run_degraded` through WarnCapture
+  and pins the rendering — the record id in, the hostile cell out)
+  and FALSE for JournalLine: no test constructs it, and the suite
+  only ever sees the empty report (`:598` `is_empty`; `:959` passes
+  the empty slice through the event) — the comment's tail said
+  "tested today" and now states the verified fact.
+- **D-163's adopt-or-retire trigger has NOT fired.** The target-file
+  write census splits by the two atomic fronts: the sync write rides
+  `write_target_file_anchored` (supplied at `sync/run.rs:191`,
+  inside the journaled run), and the whole-buffer
+  `write_target_file` has exactly one production caller,
+  `backups.rs:556` — BKP-012's export of a stored copy to a
+  dialog-named destination. That export is a landed file write
+  outside the sync journal in the literal sense, but not the write
+  D-163's trigger names: the trigger is about the project's §5.5
+  target path (the write the sync journal structurally covers),
+  while the export goes to a user-chosen path no `FileOp` matches —
+  the reading is stated here so it can be overruled.
+  `variant_restore` (variants.rs:926-965) is a row transition
+  journaled as `Action::VariantRestored` through `action_log`, no
+  file write; BKP-007 is explicitly pending (the commands.rs gate
+  comment, "P1 `backup_restore` as they land"). `file_event` keeps
+  zero production callers; its one caller is the SEC-008 contract
+  test (logging.rs:3925-3926, post-edit numbering). But D-163's
+  doc phrasing "the pending file-operation producers (the variant
+  library tasks, backup_restore)" is stale in its first half: the
+  variant-library commands HAVE landed (variant_create/delete/get/
+  restore/set_main in the command table) and routed around
+  `file_event` exactly like sync did — the remaining named
+  prospective producer is BKP-007 alone. The docs say so now;
+  D-163's ruling itself (adopt or consciously retire, the first
+  target-file-write producer decides) stands untouched, and this
+  landing strengthens its retirement reading should BKP-007 also
+  route around the primitive.
+- **`SessionPaths::len` is an in-crate test seam.** Zero production
+  readers; every caller is test-side — the module's own
+  `#[cfg(test)]` tests (now at `:323`, `:335`) and the `ipc_tests`
+  suite's `session_len` seam (`ipc_tests.rs:5565-5570`,
+  `app.state::<SessionPaths>().inner().len()`; six call sites:
+  `:5611`, `:5682`, `:5784`, `:5799`, `:5832`, `:6576`). The old
+  comment's quoted fact — "a cancelled dialog pick … does not grow
+  the list" — was TRUE, and the executor's first census missed it:
+  `a_cancelled_pick_answers_null_and_remembers_nothing`
+  (`ipc_tests.rs:5791`) asserts exactly that through the len-backed
+  helper (`assert_eq!(session_len(&app), 0, "a cancelled pick is
+remembered for nobody")`, `:5798-5801`); the grep pattern
+  (`.len()` over the session_paths files) missed the `.inner().len()`
+  indirection living in another file. The seam disposition itself is
+  unaffected — every caller is `cfg(test)` — and the rewritten
+  comment now names both caller sets instead of quoting one test.
+
+Solution (the per-site dispositions; the D-588 three-way model,
+applied to the shell):
+
+| #   | Site                 | Item                    | Disposition                                                                                                                                                                                                                                                                       |
+| --- | -------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | updater.rs:83        | `UpdateChannel`         | kept-justified: live pin (`the_only_channel_is_stable`); allow stays (test-only construction fires the lint); comment rewritten — the "future production consumer" claim retired, the type stays the module-owned typed form of REL-004's one-channel fact, alive through its pin |
+| 2   | updater.rs:95        | `UpdateChannel::as_str` | kept-justified: same pin; comment rewritten to the same fact                                                                                                                                                                                                                      |
+| 3   | updater.rs:116       | `STABLE_ENDPOINT`       | kept-justified: the config pin (config_tests.rs:2260), mutation-proven below; comment rewritten — no production reader, the module-owned truth the config pin checks against, the About line never a reader                                                                       |
+| 4   | logging.rs:2443      | `RetentionLine`         | kept; allow load-bearing (field-level warnings); comment verified accurate — untouched                                                                                                                                                                                            |
+| 5   | logging.rs:2472      | `JournalLine`           | kept; allow load-bearing; comment tail corrected: constructed only by phase 4's journal swallow, read through the event's Debug rendering, never test-constructed                                                                                                                 |
+| 6   | logging.rs:3218      | `file_event`            | kept (D-163's keep ruling stands, trigger verified not fired); doc refined — the variant-library commands landed on the journal route, BKP-007 is the remaining named prospective producer                                                                                        |
+| 7   | logging.rs:3243      | `FileOp`                | kept; doc refined the same way (`Synced`/`BackedUp` still superseded, fate rides the adopt-or-retire ruling)                                                                                                                                                                      |
+| 8   | logging.rs:3258      | `FileOp::as_str`        | kept; doc accurate ("the word the log line carries") — untouched                                                                                                                                                                                                                  |
+| 9   | session_paths.rs:112 | `SessionPaths::len`     | seam-gated: `#[allow(dead_code)]` replaced by `#[cfg(test)]` (the D-588 seam posture, `ExtraFileLines::is_empty`'s precedent — the item compiles into test builds only, where its callers make it alive); comment rewritten to the real tests                                     |
+
+No deletions: the card's "dead → delete" branch found no occupant —
+every site is either production-alive (Debug-only reads), pinned, or
+a ruled test seam. The grep oracle after the change: eight
+`allow(dead_code)` sites remain under `src-tauri/src` (one less than
+the nine), each with a verified justification; `len` no longer
+appears in it.
+
+Mutation (the card's acceptance oracle, demonstrated before the
+edits): `STABLE_ENDPOINT` deleted from updater.rs →
+`cargo check -p eunomia-sync --tests` exit 101 with
+`E0432: unresolved import crate::updater::STABLE_ENDPOINT` at
+updater_tests.rs:94 and `E0425: cannot find value STABLE_ENDPOINT in
+module crate::updater` at config_tests.rs:2260 — both pins red; the
+constant restored, the file verified byte-identical by `cmp`. The
+pin's redness is a compile error, the strongest form: the pins
+cannot even be built without the constant, so the "module-owned
+truth the config pin checks against" justification is not prose.
+
+Falsifiability of the probe itself: the ten-warning list above is
+the expected-oracle for "all nine allows are load-bearing" — had any
+item failed to warn, its allow would have been simply removable (the
+card's false-claim case) and the site re-dispositioned.
+
+Checks: `CARGO_BUILD_JOBS=2 cargo fmt --all -- --check`;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D
+warnings`; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` (the updater pins must stay green);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` (D-195);
+`cargo deny check` (no new ignores); `pnpm run format:check`. No
+specta surface touched: all nine items are `pub(crate)`, none
+carries `#[derive(Type)]`, and bindings.ts carries no channel — no
+bindings export owed. One commit before the single flash review
+round.
+
+Follow-up for the board (the orchestrator cards it; reported, not
+decided): the About channel line's "stable" and
+`UpdateChannel::Stable.as_str()` are two spellings of REL-004's one
+fact with NO cross-stack pin — the frontend spec pins its own copy,
+the Rust test pins the other, and nothing ties them, so the drift
+D-229's single-source design feared is now structurally possible
+(the type's D-326-documented fate — adopted onto the wire, pinned
+cross-stack packaging-pins-style, or consciously retired — is an
+owner decision among exactly those three options).
+
+Honest boundaries: the census and both probes are point-in-time on
+44656b0 plus this diff; line numbers drift, the rules are the
+content. The D-163/BKP-007 "pending" status is read from the code
+(the gate comment, the command table) — the board itself is not
+re-checked (executor subagents do not touch it). The `#[cfg(test)]`
+seam swap on `len` is the one disposition the card's two-branch text
+did not name explicitly; it follows D-588's merged model (the task
+card's declared образец) and the brief's census method, and is
+flagged here for the owner to override if the keep-with-allow shape
+is preferred.
+
+Round-1 review addendum (deepseek-v4.1-flash, VERDICT: NEEDS-FIXES,
+no P0; 2 × P1, 2 × P2, 4 × P3; the test audit passed all four
+checks and the reviewer re-ran the whole chain green; every finding
+taken in the amend):
+
+- **P1-1 (taken):** the executor's `len` census was wrong in both
+  directions — the callers are NOT only this module's tests (the
+  `ipc_tests` suite's `session_len` seam at `ipc_tests.rs:5565-5570`
+  has six call sites), and the old comment's "cancelled dialog pick"
+  quote was TRUE (the test asserts exactly that through the
+  len-backed helper), not "matching no test in the tree". The
+  comment and the bullet above state the corrected census; the
+  `#[cfg(test)]` disposition is unchanged (all callers are
+  `cfg(test)`).
+- **P1-2 (taken):** the `UpdateChannel` item doc still claimed "the
+  About line's channel name … read it from here" — contradicting the
+  rewritten allow justification three lines below. The doc now
+  states the pin-only status.
+- **P2-1 (DEFERRED, frozen zone):** `ARCHITECTURE.md`'s Logging
+  section still names the variant library as a pending prospective
+  `file_event` consumer — the md twin of the staleness this commit
+  retired in `logging.rs` (the same D-163 follow-up class T-291
+  once fixed there). The file is outside this task's window (a
+  parallel task owns it), so the fix is reported to the
+  orchestrator for a follow-up card, not made here.
+- **P2-2 (taken):** "the shell's first `#[cfg(test)]` seam" in the
+  title was false — `scan.rs` already gates its own `len` on
+  `#[cfg(test)]` (its doc even cites "the `SessionPaths::len`
+  shape"), with `dirty_recalc.rs` and `file_watch.rs` carrying
+  further pre-existing shell cfg(test) items; the title now says
+  "joins the shell's existing `#[cfg(test)]` seams", and the
+  session_paths comment cites the `scan.rs` twin instead of the
+  core-crate `ExtraFileLines::is_empty` alone.
+- **P3-1 (taken in part):** the post-edit line citations were
+  re-anchored (`session_paths` `:323`/`:335`, the contract test
+  `logging.rs:3925-3926`). One reviewer sub-claim was itself
+  inaccurate and verified against the code before "fixing": the
+  `?retention`/`?journal` Debug fields sit at `logging.rs:2515-2516`
+  (the `.len()` fields are at `:2512-2513`), so that citation stood.
+- **P3-2 (taken):** the write census now names the two atomic fronts
+  (`write_target_file_anchored` at sync vs the whole-buffer
+  `write_target_file` at the BKP-012 export) and states the §5.5
+  reading that keeps the export outside D-163's trigger, so it can
+  be overruled.
+- **P3-3 (taken):** the probe list's broken inline code span and
+  column-0 continuations rewrapped.
+- **P3-4 (no repo change):** the review brief's aside "prettier
+  reformatted DECISIONS.md" was imprecise — prettier aligned the
+  newly appended table lines only (numstat stays purely additive
+  because every touched line is new); no committed text claims
+  otherwise.

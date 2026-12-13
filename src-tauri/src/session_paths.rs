@@ -104,12 +104,17 @@ impl SessionPaths {
             .any(|picked| eunomia_fs::paths::path_key(picked).is_ok_and(|keyed| keyed == key))
     }
 
-    /// How many folders this session has picked — the observable size
-    /// the tests assert ("a cancelled dialog pick … does not grow the
-    /// list"); no production code reads it, hence the allow (the
-    /// `file_event` shape: the test suite is the consumer that keeps
-    /// this honest until a screen reads the list).
-    #[allow(dead_code)]
+    /// How many folders this session has picked — the tests'
+    /// observability seam over the allowlist's size: the size facts
+    /// the suite pins are that a cancelled dialog pick does not grow
+    /// the list (the `ipc_tests.rs` `session_len` seam), that picking
+    /// the same folder twice is one entry, and that a fresh session
+    /// is empty. No production code reads it, so it compiles into
+    /// test builds only (the D-588 seam posture — `scan.rs`'s own
+    /// `len` carries the same shape); a screen reading the list
+    /// would land the item with the `#[cfg(test)]` removed, not with
+    /// an allow kept.
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.locked().len()
     }
