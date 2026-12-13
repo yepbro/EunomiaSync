@@ -94299,3 +94299,185 @@ D-541 cross-reference taken:
   cannot catch a regression to a hand-written literal (identical
   value — the same T-604 limit), and the literal arm's one-line doc
   stays unwritten (the cfg-gate comment above the block covers it).
+
+### D-585 — T-676: tsconfig.e2e.json pinned by a spec — the include glob, the exclude absence and the five D-529 strictness flags held against the shipped bytes, both mutation classes proven red — 2026-12-12
+
+**Problem (the T-588 round-2 follow-up).** The D-529 gate — `pnpm
+typecheck` compiling the Playwright suites as a second tsconfig
+project (`vue-tsc --noEmit -p tsconfig.e2e.json`) — was proven
+falsifiable by a planted type error (the old chain exit 0 → the new
+exit 2), but the CONFIG the gate runs had no red oracle of its own.
+The failure modes, stated precisely (round-1 review corrected the
+first draft's claim here): a TOTAL `include` glob loss is caught by
+accident — `tsc` itself fails the chain with TS18003, "No inputs were
+found in config file" (chain-verified: `include: []` → typecheck exit 2) — but the shapes the compiler ACCEPTS redden nothing: a narrowed or
+re-spelled `include` that still resolves some inputs
+(`include: ['e2e/a11y-main.spec.ts']` compiles 1 of 20 files and the
+chain exits 0 — chain-verified), an `exclude` entry removing part of
+the e2e tree (compiler-API verified on the installed TypeScript
+6.0.3: excluding ONE spec leaves 19 files and ZERO config errors;
+only a total exclude trips TS18003), or a strictness flag flipped or
+dropped. None of those redden anything today.
+
+**The pin (`src/tsconfig-e2e.spec.ts`).** Colocated at the src root
+(D-367's ruling: no src/ subdirectory owns a repo-root config; vitest
+collects only `src/**/*.spec.ts`). The config is read FROM ITS SOURCE
+— `node:fs` `readFileSync` through the `new URL(relative,
+import.meta.url)` indirection (the version-pin/packaging-pins house
+pattern; vite would rewrite a literal URL into an asset reference) —
+and parsed with `JSON.parse`: the file is shipped comment-free, so a
+JSONC comment added later reddens the pin with a loud load-time parse
+error (the SyntaxError names the JSON position, the failing spec file
+names itself), never a silent stale read. Three oracles, all spec
+literals (the D-529 ruling's spellings, not a mirror of the file):
+
+- `include` CONTAINS `e2e/**/*.ts` — membership, not equality: more
+  globs may join, the e2e glob may not leave, no narrower or
+  re-spelled set may quietly replace it;
+- `compilerOptions` carries `strict`, `noUnusedLocals`,
+  `noUnusedParameters`, `noFallthroughCasesInSwitch` and `noEmit`,
+  each EXACTLY `true` as written — the five literals the card scopes
+  the oracle to (round 2 stated the limit: strict MODE itself can
+  still be weakened by sibling strict-family flags set false
+  alongside — `noImplicitAny: false` et al. keep all five literals
+  true with zero diagnostics — and a broader strict-family oracle is
+  the reported follow-up, not this pin's claim). `noEmit` is
+  load-bearing beyond lint posture: without it a bare
+  `tsc -p tsconfig.e2e.json` emits `e2e/*.js` + `.d.ts` beside the
+  specs and Playwright's default `testMatch` collects the emitted
+  copies as a second run of every suite (D-529's review round 1);
+- `exclude` and `extends` stay ABSENT — `exclude` filters the compiled
+  list after `include` and a partial exclude is chain-invisible (the
+  probe below); `extends` inherits a base's `exclude` wherever the
+  derived config omits it (the probe below). `files` is deliberately
+  NOT pinned: it MERGES with `include` (verified: the glob plus
+  `files: ['package.json']` compiles 21 files) — it can only add,
+  never un-compile.
+
+The readers throw naming the loss on degraded shapes (a missing key,
+a non-object section, a non-array or non-string-array field), and
+that throw contract is exercised directly on synthetic inputs — the
+eslint-config.spec.ts house style. Out of scope: the gate/chain
+itself (D-529, merged), the src tsconfig projects, and
+`playwright.config.ts` (its own card). The config file itself is NOT
+modified — the pin protects it as shipped.
+
+**Falsifiability (rule 4 — verified by runs):** M-A and M-B before the
+first commit; M-A2 and M-C during the round-1 fix phase (they red the
+oracles round 1 added); M-D during the round-2 fix phase. All reverted
+byte-identically (`git checkout`), config back to
+`include: ["e2e/**/*.ts"]`, tree clean.
+
+- M-A, the include-glob removal: `include: []` → the targeted run
+  exited 1 ("the include lost 'e2e/**/*.ts'"); reverted
+  byte-identically, green again. The same mutation at chain level
+  exits 2 with TS18003 — the pin's M-A red demonstrates the ORACLE
+  firing; TS18003 is the accidental second guard.
+- M-A2, the shape TS18003 cannot see: `include` narrowed to one spec —
+  chain exit 0 (gate green, 1 of 20 files compiled), pin red on the
+  literal membership ("a narrowed or re-spelled include keeps the gate
+  green while silently dropping the e2e tree").
+- M-B, the strict-flag flip: `strict: false` → exited 1 ("lost
+  \`strict: true\` from the D-529 strict block: expected false to be
+  true"); reverted byte-identically, green again.
+- M-C, `exclude` added (`['e2e/smoke.spec.ts']`): exited 1 ("gained an
+  \`exclude\` key — ... extend this pin deliberately instead");
+  reverted, green again. The underlying loss shape (one spec excluded →
+  19 files, ZERO config errors) was first demonstrated by the round-1
+  reviewer's in-memory mutation matrix (their M-G) and re-verified in
+  this session via the compiler API on the installed TypeScript 6.0.3.
+- M-D, `extends` added (round 2): exited 1 ("gained a \`extends\` key
+  — it can silently un-compile e2e files beside the pinned include");
+  reverted, green again. The underlying inheritance hole — a base
+  config's `exclude` is inherited wherever the derived config omits it
+  — was demonstrated by the round-2 reviewer in memory and re-verified
+  first-hand in an isolated temp project: a derived config defining
+  only `include` compiled 1 of 2 files with zero config errors while
+  the base carried `exclude`.
+
+**Checks (exit codes; the diff is one new spec + this entry):**
+`pnpm run format:check` — 0; the targeted `vitest run` of the new
+spec — 0; `pnpm run typecheck` (vue-tsc + `-p tsconfig.e2e.json`) —
+0; `pnpm run lint` — 0. The vitest FULL suite: reproduced the
+D-577-recorded ActivityDialog pager load flake during the window's
+peak load (2 then 1 timeouts at the 5000 ms default under load
+average 11–12, sibling cargo/pnpm builds running — in a file this
+diff does not touch, passing solo 42/42 at the default timeout and
+again at `--testTimeout=20000`, the D-529 discriminator; a baseline
+run with this task's file parked passed green — a race, not a
+deterministic break; D-577 measured the mechanism as wall-clock under
+saturation and recorded the same reproduction the same day), then ran
+GREEN — 115 files / 3020 tests, exit 0 — both after the round-1
+amend and after the round-2 amend, at lower load. The per-file
+timeout raise stays the already-reported follow-up (D-526/D-577
+posture) — not this task's file to change.
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-12;
+APPROVE WITH FIXES — 0×P0, 0×P1, 1×P2, 3×P3).** The reviewer
+re-verified first-hand: all checks re-run green, plus a full-suite
+run (115 files / 3017 tests — GREEN at load ~5, confirming the flake
+posture above), an in-memory mutation matrix executing the spec's own
+transpiled code (baseline green; include [] / narrowed / key-removed,
+strict:false, noEmit dropped, compilerOptions removed, JSONC comment
+added — all red; `exclude` added — green: the finding below), and a
+compiler-API probe of the shipped config. Taken into the amended
+commit:
+
+- **P2-1 (taken)** — the recorded failure mode was wrong: a TOTAL
+  glob removal does NOT let the gate "pass vacuously" — tsc fails the
+  chain itself with TS18003 (the reviewer proved it via the compiler
+  API; the caveat that `vue-tsc`'s chain-level exit was not exercised
+  is closed first-hand in this session: `include: []` → `pnpm run
+typecheck` exit 2 with TS18003; the narrowed include → exit 0 with 1
+  of 20 files). The pin's real, valuable invariant is the shape the
+  compiler accepts — the narrowed/re-spelled include — and that is
+  what the header, the assertion message and this entry now claim;
+  the commit body corrected with the same wording.
+- **P3-1 (taken)** — "a loud parse error naming the file" overstated
+  the JSONC guard: JSON.parse's SyntaxError names the JSON position;
+  the failing spec file names itself in the load error. Reworded in
+  the header and here.
+- **P3-2 (taken)** — the readers' throw contract was exercised only
+  incidentally through the live config; two synthetic-input tests now
+  drive `section`/`stringArray` on degraded shapes (missing key, array,
+  null, non-array, non-string element), asserting the throw names the
+  loss — the eslint-config.spec.ts house style.
+- **P3-3 (taken)** — `exclude` was unpinned: adding
+  `exclude: [...]` kept both original assertions green (the reviewer's
+  M-G probe) while un-compiling e2e files; a partial exclude is
+  chain-invisible (verified: one spec excluded → 19 files, zero config
+  errors). A third oracle now asserts `exclude` stays absent.
+  `files` was probed and deliberately NOT pinned: it merges with
+  `include` (glob + `files: ['package.json']` → 21 files) and can only
+  add — no defeat vector.
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-12; APPROVE WITH
+FIXES — 0×P0, 0×P1, 2×P2, 1×P3).** The reviewer re-ran every check
+(full suite green, 115 files / 3020 tests), re-verified the
+@ts-expect-error cue via `vue-tsc --listFiles`, reproduced all
+recorded compiler-API numbers and probed new defeat vectors. No
+findings were rejected; two rounds complete the review phase (no
+third round). Taken into the amended commit:
+
+- **P2-1 (taken)** — `extends` bypassed the exclude oracle: a base
+  config's `exclude`/`files` is inherited wherever the derived config
+  omits it, and a base carrying exclude un-compiles e2e files with the
+  local JSON oracle-clean (reviewer-verified, then re-verified
+  first-hand in an isolated temp project: derived-with-include-only +
+  base-with-exclude → 1 of 2 files, zero config errors). The third
+  oracle now asserts BOTH `extends` and `exclude` stay absent
+  (M-D demonstrates the red).
+- **P2-2 (taken, the reviewer's scope-honoring option)** — the five
+  pinned literals do not pin strict MODE: sibling strict-family flags
+  set false alongside (`noImplicitAny: false` et al.) keep all five
+  literals true with zero diagnostics (reviewer-verified;
+  `strictNullChecks`/`alwaysStrict` flips DO redden the chain
+  themselves). Importing the compiler API to pin effective options
+  would break the node:fs house pattern and exceed the card's
+  five-flag scope, so the header and this entry now say "the five
+  flags exactly `true` as written" with the stated limit, and the
+  broader strict-family pin is reported as a follow-up card.
+- **P3-1 (taken)** — this entry's falsifiability labels collided (the
+  in-memory exclude probe was tagged "M-C (round 1)" while M-C named
+  the pin-reddening mutation); the labels now state when each
+  mutation ran and cite the reviewers' probes by their own names.
