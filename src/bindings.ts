@@ -778,11 +778,18 @@ export const commands = {
 	 *  reuse of `eunomia_fs::paths::check_project_available`, the crate
 	 *  untouched. The probes are blocking file I/O over live folders, so
 	 *  they run on the blocking pool **after** the transaction (SYS-001):
-	 *  a slow or dead folder never holds the database lock, and an
-	 *  unavailable folder is the entry's flag + reason — D-09's
-	 *  icon-and-text marking, never an error of the read (the sync
-	 *  re-checks before writing, and "Locate…"/"Archive" stay available
-	 *  actions on the entry's id).
+	 *  a slow or dead folder never holds the database lock. Since T-700
+	 *  each folder's probe runs on its OWN blocking task under the
+	 *  per-project budget (the D-576 mechanics: spawn all, then await —
+	 *  the read's wall time is ≈ the slowest probe, not the sum), and a
+	 *  folder whose probe never answers — a hard-mounted share that went
+	 *  away — degrades to the budget expiry's verdict: unavailable with
+	 *  the `probe_timed_out` spelling (the fifth reason class, a fact
+	 *  about the await), one warn per read records the degrade, the
+	 *  other entries keep their verdicts. An unavailable folder is the
+	 *  entry's flag + reason — D-09's icon-and-text marking, never an
+	 *  error of the read (the sync re-checks before writing, and
+	 *  "Locate…"/"Archive" stay available actions on the entry's id).
 	 * 
 	 *  `dirty` is the dirty service's last known verdict per project
 	 *  (MAIN-028's dot icon), read from the managed [`DirtyState`]
@@ -3710,8 +3717,12 @@ export type ProjectColumnEntry_Deserialize = {
 	/**
 	 *  Why [`ProjectColumnEntry::available`] is `false`, as the wire's
 	 *  own snake_case names of the D-084 verdicts (`missing`,
-	 *  `not_a_directory`, `not_readable`, `no_git_entry`) — the text
-	 *  half of D-09's marking; `None` when the folder is available.
+	 *  `not_a_directory`, `not_readable`, `no_git_entry`) — plus
+	 *  `probe_timed_out`, the per-project probe budget's expiry (T-700,
+	 *  D-576 reading 3: a folder whose probe never answered — a fact
+	 *  about the await, not the filesystem; the boundary D-576
+	 *  recorded, closed here) — the text half of D-09's marking;
+	 *  `None` when the folder is available.
 	 */
 	unavailable_reason?: string | null,
 	/**
@@ -3795,8 +3806,12 @@ export type ProjectColumnEntry_Serialize = {
 	/**
 	 *  Why [`ProjectColumnEntry::available`] is `false`, as the wire's
 	 *  own snake_case names of the D-084 verdicts (`missing`,
-	 *  `not_a_directory`, `not_readable`, `no_git_entry`) — the text
-	 *  half of D-09's marking; `None` when the folder is available.
+	 *  `not_a_directory`, `not_readable`, `no_git_entry`) — plus
+	 *  `probe_timed_out`, the per-project probe budget's expiry (T-700,
+	 *  D-576 reading 3: a folder whose probe never answered — a fact
+	 *  about the await, not the filesystem; the boundary D-576
+	 *  recorded, closed here) — the text half of D-09's marking;
+	 *  `None` when the folder is available.
 	 */
 	unavailable_reason: string | null,
 	/**

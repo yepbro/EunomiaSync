@@ -987,8 +987,12 @@ pub(crate) struct ProjectColumnEntry {
     pub(crate) available: bool,
     /// Why [`ProjectColumnEntry::available`] is `false`, as the wire's
     /// own snake_case names of the D-084 verdicts (`missing`,
-    /// `not_a_directory`, `not_readable`, `no_git_entry`) — the text
-    /// half of D-09's marking; `None` when the folder is available.
+    /// `not_a_directory`, `not_readable`, `no_git_entry`) — plus
+    /// `probe_timed_out`, the per-project probe budget's expiry (T-700,
+    /// D-576 reading 3: a folder whose probe never answered — a fact
+    /// about the await, not the filesystem; the boundary D-576
+    /// recorded, closed here) — the text half of D-09's marking;
+    /// `None` when the folder is available.
     pub(crate) unavailable_reason: Option<String>,
     /// DB-021's unsynced-changes flag at this read (MAIN-028's dot
     /// icon); see [`crate::app_support::dirty_verdict`] for the
@@ -1039,11 +1043,18 @@ pub(crate) struct ProjectColumnEntry {
 /// reuse of `eunomia_fs::paths::check_project_available`, the crate
 /// untouched. The probes are blocking file I/O over live folders, so
 /// they run on the blocking pool **after** the transaction (SYS-001):
-/// a slow or dead folder never holds the database lock, and an
-/// unavailable folder is the entry's flag + reason — D-09's
-/// icon-and-text marking, never an error of the read (the sync
-/// re-checks before writing, and "Locate…"/"Archive" stay available
-/// actions on the entry's id).
+/// a slow or dead folder never holds the database lock. Since T-700
+/// each folder's probe runs on its OWN blocking task under the
+/// per-project budget (the D-576 mechanics: spawn all, then await —
+/// the read's wall time is ≈ the slowest probe, not the sum), and a
+/// folder whose probe never answers — a hard-mounted share that went
+/// away — degrades to the budget expiry's verdict: unavailable with
+/// the `probe_timed_out` spelling (the fifth reason class, a fact
+/// about the await), one warn per read records the degrade, the
+/// other entries keep their verdicts. An unavailable folder is the
+/// entry's flag + reason — D-09's icon-and-text marking, never an
+/// error of the read (the sync re-checks before writing, and
+/// "Locate…"/"Archive" stay available actions on the entry's id).
 ///
 /// `dirty` is the dirty service's last known verdict per project
 /// (MAIN-028's dot icon), read from the managed [`DirtyState`]
@@ -1086,17 +1097,42 @@ pub(crate) async fn projects_list<R: Runtime>(
     app: AppHandle<R>,
     include_archived: Option<bool>,
 ) -> Result<Vec<ProjectColumnEntry>, AppError> {
-    projects_list_impl(app, include_archived)
+    projects_list_impl(app, include_archived, crate::availability::PROBE_BUDGET)
         .await
         .inspect_err(logging::projects_list_failed)
 }
 
+/// One row's launch from [`projects_list_impl`]'s bounded probe loop:
+/// the row kept whole for the entry build, plus its probe task. The
+/// task resolves to the verdict pair and whether the pair is the
+/// budget's expiry (the count the read's one warn line states), or to
+/// a join failure — a panic in the probe wrapper or in the blocking
+/// probe itself, which fails the read (the pre-T-700 semantics,
+/// preserved). The `probe_one` outcome's command-shaped twin.
+type ProbeLaunch = (
+    eunomia_store::projects::Project,
+    tauri::async_runtime::JoinHandle<Result<(bool, Option<String>, bool), tauri::Error>>,
+);
+
 /// The body of [`projects_list`], split so the one logging edge
 /// covers every failure path (the `activity_list` shape): the missing
-/// database, the ordered read, and the blocking-pool join.
-async fn projects_list_impl<R: Runtime>(
+/// database, the ordered read, the bounded per-project probes and
+/// their joins. `pub(crate)` for the acceptance battery's direct
+/// entry (the `project_add_manual_impl` shape): the mock-runtime IPC
+/// helper blocks unboundedly on the calling thread, so the hung-world
+/// test drives this future under the degrade ceiling instead — a
+/// regression to a hang fails BY NAME, not by stalling the suite.
+///
+/// The budget is an explicit parameter (the D-156 knob's
+/// function-shaped twin): production's single caller passes the
+/// availability service's [`crate::availability::PROBE_BUDGET`] — one
+/// patience per D-084 probe wherever it runs — while the hung-world
+/// battery injects a short window so the expiry arm is reachable
+/// without ten real seconds (the D-576 reading 6 rationale).
+pub(crate) async fn projects_list_impl<R: Runtime>(
     app: AppHandle<R>,
     include_archived: Option<bool>,
+    probe_budget: std::time::Duration,
 ) -> Result<Vec<ProjectColumnEntry>, AppError> {
     let database = managed_db(&app)?;
     // One scope, one ordered read (ALG-001's subset order): the
@@ -1116,17 +1152,95 @@ async fn projects_list_impl<R: Runtime>(
     // folders: they run on the blocking pool, after the transaction —
     // a dead drive delays only this response, never the one database
     // lock, and the entries describe exactly what the read committed.
-    let probed: Vec<(eunomia_store::projects::Project, bool, Option<String>)> =
-        tauri::async_runtime::spawn_blocking(move || {
-            rows.into_iter()
-                .map(|project| {
-                    let (available, unavailable_reason) = availability_of(Path::new(&project.path));
-                    (project, available, unavailable_reason)
-                })
-                .collect()
+    // Each project's folder runs on its OWN bounded task under the
+    // per-project budget (T-700, the D-576 mechanics copied at the
+    // command — the boundary D-576 recorded, this task closes it):
+    // every task is spawned before any is awaited, and the budget's
+    // timer arms INSIDE its task (the `probe_one` shape) — so the
+    // timers all start together, the probes run concurrently, the
+    // results keep the rows' `sort_order`, and the response's wall
+    // time is ≈ the slowest probe, not the sum. A folder whose probe
+    // never answers — a hard-mounted share that went away, D-156's
+    // motivating case — degrades to the budget expiry's verdict
+    // instead of hanging the response: unavailable with the
+    // `probe_timed_out` spelling, one warn per read records the
+    // degrade, the other entries keep their verdicts. The parked
+    // blocking task is NOT cancelled (`spawn_blocking` has no cancel
+    // seam; the dropped handle detaches the thread — D-575's F7 note,
+    // applying verbatim), and a probe that PANICS still fails the
+    // read (the join error propagates; the pre-T-700 semantics).
+    let launches: Vec<ProbeLaunch> = rows
+        .into_iter()
+        .map(|project| {
+            let path = project.path.clone();
+            (
+                project,
+                tauri::async_runtime::spawn(async move {
+                    // The whole spawn-and-join region runs under the
+                    // budget (the D-156/D-575 whole-region argument):
+                    // a blocking pool slow to START the probe degrades
+                    // at the same budget a parked one does — and the
+                    // timer arms here, at the task's start, not when
+                    // this task's turn to be awaited comes.
+                    let joined = tauri::async_runtime::spawn_blocking(move || {
+                        // The tests' hung-mount harness (a portable
+                        // stuck stat is not constructible — the D-576
+                        // reading 6 boundary): a probe of a registered
+                        // path parks BEFORE the real D-084 calls, the
+                        // exact shape of a stat on a dead hard mount.
+                        // Compiled only under `cfg(test)` (the
+                        // `on_window_event` cfg-branch precedent);
+                        // production builds see none of it.
+                        #[cfg(test)]
+                        crate::availability::probe_park::hold_if_parked(Path::new(&path));
+                        availability_of(Path::new(&path))
+                    });
+                    match tokio::time::timeout(probe_budget, joined).await {
+                        Ok(joined) => {
+                            let (available, unavailable_reason) = joined?;
+                            Ok((available, unavailable_reason, false))
+                        }
+                        Err(_elapsed) => {
+                            // The budget-expiry verdict (D-576
+                            // reading 3): a fact about the AWAIT, not
+                            // the filesystem — constructed through the
+                            // availability module's own constructor so
+                            // this response's spelling can never drift
+                            // from the event's (the same
+                            // single-sourcing `availability_of` already
+                            // has with `Verdict::probe`).
+                            let verdict = crate::availability::Verdict::timed_out();
+                            Ok((verdict.available, verdict.unavailable_reason, true))
+                        }
+                    }
+                }),
+            )
         })
-        .await
-        .map_err(db::join_failure_to_app_error)?;
+        .collect();
+    let mut probed: Vec<(eunomia_store::projects::Project, bool, Option<String>)> =
+        Vec::with_capacity(launches.len());
+    let mut timed_out = 0_usize;
+    for (project, task) in launches {
+        // Two joins to unwrap: this read's own task (a panic in the
+        // probe wrapper fails the read) and the blocking probe's (the
+        // pre-T-700 panic semantics, preserved: the read fails, the
+        // `projects_list` wrapper logs it through
+        // `projects_list_failed`).
+        let (available, unavailable_reason, expired) = task
+            .await
+            .map_err(db::join_failure_to_app_error)?
+            .map_err(db::join_failure_to_app_error)?;
+        timed_out += usize::from(expired);
+        probed.push((project, available, unavailable_reason));
+    }
+    if timed_out > 0 {
+        // One line per read with expired probes (the read is the
+        // episode), the availability facade's existing edge: the
+        // window-open read IS a DB-032 availability check point, and
+        // the payload is class-only — the count and the budget, never
+        // ids or paths (rule 8).
+        logging::availability_probe_timed_out(timed_out, probe_budget);
+    }
     // The dirty verdicts are read from the session cache AFTER the
     // probes (the round-1 review's ordering fix): probes over dead
     // folders can stall for seconds, and a verdict snapshot taken

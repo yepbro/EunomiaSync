@@ -3600,6 +3600,278 @@ fn projects_list_answers_an_empty_list_for_a_fresh_database() {
 }
 
 #[test]
+fn a_hung_mount_degrades_the_projects_list_read_within_the_budget() {
+    // T-700's acceptance criterion (the D-576 boundary note this task
+    // closes): the command's own probe loop used to run EVERY folder
+    // on ONE blocking closure with no budget — the same dead mount
+    // T-606 bounded at the availability service left the window-open
+    // read hanging, the UI without its list until the mount returned.
+    // Now each folder is probed on its own task under the per-project
+    // budget: the read answers within the ceiling, the hung projects
+    // degrade to the timeout verdict, and the OTHER probes keep their
+    // own verdicts in the same read — the absent folder's `missing`
+    // and the unparked folder's plain `available` (one read proves
+    // all three shapes). The park is
+    // the honest hung-mount shape at the probe seam (a portable stuck
+    // stat is not constructible — D-156/D-575's boundary; the probe
+    // parks BEFORE the D-084 calls, T-606's harness verbatim). Driven
+    // through the DIRECT impl entry (the `project_add_manual_impl`
+    // battery's shape): the mock-runtime IPC helper blocks
+    // unboundedly, and the thread-local warn capture needs the future
+    // polled on the calling thread. The production budget is the
+    // availability service's `PROBE_BUDGET` (the wrapper passes it —
+    // the wiring pin below); this battery injects the short window so
+    // the expiry arm is reachable without ten real seconds (the
+    // D-156 knob's function-shaped parameter).
+    let (temp, app) = projects_app();
+    let database = app.state::<crate::db::Db>().inner().clone();
+    // alpha: the first row (creation order is `sort_order`) — the
+    // project whose folder "sits on the dead mount".
+    let alpha_folder = repo_dir(temp.path(), "alpha");
+    let alpha_id = seed_project(
+        &database,
+        alpha_folder.display().to_string(),
+        "/alpha",
+        "Alpha",
+        "ALP",
+        "red",
+    );
+    // beta, delta: healthy projects whose folders sit on the "dying"
+    // mount too — two more parked probes so the wall time
+    // discriminates what one parked project cannot (three hung probes
+    // answer in ≈ one budget concurrently; a sequential loop would
+    // sit at three — T-606's battery's arithmetic).
+    let beta_folder = repo_dir(temp.path(), "beta");
+    let beta_id = seed_project(
+        &database,
+        beta_folder.display().to_string(),
+        "/beta",
+        "Beta",
+        "BET",
+        "green",
+    );
+    let delta_folder = repo_dir(temp.path(), "delta");
+    let delta_id = seed_project(
+        &database,
+        delta_folder.display().to_string(),
+        "/delta",
+        "Delta",
+        "DEL",
+        "amber",
+    );
+    // omega: a healthy project whose folder is NOT parked — the
+    // available verdict must survive the degraded read untouched, so
+    // ONE read proves all three shapes (available / missing /
+    // probe_timed_out), not only unavailable ones (the round-1 review
+    // P3-5).
+    let omega_folder = repo_dir(temp.path(), "omega");
+    let omega_id = seed_project(
+        &database,
+        omega_folder.display().to_string(),
+        "/omega",
+        "Omega",
+        "OME",
+        "purple",
+    );
+    // gamma: the folder that is genuinely ABSENT — the D-084
+    // `missing` verdict, the healthy probe's own answer class.
+    let gamma_id = seed_project(
+        &database,
+        temp.path()
+            .join("gamma-never-created")
+            .display()
+            .to_string(),
+        "/gamma",
+        "Gamma",
+        "GAM",
+        "blue",
+    );
+
+    // Baseline: the healthy world — every probe answers, each project
+    // keeps its own verdict, and the facade stays SILENT (the D-575 F6
+    // discipline: an unconditional or premature degrade line reddens
+    // the empty-capture assert).
+    let healthy_capture = WarnCapture::new();
+    let healthy_subscriber = warn_capture_subscriber(&healthy_capture);
+    tracing::subscriber::with_default(healthy_subscriber, || {
+        let baseline = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(
+                DEGRADE_CEILING,
+                crate::commands::projects_list_impl(app.handle().clone(), None, HUNG_WORLD_BUDGET),
+            )
+            .await
+        })
+        .expect("the healthy read must answer within the ceiling, not hang")
+        .expect("the baseline read must succeed");
+        let by_id = |id: &str| baseline.iter().find(|entry| entry.id == id).unwrap();
+        assert!(
+            by_id(&alpha_id).available,
+            "a real repository folder is available"
+        );
+        assert!(
+            by_id(&beta_id).available,
+            "a real repository folder is available"
+        );
+        assert!(
+            by_id(&delta_id).available,
+            "a real repository folder is available"
+        );
+        assert!(
+            by_id(&omega_id).available,
+            "a real repository folder is available"
+        );
+        assert!(!by_id(&gamma_id).available, "the absent folder is a flag");
+        assert_eq!(
+            by_id(&gamma_id).unavailable_reason.as_deref(),
+            Some("missing"),
+            "the absent folder keeps the D-084 verdict, not a timeout"
+        );
+    });
+    let healthy_log = healthy_capture.text();
+    assert!(
+        healthy_log.is_empty(),
+        "a read whose every probe answered logs nothing, got: {healthy_log}"
+    );
+
+    // The mount dies (three probes will park and never answer);
+    // gamma's folder stays absent and omega's stays healthy. The read
+    // must degrade the three and keep the other two verdicts.
+    let alpha_park = crate::availability::probe_park::park(alpha_folder.clone());
+    let beta_park = crate::availability::probe_park::park(beta_folder.clone());
+    let delta_park = crate::availability::probe_park::park(delta_folder.clone());
+
+    // The degraded read, driven under the capture so the facade line
+    // is observed on the polling thread: the three parked probes
+    // expire at the budget, gamma stays `missing`, and the read
+    // RETURNS — what the pre-T-700 body could not do. The elapsed
+    // bound pins the CONCURRENCY the constant's doc rests on: three
+    // hung probes answer in ≈ one budget, so the read stays under two
+    // — a sequential probe loop would sit at three (the T-606
+    // battery's discrimination). Every drive is wrapped in the outer
+    // DEGRADE_CEILING so a budget regression fails BY NAME, not by
+    // hanging the suite.
+    let degraded_capture = WarnCapture::new();
+    let degraded_subscriber = warn_capture_subscriber(&degraded_capture);
+    let degraded_started = std::time::Instant::now();
+    tracing::subscriber::with_default(degraded_subscriber, || {
+        let degraded = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(
+                DEGRADE_CEILING,
+                crate::commands::projects_list_impl(app.handle().clone(), None, HUNG_WORLD_BUDGET),
+            )
+            .await
+        })
+        .expect(
+            "the read over the hung probes must answer within the ceiling, not \
+             hang — the probe budget regressed",
+        )
+        .expect("the read must succeed — an expired probe is a verdict, not a failure");
+        let by_id = |id: &str| degraded.iter().find(|entry| entry.id == id).unwrap();
+        for id in [&alpha_id, &beta_id, &delta_id] {
+            let entry = by_id(id);
+            assert!(
+                !entry.available,
+                "a probe that never answers marks the project unavailable"
+            );
+            assert_eq!(
+                entry.unavailable_reason.as_deref(),
+                Some("probe_timed_out"),
+                "the expiry's own spelling, byte-identical to the event's fifth class"
+            );
+        }
+        let gamma_entry = by_id(&gamma_id);
+        assert!(
+            !gamma_entry.available,
+            "the absent folder stays unavailable in the degraded read"
+        );
+        assert_eq!(
+            gamma_entry.unavailable_reason.as_deref(),
+            Some("missing"),
+            "the healthy probe's own verdict rides the same degraded read"
+        );
+        let omega_entry = by_id(&omega_id);
+        assert!(
+            omega_entry.available,
+            "the unparked folder's available verdict survives the degraded read \
+             untouched"
+        );
+        assert_eq!(
+            omega_entry.unavailable_reason, None,
+            "an available entry carries no reason beside the degraded read"
+        );
+        // The rows keep `sort_order` (ALG-001): the bounded loop must
+        // not scramble the columns the way a result-order join would
+        // (gamma was seeded last, so its column position is last too).
+        assert_eq!(
+            degraded
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                alpha_id.as_str(),
+                beta_id.as_str(),
+                delta_id.as_str(),
+                omega_id.as_str(),
+                gamma_id.as_str()
+            ],
+            "the read keeps the rows' sort_order across the bounded probes"
+        );
+    });
+    assert!(
+        degraded_started.elapsed() < HUNG_WORLD_BUDGET * 2,
+        "three hung probes must answer in about one budget (concurrent tasks), \
+         not three (sequential): {} ms",
+        degraded_started.elapsed().as_millis()
+    );
+    // The degrade's one line: WARN, the read's expired count, the
+    // injected budget — class-only (numbers, no ids, no paths), one
+    // line per read (the read is the episode).
+    let degraded_log = degraded_capture.text();
+    assert!(
+        degraded_log.contains(" WARN ")
+            && degraded_log.contains("project-folder probes exceeded the budget")
+            && degraded_log.contains("count=3")
+            && degraded_log.contains("budget_ms=150"),
+        "the expired probes warn once with the count and the budget, got: {degraded_log}"
+    );
+    assert_eq!(
+        degraded_log.matches(" WARN ").count(),
+        1,
+        "one warn per read — the read is the episode, got: {degraded_log}"
+    );
+
+    // Teardown: release the parks (waking the parked probe threads so
+    // none leaks past the test), then the Windows rule — the managed
+    // `Db` closes first.
+    drop(alpha_park);
+    drop(beta_park);
+    drop(delta_park);
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn the_projects_list_read_runs_under_the_availability_budget() {
+    // T-700's wiring pin (the D-034 rationale, the `projects_list`
+    // registration pin's twin): the production wrapper is the ONE
+    // caller that chooses the budget, and it must pass the
+    // availability service's `PROBE_BUDGET` constant — a hand-rolled
+    // literal would fork the one patience vocabulary D-576 reading 2
+    // recorded. Without this pin, swapping the argument (or dropping
+    // the bounded loop once the parameter exists) would leave the
+    // acceptance battery green — it injects its own short window by
+    // design.
+    let source = crate::config_tests::strip_comments(include_str!("commands.rs"));
+    assert!(
+        source.contains(
+            "projects_list_impl(app, include_archived, crate::availability::PROBE_BUDGET)"
+        ),
+        "the `projects_list` wrapper must pass the availability service's probe \
+         budget to the impl"
+    );
+}
+
+#[test]
 fn projects_list_answers_honestly_without_a_database() {
     // Recovery mode (the `activity_list` pin): no `Db` managed — the
     // recorded D-037 fallback with the `NoDatabase` diagnostic, never

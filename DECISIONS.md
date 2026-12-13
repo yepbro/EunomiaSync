@@ -97997,3 +97997,181 @@ residue, and reproduced the P0 both ways live) — findings processed:
 - **P3 (the entry's split-pin line number said 1079 while the
   round-1 doc expansion had moved the item to 1081 — rule 11) TAKEN**:
   corrected to 1081.
+
+### D-610 — T-700: the projects_list probe loop runs under the per-project budget — the command's own probe joins the D-576 mechanics and the response dictionary gains the fifth spelling — 2026-12-13
+
+Problem: D-576's boundary note (the round-1 review of T-606). T-606
+bounded the availability SERVICE's probes (PROBE_BUDGET, per-project
+bounded tasks), but the same dead mount also hung the COMMAND:
+`projects_list_impl` ran every folder's D-084 probe inside ONE
+`spawn_blocking` closure with no budget — the D-096 command-owned
+probe, a four-spelling vocabulary — so the window-open read left the
+UI without its list until the mount returned, exactly the shape the
+service-side fix had removed from the event path.
+
+Readings recorded BEFORE code (rule 1):
+
+1. **The form: the card's primary reading — the D-576 mechanics
+   copied verbatim at the command: per-project `spawn_blocking` +
+   `tokio::time::timeout`, the timer armed INSIDE the spawned task
+   (the `probe_one` shape; every task spawned before any is
+   awaited).** A first draft armed the timeout in the AWAIT loop
+   instead (the blocking handles awaited sequentially): the probes
+   ran concurrently but the TIMERS armed in sequence, so N expired
+   probes cost N budgets — measured 455 ms for three hung probes at
+   the 150 ms injected budget, caught by the battery's elapsed bound
+   before landing. The copy was corrected to the two-level spawn; the
+   measurement is the recorded evidence for why the timer's home
+   matters.
+2. **The budget: the imported `PROBE_BUDGET` constant, delivered
+   through a parameter — the D-156 knob's function-shaped twin.** The
+   impl takes `probe_budget: Duration`; production's single caller
+   (the `#[tauri::command]` wrapper) passes
+   `crate::availability::PROBE_BUDGET`, pinned by a source-grep test
+   (the D-034 wiring-pin shape). Why not read the service's
+   `AvailabilityState` knob (the card's "the knob already exists"):
+   that field is module-private in `availability.rs` and the file is
+   FROZEN for this window (the sibling executor's file fence — the
+   brief forbids touching it), so the parameter is the same injection
+   semantics without crossing the fence. Rejected: a `commands.rs`
+   mirror constant — it forks the one patience vocabulary D-576
+   reading 2 recorded, with only the pin standing guard against the
+   drift.
+3. **The concurrency reading (the card's explicit mini-fork, decided
+   by the card, recorded here): per-project concurrency preserved —
+   spawn all, then await — so the read's wall time is ≈ max over
+   projects, not the sum.** Pinned by the battery's elapsed bound
+   (< two budgets with three hung probes; a sequential loop sits at
+   three — T-606's battery's arithmetic, reading 1's 455 ms being
+   the sequential shape's own demonstration).
+4. **The timeout verdict: the fifth spelling, constructed through
+   `crate::availability::Verdict::timed_out()` — byte-identity with
+   the event's spelling BY CONSTRUCTION** (the same single-sourcing
+   `availability_of` already has with `Verdict::probe`); no
+   duplicated literal, no drift possible. The command's dictionary
+   (`ProjectColumnEntry::unavailable_reason`'s doc) expands from four
+   spellings to five — D-576 reading 3's state ("the command keeps
+   its four-spelling vocabulary") retired: the boundary it recorded
+   is closed, and the doc now names the expiry. `docs/spec.md` NOT
+   edited (§7.10 never enumerates reason values; the D-576
+   spec-untouched precedent).
+5. **The WARN edge: REUSED, not added — the facade edge T-606
+   landed** (`availability_probe_timed_out`; the card's own note: the
+   availability facade edge already exists). The window-open read IS
+   a DB-032 availability check point, so the `eunomia::availability`
+   target and the class-only payload (the count + `budget_ms`, rule 8) stay honest; one line per read (the read is the episode — the
+   D-156/T-278 ruling's analog). `logging.rs` untouched; its doc
+   sentences that speak only of the service's pass go onto the
+   follow-up list below (the round-1 review P3-2).
+6. **No parked-probe dedup at the command (deliberate, recorded):**
+   T-606's `parked_probes`/`begin_probe` refusal is
+   `AvailabilityState`-owned machinery, private to the frozen
+   `availability.rs`. The command's reads are user-paced (window
+   open, archive/restore/reorder actions, the archived screen, the
+   activity window's project picker — the frontend's `load()`/
+   `loadArchived()` and `useActivityWindow`'s read, never the focus
+   path: the focus trigger serves the EVENT, not this read), so the
+   detached-thread exposure per dead mount is bounded by user
+   actions rather than focus storms, and each response stays
+   bounded. The concrete ceiling (the round-1 review P3-6): tokio's
+   blocking pool is shared and hard-capped (512 threads), `Db::run`
+   included — one parked thread per dead project per read, so a
+   persisting dead mount under repeated reads eventually starves
+   unrelated blocking work; that number is the follow-up card's
+   trigger, the same situation T-606's dedup solved at the service.
+7. **The acceptance test's home and entry: `ipc_tests.rs`, the
+   `projects_list` section** — T-606's probe_park batteries live in
+   the same file and the harness the battery needs
+   (`projects_app`/`seed_project`/`repo_dir`/`WarnCapture`/
+   `DEGRADE_CEILING`) is already there; the park seam itself
+   (`probe_park::hold_if_parked` behind the `#[cfg(test)]` branch in
+   the command's probe closure) follows D-576 reading 6's
+   cfg-branch precedent, production builds compiling none of it.
+   Driven through the DIRECT impl entry (`projects_list_impl` made
+   `pub(crate)` — the `project_add_manual_impl` precedent): the
+   mock-runtime IPC helper blocks unboundedly on the calling thread,
+   so a regression to a hang would stall the suite; the direct
+   future under `tokio::time::timeout(DEGRADE_CEILING, …)` fails BY
+   NAME. The budget injected at the call (reading 2's parameter).
+
+Solution — one commit with this entry:
+
+- `src-tauri/src/commands.rs`: the bounded probe loop (per-project
+  task arming `tokio::time::timeout` over its own `spawn_blocking`
+  join — the `ProbeLaunch` alias, the `probe_one` outcome's
+  command-shaped twin; results kept in `sort_order`; the expiry
+  verdict via `Verdict::timed_out()`; one
+  `logging::availability_probe_timed_out` per read with expired
+  probes; a panicking probe still fails the read through the double
+  join-error mapping — the pre-T-700 semantics);
+  `projects_list_impl` `pub(crate)` with the budget parameter; the
+  wrapper passing `PROBE_BUDGET`; the docs (the command's probe
+  paragraph, the `ProjectColumnEntry::unavailable_reason`
+  dictionary).
+- `src-tauri/src/ipc_tests.rs`: the acceptance battery
+  `a_hung_mount_degrades_the_projects_list_read_within_the_budget`
+  (five projects: three parked through the probe_park seam, one
+  genuinely absent folder, one healthy UNPARKED folder — one read
+  proves all three verdict shapes, the round-1 review P3-5; the
+  healthy baseline half with an EMPTY capture — the D-575 F6 silence
+  twin; the degraded read answers within the ceiling and under two
+  budgets, the three hung projects degrading to `probe_timed_out` —
+  the event's spelling, pinned as the literal, never derived — the
+  absent one keeping `missing`, the unparked one staying `available`
+  with no reason, the rows in `sort_order`, exactly one WARN with
+  `count=3` and `budget_ms=150`; the teardown dropping every
+  `ParkGuard` so no probe thread leaks past the test) + the wiring
+  pin `the_projects_list_read_runs_under_the_availability_budget` (a
+  source-grep over `commands.rs` holding the wrapper to the
+  constant).
+- `src/bindings.ts` (regenerated — the doc drift on the exported
+  command and the wire type, the D-003 loud-drift chain; the first
+  export run red by design, the second green);
+  `src/stores/projects/types.ts` and `src/ipc/mock/state.ts` (the
+  pin docs updated — the union itself already carried the fifth
+  spelling since T-606; the docs now say the `projects_list` read
+  produces it too).
+
+Mutation-verified, red observed then reverted byte-for-byte (the
+surgical edit/undo — never `git checkout`, the D-202 process note):
+the budget removed at the probe site (the bare join the pre-T-700
+body had) → the acceptance battery fails BY NAME at the ceiling
+("the read over the hung probes must answer within the ceiling, not
+hang — the probe budget regressed: Elapsed(())" at 3.09 s — the
+unbounded code's failure mode IS the hang, named at the ceiling).
+The revert restores the match verbatim; the re-run is green.
+
+Checks green by exit code, run from the worktree root:
+`CARGO_BUILD_JOBS=2 cargo fmt --all -- --check`;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --
+-D warnings` (one `type_complexity` fix on the way: the launch pair
+factored into the named `ProbeLaunch` alias);
+`CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` — 2469/2469 (two new: the acceptance battery and
+the wiring pin); `CARGO_BUILD_JOBS=2 cargo test -p eunomia-sync
+export_bindings_are_up_to_date` (first run regenerated and red by
+design, second green, third re-run green in the chain);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` (101 doc-tests);
+`cargo deny check`; `pnpm run format:check`; `pnpm lint`;
+`pnpm run typecheck`; `pnpm test` — 3047/3047. No existing test was
+deleted, skipped or loosened; the test diff is addition-only.
+
+Follow-ups (for the orchestrator's cards, outside this window's file
+fence): `availability.rs`'s `Verdict` doc still says
+"`projects_list`, whose own synchronous probe carries no budget,
+never reports the fifth" — stale as of this task; and `logging.rs`'s
+reused edge doc speaks only of the service's pass ("the diff was
+emitted", "one line per pass") where this read is the second caller
+and emits no event (the round-1 review P3-2) — both files were
+frozen for the window, so the two sentences retire via follow-up
+cards.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, synchronous):
+P0/P1/P2 none; six P3s, all taken — the duplicated inline comment
+deleted and the `probe_one`-twin sentence moved into the
+`ProbeLaunch` type doc (P3-1), reading 5's broken code span reworded
+(P3-3), reading 6's caller enumeration completed with the
+activity-window read (P3-4), the battery's fifth unparked project
+added so one read asserts all three shapes (P3-5), reading 6's
+512-thread shared-pool ceiling recorded (P3-6), and P3-2 went to the
+follow-up list (logging.rs fenced). Verdict: APPROVE.
