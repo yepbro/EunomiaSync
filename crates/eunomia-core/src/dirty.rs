@@ -38,8 +38,10 @@
 //! # The facts, and where they come from
 //!
 //! [`is_dirty`] is pure: no clock, no I/O, no database — every fact
-//! is a parameter, so DB-022's recalculation pipeline (the future
-//! caller) computes them wherever it already does:
+//! is a parameter, so DB-022's recalculation pipeline (the caller —
+//! the recalculation service in `src-tauri/src/dirty_recalc.rs`,
+//! driving [`content_build`](crate::content_build)'s per-chunk
+//! verdict slice) computes them wherever it already does:
 //!
 //! - **state** — the `projects.state` column's two literals, as this
 //!   module's own [`ProjectState`] input: the build snapshot carries

@@ -186,8 +186,11 @@
 //! D-075 precedent of typed errors at core boundaries). The
 //! command layer maps the length, line-break and NUL failures to
 //! `E_VALIDATION` (§8) and [`LibraryFieldError::ReservedContent`] to
-//! `E_CONTENT_RESERVED` (§7.10's registry, D-034) in a later task —
-//! the mapping is deliberately absent here, exactly as
+//! `E_CONTENT_RESERVED` (§7.10's registry, D-034) — the arms live
+//! in the Assignments and Library command modules
+//! (`src-tauri/src/assignments.rs`, `src-tauri/src/variants.rs`,
+//! `src-tauri/src/instructions.rs`); the mapping is deliberately
+//! absent here, exactly as
 //! [`crate::block_markers::MarkersError`] relates to `E_MARKERS_INVALID`
 //! (D-062).
 //!
