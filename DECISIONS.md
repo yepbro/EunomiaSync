@@ -96811,3 +96811,79 @@ precedent at :13/:65/:292 and proseWrap "preserve" keeps
 format:check green either way). Test audit: vacuous as briefed (no
 test in the diff). No second round per the md-only ruling; the
 review phase is complete.
+
+### D-602 — T-697: the Residual D-577 hot-window ruling recorded as history — the owner's variant (c) taken (risk accepted; the isolated file run the workaround; `vi.setConfig` declined), partially superseded the same day by the addendum's landed 20 s ceiling (b21ae1d) — 2026-12-13
+
+**Problem.** D-577's Residual section (DECISIONS.md:93397-93413)
+closed "reported not decided", with three options on the table: (a)
+the per-file timeout headroom (`vi.setConfig` — the config-bypass
+class), (b) a production follow-up on the per-cell render cost, (c)
+accepting the residual risk in hot windows with the isolated-run
+workaround. The T-697 card (the DRAFT triage of 2026-12-13) carried
+the owner's ruling on it; this entry closes that "reported not
+decided" state by recording the ruling as history. The card's
+anchors are HEAD-44656b0 coordinates (:93378-93386), re-located on
+this tree's base 48bcef0 (rule 2); the D-577 entry itself landed
+with d8154af.
+
+**The ruling (owner, 2026-12-13, via the T-697 card).** The card's
+third variant — D-577's option (c) — taken: the hot-window risk of
+the load-band reds is accepted (the ~550 ms 500-row installs inflate
+×3–4.5 under parallel cargo load against vitest's 5 s default —
+D-577's measured record, :93371-93395); the workaround for a red
+under load is the isolated file run (`pnpm vitest run
+src/components/activity/ActivityDialog.spec.ts` — the card's count
+41/41 is D-577's pre-landing figure (:93295), stale at the card's
+own base, where the file already held 42 tests; the addendum's
+acceptance ran it 42/42, :93481); the
+per-file `vi.setConfig` ceiling is declined as config-bypass (D-577
+reading 3: a config bypass masks the host-speed dependence instead
+of removing it, :93333-93335); option (b) — the production
+render-cost path — stays a separate card, out of this ruling's
+scope.
+
+**Superseded in part, the same day.** The D-577 addendum
+(2026-12-13, T-651's completion, commit b21ae1d;
+DECISIONS.md:93415-93491) ruled option (a) instead: the file-level
+20 s ceiling landed for ActivityDialog.spec.ts, the measured load
+band is absorbed for that file, and D-421's blanket decline of the
+per-file ceilings (:67632-67638) is superseded for THIS file only.
+The addendum's relationship paragraph (:93468-93472) names this
+card's earlier ruling as the one it supersedes — "risk accepted" is
+this entry's history, not the file's current state. What survives of
+the card's ruling: the render-cost follow-up stays a separate card
+(both rulings agree), and D-421's rerun-once policy stays in force
+everywhere else (:93465-93468).
+
+**md discipline.** md-only diff → per the 2026-11-22 owner ruling
+(harmonized 2026-12-13, D-579): test suites are NOT run — stated,
+not executed; prettier applies; ONE review round.
+
+**Oracle.** `rg -n 'Residual D-577' DECISIONS.md` → 2 matches after
+this entry, both in this record (the header names the ruled section;
+this paragraph states the expected shape). Re-measured baseline on
+base 48bcef0: 0 matches — D-577's Residual line (:93397) reads
+"Residual (owner decision, reported not decided)" without the D-577
+string on the same line, so the card's intended "old entry + ruling"
+pairing is the :93291 entry header plus this record; the card's
+stated baseline of 1 was stale.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-13;
+APPROVE — 0×P0, 0×P1, 0×P2, 1×P3; report
+/tmp/opencode/review-t-697-r1.md). The reviewer verified the entry's
+nine anchors independently (plus the card's 44656b0 coordinates,
+where the Residual section starts at :93378), the pure-append diff,
+the oracle (2 matches after the entry; baseline 0 on 48bcef0) and
+prettier (re-run, exit 0). The one P3 folded into this amended
+commit: P3-1 — "later ran it 42/42" implied a 41→42 growth that did
+not happen; the 41/41 is D-577's pre-landing figure (:93295) and the
+file held 42 tests at the card's own base (verified: the spec counts
+42 `it(`/`test(` declarations at d8154af, 44656b0, b21ae1d and
+48bcef0) — the parenthetical now states the provenance, and the
+:93469-93472 anchor was widened to :93468-93472 (the sentence's
+start). Skipped with reason: N-2 (reading 3's title rejected the
+isolated-file run that variant (c) accepts — the entry reproduces
+the card's own attribution faithfully, and the supersession
+paragraph already marks the whole variant-(c) posture as superseded).
+Test audit: vacuous as briefed (no test in the diff). No second
+round per the md-only ruling; the review phase is complete.
