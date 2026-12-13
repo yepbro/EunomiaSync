@@ -1493,10 +1493,12 @@ tasks landed without it — sync journals its file-write outcomes in
 the `action_log` journal mirrored commit-aware through the mirror
 buffer (D-051/D-228) plus the `sync_*` diagnostic facets, and the
 phase-2 backups record
-theirs in `backup_records` rows — and the facet's prospective
-consumers are the pending file-operation producers outside the sync
-journal (the variant library tasks, `backup_restore`/BKP-007); the
-first such producer either adopts the primitive or retires it. The
+theirs in `backup_records` rows — and the variant library commands
+landed the same way (a restore is a row transition journaled as
+`Action::VariantRestored`, no target-file write), so the facet's
+remaining prospective consumer is the pending producer of a
+target-file write outside the sync journal (`backup_restore`/BKP-007);
+the first such producer either adopts the primitive or retires it. The
 `logging.rs` tests prove the contract end to end: a file event carries
 the path and the ID while the operation's instruction text stays out of
 the log. One deliberate exception: config warnings may quote the
