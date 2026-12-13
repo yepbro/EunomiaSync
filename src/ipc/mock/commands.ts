@@ -98,6 +98,20 @@ import type {
   SyncLastResult_Serialize,
 } from '../../bindings'
 import { version as appVersion } from '../../../package.json'
+// The §6.9 bounds come from the settings-facts mirror (T-690) — the
+// frontend's single TS spelling of the backend's private limits,
+// parity-pinned to project_validators.rs by settings-facts.spec.ts.
+// Direct import, not an ipc-layer re-export bridge (the task's layer
+// reading): the bridge would carry the same mock→components edge one
+// file over; this file is the constants' only ipc consumer, and the
+// module already has cross-zone importers (App.vue, app-dialogs, the
+// dev showcase). A raised Rust limit now propagates: the parity pin
+// reddens, the mirror updates, this mock follows — no third spelling.
+import {
+  DESCRIPTION_LIMIT,
+  LABEL_LIMIT,
+  NAME_LIMIT,
+} from '../../components/projects/settings-facts'
 import { defaultLabel, pathKeyOf } from '../fixtures/domain'
 import { ACTION_MEMBERS, PALETTE } from '../fixtures/generator'
 import { rejectWith } from './errors'
@@ -339,9 +353,9 @@ function validateProjectName(name: string): { trimmed: string } | { reason: stri
   const trimmed = trimRustWhitespace(name)
   const characters = Array.from(trimmed)
   if (characters.length === 0) return { reason: 'project name is empty after trimming' }
-  if (characters.length > 100) {
+  if (characters.length > NAME_LIMIT) {
     return {
-      reason: `project name is ${characters.length} characters after trimming; the limit is 100`,
+      reason: `project name is ${characters.length} characters after trimming; the limit is ${NAME_LIMIT}`,
     }
   }
   const nul = characters.findIndex((ch) => ch === '\0')
@@ -352,8 +366,10 @@ function validateProjectName(name: string): { trimmed: string } | { reason: stri
 /** The §6.9 label verdict: the input as-is (case kept), or the reason. */
 function validateProjectLabel(label: string): { label: string } | { reason: string } {
   const characters = Array.from(label)
-  if (characters.length > 6) {
-    return { reason: `project label is ${characters.length} characters; the limit is 6` }
+  if (characters.length > LABEL_LIMIT) {
+    return {
+      reason: `project label is ${characters.length} characters; the limit is ${LABEL_LIMIT}`,
+    }
   }
   if (!characters.some(isVisibleCharacter)) {
     return { reason: 'project label has no visible characters' }
@@ -375,8 +391,10 @@ function validateProjectDescription(
   // governs the stored truth (§6.9's own exception note).
   const stripped = description.split('\0').join('')
   const length = Array.from(stripped).length
-  if (length > 1000) {
-    return { reason: `project description is ${length} characters; the limit is 1000` }
+  if (length > DESCRIPTION_LIMIT) {
+    return {
+      reason: `project description is ${length} characters; the limit is ${DESCRIPTION_LIMIT}`,
+    }
   }
   return { stripped }
 }
