@@ -95707,3 +95707,55 @@ eunomiasync-load`" names no package (the crate is `eunomia-load`;
 
 No second round per the house rule (the md-only ruling waives it);
 the review phase is complete.
+
+### D-594 — T-687: ARCHITECTURE.md's layout tree names the `fixtures` feature beside `fault_injection` — D-588's optional doc row lands — 2026-12-13
+
+**Problem.** D-588's scope section kept one doc row out of T-609
+deliberately: "ARCHITECTURE.md's layout-tree lines could optionally
+name the feature beside `fault_injection`'s line (its current text
+stays true, so rule 11 does not force it)". The 2026-12-13 DRAFT
+triage took that option as a flash task (the umbrella card's position
+4 of 4; the owner's ruling — a small md task naming the feature).
+Verified on HEAD 44656b0: the tree names the fault-injection feature
+at :50 and mentions fixtures only incidentally — the temp_repos
+comment (:57, "Temp .git repo roots for benchmark fixtures (fixture
+tooling)") and the dev/ seed note (:159) — never as a feature.
+
+**Solution.** One line in the layout tree, directly below :50 in the
+tree's `#`-continuation register: "sibling non-default `fixtures`
+feature (D-588): fixture modules stay out of production builds —
+dev-dependency-only enablement, strings-oracle proven". Every clause
+is D-588's own shape, re-verified against the manifests on the
+worktree (rule 2): `default = []` everywhere with fs's
+`fixtures = ["dep:tempfile"]` (eunomia-fs Cargo.toml :15/:72;
+`tempfile` optional, :152), store's `fixtures = []` (:15/:40), and
+the bench's own gate pulling both library features (eunomia-load
+:15/:35-36); the enablement set is dev-dependency-only, so plain
+`cargo build`/`cargo build --release` never resolve it — the
+guarantee is worded exactly as D-588 states it, "absent from
+production builds" and not "absent from every release-profile
+compilation" (no `compile_error!` guard, D-588's deliberate choice),
+and the production-build proof named is D-588's strings oracle (the
+mangled-symbol grep, not a bare-name search).
+
+The diff is Markdown only (one tree line + this entry), so per the
+2026-11-22 owner ruling the test suites are stated, not run; prettier
+applies (`pnpm run format:check`).
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-13;
+APPROVE — 0×P0, 0×P1, 0×P2, 1×P3; report
+/tmp/opencode/review-t-687-r1.md). The reviewer verified the landed
+line clause-by-clause against D-588 and the manifests first-hand
+(`default = []` in all three crates, the optional `tempfile`, every
+enablement edge under `[dev-dependencies]`, the
+`#[cfg(any(test, feature = "fixtures"))]` module gates, no
+`compile_error!` in the fixture modules), confirmed the "production
+builds" wording does not overclaim D-588's deliberately narrower
+guarantee, re-ran the grep oracle (:51 names the feature; the base had
+only the incidental :57/:159) and the `#`-column alignment, and checked
+D-594's quotes byte-exact. No second round per the md-only ruling; the
+review phase is complete. The one P3 — D-594's `eunomia-load :34`
+anchor pointed at the `"dep:tempfile",` line instead of the two library
+edges (the declaration is :33, the edges :35-36; blame shows no drift) —
+is folded into this amended commit: the citation now reads
+`:15/:35-36`.

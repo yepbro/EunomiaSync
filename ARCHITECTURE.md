@@ -48,6 +48,7 @@ crates/
     src/atomic.rs              #   Atomic writes with retries (working)
     src/backup.rs              #   Backup copies before writes (working)
     src/fault_injection.rs     #   Spec 15.1 failure points (test builds, fault-injection feature)
+                               #   sibling non-default `fixtures` feature (D-588): fixture modules stay out of production builds — dev-dependency-only enablement, strings-oracle proven
     src/free_space.rs          #   §9.4 preflight: free space on the data volume (working)
     src/paths.rs               #   Path normalization and validation (working)
     src/perms.rs               #   SEC-007 owner-only mode enforcement (working)
