@@ -95466,3 +95466,91 @@ finding folded into this amended commit:
   itself. No behavior impact (documentation precision, rule 11).
 
 No third round per the house rule; the review phase is complete.
+
+### D-592 — T-678: the eunomia-load CI-sentence follow-up verified resolved-by-landing — T-608 rewrote the stale line first, no manifest change — 2026-12-13
+
+**Problem.** The triaged follow-up card (source: the T-237 executor
+report, commit 373d21c, D-527) asked for one line at
+`benches/eunomia-load/Cargo.toml:5` — "A local tool: CI runs the
+crate's tests but never the benchmarks" — to be rewritten, since
+perf.yml made the benchmarks a manual-dispatch run. On HEAD (5f0237a)
+the premise is dead: outside DECISIONS.md the phrase has zero
+occurrences, and inside it the only one is D-527's historical quote
+of the old description line (DECISIONS.md:84495-84496) — that quote
+is what a phrase grep re-triage hits, exactly how this card was
+seeded (this entry quotes the phrase again below, which is the
+intended signpost, not a live claim).
+
+**The verification (rule 2, against HEAD 5f0237a).** Commit 6599662
+(T-608, 2026-12-12 13:42 -0800, already in main before this window)
+rewrote exactly that line, in its rule-11 docs pass
+("docs: rewrite the stale rule-11 doc claims"). The landed sentence —
+"A local tool: ci.yml runs the crate's tests; perf.yml runs the
+benchmarks themselves on manual dispatch before a release (D-527)." —
+matches the workflows as they are:
+
+- ci.yml triggers on push(main)/pull_request (ci.yml:3-6) and its
+  test-matrix runs `cargo test --workspace` (ci.yml:250-251) —
+  eunomia-load included (its `fixtures` feature rides the crate's
+  self dev-dependency, D-588; the crate has a gated unit test and
+  four tests/ integration roots); no `cargo bench` step exists
+  anywhere in ci.yml, so the sentence's tests/benches split is exact.
+- perf.yml's only trigger is `workflow_dispatch` (perf.yml:52-53;
+  the header: "there is no push or tag trigger on purpose",
+  perf.yml:10-11), and its benches job runs
+  `cargo bench -p eunomia-load` (perf.yml:103) — the crate's five
+  targets; the dispatch timing is the release checklist's §12.2 box
+  (perf.yml:9-10), which the sentence's "before a release" states.
+
+The card's sketch wording ("the automatic CI runs the crate's tests;
+the benchmarks run through the manual dispatch workflow (perf.yml)")
+is semantically what the line already says — the landed form is
+strictly more precise (it names both workflow files, the pre-release
+timing and the record). Rewriting an already-true sentence into
+different true words has no falsifiable delta; refused.
+
+**Solution.** No manifest or code change: T-678 closes
+resolved-by-landing (the triage disposition for a dead premise,
+checked at HEAD — this entry is that check's record). The card's
+oracle passes on HEAD untouched:
+`grep 'never the benchmarks' benches/eunomia-load/Cargo.toml` →
+0 matches, and line :5 already names the dispatch workflow. The
+task's diff is this entry only — md-only, so per the 2026-11-22
+owner ruling the suites are stated, not run (no non-md file in the
+diff; prettier applies). This entry exists because the dead
+premise's text survives verbatim in D-527's historical quote: a
+future grep re-triage will find it again — this record is the
+signpost that the follow-up it seeds is already done.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-13;
+APPROVE — 0×P0, 0×P1, 0×P2, 4×P3; report
+/tmp/opencode/review-t-678-r1.md). The reviewer re-verified
+first-hand: the phrase grep (3 hits, all DECISIONS.md history, none
+a live claim), the 6599662 diff and its ancestry (an ancestor of
+5f0237a, contained in main), every clause of the live sentence at
+:5 against the workflow sources (all TRUE — no residual inaccuracy
+to promote to P1), the disposition class against AGENTS.local.md's
+own resolved-by-landing definition, and the md-only ruling keyed off
+the final diff. The test audit is vacuous (no test in the diff).
+Three P3 nits folded into this amended commit, one routed to the
+board:
+
+- **P3-1 (taken)** — the perf.yml header citation (:11-12) started
+  one line late; the quoted phrase spans :10-11. Re-cited.
+- **P3-2 (taken)** — "the phrase exists nowhere in the tree outside
+  DECISIONS.md" was true at verification time but blurred once this
+  entry itself quotes the phrase twice; now scoped to HEAD 5f0237a
+  with the D-527 quote pinned at :84495-84496 and the signpost
+  intent stated.
+- **P3-3 (follow-up, not in this diff)** — a pre-existing typo at
+  `benches/eunomia-load/Cargo.toml:28`: "`cargo bench -p
+eunomiasync-load`" names no package (the crate is `eunomia-load`;
+  the command as written would fail). Present at the branch point,
+  outside the card's :5 scope — reported to the orchestrator for a
+  follow-up card (one-character fix, docs/flash class).
+- **P3-4 (taken)** — "in the commit class the card asked for"
+  overstated 6599662's shape (a broad docs pass, not a config
+  tweak); reworded.
+
+No second round per the house rule (the md-only ruling waives it);
+the review phase is complete.
