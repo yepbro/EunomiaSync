@@ -78,10 +78,14 @@ jobs:
         run: pnpm run lint
       - name: Prettier
         run: pnpm run format:check
-      # TypeScript gates BOTH tsconfig projects: the app (tsconfig.json,
-      # src/**) and the e2e suites (tsconfig.e2e.json, e2e/**, T-588) —
+      # TypeScript gates ALL THREE tsconfig projects: the app
+      # (tsconfig.json, src/**), the e2e suites (tsconfig.e2e.json,
+      # e2e/**, T-588) and the node project (tsconfig.node.json —
+      # vite.config.ts + playwright.config.ts; wired explicitly because
+      # a plain -p compile, unlike tsc -b, never builds the root
+      # config's references — the D-587 gap this leg closes, T-703) —
       # the typecheck script runs vue-tsc once per project, and a type
-      # error in any spec fails this step exactly like a src one.
+      # error in any of them fails this step exactly like a src one.
       - name: TypeScript
         run: pnpm run typecheck
       # The workflows lint (T-569, D-500): actionlint as a dev dependency,
