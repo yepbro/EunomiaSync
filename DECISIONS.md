@@ -96320,3 +96320,89 @@ commit body corrected):
 - **P3-3 (taken):** the D-595 P3-4 mention was a loose precedent
   (that finding was DECISIONS.md's own appended-table alignment);
   rephrased as the realignment class it is.
+
+### D-599 — T-688: the ungated `specta_typescript::Typescript` import goes behind `#[cfg(any(debug_assertions, test))]` — the release-build unused-import warning dies with the exact union of the two consumers' scopes — 2026-12-13
+
+**Problem.** A pre-existing warning (noticed by T-609's audit trail,
+D-588; not caused by that task; the 2026-12-13 DRAFT triage accepted it
+as a flash task, the owner's ruling — a cfg-gate flash fix). Verified
+on HEAD 44656b0 (the card) and re-verified on this worktree's base
+a19ccdf: `src-tauri/src/lib.rs:8` carried an ungated
+`use specta_typescript::Typescript;` while both of its consumers were
+gated — the `#[cfg(debug_assertions)]` export block in `run()`
+(:464-467 pre-edit; `Typescript::default()` at :466) and the
+`#[test] export_bindings_are_up_to_date()` (:1832-1836 pre-edit, inside
+`#[cfg(test)] mod tests` at :1703-1704). In a release build without
+tests the import compiles with no user — the baseline release build
+(CARGO_BUILD_JOBS=2, exit 0) carries exactly one
+`warning: unused import: 'specta_typescript::Typescript'` at
+`src-tauri/src/lib.rs:8:5` (log saved:
+/tmp/opencode/t-688-release-before.log). Warning-only, CI green.
+
+**Solution.** One line: the import is gated
+`#[cfg(any(debug_assertions, test))]` (now :8, the `use` at :9) — the
+gate is the EXACT union of the two consumers' cfg scopes
+(`debug_assertions` ∨ `test`), neither wider (a wider gate re-imports
+without a consumer and the warning returns in the covered profile) nor
+narrower (a narrower gate strands a consumer — see the mutation below).
+Out of scope, untouched: the export mechanics themselves, `bindings.ts`,
+`specta_builder()`; the diff is the one attribute line plus this entry.
+
+**Oracles.** All runs CARGO_BUILD_JOBS=2, exit-code gated, logs saved.
+
+1. Release-build log oracle: before — exactly 1 `unused import` mention
+   (grep -c = 1, pointing at lib.rs:8:5); after the fix — 0 mentions
+   and 0 warnings of any kind (grep -c = 0; build exit 0;
+   /tmp/opencode/t-688-release-after.log). Build and grep exit codes
+   checked separately — no pipe-gating.
+2. The export test stays green
+   (`cargo test -p eunomia-sync export_bindings_are_up_to_date`,
+   exit 0, 1 passed): the import is visible to the test through the
+   `test` leg of the gate — the union's correctness at compile level.
+3. Mutation: stripping the `#[cfg(debug_assertions)]` attribute from
+   the `run()` export block widens consumer 1 past the import gate —
+   the release build goes RED, `error[E0433]: cannot find type
+'Typescript' in this scope`, exit 101
+   (/tmp/opencode/t-688-mutation.log): the configuration is
+   load-bearing, a silent widening cannot pass. Reverted
+   byte-identically (post-revert `git diff` shows exactly the one-line
+   gate).
+4. Chain: `cargo fmt --all -- --check` (0), `cargo build --release
+-p eunomia-sync` (0), the export test (0), `cargo clippy --workspace
+--all-targets -- -D warnings` (0), `cargo nextest run --no-fail-fast
+--test-threads=4` (0; 2463 passed, 0 skipped), `cargo test --doc
+--workspace` (0; D-195), `cargo deny check` (0), `pnpm run
+format:check` (0). `src/bindings.ts` byte-identical (git status:
+   only lib.rs modified — the export test rewrote it to the same bytes).
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-13;
+APPROVE — 0×P0, 0×P1, 0×P2, 2×P3; report
+/tmp/opencode/review-t-688-r1.md). The reviewer verified first-hand:
+the repo-wide `Typescript`/`specta_typescript` grep (only the import at
+:9 and the two consumers at :467/:1836 inside their :465 and
+:1704-1705 scopes; `run()` itself ungated at :460, no crate-level
+`#![cfg]`), the release-log oracle on both sides (the baseline
+reproduced from a19ccdf in a throwaway copy — exactly 1 mention at
+lib.rs:8:5; the post-fix profile — 0), the mutation reproduced
+independently (E0433 at :467, exit 101, the `note: configured out`
+pointing at the :8 gate), the export test green with the
+`src/bindings.ts` blob unchanged, `cargo fmt --check`, and an
+isolated-rustc cfg-semantics matrix (a narrower
+`all(debug_assertions, test)` gate produces E0433 in a dev build
+without tests — the union must stay `any`). Test audit: the empty test
+diff stated and accepted — a cfg gate is a compile-configuration
+property; a test asserting an `unused_imports` lint would mirror the
+implementation, and the three build-profile oracles pin the behavior.
+The two P3 findings are follow-ups for the orchestrator, not edits in
+this commit: (1) the release-warning class has no CI oracle — CI
+clippy runs the dev profile (.github/workflows/ci.yml:76,
+debug_assertions on) and the package job compiles release without
+`-D warnings`, so this warning class could only ever surface locally;
+proposed: a cheap `cargo check --release -p eunomia-sync` warning gate
+or `RUSTFLAGS="-D warnings"` on the package job; (2) the union's
+exactness is silently coupled to `run()` staying ungated (a future
+`#[cfg(desktop)]` on `run()` would widen the `debug_assertions` leg);
+the reviewer's proposed naming comment above :8 is declined inside
+this task's frozen one-line scope and recorded here instead. Both go
+back to the main session as follow-up cards per the board rules; the
+review text rides in this amended commit.

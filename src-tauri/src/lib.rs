@@ -5,6 +5,7 @@
 //! generated file is committed so the frontend can be type-checked
 //! without a Rust toolchain.
 
+#[cfg(any(debug_assertions, test))]
 use specta_typescript::Typescript;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_specta::{Builder, collect_commands, collect_events};
