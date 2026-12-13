@@ -193,6 +193,92 @@ const positionRefusalLiteral = (() => {
   return match[1]
 })()
 
+// T-705: the three §6.9 LIMIT refusals — name (100), label (6),
+// description (1000) — carry the core Display's sentence, the same
+// three-copy posture the T-505 color pin closed: the real command
+// passes the validator Display through verbatim, so this mock's copy
+// is the class's only second spelling site and a drift here would
+// make the DEV/e2e world answer with words the backend never sends.
+// (The Rust-side pass-through pins in src-tauri/src/
+// project_update_tests.rs hold the EMPTY arms only — the name/label
+// twins of T-506; the limit arms ride the same pass-through with no
+// dedicated Rust-side wire pin yet, a pre-existing gap flagged for a
+// follow-up card.)
+//
+// The oracle form is T-505's: the sentence template is READ from the
+// core .rs source — class-anchored like projectFieldDisplay above,
+// but on the two-token attribute these three variants carry
+// (`#[error("<template>", <LIMIT_CONST>)]`) — never copied into this
+// spec. The template's limit slot is filled from the private Rust
+// constant read out of the same source (the settings-facts.spec.ts
+// readRustLimit idiom: line-start anchored, unique — an ambiguity
+// throws), and the measured length from the loop's own over-limit
+// inputs below (`{length}` is the variant field both sides measure).
+// Strict: a missed match fails the run loudly instead of silently
+// testing a default.
+
+/**
+ * Reads one private Rust limit constant out of the validators' source
+ * bytes, or throws naming the loss (the settings-facts.spec.ts
+ * contract: the line-start anchor cannot match a `//`-commented stale
+ * copy, and a duplicated declaration reddens as an ambiguity instead
+ * of reading either).
+ */
+const readRustLimit = (source: string, name: string): number => {
+  const matches = [...source.matchAll(new RegExp(`^const ${name}: usize = (\\d+);`, 'gm'))]
+  if (matches.length === 0) {
+    throw new Error(
+      `project_validators.rs carries no \`const ${name}: usize = <digits>;\` declaration — the limit-refusal pin has no oracle`,
+    )
+  }
+  if (matches.length > 1) {
+    throw new Error(
+      `project_validators.rs carries ${matches.length} \`const ${name}: usize = <digits>;\` declarations — the pin cannot tell which is live`,
+    )
+  }
+  return Number(matches[0][1])
+}
+
+const limitRefusalDisplay = (variant: string, limitConstant: string, measured: number): string => {
+  const source = readSource('../../../crates/eunomia-core/src/project_validators.rs')
+  const match = source.match(
+    new RegExp(
+      `#\\[error\\(\\s*"([^"]+)"\\s*,\\s*${limitConstant}\\s*\\)\\]\\s*\\n\\s*${variant}\\s*\\{`,
+    ),
+  )
+  if (!match) {
+    throw new Error(
+      `project_validators.rs: no #[error("<template>", ${limitConstant})] literal found above the ${variant} variant — the limit-refusal pin has no oracle`,
+    )
+  }
+  return match[1]
+    .replace('{length}', String(measured))
+    .replace('{}', String(readRustLimit(source, limitConstant)))
+}
+
+// The over-limit inputs the `rejects each invalid field…` loop sends —
+// one spelling shared with the reason oracles below (the clean shapes
+// measure identically on both sides: nothing to trim, no NUL).
+const nameOverLimit = 'x'.repeat(101)
+const labelOverLimit = 'ABCDEFG'
+const descriptionOverLimit = 'd'.repeat(1001)
+
+const nameTooLongDisplay = limitRefusalDisplay(
+  'NameTooLong',
+  'NAME_LIMIT',
+  Array.from(nameOverLimit).length,
+)
+const labelTooLongDisplay = limitRefusalDisplay(
+  'LabelTooLong',
+  'LABEL_LIMIT',
+  Array.from(labelOverLimit).length,
+)
+const descriptionTooLongDisplay = limitRefusalDisplay(
+  'DescriptionTooLong',
+  'DESCRIPTION_LIMIT',
+  Array.from(descriptionOverLimit).length,
+)
+
 beforeEach(() => {
   resetMockState(PROFILE)
 })
@@ -1836,17 +1922,22 @@ describe('projectUpdate', () => {
   it('rejects each invalid field with E_VALIDATION, changing nothing', async () => {
     // The card's DoD: an invalid field refuses the whole save — the
     // row stays verbatim and the journal claims nothing. One case per
-    // §6.9 field rule, the Rust battery's mirror.
+    // §6.9 field rule, the Rust battery's mirror. The three limit
+    // cases' reasons ride the T-705 byte-exact oracles above; the
+    // color case's reason is the T-505 color pin's own territory, so
+    // this loop pins only its field routing.
     const row = activeRow()
     const before = { ...row }
     const journalBefore = (await changedEntries()).length
-    const cases: Array<[string, string | null, string | null, string | null, string | null]> = [
-      ['name', 'x'.repeat(101), 'NEWL', 'teal', 'new description'],
-      ['label', 'New Name', 'ABCDEFG', 'teal', 'new description'],
-      ['description', 'New Name', 'NEWL', 'teal', 'd'.repeat(1001)],
-      ['color', 'New Name', 'NEWL', 'purple', 'new description'],
+    const cases: Array<
+      [string, string | null, string | null, string | null, string | null, string | undefined]
+    > = [
+      ['name', nameOverLimit, 'NEWL', 'teal', 'new description', nameTooLongDisplay],
+      ['label', 'New Name', labelOverLimit, 'teal', 'new description', labelTooLongDisplay],
+      ['description', 'New Name', 'NEWL', 'teal', descriptionOverLimit, descriptionTooLongDisplay],
+      ['color', 'New Name', 'NEWL', 'purple', 'new description', undefined],
     ]
-    for (const [field, name, label, color, description] of cases) {
+    for (const [field, name, label, color, description, reason] of cases) {
       await expect(
         commands.projectUpdate(
           row.id,
@@ -1854,7 +1945,7 @@ describe('projectUpdate', () => {
         ),
       ).rejects.toMatchObject({
         code: 'E_VALIDATION',
-        params: { field },
+        params: reason === undefined ? { field } : { field, reason },
       })
     }
     const stored = mockState().projects.find((candidate) => candidate.id === row.id)
