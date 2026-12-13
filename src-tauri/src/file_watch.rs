@@ -65,7 +65,30 @@
 //!   file deliveries into `FilesChanged` batches (the backend's
 //!   lost-events signal becomes a full `Refresh`, below); the pass
 //!   re-reads only the affected projects (the noise filter SYS-008
-//!   names).
+//!   names). A partial pass whose affected root is UNAVAILABLE at
+//!   pass time schedules ONE delayed fire-and-forget `Refresh`
+//!   (D-581), COALESCED to at most one outstanding between full
+//!   passes: a partial pass cannot heal what it skipped
+//!   (`set_files` runs on full passes only), and a follow-up fired
+//!   at pass time would probe the same dead world — the delay is
+//!   what lets the trigger and the heal coexist. One shot: a root
+//!   still gone at the follow-up pass waits for the next anchor,
+//!   never a loop. Honest boundary (D-581's probe, pinned
+//!   empirically): the whole-DIRECTORY deletion delivers no event
+//!   at this layer at all — the debouncer drops every child queue
+//!   when the directory's own removal arrives
+//!   (`push_remove_event`'s retain, notify-debouncer-full 0.7
+//!   `src/lib.rs:492-503`), and the surviving directory-level
+//!   `Remove` is dropped by the watcher's name filter (the
+//!   directory is not a watched name) — so the folder-died-and-
+//!   returned-while-unfocused shape needs the watcher crate's own
+//!   dir-removal signal (a follow-up card in the board's INBOX);
+//!   this module's trigger fires wherever a watched-name event
+//!   meets an unprobing root (a missing `.git`, a folder replaced
+//!   by a file, a lost permission); the follow-up machinery here
+//!   is the consumer such a signal would feed — its routing keys
+//!   on watched-name file paths, so the card that lands the
+//!   signal owns arriving in that shape.
 //! - **Project mutations** — SYS-007's own set points: a project
 //!   ADDED joins the watched set (`project_add_manual`'s committed
 //!   arm awaits the bounded mutation seam
@@ -265,6 +288,23 @@ pub(crate) const DEBOUNCE: Duration = Duration::from_millis(300);
 /// [`DEBOUNCE`] parameter precedent).
 pub(crate) const MUTATION_REFRESH_BUDGET: Duration = Duration::from_secs(10);
 
+/// The re-arm follow-up's delay (T-607/D-581): how long the service
+/// waits between a partial pass that skipped an affected root (the
+/// root was unavailable AT pass time — its watch died with the
+/// directory's inode, and `set_files` runs only on full passes) and
+/// the ONE fire-and-forget full pass that asks for the re-arm. A
+/// heuristic window, not a spec bound: it must cover a quick
+/// remove-and-recreate-and-settle (the recreated folder's new inode
+/// is armed only if the root is back when the follow-up runs) while
+/// staying far below anything a user would read as a stall — 2 s
+/// sits in the `MUTATION_REFRESH_BUDGET` band. A folder still gone
+/// at the follow-up pass is the anchors' to heal (focus, sync,
+/// restart), never a loop of follow-ups. A named constant, not a
+/// config key (§5.8/D-129's ruling for this class); a field of
+/// [`FileWatchState`] only so the tests can run a short window
+/// (the `with_budget` knob posture).
+const REARM_FOLLOW_UP_DELAY: Duration = Duration::from_secs(2);
+
 /// The watch read's size cap (T-589/D-532): a target file larger than
 /// this is treated as unreadable — the project keeps its last known
 /// flags (silently, the unreadable posture: no log line names it) and
@@ -368,7 +408,11 @@ pub(crate) enum Command {
     /// availability permit" is exact.
     AvailabilityRefresh,
     /// Debounced watcher deliveries: re-check only the projects whose
-    /// target files are named here (SYS-008's noise filter).
+    /// target files are named here (SYS-008's noise filter). A
+    /// partial pass born of this command that SKIPS an affected id
+    /// (its root was unavailable at pass time) schedules the delayed
+    /// re-arm follow-up — see the module docs and
+    /// [`schedule_rearm_follow_up`] (D-581).
     FilesChanged(Vec<PathBuf>),
     /// Stop the service task (the tests' deterministic teardown seam,
     /// T-342): the loop releases the `AppHandle` clone and the rest of
@@ -464,6 +508,18 @@ pub(crate) struct FileWatchState {
     /// the tests can run a short window (the [`DEBOUNCE`] parameter
     /// precedent, T-280/D-156).
     mutation_budget: Duration,
+    /// The re-arm follow-up's delay (D-581/T-607): how long the
+    /// service waits between a partial pass that skipped an
+    /// affected root and the one fire-and-forget full pass that
+    /// asks for the re-arm — a window for a quick
+    /// remove-and-recreate to complete so the follow-up probes a
+    /// LIVE root (see [`REARM_FOLLOW_UP_DELAY`]). A field only so
+    /// the tests can run a short window (the [`with_budget`] knob
+    /// posture — the delay is a timing the service task itself
+    /// owns, so the DEBOUNCE parameter route is closed by
+    /// `spawn_service`'s frozen signature); production carries the
+    /// constant through [`FileWatchState::new`].
+    rearm_delay: Duration,
 }
 
 impl FileWatchState {
@@ -471,16 +527,35 @@ impl FileWatchState {
     /// [`spawn_service`] consumes — created together because the
     /// channel is the state's own seam.
     pub(crate) fn new() -> (Self, tauri::async_runtime::Receiver<Command>) {
-        Self::with_budget(MUTATION_REFRESH_BUDGET)
+        Self::with_timings(MUTATION_REFRESH_BUDGET, REARM_FOLLOW_UP_DELAY)
     }
 
     /// [`new`] with an explicit mutation-refresh budget — the test
     /// seam for the bounded wait ([`refresh_after_mutation`]):
     /// production constructs through [`new`] with the recorded
     /// constant, while a harness parks a service that never acks and
-    /// wants the expiry in milliseconds, not seconds.
+    /// wants the expiry in milliseconds, not seconds. Test-only
+    /// (every caller lives in a `#[cfg(test)]` module); before the
+    /// re-arm knob it was reachable from [`new`] in production, so
+    /// the gate is new with D-581's constructor split.
+    #[cfg(test)]
     pub(crate) fn with_budget(
         mutation_budget: Duration,
+    ) -> (Self, tauri::async_runtime::Receiver<Command>) {
+        Self::with_timings(mutation_budget, REARM_FOLLOW_UP_DELAY)
+    }
+
+    /// The one constructor that knows both timing windows, so
+    /// [`new`] and [`with_budget`] cannot drift on which knob each
+    /// carries (the D-156 knob posture: production keeps the
+    /// recorded constants, the tests shrink what their windows
+    /// need). Module-private: only this module's own proofs shrink
+    /// the re-arm delay (the acceptance test's follow-up window),
+    /// while other files' harnesses keep shrinking the budget alone
+    /// through [`with_budget`].
+    fn with_timings(
+        mutation_budget: Duration,
+        rearm_delay: Duration,
     ) -> (Self, tauri::async_runtime::Receiver<Command>) {
         let (trigger, commands) = tauri::async_runtime::channel(BUS_CAPACITY);
         (
@@ -491,6 +566,7 @@ impl FileWatchState {
                 refresh_pending: Arc::new(AtomicBool::new(false)),
                 passes: AtomicU64::new(0),
                 mutation_budget,
+                rearm_delay,
             },
             commands,
         )
@@ -881,6 +957,25 @@ fn bodies_of(snapshot: &BuildSnapshot, wanted: &HashSet<&str>) -> Vec<(String, S
 
 // ---- the pass -------------------------------------------------------------
 
+/// The answer of one pass to its caller (the service loop): the
+/// diff the pass delivered, plus the skip signal a partial pass
+/// computed — the affected ids whose roots were unavailable at pass
+/// time, the re-arm follow-up's trigger (D-581: `set_files` runs
+/// only on full passes, so the partial pass cannot heal the dead
+/// watch itself; the loop schedules one delayed full pass on this
+/// signal instead). The ack channel carries only `changes` (the
+/// awaited seam's contract is the diff, never the loop's scheduling
+/// internals), so the two facts travel together only as far as the
+/// loop.
+struct PassReport {
+    /// The diff the pass delivered (empty when the pass was silent
+    /// — the diff contract; the ack's payload).
+    changes: Vec<ProjectFileChange>,
+    /// The affected ids skipped (partial passes only; a full pass
+    /// answers empty — see [`PassOutcome::skipped_affected`]).
+    skipped_affected: Vec<String>,
+}
+
 /// The outcome of the blocking half of a pass.
 struct PassOutcome {
     /// The new path → project id routing table (full passes only;
@@ -898,6 +993,22 @@ struct PassOutcome {
     /// both the watcher's path-keyed answer and the routing table
     /// live; partial passes run no `set_files` and change nothing).
     unwatched: Option<BTreeMap<String, WatchRefusalKind>>,
+    /// The affected ids this PARTIAL pass skipped — their roots were
+    /// unavailable at pass time (an affected id that is not in
+    /// `covered`: an unprobing root, or an id the routing table
+    /// still names whose row left the world between full passes —
+    /// the latter's follow-up is one redundant converging pass that
+    /// rebuilds the table and forgets the id, the accepted cost of
+    /// computing the signal where the covered set already lives),
+    /// the trigger for the delayed re-arm follow-up (D-581):
+    /// `set_files` runs only on full passes, so a partial pass
+    /// cannot heal the watch itself, and a follow-up fired at
+    /// pass time would probe the same dead world — the service loop
+    /// schedules one delayed full pass instead (coalesced: at most
+    /// one outstanding between full passes). Empty on every full
+    /// pass by construction (no affected set exists there); sorted
+    /// so the observable is deterministic.
+    skipped_affected: Vec<String>,
 }
 
 /// The blocking half of every pass: probe availability (the same
@@ -1043,16 +1154,37 @@ fn blocking_half<B: WatchBackend>(
             classify_target_file(fact.scheme, body, &lines, disk.as_deref(), fact.ever_synced);
         verdicts.push((fact.id.clone(), verdict.flags()));
     }
+    // The covered ids: every project the pass intended to classify,
+    // verdict or not — the prune set of a full record.
+    let covered: Vec<String> = classified
+        .iter()
+        .map(|fact| fact.id.clone())
+        .collect::<Vec<String>>();
+    // D-581's skip signal: the affected ids the pass could not even
+    // probe (their roots were unavailable at pass time) — the exact
+    // complement of `covered` inside the affected set, computed where
+    // the outcome already knows the covered set. A full pass answers
+    // empty by construction (`affected` is `None` there: its
+    // unavailable roots are the normal SYS-007 removal flow, the
+    // availability anchors own the return).
+    let skipped_affected = affected
+        .map(|ids| {
+            let covered: HashSet<&str> = covered.iter().map(String::as_str).collect();
+            let mut skipped: Vec<String> = ids
+                .iter()
+                .filter(|id| !covered.contains(id.as_str()))
+                .cloned()
+                .collect();
+            skipped.sort();
+            skipped
+        })
+        .unwrap_or_default();
     PassOutcome {
         by_path,
-        // The covered ids: every project the pass intended to
-        // classify, verdict or not — the prune set of a full record.
-        covered: classified
-            .iter()
-            .map(|fact| fact.id.clone())
-            .collect::<Vec<String>>(),
+        covered,
         verdicts,
         unwatched,
+        skipped_affected,
     }
 }
 
@@ -1233,7 +1365,7 @@ async fn refresh_pass<B: WatchBackend + Send + 'static, R: Runtime>(
     watcher: &Arc<Mutex<TargetWatcher<B>>>,
     by_path: &mut HashMap<PathBuf, String>,
     affected: Option<&HashSet<String>>,
-) -> Result<Vec<ProjectFileChange>, AppError> {
+) -> Result<PassReport, AppError> {
     let database = managed_db(app)?;
     let (snapshot, rows) = database
         .run(move |transaction| {
@@ -1251,7 +1383,7 @@ async fn refresh_pass<B: WatchBackend + Send + 'static, R: Runtime>(
     // know whether this was a full pass (pruning) after the closure
     // consumed the set.
     let full_pass = affected.is_none();
-    let outcome = tauri::async_runtime::spawn_blocking(move || {
+    let mut outcome = tauri::async_runtime::spawn_blocking(move || {
         blocking_half(&pool_watcher, &snapshot, &facts, affected.as_ref())
     })
     .await
@@ -1260,9 +1392,16 @@ async fn refresh_pass<B: WatchBackend + Send + 'static, R: Runtime>(
     if let Some(ref new_table) = outcome.by_path {
         *by_path = new_table.clone();
     }
+    // The skip signal leaves the outcome before `finish_pass`
+    // consumes it: the loop reads it after the bookkeeping, so the
+    // extraction cannot borrow what the recording is about to take.
+    let skipped_affected = std::mem::take(&mut outcome.skipped_affected);
     let state = app.state::<FileWatchState>();
     let changes = finish_pass(&state, outcome, full_pass, |event| event.emit(app));
-    Ok(changes)
+    Ok(PassReport {
+        changes,
+        skipped_affected,
+    })
 }
 
 /// The post-pass bookkeeping every pass shares — diff, deliver,
@@ -1473,6 +1612,42 @@ fn pump_event(event: WatchEvent, trigger: &tauri::async_runtime::Sender<Command>
     let _ = trigger.try_send(command);
 }
 
+/// D-581's scheduler: ONE delayed fire-and-forget full pass, armed
+/// by the service loop when a partial pass skipped an affected id
+/// (its root was unavailable at pass time — the timing wall: a
+/// follow-up fired AT the partial pass would probe the same dead
+/// world and arm nothing, while a root back at pass time never
+/// triggers; the delay is what lets the trigger and the heal
+/// coexist). The caller coalesces: the loop's own outstanding flag
+/// keeps at most ONE scheduled follow-up between full passes (the
+/// card's "coalesced" — a permit dropped by a full bus leaves the
+/// flag set until the next full pass, the honest-abandonment
+/// posture). The task is detached on tauri's async runtime and
+/// holds ONLY this `Sender` clone — never the `AppHandle` (the
+/// round-1 P3-3 capture discipline) — and its send is a
+/// `try_send` of the PLAIN fire-and-forget `Refresh`, never the
+/// availability variant (the identity rule: the slot is released
+/// by its own permit's consumption alone, and a follow-up shaped
+/// as a permit would free the slot without a wave and swallow the
+/// next availability pass). A full bus honestly abandons the
+/// permit (the [`BUS_CAPACITY`] contract — the next anchor
+/// re-derives without loss), a closed bus (teardown) drops it
+/// silently, and a FAILED pass is the service loop's own §10 line
+/// (D-155's every-error-once — the `Refresh` arm the command
+/// lands in). `delay` is the caller's: production passes
+/// [`FileWatchState`]'s [`REARM_FOLLOW_UP_DELAY`]; the tests
+/// shrink it.
+fn schedule_rearm_follow_up(trigger: tauri::async_runtime::Sender<Command>, delay: Duration) {
+    tauri::async_runtime::spawn(async move {
+        // The D-054 retention-tick precedent: tauri's async runtime
+        // re-exports its task API but not its timers, so the sleep
+        // is tokio's own `time` feature — already this crate's
+        // dependency row, no new edge crosses the rule 9 line.
+        tokio::time::sleep(delay).await;
+        let _ = trigger.try_send(Command::Refresh { done: None });
+    });
+}
+
 /// Spawns the service: the fs watcher (failure to start it degrades —
 /// no watching this session, the launch unaffected, SYS-010's
 /// no-crash posture; the diagnostic line is
@@ -1516,6 +1691,17 @@ pub(crate) fn spawn_service<R: Runtime>(
     tauri::async_runtime::spawn(async move {
         let mut commands = commands;
         let mut by_path: HashMap<PathBuf, String> = HashMap::new();
+        // D-581's coalescing flag (the round-1 review's P3-2): at most
+        // ONE delayed follow-up is outstanding. A plain loop local,
+        // not a state slot: both edges live on this single task —
+        // the skipping partial pass SETS it as it schedules, every
+        // COMPLETED full pass clears it (whatever triggered the pass,
+        // it re-derived the world and paid the debt; the follow-up
+        // already queued still runs, converging and idempotent). A
+        // permit dropped by a full bus leaves the flag set until the
+        // next full pass — the honest-abandonment posture, never
+        // worse than the pre-fix world.
+        let mut rearm_follow_up_outstanding = false;
         // The tests' stop ack (T-342): taken out of the command and
         // answered only after this task has dropped everything it
         // holds — see the tail below.
@@ -1543,8 +1729,15 @@ pub(crate) fn spawn_service<R: Runtime>(
                         logging::file_watch_pass_failed(error);
                     }
                     app.state::<FileWatchState>().note_pass();
+                    // A completed full pass pays the re-arm debt
+                    // (D-581's coalescing flag).
+                    rearm_follow_up_outstanding = false;
                     if let Some(done) = done {
-                        let _ = done.try_send(result);
+                        // The ack carries the DIFF alone: the awaited
+                        // seam's contract is `Vec<ProjectFileChange>`
+                        // — the skip signal is the loop's own input,
+                        // never a caller's answer (D-581).
+                        let _ = done.try_send(result.map(|report| report.changes));
                     }
                 }
                 Command::AvailabilityRefresh => {
@@ -1567,6 +1760,9 @@ pub(crate) fn spawn_service<R: Runtime>(
                         logging::file_watch_pass_failed(error);
                     }
                     app.state::<FileWatchState>().note_pass();
+                    // A completed full pass pays the re-arm debt
+                    // (D-581's coalescing flag).
+                    rearm_follow_up_outstanding = false;
                 }
                 #[cfg(test)]
                 Command::Shutdown { done } => {
@@ -1627,8 +1823,13 @@ pub(crate) fn spawn_service<R: Runtime>(
                             logging::file_watch_pass_failed(error);
                         }
                         app.state::<FileWatchState>().note_pass();
+                        // A completed full pass pays the re-arm debt
+                        // (D-581's coalescing flag).
+                        rearm_follow_up_outstanding = false;
                         if let Some(done) = refresh_done {
-                            let _ = done.try_send(result);
+                            // The ack carries the DIFF alone — the
+                            // same contract note as the Refresh arm.
+                            let _ = done.try_send(result.map(|report| report.changes));
                         }
                         continue;
                     }
@@ -1642,13 +1843,37 @@ pub(crate) fn spawn_service<R: Runtime>(
                         // A partial pass carries no ack by construction
                         // — fire-and-forget like its trigger, so the
                         // durable half of a failure is here (D-155).
-                        if let Err(error) =
+                        let result =
                             refresh_pass(&app, &service_watcher, &mut by_path, Some(&affected))
-                                .await
-                        {
-                            logging::file_watch_pass_failed(&error);
+                                .await;
+                        if let Err(error) = &result {
+                            logging::file_watch_pass_failed(error);
                         }
                         app.state::<FileWatchState>().note_pass();
+                        // D-581's trigger: the pass skipped an affected
+                        // id — its root was unavailable AT PASS TIME,
+                        // the one fact a partial pass cannot act on
+                        // (`set_files` runs on full passes only) while
+                        // the watch on the old inode is dead (Linux:
+                        // the folder's deletion ended it). ONE delayed
+                        // fire-and-forget full pass asks for the re-arm
+                        // — and the coalescing flag keeps it ONE
+                        // outstanding while no full pass has run since:
+                        // an actively edited root that stays unavailable
+                        // would otherwise buy a full-workspace pass per
+                        // debounced batch (the round-1 review's P3-2,
+                        // the card's own "coalesced"). The folder is
+                        // typically back by the follow-up, and a root
+                        // still gone at it is the anchors' to heal —
+                        // never a loop here.
+                        if let Ok(report) = result
+                            && !report.skipped_affected.is_empty()
+                            && !rearm_follow_up_outstanding
+                        {
+                            rearm_follow_up_outstanding = true;
+                            let state = app.state::<FileWatchState>();
+                            schedule_rearm_follow_up(state.trigger.clone(), state.rearm_delay);
+                        }
                     }
                 }
             }
@@ -1890,6 +2115,40 @@ mod tests {
                 .0
                 .mutation_budget,
             Duration::from_millis(1)
+        );
+    }
+
+    #[test]
+    fn the_rearm_follow_up_delay_is_the_recorded_two_seconds() {
+        // The literal pin (the MUTATION_REFRESH_BUDGET precedent):
+        // the value is D-581's recorded heuristic — a window wide
+        // enough for a quick remove-and-recreate to complete inside
+        // it (the follow-up heals only a root that is back), far
+        // below anything a user would read as a stall — and the pin
+        // forces any future change to touch this line and the record
+        // together.
+        assert_eq!(
+            REARM_FOLLOW_UP_DELAY,
+            Duration::from_secs(2),
+            "the re-arm follow-up delay (D-581): the recorded policy value"
+        );
+    }
+
+    #[test]
+    fn the_state_defaults_to_the_recorded_rearm_delay() {
+        // The knob posture's wiring pin (the mutation-budget twin):
+        // `new()` and `with_budget()` carry the recorded constant, so
+        // the deployed delay is the one D-581 records — a production
+        // seam built from a literal would drift from the record
+        // (only this module's own acceptance proof shrinks it).
+        assert_eq!(state_only().rearm_delay, REARM_FOLLOW_UP_DELAY);
+        assert_eq!(
+            FileWatchState::with_budget(Duration::from_millis(1))
+                .0
+                .rearm_delay,
+            REARM_FOLLOW_UP_DELAY,
+            "with_budget shrinks the BUDGET alone — the re-arm delay \
+             keeps the recorded constant"
         );
     }
 
@@ -2419,6 +2678,110 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_partial_pass_names_exactly_the_affected_roots_unavailable_at_pass_time() {
+        // D-581's trigger, computed where the outcome already knows
+        // the covered set (the blocking half — the same harness shape
+        // as the composite proof above): a partial pass over one
+        // healthy and one never-created root answers the missing id
+        // in `skipped_affected` — the audit's "affected root
+        // unavailable at pass time" — while the healthy sibling is
+        // covered and classified, the routing table is the caller's
+        // (a partial pass runs no `set_files`), and no refusal
+        // answer exists. The full-pass control answers empty: a root
+        // gone at a FULL pass is the normal SYS-007 removal flow
+        // (the availability anchors own the return), never a
+        // follow-up trigger. The reverse subtraction
+        // (covered − affected), a dropped computation, a full pass
+        // that reports a skip, or a ghost filter (the round-1
+        // review's P3-4 branch) each redden exactly one assert.
+        let temp = tempfile::tempdir().expect("creating a temp directory must work");
+        let healthy_root = repo_root(&temp, "healthy");
+        let missing_root = temp.path().join("never-created");
+        let project = |id: &str, root: &std::path::Path| SnapshotProject {
+            id: ProjectId::new(id.to_owned()),
+            name: format!("project {id}"),
+            root: root.to_owned(),
+            settings: ProjectWriteSettings {
+                scheme: Scheme::A,
+                base_name: BaseName::AgentsMd,
+                extra_local: off(),
+                extra_project: off(),
+            },
+        };
+        let snapshot = BuildSnapshot::new(
+            vec![
+                project("healthy", &healthy_root),
+                project("missing", &missing_root),
+            ],
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("the fixture is a valid snapshot");
+        let facts = facts_of(&snapshot, &[]);
+        // The watcher is never consulted by a partial pass (no
+        // `set_files`); the empty plan keeps the full-pass control
+        // arming everything it is asked.
+        let watcher = Arc::new(Mutex::new(TargetWatcher::with_backend(RefusingBackend {
+            plan: std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new())),
+            kind: WatchRefusalKind::Limit,
+        })));
+
+        // The partial pass: the healthy root probes available and is
+        // classified (never-synced, no file — the clean verdict);
+        // the never-created root probes unavailable and is skipped —
+        // exactly it, and nothing else. The GHOST id (the round-1
+        // review's P3-4) is named by the affected set but holds no
+        // row in the world: a stale routing entry whose row left
+        // between full passes. It is reported as skipped too — the
+        // documented reading: its follow-up is one redundant
+        // converging pass that rebuilds the routing table and
+        // forgets the id (the accepted cost of computing the signal
+        // where the covered set already lives), and filtering it
+        // here would need a facts-membership pass the trigger does
+        // not otherwise require.
+        let affected: HashSet<String> = [
+            "healthy".to_owned(),
+            "missing".to_owned(),
+            "ghost".to_owned(),
+        ]
+        .into();
+        let outcome = blocking_half(&watcher, &snapshot, &facts, Some(&affected));
+        assert_eq!(
+            outcome.skipped_affected,
+            vec!["ghost".to_owned(), "missing".to_owned()],
+            "exactly the affected ids whose roots were unavailable at \
+             pass time, the stale ghost entry included (sorted)"
+        );
+        assert_eq!(
+            outcome.covered,
+            vec!["healthy".to_owned()],
+            "the healthy sibling was covered and classified"
+        );
+        assert!(
+            outcome.by_path.is_none(),
+            "a partial pass keeps the caller's routing table (no set_files)"
+        );
+        assert!(
+            outcome.unwatched.is_none(),
+            "a partial pass runs no set_files, so no refusal answer exists"
+        );
+
+        // The full-pass control: no affected set, no skip signal —
+        // the unavailable root simply leaves the wanted world.
+        let full = blocking_half(&watcher, &snapshot, &facts, None);
+        assert!(
+            full.skipped_affected.is_empty(),
+            "a full pass never reports a skip: its unavailable roots are the \
+             SYS-007 removal flow, not a follow-up trigger"
+        );
+        assert_eq!(
+            full.covered,
+            vec!["healthy".to_owned()],
+            "the full pass covered the available world only"
+        );
+    }
+
     // ---- the gated watch read (T-589/D-532) -------------------------------
 
     #[test]
@@ -2807,6 +3170,7 @@ mod tests {
             covered: vec!["p1".to_owned()],
             verdicts: vec![verdict("p1", modified())],
             unwatched: Some(refusal.clone()),
+            skipped_affected: Vec::new(),
         };
         let changes = finish_pass(&state, outcome, true, |_event| {
             Err(tauri::Error::WindowLabelAlreadyExists("main".to_owned()))
@@ -2841,6 +3205,7 @@ mod tests {
             covered: vec!["p1".to_owned(), "p2".to_owned()],
             verdicts: vec![verdict("p1", modified())],
             unwatched: Some(BTreeMap::from([("p2".to_owned(), WatchRefusalKind::Limit)])),
+            skipped_affected: Vec::new(),
         };
         let _ = finish_pass(&state, outcome, true, |_event| Ok(()));
         assert_eq!(
@@ -2985,6 +3350,68 @@ mod tests {
             &trigger,
         );
         pump_event(WatchEvent::Backend, &trigger);
+    }
+
+    #[test]
+    fn the_rearm_follow_up_is_one_plain_delayed_fire_and_forget_refresh() {
+        // D-581's scheduler shape, driven directly (the `pump_event`
+        // precedent): exactly ONE command lands — a plain
+        // fire-and-forget `Refresh`, never the availability permit
+        // (the identity rule: a slot-releasing delivery would free
+        // the slot without a wave and swallow the next availability
+        // pass, D-298's round-1 P2-1) — and it lands only AFTER the
+        // delay, never shortly after the scheduling instant: the
+        // delay is the whole point (an immediate follow-up probes
+        // the same dead world the partial pass just probed and arms
+        // nothing), so the window check pins it on wall-clock
+        // grounds — 100 ms is orders of magnitude above any task
+        // wake-up latency and a quarter of the 400 ms delay. The
+        // bus stays silent after the command: no second send, no
+        // stray variant. A dropped sleep reddens the window check;
+        // a permit-shaped scheduler reddens the match; a doubled
+        // send reddens the last assert.
+        let (trigger, mut commands) = tauri::async_runtime::channel(BUS_CAPACITY);
+        schedule_rearm_follow_up(trigger, Duration::from_millis(400));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(
+            commands.try_recv().is_err(),
+            "the follow-up is delayed — nothing may land this early \
+             (an immediate one probes the same dead world the partial \
+             pass just probed and arms nothing)"
+        );
+        // Not before the delay, not after the deadline: the one
+        // command lands in between (a healthy runtime delivers it
+        // within milliseconds of the sleep's end).
+        let deadline = std::time::Instant::now() + TURN_DEADLINE;
+        let command = loop {
+            match commands.try_recv() {
+                Ok(command) => break command,
+                Err(_) => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the delayed follow-up never landed on the bus"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        };
+        match command {
+            Command::Refresh { done } => assert!(
+                done.is_none(),
+                "the follow-up is fire-and-forget: done must be None — \
+                 no caller waits on a healing pass"
+            ),
+            Command::AvailabilityRefresh => {
+                panic!("the follow-up is a plain Refresh, never the availability permit")
+            }
+            Command::FilesChanged(_) | Command::Shutdown { .. } => {
+                panic!("the follow-up asks for one full pass, not a batch")
+            }
+        }
+        assert!(
+            commands.try_recv().is_err(),
+            "the scheduler sends exactly one command"
+        );
     }
 
     // ---- the availability slot and the fault-injected Backend pass
@@ -3555,6 +3982,273 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+
+        tauri::async_runtime::block_on(state.shutdown());
+        drop(app);
+        drop(temp);
+    }
+
+    // ---- the re-arm follow-up over the real service (T-607/D-581) ----
+
+    /// The acceptance proofs' follow-up window: the restore (or the
+    /// second edit, in the coalescing proof) must land inside it, so
+    /// it sits far above anything a healthy test thread does between
+    /// observing a pass and its own next syscall (~ms) — the round-1
+    /// review's P3-5 margin, 1 s against a starved runner's stall —
+    /// and far below the 20 s turn deadline. The production 2 s is
+    /// pinned by the literal test above; this seam only shrinks the
+    /// wait — the delay is not what the proofs measure, the healing
+    /// pass is.
+    const TEST_REARM_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+
+    /// [`watched_app`] with the re-arm follow-up's delay shrunk (the
+    /// `with_budget` knob posture): the harness the acceptance proof
+    /// below drives; every other caller keeps the recorded constant
+    /// through [`watched_app`].
+    fn watched_app_with_rearm_delay(
+        rearm_delay: std::time::Duration,
+    ) -> (
+        tempfile::TempDir,
+        tauri::App<tauri::test::MockRuntime>,
+        tauri::async_runtime::Receiver<Command>,
+    ) {
+        let temp = tempfile::tempdir().expect("failed to create a temp directory");
+        crate::data_dirs::ensure_data_layout(temp.path())
+            .expect("creating the data-directory layout in a temp directory must work");
+        let database = crate::db::Db::open(temp.path())
+            .expect("opening a fresh database in a temp directory must work");
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("failed to build mock app");
+        app.manage(database);
+        let (state, commands) = FileWatchState::with_timings(MUTATION_REFRESH_BUDGET, rearm_delay);
+        app.manage(state);
+        tauri_specta::Builder::<tauri::test::MockRuntime>::new()
+            .events(tauri_specta::collect_events![
+                crate::availability::ProjectAvailabilityEvent,
+                FileChangedEvent,
+            ])
+            .mount_events(&app);
+        (temp, app, commands)
+    }
+
+    /// The local copy of the ipc suite's post-pass report wait (its
+    /// `next_flagged_changes` is private to that file, and it
+    /// FILTERS to flagged changes — the healing event carries
+    /// `external_changed: false` for a once-modified project, which
+    /// that filter would drop): collects the next event's FULL
+    /// change list with a deadline (the run-45009611489 race note —
+    /// the pass counter can move a hair before the listener
+    /// delivers, so never an instantaneous `try_recv`), or an empty
+    /// vec at the deadline for the caller's assertion to name.
+    fn next_event_changes(
+        events: &std::sync::mpsc::Receiver<FileChangedEvent>,
+    ) -> Vec<ProjectFileChange> {
+        match events.recv_timeout(TURN_DEADLINE) {
+            Ok(event) => event.changes,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Vec::new(),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("the event listener died mid-test")
+            }
+        }
+    }
+
+    /// The card's mechanism, end-to-end over the real service and
+    /// real inotify (Linux-gated): a partial pass whose affected
+    /// root is UNAVAILABLE at pass time schedules the delayed
+    /// fire-and-forget full pass, and that pass — not an
+    /// availability event, not a sync, not a focus probe — un-freezes
+    /// the verdict. The trigger shape this proof drives is the one
+    /// the event layer can actually observe (D-581's probe: the
+    /// whole-DIRECTORY deletion delivers no event at all — the
+    /// debouncer drops the child queues with the directory's own
+    /// removal, and the name filter drops the directory-level
+    /// `Remove`): the root DIRECTORY lives on while its `.git` entry
+    /// is gone (the D-084 probe answers `no_git_entry`), so the
+    /// watched-name event for the target file still fires, meets the
+    /// unprobing root, and is skipped. Three passes, one event:
+    ///
+    /// 1. the startup pass — clean and silent (never-synced, no
+    ///    file: the first observation of a clean project is no
+    ///    change);
+    /// 2. the `.git` entry goes (no event — `.git` is not a watched
+    ///    name), then an external edit of the target file IS
+    ///    delivered by the still-live watch: the partial pass probes
+    ///    the root, gets `no_git_entry`, SKIPS the id — no verdict,
+    ///    no event, the marking invisible exactly as before the fix
+    ///    — and schedules the delayed follow-up;
+    /// 3. the `.git` entry returns (no event either) — the delayed
+    ///    follow-up's FULL pass re-reads the world: the root probes
+    ///    live, the edited file is classified externally modified,
+    ///    and the diff against the clean baseline is the event.
+    ///
+    /// Without the scheduling the wait for pass 3 times out and the
+    /// event never arrives: in the pre-fix world that marking waits
+    /// for an anchor (the focus recheck's availability pass) — this
+    /// test deliberately registers no availability listener, so
+    /// nothing else can run a full pass (the `watched_app` harness
+    /// mounts the event but never listens to it).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unavailable_root_partial_pass_heals_itself_through_the_delayed_follow_up() {
+        let (temp, app, commands) = watched_app_with_rearm_delay(TEST_REARM_DELAY);
+        let state = app.state::<FileWatchState>();
+        let database = app.state::<crate::db::Db>().inner().clone();
+        // The repo: `.git` for the availability probe, and NO target
+        // file yet (the never-synced clean baseline).
+        let repo = temp.path().join("repos").join("D");
+        std::fs::create_dir_all(repo.join(".git"))
+            .expect("creating the repository folder and its .git entry must work");
+        let git = repo.join(".git");
+        let target = repo.join(target_file_name(Scheme::A, BaseName::AgentsMd));
+        let project_id = seed_project(&database, &repo, "D");
+
+        let (event_tx, event_rx) = std::sync::mpsc::channel::<FileChangedEvent>();
+        <FileChangedEvent as Event>::listen(&app, move |event| {
+            let _ = event_tx.send(event.payload);
+        });
+
+        crate::file_watch::spawn_service(
+            app.handle().clone(),
+            commands,
+            crate::ipc_tests::WATCH_DEBOUNCE,
+        )
+        .expect("the watcher must start");
+
+        // Pass 1 — the startup full pass: clean, silent (Linux
+        // cannot see the pre-spawn fixture writes, so the count
+        // indexes deterministically from here).
+        crate::ipc_tests::wait_for_watch_passes(&app, 1);
+        assert_eq!(state.pass_count(), 1, "the startup pass ran");
+        assert!(
+            event_rx.try_recv().is_err(),
+            "a healthy never-synced startup is silent"
+        );
+
+        // The root stops being a repository: the directory (and its
+        // watch) live on, the D-084 probe now answers `no_git_entry`.
+        std::fs::remove_dir_all(&git).expect("removing the .git entry must work");
+
+        // Pass 2 — the external edit, delivered by the live watch:
+        // the partial pass meets the unprobing root and SKIPS the
+        // id (no verdict, no event — the frozen-marking world this
+        // task closes), and schedules the delayed follow-up.
+        std::fs::write(&target, "A pre-existing file an editor left.\n")
+            .expect("the external edit must be writable");
+        crate::ipc_tests::wait_for_watch_passes(&app, 2);
+        assert_eq!(state.pass_count(), 2, "the edit's partial pass ran");
+        assert!(
+            event_rx.try_recv().is_err(),
+            "the skipped id contributed no verdict — the marking is \
+             invisible until a full pass re-reads it"
+        );
+
+        // The root is a repository again: no event (`.git` is not a
+        // watched name), so only the delayed follow-up can probe it.
+        std::fs::create_dir_all(&git).expect("restoring the .git entry must work");
+
+        // Pass 3 — the delayed follow-up's FULL pass: the root probes
+        // live, the edited file is classified, the marking the skip
+        // froze is reported. Without the scheduling this wait times
+        // out — the card's own acceptance criterion (the pre-fix
+        // world waits for the focus recheck's anchor instead).
+        crate::ipc_tests::wait_for_watch_passes(&app, 3);
+        assert_eq!(state.pass_count(), 3, "the delayed follow-up pass ran");
+        assert_eq!(
+            next_event_changes(&event_rx),
+            vec![change(&project_id, modified())],
+            "the follow-up pass un-froze the verdict — the edited file \
+             is reported with no availability event, no sync, no focus \
+             probe"
+        );
+
+        tauri::async_runtime::block_on(state.shutdown());
+        drop(app);
+        drop(temp);
+    }
+
+    /// The card's "coalesced" (the round-1 review's P3-2): while one
+    /// follow-up is outstanding, later skipping partial passes must
+    /// NOT schedule their own — an actively edited root that stays
+    /// unavailable (no `.git`) delivers events continuously, and
+    /// without the gate every debounced batch would buy a
+    /// full-workspace pass ~2 s later in production. The proof
+    /// drives two skipping partial passes inside one delay window
+    /// and asserts exactly ONE follow-up pass runs: four passes
+    /// total (startup, edit, edit, follow-up) and no fifth inside a
+    /// settle window longer than the whole delay. A removed
+    /// outstanding flag reddens the settle assert (the second skip
+    /// schedules its own follow-up, which lands inside the window).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn skipping_partial_passes_coalesce_into_one_outstanding_follow_up() {
+        let (temp, app, commands) = watched_app_with_rearm_delay(TEST_REARM_DELAY);
+        let state = app.state::<FileWatchState>();
+        let database = app.state::<crate::db::Db>().inner().clone();
+        let repo = temp.path().join("repos").join("D");
+        std::fs::create_dir_all(repo.join(".git"))
+            .expect("creating the repository folder and its .git entry must work");
+        let git = repo.join(".git");
+        let target = repo.join(target_file_name(Scheme::A, BaseName::AgentsMd));
+        let _project_id = seed_project(&database, &repo, "D");
+
+        let (event_tx, event_rx) = std::sync::mpsc::channel::<FileChangedEvent>();
+        <FileChangedEvent as Event>::listen(&app, move |event| {
+            let _ = event_tx.send(event.payload);
+        });
+
+        crate::file_watch::spawn_service(
+            app.handle().clone(),
+            commands,
+            crate::ipc_tests::WATCH_DEBOUNCE,
+        )
+        .expect("the watcher must start");
+
+        // Pass 1 — the startup full pass (clean, silent).
+        crate::ipc_tests::wait_for_watch_passes(&app, 1);
+        assert_eq!(state.pass_count(), 1, "the startup pass ran");
+
+        // The root stops being a repository: both edits below meet
+        // the unprobing root and skip.
+        std::fs::remove_dir_all(&git).expect("removing the .git entry must work");
+
+        // Pass 2 — the first skipping partial pass: the one follow-up
+        // is scheduled here.
+        std::fs::write(&target, "An edit while the root is not a repo.\n")
+            .expect("the first external edit must be writable");
+        crate::ipc_tests::wait_for_watch_passes(&app, 2);
+        assert_eq!(state.pass_count(), 2, "the first edit's partial pass ran");
+
+        // Pass 3 — the second skipping partial pass, inside the same
+        // delay window: the outstanding flag must swallow its
+        // scheduling — no second follow-up is armed.
+        std::fs::write(&target, "A second edit while the root is not a repo.\n")
+            .expect("the second external edit must be writable");
+        crate::ipc_tests::wait_for_watch_passes(&app, 3);
+        assert_eq!(state.pass_count(), 3, "the second edit's partial pass ran");
+        assert!(
+            event_rx.try_recv().is_err(),
+            "neither skipping pass emitted — an unavailable root has no verdict"
+        );
+
+        // Pass 4 — the ONE follow-up's full pass (the root is still
+        // gone, so it prunes silently — no event, and full passes
+        // never re-schedule).
+        crate::ipc_tests::wait_for_watch_passes(&app, 4);
+        assert_eq!(state.pass_count(), 4, "the one delayed follow-up pass ran");
+
+        // The settle window: longer than the whole delay, so a second
+        // scheduled follow-up (the mutation's world — the flag
+        // removed) would land inside it as pass 5 (the second skip's
+        // own follow-up trails pass 4 by well under the delay). None
+        // may come.
+        std::thread::sleep(TEST_REARM_DELAY + std::time::Duration::from_millis(600));
+        assert_eq!(
+            state.pass_count(),
+            4,
+            "the second skip scheduled no follow-up of its own — one \
+             outstanding between full passes (the card's coalesced)"
+        );
 
         tauri::async_runtime::block_on(state.shutdown());
         drop(app);

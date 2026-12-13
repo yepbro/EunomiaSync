@@ -93694,6 +93694,275 @@ mutation claim is unaffected by the amendment: the cited re-landed
 pin (`sync_phase4_tests.rs:1005`) is untouched, and every surviving
 pin can still redden on the same `finish_run` verdict mutation.
 
+### D-581 — T-607: the re-arm follow-up after a partial pass skips an affected root — the mechanism lands with its delay; the whole-folder-deletion trigger is empirically absent at this layer and stays on the watcher crate's card — 2026-12-12
+
+Problem: the 2026-12-10 audit's part-5 P2
+(`P2-partial-passes-never-re-arm-a-recreated-project-folder`).
+`set_files`, the only re-arm (D-139 made "the next `set_files`" the
+whole recovery), runs exclusively on full passes (the `by_path`
+table the arm needs is built there only); until an anchor (a sync,
+an availability diff, a restart) a project whose folder died and
+returned is served from a frozen verdict, its external edits are
+not reported, and the unwatched recording still counts it as
+watched (the last full pass's `set_files` answered no refusal, and
+the dead watch never asks again), so no warn line fires either.
+D-139's own battery pins the healing half — `set_files` re-arms
+every wanted directory unconditionally (`watcher.rs:851-889`, the
+comment's "a deleted-and-recreated directory ends its inotify
+watch with a silent IN_IGNORED … every wanted directory is
+re-armed every time"; notify merges masks for a live watch,
+`MASK_ADD` in `add_single_watch`, `inotify.rs:421-473`) — but
+nothing SCHEDULES the full pass that heals. The audit proposed
+"promote a partial pass to a full one when any affected root is
+unavailable at pass time, or simply enqueue a coalesced
+`Refresh { done: None }` after a partial pass that skipped an
+affected id", believing (`watcher.rs`'s producer-side mapping, its
+own confidence note "not executed") that a directory's removal
+arrives as `WatchEvent::Removed(<root>/<target>)`.
+
+**The premise is empirically false (rule 2, probed in this task,
+Linux, notify 8.2.2 + notify-debouncer-full 0.7):**
+`remove_dir_all` of a watched directory delivers ZERO `WatchEvent`s
+at the app layer. Two mechanisms eat the signal: the debouncer's
+`push_remove_event` on the directory's own `Remove` drops every
+child queue first (`queues.retain(|p, _| !p.starts_with(path) ||
+p == path)`, notify-debouncer-full 0.7 `src/lib.rs:492-503` — the
+child-file removals the audit counted on never reach a flush), and
+the surviving directory-level `Remove` is then dropped by the
+watcher's name filter (the directory is not a watched name,
+`watcher.rs:995-1003` + `is_watched_name:1033-1040`). So the
+card's own scenario (`rm -rf repo && git clone` with the window
+collapsed) produces NO partial pass at this layer — there is
+nothing here to hang a trigger on. The probe is reproducible (a
+direct `TargetWatcher` over a fixture repo, events collected for
+2 s after the removal: zero deliveries, `set_files` refused
+nothing).
+
+Readings, fixed before any code (rule 1):
+
+1. **The timing wall (unchanged: the audit's two forms fail its
+   own acceptance test deterministically).** Both proposed forms
+   fire the full pass while the folder is still gone: a `Refresh`
+   enqueued right after the partial pass, or the pass promoted to
+   a full one, probes the same dead world, `set_files` excludes
+   unavailable roots (SYS-007's removal rule — the wanted set is
+   the AVAILABLE projects), and the recreated inode is never
+   armed. Conversely, when the folder is already back at
+   partial-pass time the root probes AVAILABLE, the affected id
+   is covered, and the trigger ("affected root unavailable at
+   pass time") never fires. Trigger and heal are mutually
+   exclusive without a delay between them.
+2. **Form (a) + a delay: the chosen reading.** The service loop
+   schedules ONE delayed fire-and-forget `Refresh { done: None }`
+   when a partial pass reports a skipped affected id (an affected
+   id that is NOT in `PassOutcome.covered` — the outcome already
+   knows the covered set; the skip is exactly "affected root
+   unavailable at pass time", the audit's own trigger). The delay
+   is a named constant, 2 s (D-129's constants-not-config ruling;
+   the `MUTATION_REFRESH_BUDGET` band): long enough that a quick
+   unavailable-then-back cycle completes inside it, short enough
+   that the heal's verdict unfreeze never reads as a stall. A
+   partial pass that FAILED schedules nothing (the failure is
+   §10-logged, the next anchor heals); a full pass never
+   schedules (a full pass finding a root gone is the normal
+   unavailable flow — the availability anchors own the return; a
+   follow-up there would re-arm a watch SYS-007 deliberately
+   removed).
+3. **One shot, then the anchors; coalesced, not deduplicated by
+   identity machinery.** The delayed pass finding the root still
+   gone records nothing and schedules nothing — the follow-up does
+   not loop (the unwatched-recording discipline's no-loop posture),
+   the heal defers to the next anchor. The card's own word
+   "coalesced" is honored by a plain loop-local `bool` the round-1
+   review's P3-2 added: at most ONE follow-up is outstanding
+   between full passes, set by the skipping partial pass as it
+   schedules, cleared by every completed full pass (any trigger's
+   pass re-derived the world and paid the debt; a follow-up already
+   queued still runs — converging, idempotent). A loop local, not
+   a state slot: both edges live on the single service task, so
+   the availability slot's identity machinery would buy nothing —
+   the first design's "no deduplication" was correct on safety
+   grounds but wrong on cost (an actively edited root that stays
+   unavailable delivers events continuously, and without the flag
+   every debounced batch would buy a full-workspace pass ~2 s
+   later — the exact load SYS-008's noise filter exists to avoid).
+   A permit dropped by a full bus leaves the flag set until the
+   next full pass — never worse than the pre-fix world.
+4. **The scope this task delivers: the mechanism, not the
+   whole-folder trigger.** What the event layer CAN observe is a
+   watched-name event meeting an unprobing root — the directory
+   itself alive (the watch alive) while the D-084 probe refuses
+   it: a missing `.git` entry, a folder replaced by a file, a
+   lost permission. The card's own scenario needs the watcher
+   crate to surface the directory-level removal (its `DELETE_SELF`
+   / dir-`Remove` passthrough — exactly the follow-up card
+   already sitting in the board's INBOX; the frozen zone makes it
+   a STOP-not-scope-creep here). The scheduler built here is the
+   consumer such a signal would feed; its routing keys on
+   watched-name file paths (`by_path`), so the card that lands the
+   signal owns arriving in that shape — the round-2 review's
+   unverified-concern note, recorded — and the fast-clone case
+   (root back before the partial pass, watch dead) needs the same
+   signal and stays on the same card.
+5. **Spec needs no change.** SYS-007's "watches follow folders"
+   intent and D-139's unconditional re-arm already promise the
+   healed end state; the delayed pass is a deferred consequence
+   of the watch event (the trigger is the event, the timing is an
+   implementation heuristic), not a new contract point. No spec
+   text names the re-arm's schedule.
+
+Solution (all inside `file_watch.rs`; `spawn_service`'s and
+`FileWatchState::new`'s `lib.rs` call sites keep their signatures —
+the window's file independence freezes them):
+
+- `PassOutcome` gains `skipped_affected: Vec<String>`, computed in
+  `blocking_half` as affected − covered (the unavailable affected
+  ids, sorted for a deterministic observable), empty on every full
+  pass by construction (`affected` is `None` there).
+- `refresh_pass` answers a small `PassReport { changes,
+skipped_affected }`; the two ack sites map `report.changes`, so
+  the ack channel and `refresh_after_mutation` keep the
+  `Vec<ProjectFileChange>` shape — no caller outside the loop
+  changes.
+- The scheduler, `schedule_rearm_follow_up(trigger, delay)`, takes
+  a `Sender` clone and a delay, spawns through
+  `tauri::async_runtime::spawn`, sleeps via `tokio::time::sleep`
+  (the D-054 retention-tick precedent: tokio's `time` feature is
+  the crate's own dependency row, `src-tauri/Cargo.toml` — no new
+  crate or feature crosses the rule 9 line), then `try_send`s the
+  plain `Refresh { done: None }`: a full bus honestly abandons the
+  permit (the `BUS_CAPACITY` contract), a failed pass is the
+  service loop's own §10 line (D-155's every-error-once — the
+  fire-and-forget arm), and a plain `Refresh` — never
+  `AvailabilityRefresh` — so the availability slot's identity rule
+  holds (D-298's round-1 P2-1: releasing the slot without a wave
+  would swallow the next availability pass). The detached task
+  holds only the `Sender`, never the `AppHandle` (the round-1 P3-3
+  capture discipline).
+- The delay is read from a new `FileWatchState.rearm_delay` field
+  (`REARM_FOLLOW_UP_DELAY` through `new`, the `with_budget` knob
+  posture for a timing the service task itself owns: the DEBOUNCE
+  parameter route would need a `spawn_service` signature change in
+  `lib.rs`, outside this task's zone); `with_timings` is the
+  module-private seam, `with_budget` keeps its signature for its
+  existing callers and gained the `#[cfg(test)]` gate its
+  test-only caller set always implied (its production
+  reachability ended with the constructor split — the
+  `shutdown`/`pass_count` precedent).
+
+Honest boundaries (recorded, not hidden): the follow-up heals only
+the world where the root is back BEFORE it fires — still gone, and
+the heal waits for an anchor (the availability service's
+startup/focus/pre-sync probes; its own gap, that a focus probe
+finding the folder available again with an unchanged cache diffs
+empty and emits nothing — `availability.rs:382-396`'s
+diff-against-cache — is that module's boundary, not this one's);
+the whole-folder-deletion trigger does not exist at this layer
+(the probe above — the card's scenario is the watcher crate's
+follow-up card); the fast-clone case (root back at partial-pass
+time, watch dead) is unhealed by the same gap; a follow-up dropped
+by a full bus is honestly abandoned (the next anchor re-derives
+without loss).
+
+Rule-10 deviation (the D-578 convention, recorded): this task's
+diff carries one regenerated file outside its named zone —
+`src/bindings.ts`. The regeneration is not this task's own drift:
+the export pin was ALREADY red on the task's base (f638270) —
+T-608's merged commit `6599662` rewrote `DbViolationDetail`'s doc
+comment in `db_verify.rs` (a specta-exported type) without
+regenerating the bindings, so the first chain run reddened
+`export_bindings_are_up_to_date` on the inherited file and its
+rewrite-and-compare cycle produced the +3-line doc mirror (the
+D-579 discipline, applied three days late to T-608's edit).
+
+- **Reconciliation:** DONE — the item is `src/bindings.ts`'s
+  `DbViolationDetail` doc mirror (the type's TS block, the
+  sentence about DB-015's duplicated `path_key`), mirroring the
+  `DbViolationDetail` doc comment in `src-tauri/src/db_verify.rs`;
+  the change that ends the deviation is this task's own commit
+  (T-607/D-581, the commit this record rides in), which lands the
+  regenerated file and turns the pin green again.
+- **Board:** NO CARD is owed — the residual ends with this merge
+  (the regenerated file lands in it), so no tracking card exists
+  or is needed; the orchestrator is told anyway (main's export pin
+  was red at this task's base, and T-608's missed regeneration is
+  named for the CI workup's attention).
+
+Verification: the acceptance proof
+(`an_unavailable_root_partial_pass_heals_itself_through_the_delayed_follow_up`,
+Linux-gated, real inotify, `spawn_service`-driven) is green, and
+its red-before-fix run is the mutation record: removing the
+scheduling wiring reddens it ("the watch service ran only 2
+passes, waiting for 3" — the marking never reports), as does
+stubbing the skip signal empty; dropping the scheduler's sleep
+reddens the shape pin's window check ("nothing may land this
+early"); the skip-signal mutation additionally reddens the
+`blocking_half` pin ("exactly the affected id whose root was
+unavailable at pass time"); removing the coalescing gate reddens
+the coalescing pin ("the second skip scheduled no follow-up of
+its own", left 5 right 4); filtering the ghost id out reddens the
+extended pin (left `["missing"]` right `["ghost", "missing"]`).
+The D-581 probe (whole-directory removal, zero deliveries at the
+sink) ran as a temporary test and is deleted — its finding is
+this record's premise paragraph. The chain (exit codes,
+`CARGO_BUILD_JOBS=2`): `cargo fmt --all -- --check` 0; `cargo
+clippy --workspace --all-targets -- -D warnings` 0; `cargo
+nextest run --no-fail-fast --test-threads=4` 0 (2452/2452 before
+the round-1 fixes; 2453/2453 on the amended commit — the
+coalescing pin is the added test); `cargo test --doc --workspace` 0
+(106 doc-tests); `cargo deny check` 0 (advisories, bans,
+licenses, sources all ok). The bindings change triggered the
+frontend quartet: `pnpm run lint` 0, `pnpm run format:check` 0
+(after this entry itself was prettier-formatted), `pnpm run
+typecheck` 0, `pnpm run test` 0 (3015 tests). The export pin's
+D-579 cycle behaved as recorded: red on run one (the inherited
+drift), green on run two.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`):
+APPROVE-WITH-FINDINGS — the round verified the timing wall, the
+empirical refutation, the ack-shape preservation, the identity
+rule, the `Sender`-only capture and the `#[cfg(test)]` caller set
+against the code, and the test audit's four checks (each new test
+traced to its mutation). Taken (all six findings, this amended
+commit): P2-1 — the manual-smoke entry's recipe could not pass as
+written (the observation step between the edit and the restore
+outlived the 2 s one-shot window, and a re-save would mask a
+failure as a pass): the restore is now the FIRST act after the
+save with an explicit ~2 s deadline and restart instruction, the
+clean-column observation moved to the pre-exercise prepare step,
+and the no-further-write warning is stated; P3-1 — the CHANGELOG
+line now names the ~2 s window and the later-return boundary;
+P3-2 — the follow-ups are now coalesced (the loop-local
+outstanding flag, reading 3 above, with its own mutation proof);
+P3-3 — the rule-10 bullets now carry the item's coordinates and
+the D-578 "no card is owed" phrasing; P3-4 — the ghost-id branch
+is pinned (the extended skip-signal pin, mutation-verified);
+P3-5 — the acceptance proofs' test window grew to 1 s (the
+starved-runner margin).
+
+Review round 2 (`opencode-go/hy4-flash`): APPROVE-WITH-FINDINGS —
+the round re-verified the timing wall and the refutation against
+the debouncer and watcher sources, the identity rule, the
+`Sender`-only capture, the coalescing flag's placement (set at the
+skipping pass, cleared on all four full-pass paths), the
+`PassReport` contract, the `#[cfg(test)]` caller set, the rule-10
+bullets, and the ghost-as-skip reading (the ghost's follow-up is
+one converging pass that rebuilds the table and prunes — bounded,
+loop-free; filtering would buy nothing). The test audit passed
+all four checks with each test traced to its mutation. Taken
+(rides this same amended commit — the round-2 fix): P3-1 — the
+manual-smoke entry's prepare step quoted a step label the round-1
+rewrite had removed ("step 2 leaves the column clean" had no
+referent): now the plain "baseline observation" phrasing. Also
+addressed as an honesty note (not a finding): the module docs'
+and this record's "will consume that signal the day it lands"
+claimed more than the routing can promise — `by_path` keys on
+watched-name FILE paths, so the future dir-removal signal must
+arrive in that shape; both places now say the machinery is the
+consumer such a signal would feed and the card that lands it owns
+the shape. No third round (the discipline's two-round limit);
+both rounds closed on the amended commit and its final amend.
+
 ### D-582 — T-670: the T-617 production-write pseudonyms go — callers spell the real `eunomia_fs::atomic` entries, the aliases' neutral home keeps only the §10 table — 2026-12-12
 
 Problem: D-533's deferred residue (the T-617 follow-up, accepted as

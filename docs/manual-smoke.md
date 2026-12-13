@@ -1314,6 +1314,65 @@ the File-preview modal.
 
 **Restore.** Nothing persists — the click leaves no state.
 
+## 21. A verdict frozen by an unavailable root heals itself (macOS and Windows)
+
+Source: D-581 (T-607, the 2026-12-10 backend audit part 5's P2
+`P2-partial-passes-never-re-arm-a-recreated-project-folder`). The
+Linux leg is automated (`file_watch.rs`: the acceptance proof
+drives the real service over real inotify — a partial pass whose
+affected root probes unavailable schedules the delayed follow-up,
+and the marking appears with no availability event, no sync, no
+focus). This entry covers the platforms whose legs are not
+automated. What is checked here is the OBSERVABLE this change
+healed: an external edit made while the root stopped probing as a
+repository is reported by a delayed follow-up pass once the root
+is back — no focus, no sync, no restart. (The audit's own
+whole-folder `rm -rf && git clone` scenario is NOT healed by this
+change: the directory-level deletion delivers no event the app
+layer can see — the probe is recorded in D-581 — and needs the
+watcher crate's dir-removal signal, a follow-up card in the
+board's INBOX.)
+
+**Prepare.** One throwaway scheme-A repo (the scenario section's
+common preparation: `git init` plus one commit — never a live
+repository), one project added and synced once — its column is
+clean and `<repo>/AGENTS.md` exists. A terminal and an external
+editor. Read the column ONCE before the exercise and confirm it is
+clean — that is the baseline observation; during the exercise
+itself there is no time to look (the heal is one-shot and fires
+about 2 s after the skipping pass, so the restore must beat it).
+
+**Do.**
+
+1. In the terminal, outside the app: remove the repo's `.git`
+   entry only (`rm -rf <repo>/.git` — the folder itself stays).
+2. In the external editor, edit `<repo>/AGENTS.md` and save; then
+   IMMEDIATELY (within roughly 2 s of the save — after that the
+   delayed follow-up has already probed the root and done nothing,
+   and the entry must be restarted from step 1) restore the
+   repository shape in the terminal: `mkdir <repo>/.git`.
+3. Do NOT focus the window, do NOT run sync, and do NOT touch
+   `AGENTS.md` again: wait a few seconds (the follow-up pass is
+   delayed by 2 s after the skipping pass) and read the project's
+   column header.
+
+**Pass when.**
+
+- Step 3 flips the column to the externally-modified state by
+  itself — the delayed follow-up pass re-read the file with the
+  root back: no restart, no manual refresh, no focus, no sync.
+- The flip happened WITHOUT any further write to `AGENTS.md`: if
+  the file was saved again after the restore, the flip (if any)
+  came from the ordinary partial pass of a healthy root, not from
+  this mechanism — that run does not count, restart the entry from
+  step 1.
+- No dialog, merge view or conflict prompt appears anywhere, and
+  the app never writes the file because of a watch event (OUT-014);
+  a later sync still overwrites the file as it always would.
+
+**Restore.** The scratch project goes with the scenario section's
+common-preparation cleanup.
+
 ## Scenario runs S1–S7, S9, S10
 
 The release condition (spec §15.5): "The manual checklist for

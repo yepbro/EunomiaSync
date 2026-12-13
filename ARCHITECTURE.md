@@ -1559,7 +1559,22 @@ folder whose probe never answers degrades to the `probe_timed_out`
 verdict — the other projects keep their events, the pass completes,
 and the in-flight slot that coalesces focus storms is released in
 bounded time instead of being held forever by the hung pass (the
-2026-12-10 audit's part-5 P2). On Linux, the `fs.inotify.max_user_watches` limit must be
+2026-12-10 audit's part-5 P2). The debounced pass itself carries a healing half
+(T-607/D-581): a partial pass whose affected root is unavailable
+at pass time schedules ONE delayed (2 s) fire-and-forget full
+pass, and if the root is back by then the full pass's unconditional
+`set_files` re-arm and re-read un-freeze the verdict without
+waiting for a focus or sync anchor (one shot: a root still gone at
+the follow-up pass waits for the next anchor). The trigger needs a
+watched-name event meeting the unprobing root — a missing `.git`
+entry, a folder replaced by a file — because the whole-DIRECTORY
+deletion delivers no event at the app layer at all (the debouncer
+drops the child queues with the directory's own removal, and the
+name filter drops the directory-level `Remove`; the probe is
+recorded in D-581): that scenario, and the fast-recreate-before-
+the-pass case, wait on the watcher crate's own dir-removal signal
+(a follow-up card in the board's INBOX). On Linux, the
+`fs.inotify.max_user_watches` limit must be
 respected: an event-queue overflow degrades to one full re-check
 through the `Backend` event (SYS-010), while a REFUSED watch (an
 unwatchable root, the watch limit itself, or a refused re-arm the
