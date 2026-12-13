@@ -10,7 +10,7 @@
 //! seven-step §9.5 pipeline answering over a real fixture. The
 //! failure points are injected through the phase's `write` seam (the
 //! D-089/phase-2 pattern): a stateful closure delegates to the REAL
-//! [`crate::fs_write::production_write_anchored`] until the failing call, then
+//! [`eunomia_fs::atomic::write_target_file_anchored`] until the failing call, then
 //! answers with the typed error.
 //!
 //! Pinned behavior:
@@ -320,14 +320,14 @@ fn run_phase3(
     tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         phase1,
-        crate::fs_write::production_write_anchored,
+        eunomia_fs::atomic::write_target_file_anchored,
         fixed_marker_clock,
         fixed_now(),
     ))
 }
 
 /// A stateful injected write operation: delegates to the REAL
-/// [`crate::fs_write::production_write_anchored`] until the `fail_at`-th call
+/// [`eunomia_fs::atomic::write_target_file_anchored`] until the `fail_at`-th call
 /// (1-based), then answers with `error` (the phase-2 injector shape).
 fn injected_write(fail_at: usize, error: eunomia_fs::atomic::AtomicWriteError) -> WriteOp {
     let calls = AtomicUsize::new(0);
@@ -343,7 +343,7 @@ fn injected_write(fail_at: usize, error: eunomia_fs::atomic::AtomicWriteError) -
                 .take()
                 .expect("the injector fails at most once"));
         }
-        crate::fs_write::production_write_anchored(target, contents)
+        eunomia_fs::atomic::write_target_file_anchored(target, contents)
     })
 }
 
@@ -367,7 +367,7 @@ fn counting_write() -> (WriteOp, Arc<AtomicUsize>) {
     let counted = Arc::clone(&calls);
     let operation = move |target: &Path, contents: &[u8]| {
         calls.fetch_add(1, Ordering::Relaxed);
-        crate::fs_write::production_write_anchored(target, contents)
+        eunomia_fs::atomic::write_target_file_anchored(target, contents)
     };
     (Box::new(operation), counted)
 }
@@ -459,7 +459,7 @@ fn the_write_unit_is_announced_on_the_gate_while_it_is_in_flight() {
             .expect("the release lock must not be poisoned")
             .recv()
             .expect("the test must live to release the parked write");
-        crate::fs_write::production_write_anchored(target, contents)
+        eunomia_fs::atomic::write_target_file_anchored(target, contents)
     };
     let handle = app.app_handle().clone();
     let running = tauri::async_runtime::spawn(async move {
@@ -542,7 +542,7 @@ fn ready_projects_are_written_with_the_run_s_one_marker_and_stamped() {
     let outcome = tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         &phase1,
-        crate::fs_write::production_write_anchored,
+        eunomia_fs::atomic::write_target_file_anchored,
         clock,
         fixed_now(),
     ))
@@ -828,11 +828,12 @@ fn a_failed_write_marks_the_row_and_the_run_continues() {
 }
 
 /// T-400/D-364's caller-level regression, through the phase's REAL
-/// production seam (`production_write_anchored`, the run's own write
-/// entry): phase 1 resolved and verified the target, phase 2 made the
-/// backup, and THEN the project root was renamed away and replaced by
-/// a symlink to an EXTERNAL directory — the card's exact window
-/// (preflight → replacement). The anchored write must answer a
+/// production seam
+/// ([`eunomia_fs::atomic::write_target_file_anchored`], the run's own
+/// write entry): phase 1 resolved and verified the target, phase 2
+/// made the backup, and THEN the project root was renamed away and
+/// replaced by a symlink to an EXTERNAL directory — the card's exact
+/// window (preflight → replacement). The anchored write must answer a
 /// FAILED row with §10's `E_WRITE_FAILED` (the anchor step's typed
 /// refusal, the OS code riding for the log line), the external file
 /// stays byte-identical — the pathname write this task replaced

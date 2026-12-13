@@ -317,7 +317,7 @@ fn run_real_sync_through_phase3(app: &tauri::App<tauri::test::MockRuntime>, data
     tauri::async_runtime::block_on(phase3::run(
         app.handle(),
         &phase1,
-        crate::fs_write::production_write_anchored,
+        eunomia_fs::atomic::write_target_file_anchored,
         fixed_marker_clock,
         fixed_now(),
     ))

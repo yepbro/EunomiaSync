@@ -2301,7 +2301,7 @@ fn last_sync_times_follow_only_the_written_and_unchanged_statuses() {
                     cleanup: None,
                 }))
             } else {
-                crate::fs_write::production_write_anchored(target, contents)
+                eunomia_fs::atomic::write_target_file_anchored(target, contents)
             }
         },
     );
@@ -2469,7 +2469,7 @@ fn an_aborted_run_stamps_the_abort_clock_and_never_moves_the_last_success() {
     let expected_stamp = abort_instant.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
     let seams = SyncRunSeams {
         backup: Arc::new(eunomia_fs::backup::backup_target_file),
-        write: Arc::new(crate::fs_write::production_write_anchored),
+        write: Arc::new(eunomia_fs::atomic::write_target_file_anchored),
         abort_clock: Arc::new(move || abort_instant),
         progress_clock: SyncRunSeams::production().progress_clock,
     };
@@ -2618,7 +2618,7 @@ fn a_backup_failure_of_the_second_of_three_files_changes_no_file_sweeps_the_crea
     );
     let seams = SyncRunSeams {
         backup: failing_second,
-        write: Arc::new(crate::fs_write::production_write_anchored),
+        write: Arc::new(eunomia_fs::atomic::write_target_file_anchored),
         abort_clock: SyncRunSeams::production().abort_clock,
         progress_clock: SyncRunSeams::production().progress_clock,
     };
@@ -3160,7 +3160,7 @@ fn a_project_folder_deleted_between_preflight_and_the_write_fails_only_that_proj
                 fs::remove_dir_all(&vanished_root)
                     .expect("the fixture folder must delete at the seam");
             }
-            crate::fs_write::production_write_anchored(target, contents)
+            eunomia_fs::atomic::write_target_file_anchored(target, contents)
         },
     );
     let seams = SyncRunSeams {
@@ -3306,7 +3306,7 @@ fn a_locked_target_fails_its_project_with_e_file_locked_and_the_backup_stays() {
                     cleanup: None,
                 }))
             } else {
-                crate::fs_write::production_write_anchored(target, contents)
+                eunomia_fs::atomic::write_target_file_anchored(target, contents)
             }
         },
     );

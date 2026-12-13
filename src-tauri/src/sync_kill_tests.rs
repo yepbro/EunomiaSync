@@ -548,7 +548,7 @@ fn run_child_role() -> ! {
                                 .expect("the supervisor is waiting for the park");
                             guard
                         });
-                        crate::fs_write::production_write_anchored(target, contents)
+                        eunomia_fs::atomic::write_target_file_anchored(target, contents)
                     },
                 ),
                 abort_clock: SyncRunSeams::production().abort_clock,
@@ -563,7 +563,8 @@ fn run_child_role() -> ! {
                     move |target: &Path,
                           contents: &[u8]|
                           -> Result<WrittenFile, AtomicWriteError> {
-                        let outcome = crate::fs_write::production_write_anchored(target, contents);
+                        let outcome =
+                            eunomia_fs::atomic::write_target_file_anchored(target, contents);
                         if outcome.is_ok() && target == gate {
                             parked_sender
                                 .lock()
@@ -597,7 +598,7 @@ fn run_child_role() -> ! {
                         outcome
                     },
                 ),
-                write: Arc::new(crate::fs_write::production_write_anchored),
+                write: Arc::new(eunomia_fs::atomic::write_target_file_anchored),
                 abort_clock: SyncRunSeams::production().abort_clock,
                 progress_clock: SyncRunSeams::production().progress_clock,
             }

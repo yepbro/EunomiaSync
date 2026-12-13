@@ -13885,7 +13885,7 @@ fn a_second_sync_run_while_one_runs_is_refused_with_e_sync_running() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::fs_write::production_write_anchored(target, contents)
+            eunomia_fs::atomic::write_target_file_anchored(target, contents)
         }),
     };
     let handle = app.app_handle().clone();
@@ -13973,7 +13973,7 @@ fn the_published_token_reaches_the_live_run_and_no_other() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::fs_write::production_write_anchored(target, contents)
+            eunomia_fs::atomic::write_target_file_anchored(target, contents)
         }),
     };
     assert!(
@@ -14548,7 +14548,7 @@ fn a_phase_three_store_failure_aborts_the_run_and_a_retry_converges() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::fs_write::production_write_anchored(target, contents)
+            eunomia_fs::atomic::write_target_file_anchored(target, contents)
         }),
     };
     let handle = app.app_handle().clone();
@@ -14956,7 +14956,7 @@ fn a_run_with_one_error_journals_every_project_and_the_error_facts() {
     // test's own convention).
     let failed_resolved = eunomia_fs::paths::canonicalize(&failed_target)
         .expect("the fixture target must canonicalize");
-    let production_write = crate::sync::run::SyncRunSeams::production().write;
+    let anchored_write = crate::sync::run::SyncRunSeams::production().write;
     let seams = crate::sync::run::SyncRunSeams {
         backup: crate::sync::run::SyncRunSeams::production().backup,
         abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
@@ -14973,7 +14973,7 @@ fn a_run_with_one_error_journals_every_project_and_the_error_facts() {
                     ),
                 )
             } else {
-                production_write(target, contents)
+                anchored_write(target, contents)
             }
         }),
     };
@@ -15748,7 +15748,7 @@ fn sync_cancel_after_the_point_of_no_return_answers_too_late() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::fs_write::production_write_anchored(target, contents)
+            eunomia_fs::atomic::write_target_file_anchored(target, contents)
         }),
     };
     let cancel = crate::sync::state::CancelToken::new();
@@ -16207,7 +16207,7 @@ fn the_point_of_no_return_knowledge_resets_between_runs() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::fs_write::production_write_anchored(target, contents)
+            eunomia_fs::atomic::write_target_file_anchored(target, contents)
         }),
     };
     let first_handle = app.app_handle().clone();
@@ -16763,7 +16763,7 @@ fn sync_status_reports_the_live_run_and_last_result_answers_the_previous_attempt
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::fs_write::production_write_anchored(target, contents)
+            eunomia_fs::atomic::write_target_file_anchored(target, contents)
         }),
     };
     let handle = app.app_handle().clone();
@@ -17122,7 +17122,7 @@ fn confirming_the_close_waits_for_the_current_write_and_exits_after_it() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            let outcome = crate::fs_write::production_write_anchored(target, contents);
+            let outcome = eunomia_fs::atomic::write_target_file_anchored(target, contents);
             write_log
                 .lock()
                 .expect("the log must not be poisoned")
@@ -17380,7 +17380,7 @@ fn a_cancelled_close_asks_again_and_a_close_after_the_run_proceeds() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::fs_write::production_write_anchored(target, contents)
+            eunomia_fs::atomic::write_target_file_anchored(target, contents)
         }),
     };
     let handle = app.app_handle().clone();
@@ -17486,7 +17486,7 @@ fn a_second_close_and_confirm_while_the_exit_waits_converge() {
                 .expect("the release lock must not be poisoned")
                 .recv()
                 .expect("the test must live to release the parked write");
-            crate::fs_write::production_write_anchored(target, contents)
+            eunomia_fs::atomic::write_target_file_anchored(target, contents)
         }),
     };
     let handle = app.app_handle().clone();

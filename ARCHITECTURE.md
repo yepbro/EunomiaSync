@@ -84,7 +84,7 @@ src-tauri/
   src/backups.rs           # backups_list: the Backups tab read (BKP-004, T-125); backup_save: the export (BKP-012, T-353) (working)
   src/commands.rs          # The thin IPC command layer: the §7.10 wrappers + command-local bodies and DTOs (T-593 split) (working)
   src/app_support.rs       # Command support layer: state accessors, E_VALIDATION builders + clamps, journal_and_record, projects mapper (T-593) (working)
-  src/fs_write.rs          # Neutral §9.5 write seam: production_write aliases + the write_code §10 table (T-593, T-670 pending) (working)
+  src/fs_write.rs          # The §10 write-code table (T-593); the T-617 write aliases are gone, callers spell eunomia_fs::atomic directly (T-670) (working)
   src/config.rs            # config.toml load-or-create; broken file falls back to defaults (working)
   src/data_dirs.rs         # Data-directory layout + SEC-007 Unix modes (working)
   src/db.rs                # DB state + one-transaction executor   (working)
@@ -675,7 +675,7 @@ Rust commands are registered through `tauri-specta`:
    grammar), the copy's bytes are checked against the record's
    `size_bytes`/`sha256` columns (BKP-010's stored oracle) and written
    to the chosen path through the §9.5 atomic write
-   (`fs_write::production_write`); the refusals are the typed
+   (`eunomia_fs::atomic::write_target_file`); the refusals are the typed
    `E_VALIDATION` for an unknown id, `E_RESTORE_SOURCE_MISSING`
    naming the record's status for a copy gone from disk (the
    terminal statuses, an `ok` row whose file vanished, an entry that

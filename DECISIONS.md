@@ -93693,3 +93693,77 @@ against the code (the repo-wide allow grep re-run in this session:
 mutation claim is unaffected by the amendment: the cited re-landed
 pin (`sync_phase4_tests.rs:1005`) is untouched, and every surviving
 pin can still redden on the same `finish_run` verdict mutation.
+
+### D-582 — T-670: the T-617 production-write pseudonyms go — callers spell the real `eunomia_fs::atomic` entries, the aliases' neutral home keeps only the §10 table — 2026-12-12
+
+Problem: D-533's deferred residue (the T-617 follow-up, accepted as
+T-670 once T-589 landed): the two `pub(crate)` path aliases lived on —
+triage-time coordinates `sync_phase3.rs:419-420`; re-located before
+acting (rule 2): T-593/D-565 had already moved them to the neutral
+`src/fs_write.rs:26-27`, and the card's `commands.rs:1476` reference
+had landed away entirely — the working-tree census named zero
+`commands.rs` sites. Every caller reached the fs entries through the
+pseudonyms, and eight doc/comment blocks plus two `ARCHITECTURE.md`
+claims named the alias spelling.
+
+Order (the D-556/D-580 migration pattern, one commit): the aliases
+deleted FIRST, the compiler reddening every caller — `cargo check
+--workspace --all-targets` answered 26 sites (17 direct
+`production_write_anchored` calls, 8 value references — 4
+`Arc::new(...)` wirings, 4 bare function values into `phase3::run`'s
+generic `W: Fn` parameter, 1 plain `production_write` call), matching
+the grep
+census site for site: `sync/run.rs` (the production seam wiring +
+doc), `backups.rs` (the export write + comment), and the five test
+suites (`sync_kill_tests` ×3, `sync_pipeline_tests` ×5,
+`sync_phase3_tests` ×8 incl. three doc blocks, `ipc_tests` ×11 incl.
+one local binding named after the alias — renamed `anchored_write`,
+`sync_phase4_tests` ×1) plus `project_build_preview_tests` ×1. THEN
+each caller rewritten to the direct
+`eunomia_fs::atomic::write_target_file[_anchored]` path — no alias
+surviving, no new wrapper, write semantics untouched (T-650's
+streaming seams stay out of scope). One rustfmt wrap in
+`sync_kill_tests.rs` (the direct path exceeds the line limit the
+alias fit).
+
+Docs (rule 11): the alias-naming doc blocks rewritten to the real
+paths — `fs_write.rs`'s module and `write_code` docs (the module
+keeps only the §10 table; its doc states the pseudonyms are gone),
+`sync/phase3.rs`'s seam doc and move-note comment, `sync/run.rs`'s
+`SyncRunSeams.write` doc, `backups.rs`'s export write comment, the
+`sync_phase3_tests.rs` suite docs — and the two `ARCHITECTURE.md`
+claims (the `fs_write.rs` file-tree line and `backup_save`'s §9.5
+spelling).
+
+Oracles: `grep -rn production_write src-tauri/src` → 0 (the
+acceptance grep; the prose "production write" spellings are not the
+identifier and stay); `ARCHITECTURE.md`/`docs/` grep → 0. No
+rewritten doc belongs to a specta-exported item (the only .rs
+comments near the export command sit inside the private `export_one`),
+and the export test ran anyway (D-579's lesson):
+`export_bindings_are_up_to_date` green, `src/bindings.ts` untouched.
+
+Checks (all exit 0): `cargo fmt --all -- --check` (after the wrap
+fix); `cargo clippy --workspace --all-targets -- -D warnings`; nextest
+`--no-fail-fast --test-threads=4` (2453 passed, 0 skipped); `cargo
+test --doc --workspace` (94 + 12); `cargo deny check` (no new
+ignores); `pnpm run format:check`.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-12):
+VERDICT approve — P0/P1/P2 none, 3×P3, all taken into the amended
+commit:
+
+- P3-1 (taken): this entry's own arithmetic was imprecise on two
+  details (totals right, mechanism wrong) — the 8 value references
+  split 4 `Arc::new(...)` + 4 bare function values (the bare four sit
+  at `sync_phase3_tests.rs:323/:545`, `sync_phase4_tests.rs:315`,
+  `project_build_preview_tests.rs:320`, into `phase3::run`'s generic
+  `W: Fn` parameter), and `sync_phase3_tests`'s alias-naming docs are
+  three blocks, not two; the parent's alias-naming doc/comment blocks
+  total eight (corrected above).
+- P3-2 (taken): the `ARCHITECTURE.md` file-tree line's vestigial
+  "Neutral write seam" label dropped — after the deletion the module
+  holds only the §10 table, the write seam lives in
+  `SyncRunSeams.write` (`sync/run.rs`).
+- P3-3 (taken): the phase-3 seam doc sentence reflowed (the rewrite
+  had left `production passes` and `(D-533);` alone on their lines).

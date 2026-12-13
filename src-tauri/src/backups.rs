@@ -523,9 +523,10 @@ where
     // The §9.5 write: stage beside the destination, verify the
     // settled bytes, replace in one rename — the same pipeline the
     // sync write uses, through the caller-named entry
-    // (`production_write`; D-364: the dialog's verbatim path is the
-    // authority, so the export keeps the pathname-bound parent while
-    // the sync write's twin is `production_write_anchored`), so the
+    // (`eunomia_fs::atomic::write_target_file`; D-364: the dialog's
+    // verbatim path is the authority, so the export keeps the
+    // pathname-bound parent while the sync write's twin is
+    // `eunomia_fs::atomic::write_target_file_anchored`), so the
     // export is atomic and a refused write leaves whatever the
     // destination held before whole (§9.5 step 7).
     //
@@ -552,7 +553,7 @@ where
     if bytes.len() as u64 != expected_size || write_sha256 != record.sha256 {
         return Err(export_verify_refusal(&record));
     }
-    crate::fs_write::production_write(&destination, &bytes)
+    eunomia_fs::atomic::write_target_file(&destination, &bytes)
         .map_err(|error| atomic_write_refusal(&record.id, &destination, &error))?;
     Ok(Some(path_text.to_owned()))
 }

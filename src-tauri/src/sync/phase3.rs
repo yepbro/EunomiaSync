@@ -204,9 +204,9 @@ pub(crate) struct Phase3Outcome {
 /// one short verdict transaction.
 ///
 /// `write` is the §9.5 operation (the D-089/phase-2 seam):
-/// production passes [`production_write_anchored`] — the D-364
-/// anchored entry, whose pipeline probes the target's folder itself
-/// (D-533);
+/// production passes [`eunomia_fs::atomic::write_target_file_anchored`]
+/// — the D-364 anchored entry, whose pipeline probes the target's
+/// folder itself (D-533);
 /// the tests inject the typed refusals of §10's write rows.
 /// `clock` is the marker's one capture — production passes
 /// [`now_marker_clock`](eunomia_core::marker_clock::now_marker_clock);
@@ -422,11 +422,11 @@ fn final_bytes(plan: &WritePlan, marker_line: &str) -> String {
     }
 }
 
-// The production §9.5 write aliases (`production_write`/
-// `production_write_anchored`) and the `write_code` §10 table
-// moved to the neutral `crate::fs_write` module by T-593/D-565 —
-// this phase imports them from there (the Backups-module callers
-// stop importing a sync module); T-670 rewrites the alias names.
+// The `write_code` §10 table moved to the neutral `crate::fs_write`
+// module by T-593/D-565 — this phase imports it from there (the
+// Backups-module callers stop importing a sync module). The §9.5
+// write pseudonyms that moved with it are gone (T-670): production
+// callers spell the real `eunomia_fs::atomic` entries directly.
 
 /// One refused write's row payload: the code, the closed message
 /// vocabulary (paths, steps, OS facts — SEC-008), and the structured
