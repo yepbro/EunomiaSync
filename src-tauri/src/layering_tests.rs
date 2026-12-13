@@ -1,8 +1,8 @@
 //! Layering contract pins (task T-592, DECISIONS.md D-536): the crate
 //! dependency graph of ARCHITECTURE.md's "Layering contract" section,
 //! machine-checked the same way `config_tests.rs` pins the plugin set
-//! and the lint-gate inheritance — one test, `crate_layer_boundaries_hold`,
-//! with two halves.
+//! and the lint-gate inheritance — `crate_layer_boundaries_hold`'s
+//! two halves, plus the fixtures-enablement pin at the bottom.
 //!
 //! **The manifest half** parses the five workspace member manifests as
 //! TOML (never a text scan: a dependency can hide in
@@ -61,6 +61,14 @@
 //!   pins' walker), while the manifests are `include_str!`-embedded at
 //!   compile time — a manifest moved or renamed fails the build, a
 //!   source dir emptied fails the floor checks below.
+//! * The fixtures pin (below) scans only the `features` arrays of
+//!   dependency-table edges: a member's `default = ["fixtures"]` or
+//!   an alias feature composed from `fixtures` and enabled from a
+//!   production edge (both defined in `[features]`, which the walk
+//!   never scans) would resolve the tooling in production builds and
+//!   stay green — the feature blocks' comments carry the "not in
+//!   `default`" half, and the pin mechanizes only the "no
+//!   `[dependencies]` edge" half (D-604's boundary).
 //!
 //! Falsifiability (rule 4, D-536's mutations M1–M5): adding
 //! `rusqlite` to the fs manifest's `[dependencies]` reddens the
@@ -76,6 +84,23 @@
 //! `eunomia-store` reddens the manifest half — the store's own new
 //! `eunomia-fs` edge, by contrast, is REQUIRED (a missing edge is as
 //! red as an extra one).
+//!
+//! A second pin, `no_non_dev_dependency_table_enables_fixtures`
+//! (task T-699, D-604), mechanizes the fixtures guarantee the
+//! feature blocks' manifest comments carry (D-588): the same five
+//! embedded manifests are parsed and NO non-dev dependency table —
+//! `[dependencies]` and every `[target.'cfg(…)'.dependencies]`, the
+//! tables a production build resolves — may carry an edge whose
+//! `features` array enables `fixtures`. `[build-dependencies]` and
+//! the dev tables are out (D-604's readings): build scripts do not
+//! link into the artifacts, and the dev tables are D-588's sanctioned
+//! enablement path — moving an enablement edge into a production
+//! table is what reddens. The match is deliberately over-detecting in
+//! one direction (the source half's posture): the `fixtures` token is
+//! reserved workspace-wide for the test tooling, so ANY non-dev edge
+//! naming it reds — including a third-party crate that owns an
+//! unrelated feature of the same name — and a conscious edit is the
+//! exit path.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -335,4 +360,141 @@ fn crate_layer_boundaries_hold() {
             }
         }
     }
+}
+
+/// Walks one parsed manifest for the fixtures-enablement pin: every
+/// table whose key is exactly `dependencies` is a NON-dev dependency
+/// table — the plain `[dependencies]` and the
+/// `[target.'cfg(…)'.dependencies]` nestings, the only dependency
+/// tables a production build resolves — and each of its edges'
+/// `features` arrays must not contain the literal `fixtures`.
+/// `dev-dependencies` and `build-dependencies` (and their target
+/// nestings) carry other key names and are never scanned: the dev
+/// tables are D-588's sanctioned enablement path, and a
+/// build-dependency edge compiles a build-script copy of the crate
+/// that does not link into the artifacts (D-604's readings). The
+/// recursion goes through every other table (`target`, `features`,
+/// `package`, `lints`) the way [`collect_dependency_names`] walks,
+/// and `scanned` counts the edges seen so the caller can refuse a
+/// vacuous pass.
+///
+/// The scan is deliberately over-detecting in one direction (the
+/// source needles' posture): the literal check does not ask whether
+/// the dependency owns a `fixtures` feature, so a third-party crate
+/// with an unrelated feature of that name reds too — the token is
+/// reserved workspace-wide for the test tooling (D-588), and a
+/// conscious edit is the exit path.
+fn assert_non_dev_tables_exclude_fixtures(
+    value: &Value,
+    member: &str,
+    path: &str,
+    scanned: &mut usize,
+) {
+    let Some(table) = value.as_table() else {
+        return;
+    };
+    for (key, inner) in table {
+        let table_path = if path.is_empty() {
+            key.to_string()
+        } else {
+            format!("{path}.{key}")
+        };
+        if key == "dependencies" {
+            let Some(dependencies) = inner.as_table() else {
+                continue;
+            };
+            for (name, spec) in dependencies {
+                *scanned += 1;
+                let Some(features) = spec.get("features").and_then(Value::as_array) else {
+                    continue;
+                };
+                assert!(
+                    !features
+                        .iter()
+                        .any(|feature| feature.as_str() == Some("fixtures")),
+                    "the {member} manifest's [{table_path}] edge `{name}` must \
+                     not enable the `fixtures` feature: production builds \
+                     resolve every `dependencies` table, and the fixture \
+                     tooling is dev-only by contract (DECISIONS.md D-588, \
+                     D-604) — carry it on a dev-dependency edge or drop it \
+                     here"
+                );
+            }
+        } else {
+            assert_non_dev_tables_exclude_fixtures(inner, member, &table_path, scanned);
+        }
+    }
+}
+
+/// The fixtures-feature enablement pin (task T-699, D-604): D-588's
+/// "production does not resolve fixtures" mechanism is structural —
+/// optional `tempfile` plus a feature carried by dev-edges — but the
+/// guarantee lived only in the manifests' comments (the `fixtures`
+/// feature blocks of eunomia-fs, eunomia-store and eunomia-load).
+/// This pin parses the same five embedded manifests
+/// ([`member_manifests`]) and asserts that no non-dev dependency
+/// table carries an edge enabling `fixtures`: the whole D-588
+/// enablement set (the fs and store self dev-edges, the shell's two
+/// dev-edges, the bench's self dev-edge) is dev-only, and a future
+/// production edge flipping `fixtures` on reddens here. What the pin
+/// does NOT see: the `[features]`-side composition vectors — a
+/// member's `default = ["fixtures"]` or an alias feature enabled from
+/// a production edge — stay comment-carried (the "not in `default`"
+/// half of the feature blocks' own guarantee; the module docs'
+/// honest-boundaries list, D-604).
+///
+/// Falsifiability (rule 4, D-604; both mutations verified red at the
+/// landing, then reverted): adding `features = ["fixtures"]` to a
+/// member's `[dependencies]` edge reddens the pin (the store's
+/// `eunomia-fs` edge was the probe); moving one of the D-588
+/// enablement edges from `[dev-dependencies]` to `[dependencies]`
+/// (the shell's `eunomia-store` edge was the probe) reddens it the
+/// same way — in both cases with the neighbor pin green, the red is
+/// this pin's alone. The target-nested branch of the walk is
+/// falsified separately, on an inline manifest literal (see the
+/// sibling test).
+#[test]
+fn no_non_dev_dependency_table_enables_fixtures() {
+    for (member, manifest) in member_manifests() {
+        let parsed: Value = toml::from_str(manifest)
+            .unwrap_or_else(|error| panic!("the {member} manifest must parse as TOML: {error}"));
+        let mut scanned = 0;
+        assert_non_dev_tables_exclude_fixtures(&parsed, member, "", &mut scanned);
+        assert!(
+            scanned >= 1,
+            "the {member} manifest must expose at least one non-dev \
+             dependency edge for this pin to scan: an empty walk would \
+             prove nothing (the table spelling changed, or the manifest \
+             lost its production edges)"
+        );
+    }
+}
+
+/// The walk's TARGET-NESTED branch, falsified on an inline manifest
+/// literal (rule 4, review round 1's P3-2): both D-604 mutations
+/// exercise the root `[dependencies]` branch, and the only live
+/// target-nested production table (fs's `windows-sys`, no `features`)
+/// leaves the `>= 1` floor blind to a lost recursion — an fs manifest
+/// would still scan 9 root edges and pass. The oracle is the spec
+/// literal below: a `[target.'cfg(unix)'.dependencies]` edge carrying
+/// `fixtures` must redden THROUGH the walk (a clean return fails the
+/// `should_panic` expectation), with the panic naming the table path.
+#[test]
+#[should_panic(expected = "must not enable the `fixtures` feature")]
+fn target_nested_dependency_tables_are_scanned() {
+    let parsed: Value = toml::from_str(concat!(
+        "[dependencies]\n",
+        "serde = \"1\"\n",
+        "\n",
+        "[target.'cfg(unix)'.dependencies]\n",
+        "ghost = { version = \"1\", features = [\"fixtures\"] }\n",
+    ))
+    .expect("the inline manifest must parse as TOML");
+    let mut scanned = 0;
+    assert_non_dev_tables_exclude_fixtures(&parsed, "ghost-crate", "", &mut scanned);
+    panic!(
+        "the target-nested table was not scanned: the walk completed \
+         without reddening on a `[target.'cfg(unix)'.dependencies]` edge \
+         carrying `fixtures`"
+    );
 }

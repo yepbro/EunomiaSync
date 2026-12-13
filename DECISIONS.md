@@ -96887,3 +96887,133 @@ the card's own attribution faithfully, and the supersession
 paragraph already marks the whole variant-(c) posture as superseded).
 Test audit: vacuous as briefed (no test in the diff). No second
 round per the md-only ruling; the review phase is complete.
+
+### D-604 — T-699: the fixtures-feature enablement gets its standing structural pin — `no_non_dev_dependency_table_enables_fixtures` walks the five member manifests' production dependency tables — 2026-12-13
+
+**Problem.** The T-609 follow-up (review round 1's P3-6; the
+2026-12-13 DRAFT triage accepted it as T-699, the owner's ruling —
+variant (a): the pin lives in `layering_tests.rs`). Verified on HEAD
+44656b0 by the triage and re-verified on this worktree's base 830b485:
+D-588's "production does not resolve fixtures" mechanism is
+structural (optional `tempfile`, the feature carried only by
+dev-edges), but the guarantee lives in the manifests' COMMENTS
+(`crates/eunomia-fs/Cargo.toml:26-31`, `:56`, `:97`, `:100` and the
+twins on the store and the bench) — the realistic drift, a future
+`[dependencies]` edge with `features = ["fixtures"]`, catches nothing:
+D-588's strings oracle was that task's acceptance, not a standing
+check. The enablement set on this base, re-verified first-hand: the
+fs self dev-edge (:190), the store self dev-edge
+(`crates/eunomia-store/Cargo.toml:102`), the shell's two dev-edges
+(`src-tauri/Cargo.toml:167` and `:177`), the bench self dev-edge
+(`benches/eunomia-load/Cargo.toml:77`) — all five in
+`[dev-dependencies]`; the feature definitions sit in `[features]`
+tables (fs :72, store :40, load :33); no non-dev dependency table
+carries `fixtures` today.
+
+**Readings (rule 1, fixed before the code).**
+
+1. **Parse, don't string-match.** The card's «(toml)»: the `toml`
+   crate is the shell's own production dependency
+   (`src-tauri/Cargo.toml:123`) and the neighbor pin already parses
+   with it (`layering_tests.rs:83`, `:233`), so the parsed walk needs
+   no new dependency (rule 9 satisfied). `Value::get` on a non-table
+   spec returns `None` (installed toml 1.2.1, `src/value.rs:82-84`),
+   so plain-string dependency specs are safe to probe for `features`.
+2. **The non-dev tables are exactly the tables a production build
+   resolves** — every table whose key is exactly `dependencies`: the
+   plain `[dependencies]` and the `[target.'cfg(…)'.dependencies]`
+   nestings. `[build-dependencies]` (and its target nestings) and the
+   dev tables are OUT: the card enumerates only the two
+   production-resolved kinds, and D-588's guarantee is "absent from
+   production builds"; a build-dependency edge compiles a build-script
+   copy of the crate (resolver v2 resolves the build graph's features
+   separately) and build scripts do not link into the shipped
+   artifacts, so pinning build-dependencies would over-claim beyond
+   both the card and the guarantee.
+3. **The match is the exact literal element `"fixtures"`** of the
+   edge's `features` array. `dep:`-prefixed and slash-form feature
+   references (`"eunomia-fs/fixtures"`) exist only inside `[features]`
+   tables, which the walk never scans, so a dependency table's
+   `features` array can only carry plain feature names. Two
+   consequences recorded as the pin's boundaries, not oversights
+   (review round 1's P3-1/P3-3): (a) the `[features]`-side
+   composition vectors — a member's `default = ["fixtures"]` or an
+   alias feature (`leaky = ["fixtures"]`) enabled from a production
+   edge — would resolve the tooling in production builds and stay
+   green; the feature blocks' comments carry the "not in `default`"
+   half, and the pin mechanizes only the "no `[dependencies]` edge"
+   half. (b) The literal match is over-detecting by design (the
+   source needles' posture): the `fixtures` token is reserved
+   workspace-wide for the test tooling, so any non-dev edge naming it
+   reds — including a third-party crate with an unrelated feature of
+   the same name; a conscious edit is the exit path.
+4. **The workspace-root manifest stays unparsed** (the neighbor pin's
+   honest-boundaries class): no `[workspace.dependencies]` template
+   exists — the only `workspace = true` keys are
+   version/edition/license/lints (grep-verified across the five
+   members and the root) — so every materialized production edge is
+   visible at the member level; a future inheritance template carrying
+   features would be invisible to a member-level pin (the member's
+   spec spells `{ workspace = true }`), a boundary recorded here
+   rather than a live hole.
+
+**Solution.** A second pin beside `crate_layer_boundaries_hold`:
+`no_non_dev_dependency_table_enables_fixtures` walks the same five
+`member_manifests()` embeds with the toml parser, recursing through
+every table whose key is not exactly `dependencies` (`target`,
+`features`, `package`, `lints` — the walk never scans a
+`dev-dependencies`/`build-dependencies` table because their key names
+differ, and their specs carry no nested `dependencies` tables), and
+asserts no edge's `features` array contains the literal `fixtures`;
+the failure names the member, the table path and the edge. A vacuous
+pass is refused: each member must expose at least one scanned
+production edge (the five carry 4/10/7/5/23 at the landing — a
+pre-append measurement, the floor itself is `>= 1`).
+
+**Oracle / falsifiability (rule 4; both mutations run red at the
+landing, then reverted).** Mutation №1 — the store's `[dependencies]`
+`eunomia-fs` edge gains `features = ["fixtures"]`
+(`crates/eunomia-store/Cargo.toml`; cargo-valid, and the neighbor
+pin's tracked edge SET is unchanged, so the red is this pin's alone):
+the pin panics naming the store's `[dependencies]` `eunomia-fs` edge.
+Mutation №2 — the shell's store enablement edge moves from
+`[dev-dependencies]` to `[dependencies]` (`src-tauri/Cargo.toml`;
+again cargo-valid with the neighbor green): the pin panics naming
+eunomia-sync's `[dependencies]` `eunomia-store` edge. Reverted, the
+chain runs green: nextest (both layer pins alive), doc-tests,
+clippy -D warnings, fmt --check, cargo-deny (no new ignores), pnpm
+format:check.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-13;
+APPROVE — 0×P0, 0×P1, 0×P2, 3×P3; report
+/tmp/opencode/review-t-699-r1.md). The reviewer verified first-hand:
+the two-file diff (this entry a pure append), the neighbor pin
+untouched, the same five include_str! embeds and the toml prod-dep
+reuse, the walk's key-exact `dependencies` coverage and its dev/build
+exclusion, the literal match, `Value::get`'s None-on-non-table safety
+against the installed toml 1.2.1 sources, the enablement-set anchors,
+the 4/10/7/5/23 counts, the absent `[workspace.dependencies]`
+template, the floor, the green state (a `-p eunomia-sync` nextest run
+plus fmt), and its OWN mutation probe (a fixtures feature added to
+the shell's normal `eunomia-store` edge — red naming the edge,
+neighbor green, reverted byte-identically). All three P3s folded into
+this amended commit: P3-1 — the pin proves "no production edge spells
+`fixtures`", not "production never resolves fixtures": the
+`default = [...]` and alias-feature composition vectors (inside
+`[features]`, never scanned) are now recorded as boundaries in
+reading 3 and the module docs' honest-boundaries list, and the test
+doc's "before any release build can resolve the fixture tooling"
+overclaim is narrowed; P3-2 — the walk's target-nested branch had no
+falsifier (both mutations hit the root branch, and the floor cannot
+see its loss — the only live target-nested table, fs's `windows-sys`,
+carries no features): a new `should_panic` test
+(`target_nested_dependency_tables_are_scanned`) reddens on an inline
+`[target.'cfg(unix)'.dependencies]` literal, itself mutation-verified
+(recursion disabled → red with the "not scanned" diagnostic, then
+reverted, then green alongside both pins); P3-3 — the over-detection
+direction (a third-party crate owning an unrelated `fixtures`
+feature) is now documented in the helper doc and in reading 3, with
+the token reserved workspace-wide. Test audit: all four checks pass
+(the reviewer broke the pin and it reddened naming member, table path
+and edge). One round per the task brief; the review phase is
+complete.
