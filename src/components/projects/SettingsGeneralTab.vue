@@ -23,11 +23,15 @@
 // color-only.
 //
 // The counter counts the §6.9 stored truth — the NUL-stripped code
-// points (./settings-facts descriptionLength) — over the fixed 1000;
-// the composer's n() formats the number per locale. No maxlength: the
-// §6.9 limits govern code points, while the HTML attribute counts
-// UTF-16 units and would silently block legal astral text — the live
-// error plus the dialog's save gate are the bounds.
+// points (./settings-facts descriptionLength) — over the §6.9 bound
+// ("up to 1000 characters"), rendered from ./settings-facts
+// DESCRIPTION_LIMIT: the limit is the constant, not a second spelling
+// (D-590; the backend's private twin is pinned equal by
+// settings-facts.spec.ts). The composer's n() formats the number per
+// locale. No maxlength: the §6.9 limits govern code points, while the
+// HTML attribute counts UTF-16 units and would silently block legal
+// astral text — the live error plus the dialog's save gate are the
+// bounds.
 //
 // The read-only rows (PRJ-008/021: visible, not editable — the AC's
 // "the path cannot be changed" is the absence of any control carrying
@@ -38,7 +42,7 @@ import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { CatalogKey } from '../../i18n'
 import { PROJECT_COLORS, type ProjectColor } from '../../lib/project-colors'
-import { descriptionLength, type ProjectSettingsFacts } from './settings-facts'
+import { DESCRIPTION_LIMIT, descriptionLength, type ProjectSettingsFacts } from './settings-facts'
 
 const props = defineProps<{
   /** The opening's project facts (the read-only half of the panel). */
@@ -188,7 +192,7 @@ const originText = computed(() =>
       {{
         t('projects.settings.descCount', {
           length: n(descriptionLength(description)),
-          limit: n(1000),
+          limit: n(DESCRIPTION_LIMIT),
         })
       }}
     </p>

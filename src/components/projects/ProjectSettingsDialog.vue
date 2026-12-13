@@ -22,7 +22,11 @@
 //   ./settings-facts validators — the backend's own arms as client
 //   gates (name 1–100 after the Rust-class trim, no NUL; label 1–6
 //   visible characters; description ≤ 1000 after the silent NUL
-//   strip). An invalid field shows its message at the field
+//   strip). The §6.9 numbers are the ./settings-facts constants
+//   (NAME_LIMIT/LABEL_LIMIT/DESCRIPTION_LIMIT — the limit is the
+//   constant, not a second spelling, D-590; the backend's private
+//   Rust twins are pinned equal by settings-facts.spec.ts). An
+//   invalid field shows its message at the field
 //   (aria-invalid + aria-describedby) and BLOCKS the save; the backend
 //   remains the authority — its `E_VALIDATION` envelope renders in
 //   BaseModal's error region (T-149 point 3, UI-011).

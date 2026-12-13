@@ -30,6 +30,29 @@ import { PROJECT_COLORS, type ProjectColor } from '../../lib/project-colors'
 import type { ExtraFilePosition, ProjectOrigin, ProjectScheme } from '../../stores/projects/types'
 
 // ---------------------------------------------------------------------------
+// The §6.9 bounds — the TS mirrors of the backend's private constants
+// (T-681, D-590).
+//
+// The numbers ARE the backend's: §6.9's enforcement lives in
+// crates/eunomia-core/src/project_validators.rs as the PRIVATE
+// NAME_LIMIT/LABEL_LIMIT/DESCRIPTION_LIMIT (D-571 reading 1 — no
+// Rust consumer outside this module), and a TS surface cannot import
+// a Rust const, so each constant below is a CONSCIOUS duplicate,
+// pinned equal to its Rust twin by settings-facts.spec.ts's parity
+// pin. The limit is the constant, not a second spelling: change both
+// or neither.
+// ---------------------------------------------------------------------------
+
+/** The name's length limit (§6.9: "1–100 characters after trimming spaces"). */
+export const NAME_LIMIT = 100
+
+/** The label's total-length limit, spaces included (§6.9: "1–6 visible characters, case is kept"). */
+export const LABEL_LIMIT = 6
+
+/** The description's length limit (§6.9: "up to 1000 characters"). */
+export const DESCRIPTION_LIMIT = 1000
+
+// ---------------------------------------------------------------------------
 // The view-model the window's payload carries (the app-dialogs contract).
 // ---------------------------------------------------------------------------
 
@@ -304,8 +327,9 @@ function trimRustWhitespace(text: string): string {
 /**
  * The name's live verdict, in the command's OWN arm order (the mock's
  * documented twin, and the Rust validator's): the trimmed form's
- * length first (`errName` when empty or past 100 code points — §6.9's
- * 1–100-after-trimming), then the NUL refusal on that form
+ * length first (`errName` when empty or past NAME_LIMIT code points —
+ * §6.9's 1–100-after-trimming; the limit is the constant, not a
+ * second spelling), then the NUL refusal on that form
  * (`errNameNul` — the name row's extension, §6.9's closing note). The
  * trimmed form is what the backend stores, so the bounds read it.
  */
@@ -313,20 +337,21 @@ export function validateSettingsName(name: string): CatalogKey | null {
   const trimmed = trimRustWhitespace(name)
   const characters = Array.from(trimmed)
   if (characters.length === 0) return 'projects.settings.errName'
-  if (characters.length > 100) return 'projects.settings.errName'
+  if (characters.length > NAME_LIMIT) return 'projects.settings.errName'
   if (characters.some((ch) => ch === '\0')) return 'projects.settings.errNameNul'
   return null
 }
 
 /**
- * The label's live verdict: `errLabel` past 6 characters or without a
- * single visible one (§6.9's 1–6 visible characters, case kept — the
- * backend stores the input as-is), `errLabelBadChar` when a control
+ * The label's live verdict: `errLabel` past LABEL_LIMIT characters or
+ * without a single visible one (§6.9's 1–6 visible characters, case
+ * kept — the backend stores the input as-is; the limit is the
+ * constant, not a second spelling), `errLabelBadChar` when a control
  * character rides along (a paste can bring one; it cannot be stored).
  */
 export function validateSettingsLabel(label: string): CatalogKey | null {
   const characters = Array.from(label)
-  if (characters.length > 6) return 'projects.settings.errLabel'
+  if (characters.length > LABEL_LIMIT) return 'projects.settings.errLabel'
   if (!characters.some(isVisibleCharacter)) return 'projects.settings.errLabel'
   if (characters.some(isControlCharacter)) return 'projects.settings.errLabelBadChar'
   return null
@@ -336,15 +361,18 @@ export function validateSettingsLabel(label: string): CatalogKey | null {
  * The description's stored truth (§6.9's own exception): a NUL is
  * stripped SILENTLY before the length is checked — the user's visible
  * text is kept, that invisible byte is not. The counter renders this
- * number, and the verdict measures it: `errDescription` past 1000 code
- * points.
+ * number, and the verdict measures it: `errDescription` past
+ * DESCRIPTION_LIMIT code points (the limit is the constant, not a
+ * second spelling).
  */
 export function descriptionLength(description: string): number {
   return Array.from(description.split('\0').join('')).length
 }
 
 export function validateSettingsDescription(description: string): CatalogKey | null {
-  return descriptionLength(description) > 1000 ? 'projects.settings.errDescription' : null
+  return descriptionLength(description) > DESCRIPTION_LIMIT
+    ? 'projects.settings.errDescription'
+    : null
 }
 
 /**

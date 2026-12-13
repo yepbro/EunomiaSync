@@ -6,10 +6,35 @@
 // spec table, §6.9, not the implementation); the draft seeds from the
 // facts; the marker block and the base-file list are the spec's own
 // literals (D-19, D-03).
+//
+// The bounds parity pin (T-681, D-590): the three TS limit constants in
+// ./settings-facts are the CONSCIOUS mirrors of the backend's PRIVATE
+// Rust constants (crates/eunomia-core/src/project_validators.rs —
+// D-571 reading 1: private, no Rust consumer; a TS surface cannot
+// import a Rust const), and until this pin nothing held the two
+// spellings together — a TS↔Rust drift reddened nothing while the
+// modal's validators are the only client defense before the wire's
+// `E_VALIDATION`. The pin reads the Rust source AS BYTES (node:fs —
+// the eslint-config.spec.ts house pattern) and parses each
+// `const <NAME>: usize = <digits>;` declaration (line-start-anchored,
+// exactly ONE match — see readRustLimit); the ORACLE is the Rust
+// source (independent truth), never a mirror of the TS side: a drift
+// reddens naming both files and the value pair.
+//
+// @ts-expect-error node builtins are not part of the src tsconfig
+// project (it declares no node types; adding them is a tsconfig change
+// outside this task's file scope). At runtime vitest runs in Node, so
+// the import resolves — once node types are added this directive
+// becomes unused and typecheck FAILS until it is deleted (the cue to
+// remove it).
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { formatDateTime } from '../../date'
 import type { AddedProjectWire, ProjectGetResultWire } from '../../ipc/contract'
 import {
+  DESCRIPTION_LIMIT,
+  LABEL_LIMIT,
+  NAME_LIMIT,
   PROJECT_BASE_FILES,
   PROJECT_MARKERS,
   descriptionLength,
@@ -225,6 +250,99 @@ describe('the §6.9 description validator (up to 1000, NUL stripped silently)', 
     expect(descriptionLength('🌵'.repeat(1000))).toBe(1000)
     expect(validateSettingsDescription('🌵'.repeat(1000))).toBeNull()
     expect(validateSettingsDescription('🌵'.repeat(1001))).toBe('projects.settings.errDescription')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The §6.9 bounds parity pin (T-681, D-590): the TS constants vs the
+// backend's private Rust constants, read from the Rust source bytes.
+// ---------------------------------------------------------------------------
+
+// The variable indirection is load-bearing: vite statically rewrites
+// `new URL('<literal>', import.meta.url)` into an asset reference, and
+// the Rust source is no asset (the version-pin.spec.ts pattern).
+const readSource = (relative: string): string =>
+  readFileSync(new URL(relative, import.meta.url), 'utf8')
+
+const RUST_VALIDATORS = '../../../crates/eunomia-core/src/project_validators.rs'
+
+/** The three §6.9 pairs the pin holds equal (the D-571 constant names). */
+const PARITY_PAIRS = [
+  { constant: NAME_LIMIT, name: 'NAME_LIMIT' },
+  { constant: LABEL_LIMIT, name: 'LABEL_LIMIT' },
+  { constant: DESCRIPTION_LIMIT, name: 'DESCRIPTION_LIMIT' },
+] as const
+
+/**
+ * Reads one private Rust limit constant out of the validators' source
+ * bytes, or throws naming the loss. The anchor is the D-571 declaration
+ * shape AT A LINE START (`^const NAME_LIMIT: usize = 100;`): a `//`
+ * line comment cannot match it (the line begins with `/` — the
+ * T-526 lesson), and the match must be UNIQUE — a block-comment shadow
+ * or a second copy reddens as an ambiguity rather than reading either
+ * (D-590 reading 1; a block-commented-out live constant cannot compile
+ * anyway — the validators reference it — so CI reddens independently).
+ * Stated limit: the anchor pins the declaration SHAPE, so a type
+ * re-spelling (usize → u64 …) reddens as "no declaration" — the
+ * deliberate-update cue.
+ */
+const readRustLimit = (source: string, name: string): number => {
+  const matches = [...source.matchAll(new RegExp(`^const ${name}: usize = (\\d+);`, 'gm'))]
+  if (matches.length === 0) {
+    throw new Error(
+      `${RUST_VALIDATORS} carries no \`const ${name}: usize = <digits>;\` declaration — the pin has nothing to read`,
+    )
+  }
+  if (matches.length > 1) {
+    throw new Error(
+      `${RUST_VALIDATORS} carries ${matches.length} \`const ${name}: usize = <digits>;\` declarations — the pin cannot tell which is live`,
+    )
+  }
+  return Number(matches[0][1])
+}
+
+describe('the §6.9 bounds parity: the TS mirrors vs the private Rust constants (T-681)', () => {
+  const rustSource = readSource(RUST_VALIDATORS)
+
+  /** Pins one pair equal, the message naming both files and the values. */
+  const expectMirrorsRust = (name: string, tsValue: number): void => {
+    const rustValue = readRustLimit(rustSource, name)
+    expect(
+      tsValue,
+      `settings-facts.ts ${name}=${tsValue} differs from the backend's private ${name}=${rustValue} in crates/eunomia-core/src/project_validators.rs — the mirror drifted; update the constant (or the Rust twin) deliberately`,
+    ).toBe(rustValue)
+  }
+
+  it.each(PARITY_PAIRS)('$name: the TS mirror equals the Rust constant', ({ constant, name }) => {
+    expectMirrorsRust(name, constant)
+  })
+})
+
+// The reader's contract, exercised directly on degraded shapes (the
+// eslint-config.spec.ts synthetic-input house style): a missing
+// declaration, a duplicated one, a commented-out stale copy must never
+// answer silently — a throw naming the loss, an ambiguity, or the live
+// value only.
+describe('the Rust limit reader throws on degraded sources', () => {
+  it('throws naming the constant when the declaration is gone', () => {
+    expect(() => readRustLimit('const OTHER: usize = 5;\n', 'NAME_LIMIT')).toThrowError(
+      /carries no `const NAME_LIMIT: usize = <digits>;` declaration/,
+    )
+  })
+
+  it('throws on a duplicate instead of reading either', () => {
+    const source = 'const NAME_LIMIT: usize = 7;\nconst NAME_LIMIT: usize = 100;\n'
+    expect(() => readRustLimit(source, 'NAME_LIMIT')).toThrowError(
+      /carries 2 `const NAME_LIMIT: usize = <digits>;` declarations — the pin cannot tell which is live/,
+    )
+  })
+
+  it('reads the live declaration, not a //-commented stale copy', () => {
+    // The "kept for reference" shape (the T-526 lesson): the stale copy
+    // sits in a line comment above the live line. The line-start anchor
+    // cannot match the commented form, so the live value is the answer.
+    const source = '// const NAME_LIMIT: usize = 7;\nconst NAME_LIMIT: usize = 100;\n'
+    expect(readRustLimit(source, 'NAME_LIMIT')).toBe(100)
   })
 })
 

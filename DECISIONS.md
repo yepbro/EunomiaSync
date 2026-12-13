@@ -95215,3 +95215,254 @@ D-589 reading-2 fail-closed choice, the reviewer's own verdict being
 re-run against the reworded floor message (red, revert, green) so
 this entry's quotes stay truthful. The check chain re-ran green
 after the fixes; everything rides the amended commit.
+
+### D-590 — T-681: the §6.9 project-field bounds gain TS constants — the settings validators and the PRJ-008 counter consume one TS mirror of each Rust limit, pinned pairwise to the private Rust constants by a source-reading parity spec — 2026-12-12
+
+Problem: D-571 left the §6.9 bounds singly-spelled on the Rust side —
+the private constants `NAME_LIMIT`/`LABEL_LIMIT`/`DESCRIPTION_LIMIT`
+(`crates/eunomia-core/src/project_validators.rs:240/:246/:251` on the
+t-681 tree; re-located per rule 2, the triage's :239/:250 citations
+drifted) — while the TS production side re-spelled all three without
+any single owner: `src/components/projects/settings-facts.ts` (the
+modal's live validators, `> 100` :316 / `> 6` :329 / `> 1000` :347),
+the PRJ-008 counter in `SettingsGeneralTab.vue` (`limit: n(1000)`
+:191; the "over the fixed 1000" doc line :26), and the
+`ProjectSettingsDialog.vue` bounds doc comment (:21-28). A TS↔Rust
+drift is caught by nothing; the modal validators are the only client
+defense before the wire's `E_VALIDATION` refusal. Source: D-571's
+out-of-scope note + T-665 review round 1's P3-1, taken as T-681.
+Owner ruling (triage): the TS mirror is a CONSCIOUS duplicate, closed
+with a machine pin; the codegen road (regenerating `bindings.ts` from
+Rust docs) and a wait-for-signal posture are rejected. D-571 reading 1
+stands: the Rust constants stay private (no Rust consumer exists); the
+pin READS the Rust source as bytes and edits nothing.
+
+Readings, fixed before any code (rule 1):
+
+1. **The parse anchor: a line-start-anchored capture regex per
+   constant, demanding a UNIQUE match.** The form
+   `/^const NAME_LIMIT: usize = (\d+);/m` (LABEL/DESCRIPTION twins)
+   is applied to the file read as bytes via `node:fs` (the
+   eslint-config.spec.ts house pattern: `readFileSync` through the
+   `new URL(relative, import.meta.url)` variable indirection — vite
+   would rewrite a literal URL into an asset reference). The anchor
+   requires the exact D-571 declaration shape at a line start; the
+   captured digits are the Rust value. Alternatives rejected:
+   (a) a string-containment check (`toContain('const NAME_LIMIT:
+usize = 100;')`) bakes the expected value into the search text and
+   can only say "line not found" — the card demands the failure name
+   BOTH files and the VALUE PAIR, which only a captured value can
+   report; (b) carrying the eslint-config comment-stripping state
+   machine is over-engineering here: Rust line comments (`//`, `///`,
+   `//!`) cannot match a `^const` anchor at all (the T-526 lesson —
+   the line-start anchor already defeats the "kept for reference"
+   line-comment shadow), and any column-0 duplicate — a block-comment
+   shadow or a second copy — trips the uniqueness demand, a LOUD
+   "cannot tell which declaration is live" error, never a silent
+   stale read. Stated limits: the anchor pins the declaration SHAPE
+   (`const <name>: usize = <digits>;` — a type re-spelling reddens
+   with "no unique declaration", the deliberate-update cue), and the
+   pin holds the DECLARATIONS equal — it does not assert the
+   validators' comparison sites USE the constants (a same-value
+   literal re-spell inside a TS validator reddens nothing here: the
+   parity pin sees the declaration, the behavioral suite sees the
+   same crossing, and the pin-grep is a chain step, not CI; the Rust
+   comparisons are likewise pinned at the declaration, their boundary
+   tests being the use-site teeth) — and the
+   pin reads source bytes, not the compiler's view: a block-commented
+   copy above a live declaration reddens via the uniqueness throw
+   (and a block-commented-out LIVE constant cannot compile — the
+   comparisons at :393/:428/:477/:534 reference it — so CI reddens
+   independently). The unique-match precondition holds today: exactly
+   one `^const NAME_LIMIT` per name in the file (grep-verified).
+2. **The TS half of the comparison is the IMPORTED constant, not a
+   byte re-parse of settings-facts.ts.** The parity claim is "the
+   number the Rust validator enforces equals the number the TS
+   validator enforces"; the imported value is what production binds
+   (the same module the validators read), while a byte re-parse would
+   spell the constant names a SECOND time in the spec and read
+   implementation text rather than behavior. A deleted export reddens
+   twice over — the parity pin (vite's ESM interop yields `undefined`,
+   so the assert fails naming both files and the pair — the
+   mutation-A red demonstrated exactly this shape) and `vue-tsc`
+   (TS2305, the typecheck gate).
+3. **The spec file is extended, not created.** The card calls
+   `settings-facts.spec.ts` NEW; it exists since T-160 (last touched
+   T-515) as the settings model's behavioral suite. Same path cannot
+   host a second file, and splitting the parity pin elsewhere would
+   break the beside-the-source colocation the card itself names — so
+   the pin lands as a new describe block in the existing file, the
+   header comment gaining the pin's paragraph. Recorded as a
+   card-text deviation, not a scope change: the file is in the
+   brief's zone list.
+4. **The TS constants: `export const NAME_LIMIT = 100` (and twins),
+   module top of settings-facts.ts — after the imports, before the
+   types — mirroring D-571's Rust placement** (after the `use` block,
+   before the error enum). No `: number` annotation (the inferred
+   literal type is assignable at every consumer: the `>` comparisons,
+   the counter's `n()`); each carries a doc comment quoting its §6.9
+   row, and the block header names the private Rust twins the spec
+   pins against. The
+   three validators migrate onto them (pure constant substitution —
+   the arm order, the trim, the NUL handling and the returned keys
+   are byte-identical in behavior); the counter's `n(1000)` becomes
+   `n(DESCRIPTION_LIMIT)` (the import already carries
+   `descriptionLength` from the same module).
+5. **Doc ties take D-571 reading 3's posture.** The §6.9 quotations
+   stay verbatim (transcribed external truth, not a second spelling
+   of the enforced value); where prose named a bound AS enforcement —
+   SettingsGeneralTab.vue's "over the fixed 1000", the
+   ProjectSettingsDialog.vue bounds comment, and the three validator
+   doc lines naming "past 100/6/1000" — the text now ties the number
+   to the constant ("the limit is the constant, not a second
+   spelling"), so an updater edits the constant and the prose moves
+   or is flagged.
+6. **The behavioral teeth already exist and stay untouched.** The
+   T-160 suite pins the bounds with spec literals at the crossing
+   points (`'x'.repeat(100)`/`repeat(101)`, `'EUNOMIS'`,
+   `repeat(1000)`/`repeat(1001)`) — the D-571 reading 4 posture: the
+   existing oracles are the teeth. A TS constant mutated away from
+   its enforced behavior reddens BOTH the parity pin (constant vs
+   Rust bytes) and the behavioral suite (behavior vs the literal
+   pins); no constant-derived behavioral duplicates are added.
+
+Out of scope (the card's exclusions): `bindings.ts` (generated),
+the Rust constants and their visibility (D-571 reading 1 stands —
+private), the codegen road (rejected by ruling), every other TS
+limit outside the §6.9 project fields (the §6.5 settings store is
+D-531's zone; the library's `INSTRUCTION_NAME_LIMIT`/
+`VARIANT_NAME_LIMIT` are §6.10's own constants). One THIRD spelling
+of these §6.9 bounds survives deliberately deferred: the DEV-ONLY
+mock IPC backend (`src/ipc/mock/commands.ts` re-spells 100/6/1000 in
+its validators and bakes them into its refusal texts) — the card
+scoped the TS-PRODUCTION surface, and the mock is dev/e2e harness;
+a follow-up card migrates it onto the same constants or gives it its
+own pin (reported to the board with this task's report).
+
+Acceptance method: the check chain exit-gated (format:check; the
+targeted spec run, the projects' suites, the full run; typecheck
+both projects; lint; the pin-grep — `'length > 100'`/`'> 6'`/
+`'> 1000'` in src/components/projects/* outside the constant
+definitions → 0 hits). Double falsifiability per rule 4, each run:
+apply the mutation, scoped run red, revert byte-identical, green
+re-confirmed — M-A: a TS constant value changed (the parity pin
+reddens naming the files and the pair); M-B: a Rust constant value
+changed (the same, the Rust file a temporary probe, restored
+byte-identical). Cargo suites are NOT run — the diff is TS-only;
+the Rust file is only read; `cargo fmt --check` still rides the
+pre-commit hook (no Rust change → trivially green).
+
+Mutation record (each run: apply, scoped run red, revert
+byte-identical, green re-confirmed):
+
+- **M-A — the TS value changed** (`NAME_LIMIT = 100` → `= 101` in
+  settings-facts.ts): TWO independent oracles reddened — the parity
+  pin ("settings-facts.ts NAME_LIMIT=101 differs from the backend's
+  private NAME_LIMIT=100 …") and the T-160 behavioral suite
+  (`rejects past 100 code points`: the validator moved with the
+  constant, the spec-literal pin caught the behavior change — reading
+  6's double teeth, demonstrated); exit 1 (2 failed | 30 passed).
+  Restored byte-identically (backup `cmp`), 32/32 green again.
+- **M-B — the Rust value changed** (`const NAME_LIMIT: usize = 100;`
+  → `= 101;`, a temporary probe): the parity pin reddened alone
+  ("… NAME_LIMIT=100 differs from the backend's private NAME_LIMIT=101
+  …") — exactly the design: the TS behavior did not move, so the
+  behavioral suite stays green and the parity pin is the sole Rust-side
+  oracle; exit 1 (1 failed | 31 passed). Restored via `git checkout`
+  (the file carried no other change), `git show HEAD:` blob `cmp`-verified
+  byte-identical, crates/ porcelain-clean, 32/32 green again.
+
+Checks (exit-gated, on the committed tree): `pnpm run format:check`
+(exit 0; prettier --write rewrapped only this entry's block —
+`git diff --stat`: 122 insertions, 0 deletions); the targeted
+`vitest run src/components/projects/settings-facts.spec.ts` (exit 0,
+32/32 — the 26 pre-existing T-160 tests byte-untouched plus the 6 new:
+3 parity pairs and 3 reader-throw contract tests); the projects'
+suites (`vitest run src/components/projects`: 17 files, 289 tests,
+exit 0); the full `pnpm run test` (3030 tests: 3029 passed, 1 failed
+— the D-577 ActivityDialog pager residual, `a superseded pager leaves
+the button working` timing out at 5000 ms under the window's parallel
+load; the file is untouched by this task; the solo re-run passed
+42/42 — recorded per the D-529 posture, nothing weakened); `pnpm run
+typecheck` (exit 0, both projects); `pnpm run lint` (exit 0); the
+pin-grep (`grep -rn 'length > 100|> 6\b|> 1000'` over
+src/components/projects/_.ts/_.vue outside the constant definitions:
+zero hits). Cargo suites are NOT run — the diff is TS-only (the Rust
+file is only READ; M-B was a probe, restored byte-identically);
+`cargo fmt --all -- --check` still rides the pre-commit hook (no
+Rust change — trivially green).
+
+Anchor coordinates as landed (the t-681 tree; the TS numbers
+re-verified after the round-1 header rewording shifted them one line
+down — the originally recorded :46/:49/:52 and :339/:353/:372 were
+pre-shift): the Rust declarations
+`project_validators.rs:240` (`const NAME_LIMIT: usize = 100;`),
+`:246` (`const LABEL_LIMIT: usize = 6;`), `:251`
+(`const DESCRIPTION_LIMIT: usize = 1000;`); the TS mirrors
+settings-facts.ts `:47/:50/:53` (after the imports, before the
+types); the migrated validators `:340`/`:354`/`:373`; the counter
+SettingsGeneralTab.vue `:195` (`limit: n(DESCRIPTION_LIMIT)`); the
+parity pin settings-facts.spec.ts `:267/:289/:316` (the
+RUST_VALIDATORS locator, the readRustLimit reader, the parity
+it.each) with the reader-throw describe beside it.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, verdict
+"approve", P0/P1/P2 — none, 5×P3; report
+`/tmp/opencode/review-t-681-r1.md`). The reviewer re-verified
+first-hand: the diff scope (frozen zones untouched; the Rust file
+sha256-equal to the HEAD blob), the landed constants and coordinates,
+the substitution-only validator diff, the counter's independent
+literal oracle (`ProjectSettingsDialog.spec.ts` pins the rendered
+`0 / 1,000` / `7 / 1,000`), and the pin's teeth by FOUR probes
+(M-A, M-B, an export-deletion probe — the parity pin red with
+`undefined`, and a reader-guard mutation — the duplicate-throw test
+red), each restored byte-identically; the full chain re-run green
+(the D-577 flake did not recur). All five P3 findings folded into
+this amended commit:
+
+- **P3-1 (taken)** — the constants' block header said "no Rust
+  consumer exists", misstating D-571 reading 1 (the module's own
+  messages/comparisons ARE consumers); reworded to "no Rust consumer
+  outside this module".
+- **P3-2 (taken)** — reading 4 above claimed each per-constant doc
+  "names the private Rust twin"; the landed comments quote §6.9 only
+  (the twins are named once in the block header). The record now
+  matches the landed text.
+- **P3-3 (taken)** — the DEV-ONLY mock IPC backend
+  (`src/ipc/mock/commands.ts`) carries a THIRD spelling of the bounds
+  (validators + baked refusal texts), unpinned and unnamed in this
+  entry's out-of-scope; the entry now names it as deliberately
+  deferred (the card scoped the TS-production surface), and a
+  follow-up card is reported to the board.
+- **P3-4 (taken)** — the stated limits now record the use-site gap:
+  the pin holds declarations equal; it does not assert the validators'
+  comparison sites use the constants (a same-value literal re-spell
+  inside a TS validator reddens nothing — the behavioral suite sees
+  the same crossing, the pin-grep is a chain step, not CI). The
+  reviewer's optional automations (an eslint `no-restricted-syntax`
+  rule or a spec-side scan) are reported as follow-up options, not
+  taken — the card's posture chose the chain-step grep.
+- **P3-5 (taken)** — a dangling "the" from the comment reflow in
+  SettingsGeneralTab.vue's counter doc block; reflowed.
+
+Review round 2 (`opencode-go/hy4-flash`, verdict "approve", P0/P1/P2
+— none, 1×P3; report `/tmp/opencode/review-t-681-r2.md`). The
+reviewer re-ran everything read-only: the frozen-zone diff (empty
+over crates/, bindings.ts, the settings store), the substitution-only
+diff (spec 118 additions / 0 deletions), the reader precondition, the
+doc posture, the counter's independent literal oracle, the full chain
+(all exit 0; the full suite 3030/3030 — the D-577 flake did not
+recur), the pin-grep (0 hits), and BOTH mutation probes (M-A: 2
+failed | 30 passed; M-B: 1 failed | 31 passed; both restored,
+sha256/`cmp`-verified). The test audit's four checks all PASS. One
+finding folded into this amended commit:
+
+- **P3-1 (taken)** — the "Anchor coordinates as landed" paragraph
+  carried the PRE-shift TS numbers (:46/:49/:52 declarations,
+  :339/:353/:372 validators): the round-1 P3-1 header rewording
+  added a line after the coordinates were first recorded. Re-grepped
+  against the committed blob (:47/:50/:53, :340/:354/:373) and
+  amended, the paragraph now notes the shift so the record explains
+  itself. No behavior impact (documentation precision, rule 11).
+
+No third round per the house rule; the review phase is complete.
