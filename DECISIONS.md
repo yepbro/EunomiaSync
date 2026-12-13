@@ -94624,3 +94624,218 @@ nextest --lib 1212 passed exit 0, doc-tests 0, deny ok, format:check 0) and audi
 P3-1/P3-3/P3-4 gaps it filed; match to the task, no useless tests,
 no check evasion: clean). The post-fix re-verification runs in the
 executor's own final chain run.
+
+### D-587 — T-677: playwright.config.ts enters a tsconfig project (`tsconfig.node.json` include) and the include gains a red pin — and a probe shows the chain never compiled the node project at all — 2026-12-12
+
+**Problem (the T-588 follow-up, both review rounds, commit ddec770,
+D-529).** `playwright.config.ts` (the `defineConfig`, the webServer
+array at :46) sat in NO tsconfig project: `tsconfig.node.json`
+included only `vite.config.ts` (:9) and `tsconfig.e2e.json` covers
+`e2e/**/*.ts` — the "the compiler does not see it" class of the T-225
+near-miss.
+
+**The include (the card's item 1).** `tsconfig.node.json`'s `include`
+gains `playwright.config.ts` beside `vite.config.ts` — the
+node-project precedent, nothing else moves. The types resolve: a
+direct `pnpm exec vue-tsc --noEmit -p tsconfig.node.json` exits 0
+(3.8 s wall) with the new include in place — the config compiles
+clean and needed NO typing fixes (`@playwright/test`'s
+`defineConfig`/`devices` and the four-entry webServer array typecheck
+as shipped). `@playwright/test` was already a devDependency; nothing
+new installed. A tool that loads the node project — the direct
+`-p tsconfig.node.json` compile here, an editor session that resolves
+the root config's reference to it — typechecks `playwright.config.ts`
+(the exact editor pickup behavior is unverified and not claimed).
+
+**The chain finding (probe-proven, the card's проверка corrected).**
+The card reads the check as "the typecheck chain (vue-tsc + e2e +
+node project) green" — but the chain never compiles the node project:
+plain `vue-tsc --noEmit` against the root config IGNORES its
+`references` entry (the same fact D-529 recorded when it kept
+`tsconfig.e2e.json` unreferenced — plain `--noEmit` runs wire projects
+explicitly with `-p`). Probe (rule 2, verified on the running chain):
+a planted `const plantedTypecheckProbe: string = 42` in
+`vite.config.ts` — `pnpm run typecheck` exit 0, the error invisible;
+reverted byte-identically (`git checkout`), tree clean. So the node
+project's files — `vite.config.ts` all along, and now
+`playwright.config.ts` — are compiled by NOBODY in `pnpm run
+typecheck` / CI's TypeScript step; only editors see them. This task's
+file scope (the brief) excludes `package.json`, so the chain wiring
+is NOT changed here; the direct `-p tsconfig.node.json` run above is
+the compile evidence for the task's own types. The follow-up for the
+owner: wire the node project into the chain (`-p tsconfig.node.json`
+appended to the `typecheck` script, or a `tsc --build` shape — both
+need a package.json ruling; CI's step comment would follow).
+
+**The side-effect proof (the card's item 2).** Method: `pgrep -af
+'[p]laywright|[v]ite\.js'` plus an `ss -tln` check of ports
+1420–1423, run immediately before and after the typecheck runs.
+Results: the full chain `pnpm run typecheck` — exit 0, 36.5 s wall
+(52 s user) — zero matching processes and zero listening ports before
+and after (a second chain run later in the check sequence: 26.6 s,
+same zeros). The direct node-project compile: 3.8 s, same zeros.
+Stated limit (round 1): the endpoint scans prove no spawn was ALIVE
+at either endpoint, not absence DURING the run — a spawn that starts
+and exits inside the window is invisible to both; and the bracketed
+pattern only defeats matching by the exact bracketed text — any
+command line containing the plain word ("playwright.config.ts" in a
+review session's own command line did exactly that in round 1)
+false-matches. The execution-level fact closes the gap: tsc/vue-tsc
+read the config as DATA — the compiler's `--listFiles` shows
+`playwright.config.ts` loaded into the program as an input, and
+nothing in a typecheck executes it; the webServer array is consumed
+only by the Playwright runner. No TRACKED byproduct landed (`git
+status` showed only the task's two files), but the direct `-p`
+compile DOES write the composite project's incremental
+`tsconfig.node.tsbuildinfo` at the repo root (186 KB; gitignored,
+`.gitignore:16` — `git status` is structurally blind to it, the
+round-1 review caught the first draft of this entry denying the file
+while citing only `git status`).
+
+**The pin (`src/tsconfig-node.spec.ts`, the T-676/D-585 class).** The
+config is read FROM ITS SOURCE (`node:fs` `readFileSync` through the
+`new URL(relative, import.meta.url)` indirection — vite would rewrite
+a literal URL into an asset reference) and parsed as plain JSON: the
+file is shipped comment-free, so a JSONC comment added later reddens
+the pin with a loud load-time parse error, never a silent stale read.
+Placement at the src root is D-367's ruling (no src/ subdirectory
+owns a repo-root config; vitest collects only `src/**/*.spec.ts`).
+The `node:fs` import carries the same `@ts-expect-error` cue as the
+sibling spec (the src project declares no node types; once they are
+added the directive goes unused and typecheck fails until it is
+deleted). Oracle classes: membership — `include` must CONTAIN
+`vite.config.ts` AND `playwright.config.ts` (new entries may join;
+neither may leave; no narrower or re-spelled set may quietly replace
+them) — and absence — `exclude` and `extends` must stay ABSENT (they
+can silently un-compile pinned entries beside a true include; `files`
+is deliberately unpinned, it merges with `include` per D-585). The
+`stringArray` reader throws naming the field on degraded shapes
+(missing key, non-array, non-string element) and that contract is
+exercised directly on synthetic inputs (the eslint-config.spec.ts
+house style).
+Out of scope (the card's): the chain wiring itself, the node
+project's compilerOptions, both configs' contents,
+`tsconfig.e2e.json` (T-676's).
+
+**Falsifiability (rule 4 — verified by runs, then restored).**
+Red-first: the pin written against the UNMODIFIED config exited 1
+("the include lost 'playwright.config.ts'"), the include change
+turned it green (3/3). Mutation M (the card's): `include` narrowed
+back to `["vite.config.ts"]` — the pin exited 1 on the same message,
+while the DIRECT compiler on the same mutated config exited 0
+(`vite.config.ts` still resolves — the compiler accepts the narrowed
+include silently; the pin is the only guard against this loss shape,
+the exact D-585 M-A2 class). Restored to the two-entry include →
+green again. M-E, the `exclude` key (round 1's P2-1, the reviewer's
+defeat reproduced first-hand): `exclude:
+["playwright.config.ts"]` added while BOTH include literals stayed —
+the pin exited 1 on the new oracle ("gained a \`exclude\` key — it
+can silently un-compile pinned entries beside the pinned include")
+with the include oracles green (3 passed | 1 failed — the exact
+defeat shape: include literals true, compiled set silently shrunk);
+restored → 4/4 green. `extends` shares the oracle (one assertion
+loop); its defeat mechanism is the D-585 M-D record. Process note
+recorded honestly: the first mutation's restore was attempted with
+`git checkout -- tsconfig.node.json`, which restores the COMMITTED
+pre-task bytes — identical to that mutation (the mutation equals the
+committed original), caught by the post-revert green run failing as
+the mutation predicts; the include was re-applied by edit and
+verified green before any further step. (A second honest note: the
+first run of the exclude-mutated config returned a spec PARSE error —
+a brace slip in the spec edit itself, caught by the run's "0 tests"
+shape, fixed, and the mutation re-run to a real assertion failure.)
+
+**Checks (all exit 0; the diff is the include line, the new spec,
+this entry).** `pnpm run format:check`; the targeted `vitest run
+src/tsconfig-node.spec.ts` (4/4 after the round-1 oracle landed; 3/3
+on the pre-review commit); `pnpm run test` — 116 files / 3024 tests
+(115+1 / 3020+4 over the D-585 counts; the pre-review commit's green
+run read 116 / 3023 with the then-three-test spec — round 2's P3
+caught the record citing the stale number first). Both full runs of
+MY chain were green; round 1's re-run on the same tree hit the
+D-577-recorded ActivityDialog pager flake twice (2 timeouts at the
+5000 ms default) and round 2's re-run once (1 timeout) — three
+independent observations of the load class in an untouched file,
+recorded as D-577 posture data; the per-file timeout raise stays the
+already-reported follow-up. The post-round-2 chain re-ran the full
+suite four more times under the window's sibling cargo load (load
+average 9–15): the failures stayed CONFINED to the same untouched
+pager file — 2, 4, 1 and 1 timeouts (5000 ms default) across the
+runs, everything else green — while the file passed SOLO 42/42 at
+the default timeout AND at the D-529 20000 ms discriminator (the
+wall-clock-under-saturation class, not a deterministic break). The
+D-529 "modulo the pager flake" posture applies; nothing was weakened
+(the committed tree keeps the default timeout — the 20000 ms run was
+a discriminator, not a change). `pnpm run typecheck` (the unchanged
+two-project chain, green — see the chain finding above for what it
+does and does not compile); `pnpm run lint`. The e2e suite was not
+run: the change compiles configs, it does not touch runtime behavior,
+and the direct project compile plus the full unit suite cover the
+regression surface (the e2e suites themselves are compiled by the
+unchanged e2e project, green in the chain).
+
+**Review round 1 (opencode-go/deepseek-v4.1-flash, 2026-12-12; report
+`/tmp/opencode/review-t-677-r1.md` — APPROVE WITH FIXES: 0×P0, 1×P1,
+1×P2, 3×P3).** The reviewer re-verified first-hand: the diff shape,
+the direct compile with `--listFiles` (both config files really in
+the program), the include mutation reproduced, the reader test's
+falsifiability (a disabled guard reddens it), the chain finding
+reproduced two independent ways (`--listFiles` on the root program
+lacks the node files; the planted vite.config.ts error left the chain
+exit 0), the side-effect detectors' sensitivity (a REAL spawned
+`vite.js --port 1423` was caught by both pgrep and ss, then killed),
+and every recorded check re-run green except the pager flake noted
+above. No finding was rejected. Taken into the amended commit:
+
+- **P1-1 (taken)** — the first draft of this entry denied any
+  byproduct citing `git status`, while `tsconfig.node.tsbuildinfo`
+  (the composite project's incremental cache, gitignored) existed —
+  written by exactly the direct `-p` compile the entry describes, and
+  invisible to the cited method (`git status` cannot see gitignored
+  files). The byproduct paragraph now states the file, its origin,
+  and the method's blind spot.
+- **P2-1 (taken)** — the pin lacked the `exclude`/`extends` absence
+  oracle; the reviewer demonstrated the defeat (an `exclude` entry
+  left the pin 3/3 green while `--listFiles` dropped the config). The
+  third oracle now mirrors the sibling spec (both keys must stay
+  absent; `files` deliberately unpinned — it merges with include per
+  D-585), and M-E above demonstrates its red.
+- **P3-1 (taken)** — the side-effect paragraph overstated the method;
+  now states the endpoint-sampling limit and the plain-word
+  false-positive class, with the execution-level fact added.
+- **P3-2 (taken)** — the unverified "editors pick it up via the
+  nearest-tsconfig" claim is softened to what is known.
+- **P3-3 (taken)** — the "did NOT flake this run" run-fact is now
+  recorded together with the reviewer's contradicting re-run, as
+  D-577 posture data rather than a stable property.
+
+**Review round 2 (opencode-go/hy4-flash, 2026-12-12; report
+`/tmp/opencode/review-t-677-r2.md` — VERDICT: APPROVE, "fit to keep
+as-is": 0×P0, 0×P1, 0×P2, 3×P3).** The reviewer re-verified
+first-hand: the diff scope (all frozen zones byte-untouched), the
+direct compile with `--listFiles` (both config files as program
+inputs), the chain finding re-confirmed, the side-effect scans (the
+only pgrep hits were the review session's own command line — the
+exact plain-word false-positive class the record documents), the
+byproduct paragraph against the real file, every recorded check
+re-run, and all three mutations re-executed and restored
+byte-identically (narrowed include → pin red/compiler green; added
+`exclude` → 3 passed | 1 failed and the config dropped from the
+program; disabled reader guard → red). The test audit's four checks
+all PASS. No finding was rejected; no third round per the house rule.
+Taken into the amended commit:
+
+- **P3-1 (taken)** — the record cited the pre-review suite count
+  (3023 / +3) as the headline; the amended tree runs 3024 / +4 (the
+  spec's fourth test from the round-1 oracle). The checks paragraph
+  now states the amended-tree count as the fact with the pre-review
+  run noted.
+- **P3-2 (no fix — recorded)** — round 2's own full-suite re-run hit
+  the D-577 pager flake once (1 timeout, untouched file); already
+  covered by the posture paragraph (three independent observations
+  recorded there, round 2's being one of them).
+- **P3-3 (no fix — a brief-side mis-citation)** — the round-2 prompt
+  cited "42.2 s" (the post-fix chain run) while the record carries
+  the pre-review chain's 36.5 s/26.6 s runs; both are real
+  measurements of the same static compile, the variance is run noise,
+  the record's numbers are accurate as stated.
