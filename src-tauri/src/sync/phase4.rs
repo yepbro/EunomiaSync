@@ -134,14 +134,15 @@
 //! commits (T-324/D-228, D-051's call-once rule made
 //! commit-aware).
 //!
-//! **Recovery mode** (no database) answers the honest `NoDatabase`
-//! fallback through [`managed_db`], like every phase — nothing runs.
+//! **Recovery mode** (no database) never reaches this phase: the
+//! pipeline's first database touch — phase 0's entry — owns the
+//! honest `NoDatabase` refusal (and the caller's resolution for
+//! phases 1–4, T-611/D-597: the phases receive a resolved `&Db`).
 
 use std::future::Future;
 use std::path::Path;
 
 use jiff::Timestamp;
-use tauri::{AppHandle, Runtime};
 
 use eunomia_store::action_log::{
     Action, Details, Entity, EntityType, FailureCode, Level, LogEntry, Outcome, Visibility,
@@ -152,8 +153,8 @@ use eunomia_store::settings;
 use eunomia_store::settings::SettingKey;
 use eunomia_store::sync_runs::{SyncRunProjectStatus, finish_run};
 
-use crate::app_support::{managed_db, projects_store_to_app_error};
-use crate::db::sync_runs_to_app_error;
+use crate::app_support::projects_store_to_app_error;
+use crate::db::{Db, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging::{JournalLine, RetentionLine};
 use crate::sync::phase1::{Phase1Outcome, PreflightVerdict};
@@ -245,16 +246,21 @@ pub(crate) struct DirtyReport {
 /// the managed `DataRoot`'s path). `now` is the run's finish instant
 /// (D-061): the ONE [`Timestamp`] the row's `finished_at` and every
 /// `unchanged` project's `last_synced_at` derive from, in the DB-002
-/// spelling. `dirty` is the after-commit seam — production passes
-/// [`production_dirty`]; tests inject a counting closure (the
-/// phase-2/3 injector pattern over an async seam).
+/// spelling. `dirty` is the after-commit seam, argument-less since
+/// T-611/D-597 (the audit's proposal 10): the caller's closure owns
+/// whatever it needs — production's (in `sync::run`, the caller
+/// layer the app stays in) owns its cloned handle over
+/// [`crate::sync::run::production_dirty`]; tests inject a counting
+/// closure (the phase-2/3 injector pattern over an async seam). The
+/// `database` parameter is the run's resolved handle — this function
+/// names no tauri type.
 ///
 /// # Errors
 ///
-/// - The honest `NoDatabase` fallback in recovery mode, and the
-///   classified store errors of the rows read, a stamp, or the
+/// - The classified store errors of the rows read, a stamp, or the
 ///   finish — every one leaves the run row `running` (the
-///   crash-recovery rule's case).
+///   crash-recovery rule's case; recovery mode never reaches this
+///   phase — phase 0's entry owns the pipeline's `NoDatabase`).
 /// - The broken-chain invariant refusals (class-only): a
 ///   `not_started` row at finish time (`Phase4RowUnsettled`), an
 ///   `unchanged` row whose fingerprint is missing
@@ -265,8 +271,8 @@ pub(crate) struct DirtyReport {
 /// - NEVER a statement-class retention or journal refusal, and never
 ///   the dirty seam's: those are the outcome's reports (the module
 ///   docs' ruling, with the fatal-class carve-out above).
-pub(crate) async fn run<R, D, F>(
-    app: &AppHandle<R>,
+pub(crate) async fn run<D, F>(
+    database: &Db,
     phase1: &Phase1Outcome,
     phase3: &Phase3Outcome,
     data_dir: &Path,
@@ -274,11 +280,9 @@ pub(crate) async fn run<R, D, F>(
     dirty: D,
 ) -> Result<Phase4Outcome, AppError>
 where
-    R: Runtime,
-    D: FnOnce(&AppHandle<R>) -> F,
+    D: FnOnce() -> F,
     F: Future<Output = Result<(), AppError>> + Send,
 {
-    let database = managed_db(app)?;
     let finished_at = db002_stamp(now);
 
     // §10's fourth field, harvested before the transaction (the
@@ -521,7 +525,7 @@ where
     // A refused pass is reported, never raised — D-121's
     // at-least-once contract leaves it to the next trigger (the
     // commit seam already fired one for this transaction).
-    let dirty = match dirty(app).await {
+    let dirty = match dirty().await {
         Ok(()) => DirtyReport { failure: None },
         Err(error) => DirtyReport {
             // Class-only (SEC-008, D-553 typed): the §10 code, the
@@ -535,19 +539,6 @@ where
         journal,
         dirty,
     })
-}
-
-/// The production `state://dirty` seam (the `dirty` parameter's
-/// caller-side half): D-121's after-sync recalculation point — the
-/// same pass the commit seam schedules, awaited directly so §9.4
-/// phase 4 step 5's "send `state://dirty`" and the 150 ms-debounced
-/// trigger share every line of the computation. The pass's change
-/// list is dropped at the seam — the event carried it; the seam's
-/// contract is that the pass ran and refused-or-not. `pub(crate)`:
-/// the `sync_run` command (T-118) passes it.
-pub(crate) async fn production_dirty<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
-    crate::dirty_recalc::recalc_and_emit(app).await?;
-    Ok(())
 }
 
 /// The journal shape of one project's entry (the module docs'

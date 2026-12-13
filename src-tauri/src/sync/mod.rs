@@ -112,8 +112,10 @@ pub(crate) mod phase4;
 // command in `commands.rs` delegates to — plus the P3-4 error
 // wrapper (`pipeline_refusal`), the user-shaped stops
 // (`stop_run`/`stop_run_if_running`), the committed-rows summary
-// read and the SyncRunSeams injection bundle. D-138/D-197's
-// contracts unchanged.
+// read, the SyncRunSeams injection bundle and (T-611/D-597) the
+// production `state://dirty` seam `production_dirty` — the phases
+// take `&Db`, so the app-bound seam lives where the handle is.
+// D-138/D-197's contracts unchanged.
 pub(crate) mod run;
 
 // The cancel module — the flat `src/sync_cancel.rs` file's content,
@@ -178,3 +180,17 @@ pub(crate) mod reads;
 // unimplemented, so the wiring is pinned by source scans and the
 // seams are tested directly — the D-025 posture.
 pub(crate) mod close;
+
+/// The blocking-pool hop the phase bodies share (SYS-001): the one
+/// tauri name the pipeline family re-exports, so the phase modules
+/// (`phase0.rs`…`phase4.rs`) name no tauri symbol while their
+/// blocking halves keep the SAME executor `Db::run` itself uses
+/// (D-037 — tauri's global runtime and its dedicated blocking pool).
+/// T-611/D-597's de-Tauri: the phase signatures take `&Db` (phase 0's
+/// entry — the recorded deviation — still holds the handle for the
+/// SYS-004 flag and the cancel slot), and the audit's seven blocking
+/// sites (phase0:1, phase1:2, phase2:3, phase3:1) hop through here.
+/// `db.rs`'s own executor call and the non-phase modules are
+/// deliberately NOT repathed — the re-export exists to keep tauri
+/// names out of the phase modules, not to centralize the executor.
+pub(crate) use tauri::async_runtime::spawn_blocking;

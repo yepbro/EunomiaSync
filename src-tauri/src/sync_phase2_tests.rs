@@ -344,7 +344,7 @@ fn preflight_ok(app: &tauri::App<tauri::test::MockRuntime>) -> Phase1Outcome {
     let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
     let outcome = tauri::async_runtime::block_on(phase1::run(
-        app.handle(),
+        &database_of(app),
         &phase0,
         || Ok(u64::MAX),
         SystemTime::now(),
@@ -361,7 +361,7 @@ fn run_phase2(
     data_dir: &Path,
 ) -> Result<(), AppError> {
     tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(app),
         phase1,
         data_dir,
         backup_target_file,
@@ -1068,7 +1068,7 @@ fn a_copy_error_aborts_the_run_sweeps_the_copies_and_resets_the_rows() {
         None,
     );
     let refusal = tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(&app),
         &phase1,
         temp.path(),
         injection,
@@ -1413,7 +1413,7 @@ fn a_refused_cancel_entry_rolls_the_whole_abort_verdict_back() {
         None,
     );
     let error = tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(&app),
         &phase1,
         temp.path(),
         injection,
@@ -1513,7 +1513,7 @@ fn an_abort_after_a_measurable_pause_stamps_finished_at_after_created_at() {
     let clock_path = swept_copy.clone();
     let clock_flag = Arc::clone(&failed);
     let refusal = tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(&app),
         &phase1,
         temp.path(),
         injection,
@@ -1619,7 +1619,7 @@ fn the_seam_is_consulted_and_its_answer_stored_even_over_the_real_clock() {
 
     let before = jiff::Timestamp::now();
     let refusal = tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(&app),
         &phase1,
         temp.path(),
         injection,
@@ -1699,7 +1699,7 @@ fn a_size_or_digest_mismatch_aborts_the_run_the_same_way() {
             None,
         );
         let refusal = tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-            app.handle(),
+            &database_of(&app),
             &phase1,
             temp.path(),
             injection,
@@ -1800,7 +1800,7 @@ fn a_deletion_the_filesystem_refuses_keeps_the_records_honest() {
         })),
     );
     let refusal = tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(&app),
         &phase1,
         temp.path(),
         injection,
@@ -2015,7 +2015,7 @@ fn the_failed_copies_leftover_bytes_are_swept_with_the_run() {
         None,
     );
     let refusal = tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(&app),
         &phase1,
         temp.path(),
         injection,
@@ -2200,7 +2200,7 @@ fn a_copy_vanishing_inside_the_hash_window_is_made_fresh() {
 
     let phase1 = preflight_ok(&app);
     tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(&app),
         &phase1,
         temp.path(),
         injection,

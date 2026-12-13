@@ -162,7 +162,6 @@
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
-use tauri::{AppHandle, Runtime};
 
 use eunomia_core::backup_name::{BACKUPS_LAYOUT_ROOT, BackupTime, backup_dir_name, backup_os_path};
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
@@ -175,11 +174,14 @@ use eunomia_store::backup_records::{
 };
 use eunomia_store::sync_runs::{AbortDetails, abort_run, reset_projects_not_started};
 
-use crate::app_support::{managed_db, projects_store_to_app_error, registry_code};
-use crate::db::{backup_records_to_app_error, join_failure_to_app_error, sync_runs_to_app_error};
+use crate::app_support::{projects_store_to_app_error, registry_code};
+use crate::db::{
+    Db, backup_records_to_app_error, join_failure_to_app_error, sync_runs_to_app_error,
+};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::store_errors::{StorageFamily, storage_to_app_error};
 use crate::sync::phase1::{Phase1Outcome, PreflightVerdict};
+use crate::sync::spawn_blocking;
 
 /// One eligible project's copy inputs — everything the blocking copy
 /// loop needs, owned (the loop moves onto the pool, SYS-001).
@@ -244,7 +246,12 @@ struct NewRecordInput {
 /// ONE entry: the command hands the run its own `SyncRunSeams.
 /// abort_clock` (D-197), so there is no wrapping production entry
 /// anymore; the tests pass the real clock (`Timestamp::now`) where
-/// production used to spell it.
+/// production used to spell it. Takes `&Db` since T-611/D-597 (the
+/// audit's proposal 10): the caller owns the resolution —
+/// `sync::run::sync_run_with` in production, the suites in tests —
+/// and this function names no tauri type (the recovery-mode
+/// `NoDatabase` refusal belongs to the callers; phase 0's entry owns
+/// it for the pipeline).
 ///
 /// One read transaction (project facts + dedup digests), the copy
 /// loop on the blocking pool through the injected `backup`
@@ -282,13 +289,12 @@ struct NewRecordInput {
 /// - The typed `E_BACKUP_FAILED` envelope (BKP-005's fields in
 ///   `details`) after the run row went `aborted` and the rows were
 ///   reset — §9.4 phase 2 step 2.
-/// - The honest `NoDatabase` fallback in recovery mode, and the
-///   classified store errors of the transactions (a failed
+/// - The classified store errors of the transactions (a failed
 ///   transaction leaves the run row `running` — the crash-recovery
 ///   rule's case; the copies such a failure orphaned are deleted
 ///   best-effort on the way out).
-pub(crate) async fn run_with_abort_clock<R, B>(
-    app: &AppHandle<R>,
+pub(crate) async fn run_with_abort_clock<B>(
+    database: &Db,
     phase1: &Phase1Outcome,
     data_dir: &Path,
     backup: B,
@@ -296,11 +302,8 @@ pub(crate) async fn run_with_abort_clock<R, B>(
     abort_clock: impl FnOnce() -> Timestamp,
 ) -> Result<(), AppError>
 where
-    R: Runtime,
     B: Fn(&BackupTarget<'_>) -> Result<BackupOutcome, BackupError> + Send + 'static,
 {
-    let database = managed_db(app)?;
-
     // Step A — eligibility (§9.4 phase 2 step 1's two conditions),
     // from the verdicts phase 1 already produced.
     let eligible = phase1
@@ -370,9 +373,8 @@ where
         // every record it makes carries it. The abort path below reads
         // its OWN instant (T-325) — the backup stamp is not the run's
         // end.
-        let pass_handle = tauri::async_runtime::spawn_blocking(move || {
-            copy_pass(facts, &data_dir, backup_time, created_at, backup)
-        });
+        let pass_handle =
+            spawn_blocking(move || copy_pass(facts, &data_dir, backup_time, created_at, backup));
         pass_handle.await.map_err(join_failure_to_app_error)?
     };
 
@@ -438,7 +440,7 @@ where
                 // best-effort D-091 sweep posture. The store error is
                 // the honest answer; the run row stays `running`
                 // (the crash-recovery rule's case).
-                let _ = tauri::async_runtime::spawn_blocking(move || {
+                let _ = spawn_blocking(move || {
                     for copy_path in &orphan_copies {
                         let _ = remove_copy(copy_path);
                     }
@@ -469,7 +471,7 @@ where
                     .filter_map(|record| record.copy_path.clone())
                     .collect::<Vec<_>>();
                 copies.extend(lingering);
-                let delete_handle = tauri::async_runtime::spawn_blocking(move || {
+                let delete_handle = spawn_blocking(move || {
                     copies
                         .into_iter()
                         .map(|copy_path| (copy_path.clone(), remove_copy(&copy_path).is_ok()))

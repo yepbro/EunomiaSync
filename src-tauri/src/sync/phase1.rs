@@ -161,8 +161,6 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use tauri::{AppHandle, Runtime};
-
 use eunomia_core::assembly_b::markerless_block;
 use eunomia_core::compare::contents_match;
 use eunomia_core::markers::{MarkerSpan, parse as parse_markers};
@@ -179,12 +177,13 @@ use eunomia_store::sync_runs::{
 };
 use eunomia_store::{projects, settings};
 
-use crate::app_support::{managed_db, projects_store_to_app_error, registry_code};
-use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
+use crate::app_support::{projects_store_to_app_error, registry_code};
+use crate::db::{Db, join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::logging;
 use crate::store_errors::{StorageFamily, storage_to_app_error};
 use crate::sync::phase0::{Phase0Outcome, PreparedProject};
+use crate::sync::spawn_blocking;
 
 /// The phase's product for one project: what §9.4 phase 1 decided and
 /// everything phases 2–3 need to act on it. Not `Clone` — the verdict
@@ -309,7 +308,12 @@ impl Phase1Outcome {
 /// preflight per project on the blocking pool, one write transaction
 /// applying the `skipped`/`unchanged` rows, and the free-space tail.
 ///
-/// `free_space` is the D-089 seam — the free bytes of the
+/// `database` is the run's resolved handle since T-611/D-597 (the
+/// audit's proposal 10): the caller — `sync::run::sync_run_with` in
+/// production, the suites in tests — owns the resolution, and this
+/// function names no tauri type (the recovery-mode `NoDatabase`
+/// refusal belongs to the callers; phase 0's entry owns it for the
+/// pipeline). `free_space` is the D-089 seam — the free bytes of the
 /// data-directory volume, consulted at most once, only when some
 /// `ready` project has an existing file to back up (production closes
 /// over `free_space::free_bytes(&data_dir)`; tests substitute a
@@ -321,21 +325,26 @@ impl Phase1Outcome {
 /// - The typed `E_DISK_FULL` envelope after the run row went
 ///   `aborted` — the §9.4 tail rule (criterion 2); `details` carries
 ///   the free and required byte counts, numbers only.
-/// - The honest `NoDatabase` fallback in recovery mode, and the
-///   classified store errors of the transactions — a failed
+/// - The classified store errors of the transactions — a failed
 ///   preflight leaves the run row `running`, the crash-recovery
 ///   rule's case.
-pub(crate) async fn run<R, S>(
-    app: &AppHandle<R>,
+pub(crate) async fn run<S>(
+    database: &Db,
     phase0: &Phase0Outcome,
     free_space: S,
     now: SystemTime,
 ) -> Result<Phase1Outcome, AppError>
 where
-    R: Runtime,
     S: FnOnce() -> Result<u64, FreeSpaceError> + Send + 'static,
 {
-    run_with_abort_clock(app, phase0, free_space, now, eunomia_store::values::now_utc).await
+    run_with_abort_clock(
+        database,
+        phase0,
+        free_space,
+        now,
+        eunomia_store::values::now_utc,
+    )
+    .await
 }
 
 /// [`run`] with the abort's clock injected — the seam T-346 added,
@@ -357,19 +366,16 @@ where
 /// # Errors
 ///
 /// [`run`]'s.
-pub(crate) async fn run_with_abort_clock<R, S>(
-    app: &AppHandle<R>,
+pub(crate) async fn run_with_abort_clock<S>(
+    database: &Db,
     phase0: &Phase0Outcome,
     free_space: S,
     now: SystemTime,
     abort_clock: impl FnOnce() -> String,
 ) -> Result<Phase1Outcome, AppError>
 where
-    R: Runtime,
     S: FnOnce() -> Result<u64, FreeSpaceError> + Send + 'static,
 {
-    let database = managed_db(app)?;
-
     // Step A — one read transaction: `sync.skip_identical` and each
     // project's scheme (the module docs' second-home ruling: the
     // E_SYNC_RUNNING gate makes the table the snapshot's equal).
@@ -404,7 +410,7 @@ where
     // are file I/O; nothing here may hold the database lock).
     let prepared = phase0.projects.clone();
     let verdicts = {
-        let build_handle = tauri::async_runtime::spawn_blocking(move || {
+        let build_handle = spawn_blocking(move || {
             prepared
                 .iter()
                 .zip(schemes)
@@ -467,9 +473,8 @@ where
     let probe = if copies.is_empty() {
         Ok(())
     } else {
-        let probe_handle = tauri::async_runtime::spawn_blocking(move || {
-            free_space::check_backup_space(&copies, free_space)
-        });
+        let probe_handle =
+            spawn_blocking(move || free_space::check_backup_space(&copies, free_space));
         probe_handle
             .await
             .map_err(join_failure_to_app_error)?

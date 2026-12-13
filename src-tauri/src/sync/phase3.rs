@@ -132,7 +132,6 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use jiff::Timestamp;
-use tauri::{AppHandle, Manager, Runtime};
 
 use eunomia_core::assembly_b::splice;
 use eunomia_core::marker_clock::MarkerClock;
@@ -143,11 +142,13 @@ use eunomia_store::sync_runs::{
     VerdictMessage, list_projects, mark_project_failed, mark_project_written,
 };
 
-use crate::app_support::{managed_db, projects_store_to_app_error, registry_code};
-use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
+use crate::app_support::{projects_store_to_app_error, registry_code};
+use crate::db::{Db, join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::fs_write::write_code;
 use crate::sync::phase1::{Phase1Outcome, PreflightVerdict, WritePlan};
+use crate::sync::spawn_blocking;
+use crate::sync::state::SyncWriteGate;
 
 /// The phase's product for one written or failed project. Not
 /// `Clone` — the failed arm owns its [`VerdictMessage`], whose
@@ -203,6 +204,16 @@ pub(crate) struct Phase3Outcome {
 /// project in order — final bytes, atomic write on the blocking pool,
 /// one short verdict transaction.
 ///
+/// `database` is the run's resolved handle and `write_gate` its
+/// write-in-flight gate, both since T-611/D-597 (the audit's
+/// proposal 10): the caller — `sync::run::sync_run_with` in
+/// production, the suites in tests — owns the resolutions, and this
+/// function names no tauri type (the recovery-mode `NoDatabase`
+/// refusal belongs to the callers; phase 0's entry owns it for the
+/// pipeline). The gate is the audit's "one state lookup": the caller
+/// keeps the panicking `app.state::<SyncWriteGate>()` (a wiring bug
+/// stays loud, only its site moved), and the phase drives the same
+/// gate object the confirmed-exit wait reads.
 /// `write` is the §9.5 operation (the D-089/phase-2 seam):
 /// production passes [`eunomia_fs::atomic::write_target_file_anchored`]
 /// — the D-364 anchored entry, whose pipeline probes the target's
@@ -217,27 +228,24 @@ pub(crate) struct Phase3Outcome {
 ///
 /// # Errors
 ///
-/// - The honest `NoDatabase` fallback in recovery mode, and the
-///   classified store errors of the fingerprint read or of any
+/// - The classified store errors of the fingerprint read or of any
 ///   verdict transaction — a failed transaction leaves the run row
 ///   `running` (the crash-recovery rule's case; on the success path
 ///   the already-written FILE stays, wholly the new content).
 /// - NEVER a per-project write refusal: §9.4 phase 3 step 3 makes
 ///   those `failed` rows the run walks past, carried in the outcome.
-pub(crate) async fn run<R, W, C>(
-    app: &AppHandle<R>,
+pub(crate) async fn run<W, C>(
+    database: &Db,
+    write_gate: &SyncWriteGate,
     phase1: &Phase1Outcome,
     write: W,
     clock: C,
     now: Timestamp,
 ) -> Result<Phase3Outcome, AppError>
 where
-    R: Runtime,
     W: Fn(&Path, &[u8]) -> Result<WrittenFile, AtomicWriteError> + Send + Sync + 'static,
     C: FnOnce() -> MarkerClock + Send + 'static,
 {
-    let database = managed_db(app)?;
-
     // Step A — the write list: the `ready` verdicts, in `sort_order`.
     // `skipped`/`unchanged` projects never reach this phase's loop
     // (their verdicts are already rows); an empty list writes nothing
@@ -307,10 +315,10 @@ where
     // ("The app finishes the current atomic write and then exits";
     // Rule 7: the guard lives across every `.await` of the unit, and
     // its drop at the iteration's end is what the confirmed exit's
-    // `SyncWriteGate::wait_quiet` waits for). The gate is managed by
-    // `setup` beside the cancel slot (the panicking lookup: a wiring
-    // bug must be loud).
-    let write_gate = app.state::<crate::sync::state::SyncWriteGate>();
+    // `SyncWriteGate::wait_quiet` waits for). The gate arrives as a
+    // parameter since T-611/D-597 — the caller owns the managed
+    // lookup (the panicking posture, unchanged); production passes
+    // the gate `setup` manages beside the cancel slot.
     let write = std::sync::Arc::new(write);
     let mut results = Vec::with_capacity(ready.len());
     for (project_id, ready_project) in ready {
@@ -333,8 +341,7 @@ where
         // syscalls; nothing here may hold the database lock).
         let target = ready_project.resolved_path.clone();
         let project_write = std::sync::Arc::clone(&write);
-        let write_handle =
-            tauri::async_runtime::spawn_blocking(move || (*project_write)(&target, &bytes));
+        let write_handle = spawn_blocking(move || (*project_write)(&target, &bytes));
         let written = write_handle
             .await
             .map_err(join_failure_to_app_error)?

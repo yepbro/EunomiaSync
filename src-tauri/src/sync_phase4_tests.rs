@@ -294,14 +294,14 @@ fn chain_through_phase3(
     let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
     let phase1 = tauri::async_runtime::block_on(phase1::run(
-        app.handle(),
+        &database_of(app),
         &phase0,
         || Ok(u64::MAX),
         SystemTime::now(),
     ))
     .expect("phase 1 must pass");
     tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(app),
         &phase1,
         data_dir,
         eunomia_fs::backup::backup_target_file,
@@ -310,7 +310,8 @@ fn chain_through_phase3(
     ))
     .expect("phase 2 must succeed over the healthy fixtures");
     let phase3 = tauri::async_runtime::block_on(phase3::run(
-        app.handle(),
+        &database_of(app),
+        &app.state::<crate::sync::state::SyncWriteGate>(),
         &phase1,
         eunomia_fs::atomic::write_target_file_anchored,
         || {
@@ -364,17 +365,23 @@ fn run_phase4_counting(
         results: Vec::new(),
     };
     let seam_run_id = phase3_run_id.to_owned();
+    // The seam's own database handle, resolved OUTSIDE the closure
+    // (T-611/D-597: the seam is argument-less now, so what it needs
+    // it captures — the shape production's closure uses for its app
+    // clone). One `Arc` clone for the phase, one for the seam: the
+    // same connection both halves share.
+    let seam_database = database_of(app);
+    let database = seam_database.clone();
     let outcome = tauri::async_runtime::block_on(phase4::run(
-        app.handle(),
+        &seam_database,
         phase1,
         &phase3,
         data_dir,
         now,
-        move |seam_app| {
+        move || {
             // The handle's use stays OUTSIDE the async block, so the
             // future owns its facts and borrows nothing from the
-            // seam's argument.
-            let database = seam_app.state::<Db>().inner().clone();
+            // seam's captures.
             let counted = Arc::clone(&counted);
             let observed_seam = Arc::clone(&observed_seam);
             let seam_run_id = seam_run_id.clone();
@@ -1181,14 +1188,14 @@ fn a_run_where_nobody_was_written_or_unchanged_fails() {
     let phase0 =
         tauri::async_runtime::block_on(phase0::run(app.handle())).expect("phase 0 must run");
     let phase1 = tauri::async_runtime::block_on(phase1::run(
-        app.handle(),
+        &database_of(&app),
         &phase0,
         || Ok(u64::MAX),
         SystemTime::now(),
     ))
     .expect("phase 1 must pass");
     tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(&app),
         &phase1,
         temp.path(),
         eunomia_fs::backup::backup_target_file,
@@ -1207,7 +1214,8 @@ fn a_run_where_nobody_was_written_or_unchanged_fails() {
         ))
     };
     let phase3 = tauri::async_runtime::block_on(phase3::run(
-        app.handle(),
+        &database_of(&app),
+        &app.state::<crate::sync::state::SyncWriteGate>(),
         &phase1,
         refusing_write,
         || {
@@ -1342,12 +1350,12 @@ fn a_run_with_an_unsettled_row_refuses_and_stays_running() {
         projects: Vec::new(),
     };
     let error = tauri::async_runtime::block_on(phase4::run(
-        app.handle(),
+        &database_of(&app),
         &phase1,
         &phase3,
         temp.path(),
         first_finish_instant(),
-        |_| async { Ok(()) },
+        || async { Ok(()) },
     ))
     .expect_err("the unsettled run must refuse");
 
@@ -1409,12 +1417,12 @@ fn an_unchanged_row_without_a_fingerprint_refuses() {
         projects: Vec::new(),
     };
     let error = tauri::async_runtime::block_on(phase4::run(
-        app.handle(),
+        &database_of(&app),
         &phase1,
         &phase3,
         temp.path(),
         first_finish_instant(),
-        |_| async { Ok(()) },
+        || async { Ok(()) },
     ))
     .expect_err("the fingerprintless run must refuse");
 
@@ -1617,12 +1625,12 @@ fn a_second_finish_of_one_run_refuses_before_any_stamp_or_prune() {
         projects: Vec::new(),
     };
     let error = tauri::async_runtime::block_on(phase4::run(
-        app.handle(),
+        &database_of(&app),
         &no_facts,
         &phase3,
         temp.path(),
         first_finish_instant(),
-        |_| async { Ok(()) },
+        || async { Ok(()) },
     ))
     .expect_err("a second finish of one run must refuse");
     let details = error.details.expect("the refusal carries details");
@@ -1667,12 +1675,12 @@ fn a_second_finish_of_one_run_refuses_before_any_stamp_or_prune() {
         results: Vec::new(),
     };
     let error = tauri::async_runtime::block_on(phase4::run(
-        app.handle(),
+        &database_of(&app),
         &aborted_phase1,
         &phase3,
         temp.path(),
         first_finish_instant(),
-        |_| async { Ok(()) },
+        || async { Ok(()) },
     ))
     .expect_err("a finish over an aborted run must refuse");
     let details = error.details.expect("the refusal carries details");

@@ -252,7 +252,7 @@ fn preflight_ok(app: &tauri::App<tauri::test::MockRuntime>) -> Phase1Outcome {
     let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
     let outcome = tauri::async_runtime::block_on(phase1::run(
-        app.handle(),
+        &database_of(app),
         &phase0,
         || Ok(u64::MAX),
         SystemTime::now(),
@@ -266,7 +266,7 @@ fn preflight_ok(app: &tauri::App<tauri::test::MockRuntime>) -> Phase1Outcome {
 /// suite's fixed instant.
 fn run_phase2(app: &tauri::App<tauri::test::MockRuntime>, phase1: &Phase1Outcome, data_dir: &Path) {
     tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(app),
         phase1,
         data_dir,
         eunomia_fs::backup::backup_target_file,
@@ -318,7 +318,8 @@ fn run_phase3(
     phase1: &Phase1Outcome,
 ) -> Result<Phase3Outcome, AppError> {
     tauri::async_runtime::block_on(phase3::run(
-        app.handle(),
+        &database_of(app),
+        &app.state::<crate::sync::state::SyncWriteGate>(),
         phase1,
         eunomia_fs::atomic::write_target_file_anchored,
         fixed_marker_clock,
@@ -461,10 +462,15 @@ fn the_write_unit_is_announced_on_the_gate_while_it_is_in_flight() {
             .expect("the test must live to release the parked write");
         eunomia_fs::atomic::write_target_file_anchored(target, contents)
     };
-    let handle = app.app_handle().clone();
+    let database = database_of(&app);
+    let write_gate = app
+        .state::<crate::sync::state::SyncWriteGate>()
+        .inner()
+        .clone();
     let running = tauri::async_runtime::spawn(async move {
         phase3::run(
-            &handle,
+            &database,
+            &write_gate,
             &phase1,
             parked_write,
             fixed_marker_clock,
@@ -540,7 +546,8 @@ fn ready_projects_are_written_with_the_run_s_one_marker_and_stamped() {
     // hold only if the phase captured the marker ONCE.
     let (clock, captures) = sequenced_marker_clock();
     let outcome = tauri::async_runtime::block_on(phase3::run(
-        app.handle(),
+        &database_of(&app),
+        &app.state::<crate::sync::state::SyncWriteGate>(),
         &phase1,
         eunomia_fs::atomic::write_target_file_anchored,
         clock,
@@ -743,7 +750,8 @@ fn a_failed_write_marks_the_row_and_the_run_continues() {
         }),
     );
     let outcome = tauri::async_runtime::block_on(phase3::run(
-        app.handle(),
+        &database_of(&app),
+        &app.state::<crate::sync::state::SyncWriteGate>(),
         &phase1,
         injection,
         fixed_marker_clock,
@@ -975,7 +983,8 @@ fn a_verify_mismatch_fails_the_project_with_e_verify_failed() {
         }),
     );
     let outcome = tauri::async_runtime::block_on(phase3::run(
-        app.handle(),
+        &database_of(&app),
+        &app.state::<crate::sync::state::SyncWriteGate>(),
         &phase1,
         injection,
         fixed_marker_clock,
@@ -1062,7 +1071,8 @@ fn a_missing_fingerprint_refuses_the_phase_before_any_write() {
 
     let (sentinel, calls) = counting_write();
     let refusal = tauri::async_runtime::block_on(phase3::run(
-        app.handle(),
+        &database_of(&app),
+        &app.state::<crate::sync::state::SyncWriteGate>(),
         &phase1,
         sentinel,
         fixed_marker_clock,
@@ -1137,7 +1147,8 @@ fn an_empty_ready_list_writes_nothing() {
     run_phase2(&app, &phase1, temp.path());
     let (sentinel, calls) = counting_write();
     let outcome = tauri::async_runtime::block_on(phase3::run(
-        app.handle(),
+        &database_of(&app),
+        &app.state::<crate::sync::state::SyncWriteGate>(),
         &phase1,
         sentinel,
         fixed_marker_clock,

@@ -1,8 +1,11 @@
 //! The sync driver, moved from `commands.rs` (T-593/D-565): the
 //! §9.4 composition `sync_run_with` (the thin `sync_run` command in
 //! `commands.rs` delegates here), the P3-4 error wrapper, the
-//! user-shaped stops, the committed-rows summary read, and the
-//! SyncRunSeams injection bundle. D-138/D-197's contracts move
+//! user-shaped stops, the committed-rows summary read, the
+//! SyncRunSeams injection bundle, and — since T-611/D-597, the
+//! de-Tauri — the production `state://dirty` seam closure's body
+//! (`production_dirty`, moved from `phase4.rs`: the caller layer is
+//! where the app handle stays). D-138/D-197's contracts move
 //! verbatim.
 
 use std::path::Path;
@@ -29,7 +32,7 @@ use crate::store_errors::{StorageFamily, storage_to_app_error};
 use crate::sync::progress::{
     ProgressClock, SyncPhaseWire, SyncProgressReporter, emit_sync_progress, progress_count,
 };
-use crate::sync::state::{CancelLease, CancelToken, SyncCancelSlot};
+use crate::sync::state::{CancelLease, CancelToken, SyncCancelSlot, SyncWriteGate};
 use crate::sync::{phase0, phase1, phase2, phase3, phase4};
 
 // ---------------------------------------------------------------------------
@@ -317,6 +320,24 @@ pub(crate) async fn sync_run_with<R: Runtime>(
     let phase0 = phase0::run_with_token(&app, &cancel).await?;
     let run_id = phase0.run.id.clone();
 
+    // The one Db resolution phases 1–4 share (T-611/D-597, the
+    // audit's proposal 10: their signatures take `&Db`): phase 0's
+    // entry proved the managed state on its way in (it owns its own
+    // resolution — the deviation record), and the state map is
+    // append-only, so this lookup cannot refuse where the four
+    // per-phase resolutions it replaces could not either. The
+    // pipeline's recovery-mode `NoDatabase` stays phase 0's answer.
+    // The round-1 P3 posture: a refusal here (unreachable, but the
+    // pre-change shape would have routed it through the wrapper)
+    // gets the same terminal-row treatment any post-phase-0 `Err`
+    // does — never a bare `?` that leaves the run row `running`.
+    let database = match managed_db(&app) {
+        Ok(database) => database,
+        Err(error) => {
+            return Err(pipeline_refusal(&app, &run_id, "the database resolution", error).await);
+        }
+    };
+
     // The run's progress reporter (T-119, SYS-003): the rate-bounded
     // `sync://progress` seam the four phase-boundary reports and
     // phase 3's per-write reports consult, over the seam's injected
@@ -349,12 +370,13 @@ pub(crate) async fn sync_run_with<R: Runtime>(
         let dir = data_dir.clone();
         move || eunomia_fs::free_space::free_bytes(&dir)
     };
-    let phase1 = match phase1::run(&app, &phase0, free_probe, std::time::SystemTime::now()).await {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            return Err(pipeline_refusal(&app, &run_id, "the preflight", error).await);
-        }
-    };
+    let phase1 =
+        match phase1::run(&database, &phase0, free_probe, std::time::SystemTime::now()).await {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                return Err(pipeline_refusal(&app, &run_id, "the preflight", error).await);
+            }
+        };
 
     // The run's decided-so-far count (k, D-202): phase 1's terminal
     // verdicts — every `skipped`/`unchanged` project; the `ready`
@@ -488,7 +510,7 @@ pub(crate) async fn sync_run_with<R: Runtime>(
     let backup = Arc::clone(&seams.backup);
     let abort_clock = Arc::clone(&seams.abort_clock);
     if let Err(error) = phase2::run_with_abort_clock(
-        &app,
+        &database,
         &phase1,
         &data_dir,
         move |target| backup(target),
@@ -522,12 +544,19 @@ pub(crate) async fn sync_run_with<R: Runtime>(
     // answer's. The closure runs on the blocking pool, so the
     // reporter rides an `Arc` and the emit is display-only (a
     // refusal is logged, never fatal — the scan callback's posture).
+    // Phase 3's write-in-flight gate (T-123, D-219): the panicking
+    // lookup stays loud, at the caller since T-611/D-597 — the phase
+    // takes the gate as a parameter (the audit's "one state lookup",
+    // bridged) and the confirmed exit's wait reads the same managed
+    // object this hands it.
+    let write_gate = app.state::<SyncWriteGate>();
     let write = Arc::clone(&seams.write);
     let write_progress = Arc::clone(&progress);
     let writes_seen = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let progress_app = app.clone();
     let phase3 = match phase3::run(
-        &app,
+        &database,
+        &write_gate,
         &phase1,
         move |target: &Path, contents: &[u8]| {
             let outcome = write(target, contents);
@@ -585,19 +614,21 @@ pub(crate) async fn sync_run_with<R: Runtime>(
         progress_total,
     );
 
-    // The dirty seam through a closure that owns its handle (the
-    // higher-ranked bound: a bare fn item's returned future borrows the
-    // argument, so the phase's `FnOnce(&AppHandle<R>) -> F` wants the
-    // cloned-handle shape the phase tests use).
-    let dirty_seam = |app: &AppHandle<R>| {
+    // The dirty seam through a closure that owns its handle
+    // (T-611/D-597): the phase's seam is argument-less — the caller
+    // layer is where the app stays — so the production closure
+    // captures the cloned handle itself and the future it returns
+    // owns that clone (the phase-4 test seams' shape, with the Db
+    // captured the same way).
+    let dirty_seam = {
         let app = app.clone();
-        async move { crate::sync::phase4::production_dirty(&app).await }
+        move || async move { production_dirty(&app).await }
     };
     // Phase 1's outcome rides along (T-124/D-223): phase 4 reads the
     // skipped verdicts' OS facts from it — the one §10 field the
     // committed rows cannot store.
     let phase4 = match phase4::run(
-        &app,
+        &database,
         &phase1,
         &phase3,
         &data_dir,
@@ -647,6 +678,27 @@ pub(crate) async fn sync_run_with<R: Runtime>(
     // Step 7 — the summary off the committed rows.
     let summary = summary_of(&app, &run_id).await?;
     Ok(SyncRunOutcome::Completed { summary })
+}
+
+/// The production `state://dirty` seam (phase 4's argument-less
+/// `dirty` closure's body): D-121's after-sync recalculation point —
+/// the same pass the commit seam schedules, awaited directly so §9.4
+/// phase 4 step 5's "send `state://dirty`" and the 150 ms-debounced
+/// trigger share every line of the computation. The pass's change
+/// list is dropped at the seam — the event carried it; the seam's
+/// contract is that the pass ran and refused-or-not.
+///
+/// Lives here — the caller layer, where the app stays — since
+/// T-611/D-597 (the audit's proposal 10): the seam is app-bound by
+/// nature (`recalc_and_emit` reads the managed `DirtyState` and
+/// emits through the handle, not just the database), so it cannot
+/// take `&Db` like the phases; the move keeps `phase4.rs` free of
+/// tauri names. `pub(crate)`: the `sync_run_with` closure above is
+/// the whole caller (grep-verified; the phase-4 tests inject their
+/// own counting seams).
+pub(crate) async fn production_dirty<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    crate::dirty_recalc::recalc_and_emit(app).await?;
+    Ok(())
 }
 
 /// The P3-4 error wrapper (see [`sync_run_with`]'s docs): give a

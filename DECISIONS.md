@@ -96219,6 +96219,174 @@ taken in the amend):
   because every touched line is new); no committed text claims
   otherwise.
 
+### D-597 — T-611: the phases de-Tauri (the audit's proposal 10) — the nine audit-era phase functions re-located to eleven on this tree lose the `AppHandle` where it stood for `managed_db` + `spawn_blocking` alone (seven signatures take `&Db`, phase 3 additionally takes the write gate, phase 4's dirty seam loses its argument, and the production dirty seam moves to the caller layer), the seven blocking hops go through a crate-local re-export, and phase 0's entry keeps the handle as the recorded deviation — 2026-12-13
+
+Problem: the 2026-12-10 backend audit, REPORT.md §4 proposal 10
+(part-6 "Generics with one production instantiation" — the
+`R: Runtime` bound is the unnecessary one). The audit counted nine
+phase functions that took `AppHandle<R>` only to reach
+`managed_db(app)?` (the first statement of the body) and
+`tauri::async_runtime::spawn_blocking` (7 sites), so every phase
+suite needed a mock Tauri runtime — `mock_builder().build(...)`,
+managed `Db`, managed `SyncRunning` — to drive work that is
+database + file I/O and nothing else.
+
+Census, re-located on this task's base a19ccdf (rule 2: the audit's
+2026-12-10 line numbers predate T-593/D-565's move into `sync/` and
+T-636/D-549's split of phase 0's entry, which turned the audit's
+nine functions into eleven — `run_with_token`, the `#[cfg(test)]`
+`run` twin and the shared `run_impl` where the audit saw one
+`run`):
+
+| function (current site)                                                                     | AppHandle uses                                                                         | disposition                               |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `phase0::run_with_token` (:181), `phase0::run` (:198, cfg(test)), `phase0::run_impl` (:224) | the `begin_sync` flag take, the `SyncCancelSlot` publication, the Db, one blocking hop | **deviation — keeps the handle**          |
+| `phase0::read_snapshot` (:296), `phase0::record_run` (:340)                                 | `managed_db` first statement                                                           | `&Db`                                     |
+| `phase1::run` (:328), `phase1::run_with_abort_clock` (:360)                                 | `managed_db` first statement, two blocking hops                                        | `&Db`                                     |
+| `phase2::run_with_abort_clock` (:290)                                                       | `managed_db` first statement, three blocking hops                                      | `&Db`                                     |
+| `phase3::run` (:227)                                                                        | `managed_db` first statement, the `SyncWriteGate` state lookup, one blocking hop       | `&Db` + the gate as a parameter           |
+| `phase4::run` (:268)                                                                        | `managed_db` first statement, the dirty seam receives `&AppHandle<R>`                  | `&Db`, the seam becomes argument-less     |
+| `phase4::production_dirty` (:548)                                                           | `recalc_and_emit` (managed `DirtyState` + the event emit, not just the Db)             | moved to `sync/run.rs` (the caller layer) |
+
+Readings, fixed before any code (rule 1):
+
+1. **Phase 0's entry is the deviation, not a bridge.** §9.4 phase 0
+   step 1 — "atomically take `sync_running`" — and D-549's owned
+   publication are managed-state acts that state.rs's and
+   phase0.rs's docs record as living INSIDE phase 0 ("T-636/D-549
+   moved the call INSIDE phase 0, immediately after the take").
+   Moving them up to the orchestrator would restructure D-549's
+   recorded placement (and the twin's every direct-drive test
+   harness) for no acceptance gain: the entry's Db-facing halves —
+   `read_snapshot`, `record_run` — are what convert. The entry
+   resolves `managed_db` ONCE, after the flag take, and threads
+   `&Db` to its halves (replacing their two internal resolutions),
+   so the refusal order is byte-identical: `E_SYNC_RUNNING` (flag)
+   before the recovery-mode `NoDatabase`.
+2. **Phase 3's write gate is bridged, not deviated.** The gate is
+   the one state lookup the audit itself named ("one state lookup",
+   proposal 11); it rides as a `&SyncWriteGate` parameter
+   (`SyncWriteGate` is `Clone` over an `Arc`). The caller owns the
+   panicking `app.state::<SyncWriteGate>()` lookup — the "a wiring
+   bug must be loud" posture is unchanged, only its site moves —
+   and the phase becomes drivable over a plain
+   `SyncWriteGate::new()`.
+3. **Phase 4's dirty seam loses its argument; `production_dirty`
+   moves to the caller layer.** `D: FnOnce(&AppHandle<R>) -> F`
+   forced every closure into the higher-ranked-bond workaround the
+   run.rs comment spelled (a bare fn item's returned future borrows
+   the argument); `FnOnce() -> F` lets the caller's closure own its
+   cloned handle — the same shape the counting test seams used, now
+   with the Db captured directly instead of resolved through the
+   argument. `production_dirty` — the app-bound production seam
+   (`recalc_and_emit` needs the managed `DirtyState` and the event
+   emit; it cannot take `&Db`) — moves verbatim to `sync/run.rs`:
+   the caller layer is where the app stays, and `phase4.rs` carries
+   no tauri name at all after the move.
+4. **The blocking-hop re-export lives in `sync/mod.rs`:**
+   `pub(crate) use tauri::async_runtime::spawn_blocking;` — the one
+   tauri name the pipeline family re-exports, so the phase modules
+   name no tauri symbol while the executor stays the same one
+   `Db::run` itself uses (D-037). Exactly the audit's seven sites
+   convert (phase0:1, phase1:2, phase2:3, phase3:1; phase4 has
+   none); `db.rs`'s own executor and the non-phase modules keep
+   their direct calls — the proposal scopes the re-export to the
+   phases.
+5. **Phases 1–4 receive `&Db` from the caller.** `sync_run_with`
+   resolves `managed_db(&app)` once, right after phase 0's entry
+   succeeded (the entry already proved the managed state on its way
+   in, and tauri's state map is append-only, so this lookup cannot
+   refuse where today's four per-phase resolutions could not
+   either). The round-1 review's P3 tightened the site's posture:
+   a refusal there rides the same `pipeline_refusal` wrapper every
+   post-phase-0 `Err` takes (the pre-change shape — a phase-1
+   resolution failure surfaced through the phase's `Err` — never a
+   bare `?` that would leave the run row `running`). The phases' `#
+Errors` docs lose their
+   "NoDatabase in recovery mode" arm — honestly: that refusal now
+   belongs to the phase-0 entry (which keeps it, module doc
+   unchanged) and to the caller's resolution; phases 1–4 see a
+   resolved database by construction. The ipc suite's phase-0 test
+   and every pipeline-level drive are untouched.
+
+Oracles:
+
+- **The driver proof (the card's acceptance):** a new test in
+  `sync_phase1_tests.rs` —
+  `phase_1_without_a_database_is_unrepresentable` — drives phase 0's
+  halves and phase 1 end to end over `Db::open(temp)` with NO mock
+  runtime — the guard from a standalone
+  `SyncRunning::new().try_acquire()`, the snapshot, build, and run
+  record through the converted `&Db` signatures, and the §9.4 phase
+  1 step 1 skip committed as a row read back through the same
+  database.
+- **The grep oracle:** `grep -n "AppHandle"
+src-tauri/src/sync/phase{1,2,3,4}.rs` finds nothing; `phase0.rs`
+  carries the three recorded-deviation signatures (the entry trio)
+  and no other AppHandle use; the seven blocking hops spell
+  `spawn_blocking` through `crate::sync` (a grep for
+  `tauri::async_runtime::spawn_blocking` over the phase modules
+  finds none).
+- **The compiler is the migration oracle** (D-556's shape): every
+  call site is repointed by the signature change or does not
+  compile.
+- **One test retired, justification tied to this task (the
+  test-audit discipline):** `sync_phase1_tests.rs`'s
+  `phase_1_without_a_database_refuses_honestly` pinned phase 1's own
+  recovery-mode `NoDatabase` arm — the arm this task's signature
+  change removes structurally ("phase 1 without a database" no
+  longer compiles: no `&Db`, no call). The runtime behavior it
+  mirrored never was phase 1's in production — the pipeline refuses
+  recovery mode at phase 0's entry, one phase earlier — and that
+  refusal stays pinned where it happens:
+  `a_failed_start_releases_the_flag` in `sync_phase0_tests.rs`
+  (unchanged by this task). The retired test's NAME survives as the
+  driver proof's name (its "refuses honestly" half became
+  "is unrepresentable" — the same fact, now compile-time).
+- **Mutation (rule 4, run before the review):** commenting out
+  phase 1's step-C `mark_project_skipped` call made BOTH the driver
+  proof and the criterion-1 suite's
+  `an_unavailable_project_is_skipped_and_the_run_continues` fail on
+  the row pins (status `NotStarted` ≠ `Skipped`); the mutation was
+  reverted and both tests re-passed. The driver proof's oracle is
+  the committed rows, not the phase's return value.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-13;
+APPROVE — 0×P0, 0×P1, 0×P2, 1×P3; report
+`/tmp/opencode/review-t-611-r1.md`). The reviewer verified the
+census line-by-line (all seven conversions at their sites, the
+deviation trio, the re-export's exactly-seven sites), the refusal
+order (E_SYNC_RUNNING at phase0's `begin_sync` precedes the single
+`managed_db`), D-549's publication span, the gate lookup's panicking
+posture at its new site, `production_dirty`'s verbatim move, D-597's
+census anchors against base a19ccdf, and the frozen zones;
+independently re-ran clippy, fmt, and the phase/pipeline/preview
+suites. The one P3 (confidence 0.55): the hoisted Db resolution at
+run.rs answered a refusal with a bare `?` — bypassing
+`pipeline_refusal`, so a (hypothetical, unreachable — the state map
+is append-only and phase 0 just proved it) refusal would leave the
+phase-0 run row `running` with no terminal row. Fixed in the amend:
+the resolution now routes through
+`pipeline_refusal(&app, &run_id, "the database resolution", error)`
+(the pre-change posture — a phase-1 resolution failure used to
+surface through the phase's `Err` into the same wrapper). The
+reviewer's non-blocking observation (only phase 1 got the
+no-mock-runtime drive; phases 2–4 still build mock apps) is reported
+as a follow-up for the board, not changed here.
+
+Review round 2 (`opencode-go/hy4-flash`, 2026-12-13; APPROVE — no
+findings at P0/P1/P2/P3; report
+`/tmp/opencode/review-t-611-r2.md`). The reviewer confirmed the
+amend was minimal (reflog `161d844` → `b117fd2`: the P3 fix in
+run.rs plus the matching D-597 rewording, nothing else), re-verified
+the refusal order, D-549's placement, the write-gate guard region
+and the dirty seam's after-commit ordering against base, the grep
+oracle (tauri names only in phase0's entry trio), the driver proof's
+genuineness (no mock app, `Db::open(temp)`, a standalone guard,
+committed-rows oracle), the retired test's task-tied justification,
+and the frozen zones; re-ran the driver test and the full `--lib`
+suite. The review phase is complete (two rounds, no third).
+
 ### D-598 — T-689: DEF-001's chips sentence names the 256-character rejection — the spec's UI-behavior text now covers the store's live per-item bound (D-531) — 2026-12-13
 
 Problem: the follow-up from T-673's review round 1 (P3-3) —

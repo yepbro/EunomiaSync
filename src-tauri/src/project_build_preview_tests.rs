@@ -299,14 +299,14 @@ fn run_real_sync_through_phase3(app: &tauri::App<tauri::test::MockRuntime>, data
     let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
     let phase1 = tauri::async_runtime::block_on(phase1::run(
-        app.handle(),
+        &database_of(app),
         &phase0,
         || Ok(u64::MAX),
         SystemTime::now(),
     ))
     .expect("phase 1 must pass");
     tauri::async_runtime::block_on(phase2::run_with_abort_clock(
-        app.handle(),
+        &database_of(app),
         &phase1,
         data_dir,
         eunomia_fs::backup::backup_target_file,
@@ -315,7 +315,8 @@ fn run_real_sync_through_phase3(app: &tauri::App<tauri::test::MockRuntime>, data
     ))
     .expect("phase 2 must succeed over the healthy fixtures");
     tauri::async_runtime::block_on(phase3::run(
-        app.handle(),
+        &database_of(app),
+        &app.state::<crate::sync::state::SyncWriteGate>(),
         &phase1,
         eunomia_fs::atomic::write_target_file_anchored,
         fixed_marker_clock,

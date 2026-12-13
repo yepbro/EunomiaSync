@@ -359,7 +359,7 @@ fn mid_run_edit_stays_out_of_the_run(
     // here for the manual drive.
     let guard = begin_sync(app.handle()).expect("the flag is free");
     let started_at = eunomia_store::values::now_utc();
-    let snapshot = tauri::async_runtime::block_on(phase0::read_snapshot(app.handle()))
+    let snapshot = tauri::async_runtime::block_on(phase0::read_snapshot(&database_of(app)))
         .expect("the snapshot read must work");
     if out_of_band {
         edit_variant_second_connection(db_path, &variant, "Changed.");
@@ -381,8 +381,9 @@ fn mid_run_edit_stays_out_of_the_run(
             )
         })
         .collect();
-    let run = tauri::async_runtime::block_on(phase0::record_run(app.handle(), started_at, inputs))
-        .expect("recording the run must work");
+    let run =
+        tauri::async_runtime::block_on(phase0::record_run(&database_of(app), started_at, inputs))
+            .expect("recording the run must work");
     drop(guard);
 
     // Half one: the edit did not enter the run. The built content,

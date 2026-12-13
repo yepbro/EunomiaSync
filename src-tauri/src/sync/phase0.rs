@@ -101,10 +101,10 @@
 //!
 //! **Recovery mode** (no database, the T-024 state) is refused the
 //! honest way: step 1 still takes the flag (the state is managed in
-//! every mode), then the read step answers the recorded
-//! `NoDatabase` fallback through [`app_support::managed_db`] — and the
-//! guard's drop releases the flag on the way out, so a syncless app
-//! cannot wedge the flag behind a refusal.
+//! every mode), then the entry's one Db resolution answers the
+//! recorded `NoDatabase` fallback through [`app_support::managed_db`]
+//! — and the guard's drop releases the flag on the way out, so a
+//! syncless app cannot wedge the flag behind a refusal.
 //!
 //! The `sync_run` command (T-118/D-138) calls [`run_with_token`] as
 //! the pipeline's first phase — after the pre-take cancel-token
@@ -113,6 +113,17 @@
 //! is a consumed seam, like the flag (T-105) and the snapshot read
 //! (T-100) before it. The `#[cfg(test)]` `run` twin serves the
 //! direct-call suites and publishes nothing.
+//!
+//! **T-611/D-597 (the audit's proposal 10) leaves the ENTRY holding
+//! the handle — the recorded deviation:** §9.4 phase 0 step 1 (the
+//! `begin_sync` flag take) and D-549's owned publication are
+//! managed-state acts D-549 pins inside this phase, so the entry
+//! trio (`run_with_token`, the `#[cfg(test)]` twin, `run_impl`) keeps
+//! `AppHandle<R>` — while the phase's Db-facing halves,
+//! [`read_snapshot`] and [`record_run`], take plain `&Db` like every
+//! other phase and are drivable over `Db::open(temp)` with no
+//! runtime at all (the entry resolves the database once, after the
+//! flag, and threads it down).
 
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -122,10 +133,11 @@ use eunomia_store::build_snapshot::read as read_build_snapshot;
 use eunomia_store::sync_runs::{NewSyncRunProject, SyncRun};
 
 use crate::app_support::managed_db;
-use crate::db::{join_failure_to_app_error, sync_runs_to_app_error};
+use crate::db::{Db, join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, d037_fallback};
 use crate::store_errors::{StorageFamily, build_snapshot_to_app_error, storage_to_app_error};
 use crate::sync::running::SyncGuard;
+use crate::sync::spawn_blocking;
 use crate::sync::state::{CancelToken, SyncCancelSlot, begin_sync};
 
 /// One active project's phase-0 product: the content the pipeline
@@ -248,16 +260,27 @@ async fn run_impl<R: Runtime>(
     }
     let started_at = eunomia_store::values::now_utc();
 
+    // The one Db resolution the whole phase shares (T-611/D-597's
+    // de-Tauri): the entry keeps the handle — the recorded
+    // deviation, the flag take and the publication above are
+    // managed-state acts D-549 pins inside phase 0 — and resolves
+    // the database once for both halves below (their own
+    // resolutions are gone with the `AppHandle` parameters). The
+    // refusal order is unchanged: the flag's `E_SYNC_RUNNING` came
+    // first, this `?` answers the recovery-mode `NoDatabase` the
+    // read step used to answer.
+    let database = managed_db(app)?;
+
     // Step 2 — the one-transaction snapshot read (SYS-005/D-105; the
     // transaction is `Db::run`'s, one `BEGIN DEFERRED` around the
     // four SELECTs).
-    let snapshot = read_snapshot(app).await?;
+    let snapshot = read_snapshot(&database).await?;
 
     // Step 3 — the content build on the blocking pool, over the
     // immutable snapshot value only. `spawn_blocking` moves the value
     // in; nothing here can see the database again until step 4.
     let build = {
-        let build_handle = tauri::async_runtime::spawn_blocking(move || build_projects(&snapshot));
+        let build_handle = spawn_blocking(move || build_projects(&snapshot));
         build_handle.await.map_err(join_failure_to_app_error)?
     };
 
@@ -276,7 +299,7 @@ async fn run_impl<R: Runtime>(
             })
         })
         .collect::<Result<Vec<_>, AppError>>()?;
-    let run = record_run(app, started_at, inputs).await?;
+    let run = record_run(&database, started_at, inputs).await?;
 
     Ok(Phase0Outcome {
         guard,
@@ -292,11 +315,11 @@ async fn run_impl<R: Runtime>(
 ///
 /// `pub(crate)`: the criterion test drives the steps around a
 /// mid-run edit; production reaches it through
-/// [`run_with_token`](crate::sync::phase0::run_with_token).
-pub(crate) async fn read_snapshot<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<BuildSnapshot, AppError> {
-    let database = managed_db(app)?;
+/// [`run_with_token`](crate::sync::phase0::run_with_token). Takes
+/// `&Db` since T-611/D-597 (the audit's proposal 10): the caller
+/// owns the resolution — the entry for the pipeline, the test for
+/// the direct drive — and the function names no tauri type.
+pub(crate) async fn read_snapshot(database: &Db) -> Result<BuildSnapshot, AppError> {
     database
         .run(move |transaction| {
             read_build_snapshot(transaction).map_err(build_snapshot_to_app_error)
@@ -328,7 +351,9 @@ pub(crate) fn build_projects(snapshot: &BuildSnapshot) -> Vec<PreparedProject> {
 /// [`run_with_token`](crate::sync::phase0::run_with_token)'s step 1);
 /// `inputs` are the owned `(project_id, target_path, build_hash)`
 /// triples — the executor's closure is `'static`, so the borrowed
-/// store inputs are built inside it.
+/// store inputs are built inside it. Takes `&Db` since T-611/D-597
+/// (the audit's proposal 10): the caller owns the resolution — the
+/// entry for the pipeline, the test for the direct drive.
 ///
 /// The run's journal bracket opener (T-124/D-223) rides the same
 /// transaction: one `sync.run_started` entry — info/user/ok, the
@@ -337,12 +362,11 @@ pub(crate) fn build_projects(snapshot: &BuildSnapshot) -> Vec<PreparedProject> {
 /// LOG-001…004's time/operation/object/result quadruple is the whole
 /// entry). A refused insert fails the transaction wholesale, so a
 /// start entry cannot exist for a run row that does not.
-pub(crate) async fn record_run<R: Runtime>(
-    app: &AppHandle<R>,
+pub(crate) async fn record_run(
+    database: &Db,
     started_at: String,
     inputs: Vec<(String, String, String)>,
 ) -> Result<SyncRun, AppError> {
-    let database = managed_db(app)?;
     database
         .run_with_mirror(move |transaction, mirror| {
             let rows = inputs

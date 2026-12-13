@@ -41,7 +41,6 @@ use tauri::test::{mock_builder, mock_context, noop_assets};
 use eunomia_fs::free_space::FreeSpaceError;
 use eunomia_store::projects::NewProject;
 use eunomia_store::settings::{BaseName, SettingKey, SettingValue};
-use eunomia_store::sync_runs::SyncRun;
 
 use crate::data_dirs;
 use crate::db::Db;
@@ -51,7 +50,6 @@ use crate::errors::ErrorCode;
 use crate::sync::phase0::{self, Phase0Outcome};
 use crate::sync::phase1::{self, Phase1Outcome, PreflightVerdict};
 use crate::sync::running::SyncRunning;
-use crate::sync::state::begin_sync;
 
 /// The ALG-032 example marker, verbatim — a marker line of the exact
 /// shape the comparison and the fixtures recognize, with a timestamp
@@ -243,7 +241,7 @@ fn preflight_ok(
     let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
     let outcome = tauri::async_runtime::block_on(phase1::run(
-        app.handle(),
+        &database_of(app),
         &phase0,
         free_space,
         SystemTime::now(),
@@ -478,7 +476,7 @@ fn a_free_space_shortage_aborts_the_run_with_e_disk_full() {
     // real clock fail.
     const ABORT_STAMP: &str = "2026-05-01T12:00:00.123Z";
     let refusal = tauri::async_runtime::block_on(phase1::run_with_abort_clock(
-        app.handle(),
+        &database_of(&app),
         &phase0,
         || Ok(119u64),
         SystemTime::now(),
@@ -1218,7 +1216,7 @@ fn the_sweep_deletes_only_the_stale_files_of_reached_targets() {
     let phase0 =
         tauri::async_runtime::block_on(phase0::run(app.handle())).expect("phase 0 must run");
     let outcome = tauri::async_runtime::block_on(phase1::run(
-        app.handle(),
+        &database_of(&app),
         &phase0,
         plenty,
         SystemTime::now(),
@@ -1366,46 +1364,140 @@ fn projects_are_preflighted_in_sort_order() {
 }
 
 #[test]
-fn phase_1_without_a_database_refuses_honestly() {
-    // Recovery mode: with no database managed, the phase answers the
-    // recorded NoDatabase fallback (the managed_db shape) at its own
-    // first step — before any probe, any verdict, any write.
-    let app = mock_builder()
-        .build(mock_context(noop_assets()))
-        .expect("failed to build mock app");
-    app.manage(SyncRunning::new());
+fn phase_1_without_a_database_is_unrepresentable() {
+    // T-611/D-597 retired this suite's former NoDatabase drive
+    // (`phase_1_without_a_database_refuses_honestly`): phase 1's
+    // signature takes `&Db` now, so "phase 1 without a database"
+    // no longer compiles — the refusal moved to the callers
+    // (structurally: no `&Db`, no call) and the runtime behavior it
+    // mirrored stays pinned where the pipeline actually refuses it,
+    // `a_failed_start_releases_the_flag` in `sync_phase0_tests.rs`
+    // (phase 0's entry — the pipeline's first database touch, which
+    // owns the recovery-mode `NoDatabase` answer). This test pins the
+    // new shape instead: the phase is drivable over a database that
+    // was never managed by any app — `Db::open(temp)` with NO mock
+    // runtime at all (the card's acceptance, D-597's driver proof).
+    let temp = tempfile::tempdir().expect("failed to create a temp directory");
+    crate::data_dirs::ensure_data_layout(temp.path())
+        .expect("creating the data-directory layout in a temp directory must work");
+    let database = Db::open(temp.path()).expect("opening a fresh database must work");
 
-    // A minimal phase-0 outcome (the flag lease and a run row) — the
-    // database step must refuse before the projects are ever touched.
-    let guard = begin_sync(app.handle()).expect("the flag is free");
-    let phase0 = Phase0Outcome {
+    // The repo folder exists for the canonical path, then is removed —
+    // the criterion-1 fixture (a project whose folder is gone skips
+    // with E_PROJECT_UNAVAILABLE; the store row is seeded directly
+    // through the database, no app in sight).
+    let repos = temp.path().join("repos");
+    fs::create_dir(&repos).expect("the repos root must be creatable");
+    let repo = repos.join("repo-1");
+    fs::create_dir(&repo).expect("the repository folder must be creatable");
+    fs::create_dir(repo.join(".git")).expect("the .git directory must be creatable");
+    let canonical =
+        eunomia_fs::paths::canonicalize(&repo).expect("canonicalizing the fresh repo must work");
+    let path = Box::leak(canonical.to_string_lossy().into_owned().into_boxed_str());
+    let project_id = tauri::async_runtime::block_on(database.run(move |tx| {
+        eunomia_store::projects::create(
+            tx,
+            &NewProject {
+                path,
+                path_key: path,
+                name: "Project 1",
+                label: "P1",
+                color: "blue",
+                description: "",
+                added_via: eunomia_store::projects::AddedVia::Manual,
+                scheme: eunomia_store::settings::Scheme::A,
+                base_name: BaseName::AgentsMd,
+                extra_local: eunomia_store::settings::ExtraFile {
+                    enabled: false,
+                    position: eunomia_store::settings::Position::End,
+                },
+                extra_project: eunomia_store::settings::ExtraFile {
+                    enabled: false,
+                    position: eunomia_store::settings::Position::End,
+                },
+            },
+        )
+        .map(|project| project.id)
+        .map_err(crate::app_support::projects_store_to_app_error)
+    }))
+    .expect("seeding the project row must work");
+    fs::remove_dir_all(&repo).expect("removing the folder must work");
+
+    // Phase 0's halves in their manual order (the mid-run-edit
+    // suite's shape): the guard from a STANDALONE flag — no managed
+    // state anywhere — the snapshot, the build, and the record
+    // through the converted `&Db` signatures.
+    let guard = SyncRunning::new()
+        .try_acquire()
+        .expect("a standalone flag is free");
+    let started_at = eunomia_store::values::now_utc();
+    let snapshot = tauri::async_runtime::block_on(phase0::read_snapshot(&database))
+        .expect("the snapshot read must work");
+    let prepared = phase0::build_projects(&snapshot);
+    let inputs = prepared
+        .iter()
+        .map(|built| {
+            (
+                built.project_id.clone(),
+                built
+                    .target_path
+                    .to_str()
+                    .expect("a UTF-8 target path")
+                    .to_owned(),
+                built.build_hash.clone(),
+            )
+        })
+        .collect();
+    let run = tauri::async_runtime::block_on(phase0::record_run(&database, started_at, inputs))
+        .expect("recording the run must work");
+    let phase0_outcome = Phase0Outcome {
         guard,
-        run: SyncRun {
-            id: "0193f1a0-0000-7000-8000-000000000000".to_owned(),
-            started_at: eunomia_store::values::now_utc(),
-            finished_at: None,
-            status: eunomia_store::sync_runs::SyncRunStatus::Running,
-            projects_total: 0,
-            projects_written: 0,
-            projects_unchanged: 0,
-            projects_skipped: 0,
-            projects_failed: 0,
-            error_code: None,
-            details: None,
-        },
-        projects: Vec::new(),
+        run,
+        projects: prepared,
     };
 
-    let error = tauri::async_runtime::block_on(phase1::run(
-        app.handle(),
-        &phase0,
+    // The phase-1 drive itself: no handle, no managed state — the
+    // database and the seams alone.
+    let outcome = tauri::async_runtime::block_on(phase1::run(
+        &database,
+        &phase0_outcome,
         plenty,
         SystemTime::now(),
     ))
-    .expect_err("phase 1 without a database must refuse");
-    assert_eq!(error.code, ErrorCode::DbLocked);
-    let details = error.details.expect("the refusal carries its reason");
-    assert_eq!(details.os_kind.as_deref(), Some("NoDatabase"));
+    .expect("phase 1 must pass over the plain database");
+    drop(phase0_outcome);
+
+    // The verdict and the committed rows — the same oracle the
+    // criterion-1 suite pins, read back through the same database:
+    // the skipped row with its §10 code, the run row still
+    // `running` (a refused project never aborts the run).
+    assert_eq!(
+        skip_code_of(verdict_of(&outcome, &project_id)),
+        "E_PROJECT_UNAVAILABLE"
+    );
+    let run_id = outcome.run_id.clone();
+    let rows = tauri::async_runtime::block_on(database.run(move |tx| {
+        eunomia_store::sync_runs::list_projects(tx, &run_id)
+            .map_err(crate::db::sync_runs_app_error_for_tests)
+    }))
+    .expect("reading the run's rows must work");
+    assert_eq!(rows.len(), 1, "the one project's row");
+    assert_eq!(
+        rows[0].status,
+        eunomia_store::sync_runs::SyncRunProjectStatus::Skipped
+    );
+    assert_eq!(rows[0].error_code.as_deref(), Some("E_PROJECT_UNAVAILABLE"));
+    let run_id = outcome.run_id.clone();
+    let run_row = tauri::async_runtime::block_on(database.run(move |tx| {
+        eunomia_store::sync_runs::get(tx, &run_id)
+            .map_err(crate::db::sync_runs_app_error_for_tests)
+            .map(|row| row.expect("the run row this drive recorded must persist"))
+    }))
+    .expect("reading the run row must work");
+    assert_eq!(
+        run_row.status,
+        eunomia_store::sync_runs::SyncRunStatus::Running
+    );
 }
 
 // ---- the non-regular entry gate ---------------------------------------
@@ -1451,13 +1543,14 @@ fn a_non_regular_target_entry_skips_instead_of_blocking_the_phase() {
     // on a worker thread and the assertions wait behind a bounded
     // receive — a regression fails THIS test, loudly, instead.
     let worker_handle = app.handle().clone();
+    let worker_database = database_of(&app);
     let (settled, watchdog) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         let outcome = {
             let phase0 = tauri::async_runtime::block_on(phase0::run(&worker_handle))
                 .expect("phase 0 must run");
             let outcome = tauri::async_runtime::block_on(phase1::run(
-                &worker_handle,
+                &worker_database,
                 &phase0,
                 plenty,
                 SystemTime::now(),
