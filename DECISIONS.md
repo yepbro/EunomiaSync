@@ -96218,3 +96218,105 @@ taken in the amend):
   newly appended table lines only (numstat stays purely additive
   because every touched line is new); no committed text claims
   otherwise.
+
+### D-598 — T-689: DEF-001's chips sentence names the 256-character rejection — the spec's UI-behavior text now covers the store's live per-item bound (D-531) — 2026-12-13
+
+Problem: the follow-up from T-673's review round 1 (P3-3) —
+docs/spec.md:462 (DEF-001) said the exclusions chips reject "empty
+values and duplicates" — the two chip-entry rejections the UI add
+row performs — while the store's per-item length bound on the same
+field went unnamed: a value longer than 256 characters is rejected
+too (D-531). The spec is the behavioral truth (AGENTS.md); the chips
+sentence did not cover a live rejection class on the field it
+describes.
+
+Facts verified before the edit (rule 2; on this worktree at
+36119ad):
+
+- **The code bound is 256 characters per item, store-enforced on
+  every persisted path.**
+  crates/eunomia-store/src/settings.rs:98 —
+  `const STR_LIST_ITEM_MAX_CHARS: usize = 256;`; the const doc
+  (:92–97) fixes the unit (`chars().count()`, what SQLite's
+  `length()` measures) and the rationale (a filesystem name
+  component tops out at 255 units on every supported platform, so a
+  longer exclusion could never match a real folder); the module doc
+  (:53–55) and the write-path doc (:388) state the pair bound "at
+  most 1,000 items of at most 256 characters". The D-531 test pins
+  both edges (`string_lists_accept_the_cap_boundary_and_reject_one_past`,
+  settings.rs:1305): 256 parses (:1344–1354), 257 is the typed
+  `Range (0, 256)` error (:1355–1361). The bound binds on write
+  (`set` validates through `from_json` before the statement,
+  settings.rs:936–947), on the IPC save (commands.rs:925–926 — the
+  same parse), and on read (a stored cell over the bound fails under
+  the corrupt-cell policy, settings.rs:56–59, :722–742).
+- **The empty/duplicates classes are the UI add row's, not the
+  store's.** The store's `string_list` (settings.rs:633–652) checks
+  only the array shape, the element types and the two size bounds —
+  no empty-name check, no dedup (the module doc puts empties inside
+  the bounds: "empty lists and empty names included",
+  settings.rs:388–389). The two rejections the old sentence named
+  live in the chips add row (SettingsScanningSection.vue:84–91:
+  trimmed-empty → the `empty` error, an exact-match `includes` hit →
+  the `duplicate` error). The extended sentence therefore states
+  observable behavior across the two levels and names no mechanism —
+  what is rejected, not who rejects it — so it adds no new surface.
+- **The §6.5 cross-check: no contradiction.** The §6.5 table states
+  the bounds of both string lists in its Range column —
+  "≤ 1,000 × ≤ 256 chars" for `scan.exclude_names` (:387) and
+  `ui.tree_collapse` (:391) — a stored-shape bound, not a rejection
+  sentence; DEF-001 already defers its numbers to "its 6.5 range"
+  for scalars and describes the chips behaviorally, so naming the
+  256-character rejection at the chips surface restates the same
+  contract instead of competing with it. No other spec formulation
+  uses a competing phrasing for the over-bound case (grep for
+  "longer than|exceeds|too long": no StrList-adjacent hits), and the
+  spec's other "chip" mentions (PRJ-008's label preview, MAIN-034's
+  "+" indicator, the counter chips) are unrelated surfaces.
+
+Change: the DEF-001 clause extends in place — "empty values,
+duplicates, and values longer than 256 characters are rejected" —
+one clause in the existing sentence, the number taken from
+settings.rs:98 (verified, not the card's say-so). Prettier then
+re-padded the §7.2 table (the wider cell grows the Requirement
+column), so the spec.md numstat is 5/5: the DEF-001 row carries the
+text change, the header/separator/DEF-005/D-18 lines are
+column-width whitespace only (the realignment class D-595's P3-4
+recorded for DECISIONS.md's own appended table). Deliberate
+omission, stated: the store's other bound on this field — at most
+1,000 items — stays named only by §6.5's Range column (:387/:391);
+the card scoped the 256-character clause, and DEF-001 does not name
+the count bound (a 1,001-item save is refused the same way, by the
+store).
+
+Checks (md discipline — the diff is Markdown-only, ruling
+2026-11-22 + D-579: test suites NOT run; prettier applies):
+`pnpm run format:check` green; the grep oracle
+`rg -n '256' docs/spec.md` — the DEF-001 line :462 joins the match
+set (0 hits at :462 before the edit, 1 after). One review round
+(md-only waiver), below.
+
+Review round 1 — `opencode-go/deepseek-v4.1-flash`, verdict
+CHANGES_REQUESTED (the landed sentence approved; the record and the
+commit body corrected):
+
+- **P2-1 (taken):** this entry and the commit body had claimed the
+  store enforces "three of the four rejection classes" with
+  empty/duplicates among them — false on both counts (the store has
+  no empty or duplicate checks on this field; the second fact bullet
+  above carries the sources). The Problem paragraph and the fact
+  bullets carry the corrected attribution; the commit body reworded
+  in the same amend.
+- **P3-1 (no repo change — frozen zone):**
+  `SettingsScanningSection.vue:5–7` quotes the old DEF-001 sentence
+  and is stale since this edit. The file is outside this task's
+  allowed zone (the brief freezes everything but the spec sentence
+  and this record); the fix is reported to the orchestrator for a
+  follow-up card (refresh the quotation or make the comment
+  non-verbatim).
+- **P3-2 (taken):** the 1,000-item count bound's omission from
+  DEF-001 is now stated explicitly (the Change paragraph) instead of
+  being implied covered.
+- **P3-3 (taken):** the D-595 P3-4 mention was a loose precedent
+  (that finding was DECISIONS.md's own appended-table alignment);
+  rephrased as the realignment class it is.
