@@ -97420,3 +97420,186 @@ ARCHITECTURE.md's tree matches `ls crates/eunomia-core/src/`.
 Mutation: n/a — no behavioral change (relocation), the existing
 suites are the oracle; the folded rename's falsifiability is the
 grep oracle above.
+
+### D-607 — T-710: the release-cfg warning class gets its CI gate — a dedicated `cargo clippy --workspace --release -- -D warnings` step beside the dev clippy in the lint job (the D-599 class mechanized), with the lib.rs:8 naming comment folded — 2026-12-13
+
+**Problem.** D-599 closed the one known "unused in release" site by
+hand; the class stayed CI-invisible. Verified on this worktree's base
+0fb1803: the lint job's clippy step (.github/workflows/ci.yml:75-76)
+runs the dev profile — `debug_assertions` on, so a warning that exists
+only when debug-gated code compiles out cannot fire there. The only
+workspace-wide release-profile build in CI is the package job's
+(:548-597, `pnpm run tauri build`, :583 — pre-edit numbering on base
+0fb1803; the committed tree is +21 from the ci.yml insert, while the
+:75-76 and :3-6 anchors precede the insertion and hold in both
+trees), which runs on main pushes only
+(`if: github.event_name == 'push'`, :550) and carries no warnings gate
+— so on every PR the class is invisible, and post-merge it could only
+surface by reddening three OS legs' full release-plus-bundle builds at
+once. The one other release-profile compile in CI — the D-535/D-583
+transaction-contract pin (`cargo test --release -p eunomia-store
+--test transaction_contract`, pre-edit :278, on the ubuntu-latest leg
+of test-matrix) — compiles one member's test target, carries no
+warnings gate, and so gates nothing of this class. A scratch replica of the D-599 shape (ungated import, consumer
+gated `debug_assertions`) confirmed the blind spot on the installed
+toolchain: plain `cargo check --release` exits 0 with the
+unused-import warning present, dev-profile clippy exits 0 — the same
+warning is denied only under an explicit release-profile gate.
+
+**Readings** (rule 1, recorded before the workflow edit):
+
+1. **Placement: a dedicated warning-gated release step in the lint
+   job, directly beside clippy — not `RUSTFLAGS="-D warnings"` on the
+   package job.** The lint job runs on main pushes AND pull requests
+   (ci.yml:3-6), so the class gates before merge; the job has already
+   paid the toolchain install and the rust-cache restore; and a
+   check-level release pass never engages the expensive release-profile
+   carriers (root Cargo.toml `[profile.release]`: fat LTO,
+   `codegen-units = 1` — a check emits dep-info and metadata only,
+   verified in the probe's rustc invocation). One step is one signal:
+   red names the warning. The package-job alternative reddens only
+   after merge (main-push-only, :550), buries the warning inside three
+   OS legs' release+bundle failures (the card's "noisier"), and its
+   RUSTFLAGS mechanics are strictly worse: the flag is part of cargo's
+   fingerprint (verified — flipping RUSTFLAGS re-ran rustc on an
+   already-fresh unit), and rust-cache hashes RUSTFLAGS into its key
+   via env-var prefixes (rust-cache@v2 `src/config.ts`: the hardcoded
+   `envPrefixes` "CARGO CC CFLAGS CXX CMAKE RUST", with the `env-vars`
+   input appended on top — action.yml gives it no default) — but the
+   key is computed in the action's own
+   steps, so a step-scoped RUSTFLAGS never enters it (every run then
+   re-checks the whole dependency tree against the restored, flag-less
+   artifacts), while a job-scoped one leaks `-D warnings` into the
+   whole job's cargo environment and migrates the cache key once.
+   Chosen: the lint-job step.
+
+2. **Command shape: `cargo clippy --workspace --release --
+-D warnings` — not a cargo-check gate.** Three shapes probed on the
+   installed toolchain (rustc 1.99.1): `cargo check --release --
+-D warnings` is refused outright ("error: unexpected argument '-D'
+   found" — cargo check has no rustc-flag passthrough);
+   `RUSTFLAGS="-D warnings" cargo check --release` does gate but
+   carries reading 1's fingerprint/cache-key costs and adds an
+   environment variable to one step; clippy's `--` passthrough is
+   documented, already the file's idiom at :76, needs no env var, and
+   re-runs clippy's own lint passes in the release cfg-space under the
+   same `-D warnings` — broader than rustc lints alone for the same
+   price class. Trade-off accepted: a second clippy pass over the five
+   members (dependencies are not re-linted). Scope: `--workspace`,
+   without `--all-targets` — the gate watches the shipped surface
+   (lib and bin targets) in the release cfg-space where the D-599
+   class lives; test and bench targets are not the release build, and
+   the card scopes benches out. Third-party code cannot redden the
+   step: cargo passes `--cap-lints allow` when compiling dependencies
+   (rustc book, Lint Levels: the cap "takes precedence over attributes
+   as well as the `-D`, `-W`, and `-F` CLI flags", used "heavily by
+   Cargo" for dependencies), so `-D warnings` cannot fail on registry
+   warnings; the rustc-level precedence itself verified by a compile
+   probe (`--cap-lints allow -D warnings` exits 0 on a
+   warning-bearing lib; the cap-less control exits 1). Scope
+   qualifier: the gate inherits the lint job's single-OS,
+   default-feature scope (`runs-on: ubuntu-latest`, no `--target` or
+   feature selection) — a release-cfg warning confined to
+   Windows/macOS-only code stays invisible to both clippy steps; the
+   dev clippy has the same scope, so this is a pre-existing property,
+   not a regression this step introduces.
+
+3. **The fold: the lib.rs:8 naming comment (D-599's P3-2) rides this
+   task.** Comment-only in a .rs file, an ordinary line comment — not
+   a doc comment on a specta-exported item, so no bindings consequence
+   (D-579's doc-test path not triggered). The comment names what
+   D-599's record says the gate silently couples to: the union's
+   exactness holds while `run()` stays ungated.
+
+**Enforcement note.** The step reddens the lint job on every PR and
+main push; it inherits exactly the enforcement the dev clippy step has
+always had in that job (the repo's branch-protection settings are
+untouched by this edit and not re-claimed here). The T-242 invariant
+(test roll-up stays a pure `needs.test-matrix.result` gate) is
+untouched: nothing moves into the `test` job.
+
+**Implementation.** One step in the lint job, directly under
+`cargo clippy` (after ci.yml:76), named `cargo clippy (release
+profile)`, its comment citing D-599 and the class (rule 11); plus the
+lib.rs:8 comment. Nothing else moves: the dev clippy step, the package
+job and the build matrix stay byte-identical.
+
+**Oracles.** All exit-code gated, synchronous, CARGO_BUILD_JOBS=2;
+scratch probes under ~/.cache/t710-mechanics (build artifacts on disk
+per the resource policy), logs under /tmp/opencode/.
+
+1. Class blind-spot probe (scratch replica, the D-599 shape):
+   `cargo check --release` exit 0 with exactly one unused-import
+   mention; dev-profile clippy exit 0; `cargo clippy --release --
+-D warnings` exit 101 ("error: unused import") — red exactly where
+   the dev clippy is blind. Refusal probe pair: `cargo check --release
+-- -D warnings` prints "error: unexpected argument '-D' found".
+   Cap-lints probe pair: rustc `--cap-lints allow -D warnings` on a
+   warning-bearing lib exits 0; the cap-less control exits 1.
+2. Green-today probe: the exact command on this worktree from a cold
+   target — exit 0 in 3m54s
+   (/tmp/opencode/t-710-release-clippy.log): no release-cfg warnings
+   exist in the five members; the D-599 site stays closed.
+3. Mutation (rule 4): deleting the lib.rs:8 attribute (the import
+   ungated — the pre-D-599 shape) reddens the exact command: exit 101,
+   "error: unused import: `specta_typescript::Typescript`"
+   (/tmp/opencode/t-710-mutation.log); restored byte-identical
+   (git status clean). The step fails on precisely the class it gates.
+4. Chain (post-edit): `pnpm run lint:workflows` (actionlint over the
+   edited yml); the actionlint delivery unit tests
+   (`node --test .github/scripts/actionlint/ensure.test.mjs`);
+   `pnpm run format:check`; the grep oracle — the step present in the
+   warning-gate context (`rg -n 'release' .github/workflows/ci.yml`).
+   The step's own CI greenness is verified by the next push (the
+   orchestrator's CI control) — local runs cannot execute GitHub
+   Actions.
+
+**Cost.** An estimate on time, not a measurement: the first CI run
+pays the release check of the dependency tree once (3m54s locally,
+cold, jobs=2); afterwards the release artifacts ride the lint job's
+rust-cache (dependency artifacts of both profiles live in target/,
+so the cache grows once by the release-check artifacts) and warm runs
+re-clippy only the five members. The lint job sets no
+timeout-minutes (the workflow default applies). Recorded revisit
+trigger: the first post-push runs' step duration.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-13;
+APPROVE WITH FIXES — 0×P0, 0×P1, 1×P2, 3×P3; report
+/tmp/opencode/review-t-710-r1.md). The reviewer verified first-hand:
+the numstat (21/0 ci.yml, 127/0 DECISIONS.md, 7/0 lib.rs — pure
+additions, no weakened gate; dev clippy, package job, build matrix
+and the T-242 roll-up untouched), the lib.rs comment as an ordinary
+line comment on a `use` item (no specta surface, D-579), the commit
+hygiene (69-char subject, zero Cyrillic), the gate mechanics against
+cargo/rustc semantics (the mutation log's "-D unused-imports implied
+by -D warnings" note; registry deps capped; the step runs on PRs),
+and the refusal probe reproduced independently (`cargo check
+--release -- -D warnings` → "error: unexpected argument '-D' found").
+Beyond this record's claims, the reviewer fetched the branch
+protection config read-only: lint IS a required context on main, so
+the step is a genuine pre-merge gate. All four findings verified
+against the tree and taken into this amended commit: P2-1 — this
+Problem's "release profile enters CI only in the package job" was
+falsifiable by one grep (the D-535/D-583 store release-test pin
+compiles release on PRs; reworded to "only workspace-wide
+release-profile build" plus the explicit pin sentence); P3-1 — the
+rust-cache citation corrected to rust-cache@v2 `src/config.ts` (the
+hardcoded `envPrefixes`; the `env-vars` input appends, no default —
+re-verified by fetching both files at v2); P3-2 — the base-tree line
+numbers qualified (the committed tree is +21); P3-3 — the gate's
+single-OS, default-feature scope stated (reading 2's scope
+qualifier). Non-blocking observations accepted, no action: the bench
+crate's (empty) lib rides `--workspace` harmlessly — its
+fixtures-gated lib stays compiled out without `--all-targets`, so the
+"no test/bench targets" comment wording stands; the
+ARCHITECTURE.md/CONTRIBUTING/spec clippy summaries are level-of-
+detail summaries, not inventories, and are not made stale; the
+D-605→D-607 number gap is the sibling task's in-flight D-606
+(verified on branch acea608). Test audit: no committed test, accepted
+with the reviewer's reasoning — GitHub Actions cannot execute
+locally, so no in-repo test can assert the gate's behavior; a
+ci.yml-grep test would mirror the implementation (rule 4); the
+falsifiable evidence is the environmental mutation probe (oracle 3),
+whose log is referenced above. Oracles re-run green on the amended
+tree: `pnpm run lint:workflows` 0, delivery tests 13/13,
+`pnpm run format:check` 0, `cargo fmt --all -- --check` 0.

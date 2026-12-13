@@ -74,6 +74,27 @@ jobs:
         run: cargo fmt --all -- --check
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # The release-cfg warning gate (T-710, D-607; the class from
+      # D-599): the clippy step above runs the dev profile, so
+      # debug_assertions-gated code is compiled in, and a warning that
+      # exists only when that code compiles out — an import whose last
+      # consumer was debug-gated (the D-599 site) — is invisible to it.
+      # This step lint-checks the same shipped surface (lib and bin
+      # targets; no test/bench targets) under the release profile with
+      # -D warnings, failing the lint job on exactly that class:
+      # ungating the D-599 site reddens this command while the dev
+      # clippy step above stays green (D-607, measured). A dedicated
+      # step rather than RUSTFLAGS="-D warnings" on the package job —
+      # that job runs on main pushes only, buries the warning inside
+      # release+bundle failures, and a step-scoped RUSTFLAGS cannot
+      # enter rust-cache's key, so every run would re-check the whole
+      # dependency tree (D-607 reading 1). The check-level pass never
+      # engages the release profile's LTO/codegen-units cost, and its
+      # artifacts ride this job's rust-cache. Registry dependencies are
+      # lint-capped (--cap-lints allow), so third-party warnings cannot
+      # redden this step.
+      - name: cargo clippy (release profile)
+        run: cargo clippy --workspace --release -- -D warnings
       - name: ESLint
         run: pnpm run lint
       - name: Prettier

@@ -5,6 +5,13 @@
 //! generated file is committed so the frontend can be type-checked
 //! without a Rust toolchain.
 
+// This gate is the exact union of the two consumers' cfg scopes — the
+// debug-only bindings export in run() and the bindings test. The
+// exactness is load-bearing: widening it re-imports without a consumer
+// (the unused-import warning returns in the covered profile), narrowing
+// it strands a consumer. It is silently coupled to run() staying
+// ungated — a future cfg on run() would widen the debug_assertions leg
+// past its consumer (D-599, D-607).
 #[cfg(any(debug_assertions, test))]
 use specta_typescript::Typescript;
 use tauri::{AppHandle, Manager, Runtime};
