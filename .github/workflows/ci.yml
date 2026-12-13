@@ -249,6 +249,29 @@ jobs:
           $exes | ForEach-Object { Copy-Item $manifest -Destination "$($_.FullName).manifest" -Force }
       - name: Rust tests
         run: cargo test --workspace
+      # The release half of the transaction-contract oracle (D-535):
+      # every covered operation's entry check is a `debug_assert!`, so
+      # the debug `Rust tests` run above cannot see the hardening
+      # mutation — a `debug_assert!` turned into an unconditional
+      # `assert!` stays green in debug: the bare connection still
+      # refuses (what the debug pin asserts) and inside the control's
+      # transaction the condition stays false — so only a release run
+      # reddens. This step compiles the assertions out and pins the
+      # bare autocommit calls running refusal-free
+      # (`in_release_the_contract_check_compiles_out`; D-535 measured
+      # exactly this catch). One leg suffices — the contract is
+      # platform-neutral and the signal source-level — and the step
+      # rides THIS leg's setup and rust-cache rather than a new job:
+      # only an in-leg step reddens the matrix and with it the
+      # required "test" roll-up (a separate job would run outside
+      # branch protection, and the T-242 invariant forbids folding it
+      # into that roll-up). The label gate is the deliberate inverse
+      # of the frontend gates above: those must survive a label
+      # rename, this one binds to exactly one leg — an edit renaming
+      # the primary leg carries the gate along.
+      - name: Transaction-contract release pin (eunomia-store)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test --release -p eunomia-store --test transaction_contract
       # History (T-241): before the manifest staging above, the
       # eunomia-sync lib test exe died at startup with
       # STATUS_ENTRYPOINT_NOT_FOUND even with our x64 WebView2Loader

@@ -93767,3 +93767,140 @@ commit:
   `SyncRunSeams.write` (`sync/run.rs`).
 - P3-3 (taken): the phase-3 seam doc sentence reflowed (the rewrite
   had left `production passes` and `(D-533);` alone on their lines).
+
+### D-583 — T-675: the D-535 transaction-contract release pin lands in CI — one step on the test-matrix's ubuntu-latest leg (`cargo test --release -p eunomia-store --test transaction_contract`), a merge gate through the leg's own roll-up — 2026-12-12
+
+Problem: D-535's release-mode oracle — the
+`in_release_the_contract_check_compiles_out` test
+(`#[cfg(not(debug_assertions))]`) in
+`crates/eunomia-store/tests/transaction_contract.rs` — had no CI
+executor: the check-chain line ran it by hand. CI's `Rust tests`
+step is a debug run (`cargo test --workspace`), under which the
+release pin compiles out entirely (and the debug pins stay green
+under the hardening mutation), so the mutation the release half
+exists to catch — hardening one entry's `debug_assert!` into an
+unconditional `assert!` (D-535's mutation measurement: both debug
+pins green, only the release pin red, naming the entry) — was caught
+by manual discipline alone.
+
+Readings (rule 1, recorded before the workflow edit):
+
+1. **Placement: a step inside an existing matrix leg — not a new
+   leg, not a separate job.** Three options weighed:
+   - a new matrix leg is the worst shape: it pays the full setup
+     chain (apt, toolchain, cold rust-cache) and multiplies runner
+     minutes for signal the other legs already carry;
+   - a separate job isolates the release compile from the legs'
+     45-minute budget, but it runs OUTSIDE branch protection: the
+     only required Rust context is the check literally named "test"
+     (the roll-up), and the T-242 invariant keeps that job a pure
+     `needs.test-matrix.result` roll-up — folding a side job into it
+     is exactly the silent-excuse shape the invariant exists against
+     (`.github/scripts/ci-rerun/decide.py` excuses a "test" failure
+     when every matrix leg is success/cancelled, per the invariant
+     comment in ci.yml). An ungated job is observation, not
+     enforcement;
+   - a step inside an existing Linux leg rides the leg's already-paid
+     setup (toolchain, apt packages, rust-cache restore) and reddens
+     the leg → the matrix → the required "test" roll-up: the pin
+     becomes a merge gate with zero branch-protection changes.
+     Chosen: the ubuntu-latest leg.
+
+2. **Exactly one leg, gated on the label — the deliberate inverse of
+   the frontend gates.** The frontend steps gate on `runner.os` (not
+   the label string) so no label rename can switch them off; this
+   pin wants the opposite — exactly one leg — and
+   `if: matrix.os == 'ubuntu-latest'` states that directly. The
+   signal is source-level (the entry checks are `debug_assert!` on
+   every OS; the contract is platform-neutral), so the leg choice
+   optimizes cost, not coverage. The accepted trade-off: a matrix
+   edit renaming the primary leg must carry the gate along — the
+   step's comment names the coupling, and a matrix-list edit is a
+   reviewed change.
+
+3. **Cost: bounded by scope, an estimate on time, absorbed by the
+   leg.** The release scope is the store subtree — `cargo tree -p
+eunomia-store` enumerates 86 unique crates against the
+   workspace's 586 — with no Tauri/webkit stack in it (the store's
+   edges stop at eunomia-core/eunomia-fs; rusqlite's `bundled`
+   compiles its own sqlite3.c), so no new system packages. The leg
+   already compiles this same subtree in debug for `cargo test
+--workspace`; the release run adds the optimized build of that
+   tree, and the workspace profile makes the link the costly part
+   (`[profile.release]` in the root `Cargo.toml`: `lto = true` fat
+   LTO, `codegen-units = 1`, `opt-level = 3`). Cache scope is
+   dependencies only (Swatinem/rust-cache@v2's documented behavior:
+   dependency artifacts are cached, the workspace crates themselves
+   are not, and `CARGO_INCREMENTAL=0` is set), so later runs restore
+   the dependency artifacts but rebuild the three workspace crates
+   and the test binary every run — a small, bounded recompile. The
+   45-minute budget fitting is an estimate, not a measurement: no
+   CI timing for this step exists yet. The recorded trigger to
+   revisit — move the step to its own job, accepting that job's
+   ungated status (or a branch-protection change — an owner decision
+   then) — is a red or timed-out leg on the first post-merge runs.
+
+4. **Command shape: plain `cargo test`, not nextest.** The legs'
+   executor is cargo test (`Rust tests` runs `cargo test --workspace`;
+   CI installs no nextest), so the step mirrors the runner's own
+   tooling:
+   `cargo test --release -p eunomia-store --test transaction_contract`.
+   Under release the target file runs two tests (the positive
+   control and the release pin; the debug pin is cfg-ed out) —
+   D-535's local chain used nextest; the difference is harness, not
+   signal.
+
+Implementation: the step sits directly under `Rust tests` in the
+test-matrix job (`.github/workflows/ci.yml`), its comment citing
+D-535 and the debug-invisible mutation (rule 11), gate
+`if: matrix.os == 'ubuntu-latest'`. No other workflow file touched
+(perf.yml, release.yml, ci-rerun.yml are out of scope; the `test`
+roll-up job gains nothing — T-242 invariant).
+
+Checks (all exit 0, real exit codes): `pnpm run lint:workflows`
+(actionlint through the checksum-pinned delivery); `node --test
+.github/scripts/actionlint/ensure.test.mjs` (13/13); `pnpm run
+format:check` — the first run reddened on THIS entry itself, and
+the formatter's two normalizations were accepted as-is: the
+"Chosen:" line under reading 1's third bullet aligned with the
+bullet content, and reading 4's command continuation dedented to
+column 0 (a lazy continuation CommonMark renders as the same
+paragraph — prettier-stable, but a wrap artifact the review round
+then rewrapped; see below). Re-run green, ci.yml passing untouched;
+the grep oracle: the step line is ci.yml:274. No local cargo run —
+the yml is data; the release test's own green proof is the
+post-merge CI run (the card's acceptance, watched by the standing
+CI control).
+
+Review round 1 (report `/tmp/opencode/review-t-675-r1.md`,
+opencode-go/deepseek-v4.1-flash — VERDICT: APPROVE WITH FIXES,
+0×P0, 0×P1, 1×P2, 3×P3). Taken into the amended commit:
+
+- **P2-1 (taken)** — reading 3 claimed measurement where only the
+  scope was measured: retitled ("bounded by scope, an estimate on
+  time"); the release profile's own cost carriers named with their
+  source (root `Cargo.toml` `[profile.release]`: fat LTO,
+  `codegen-units = 1`); the cache scope corrected to rust-cache's
+  documented behavior (dependency artifacts only, workspace crates
+  rebuilt every run, incremental compilation disabled — the
+  reviewer's fetch of the v2 README, re-verified before recording);
+  the budget-fit stated as an estimate with the revisit trigger
+  spelled out (a red or timed-out leg on the first post-merge
+  runs).
+- **P3-1 (taken)** — the ci.yml comment's "to their typed outcome"
+  overclaimed (the release pin asserts no refusals; the sweep's
+  probes discard return values); reworded to "refusal-free".
+- **P3-2 (taken)** — the debug-invisibility explanation now names
+  both reasons the debug pins stay green: the bare connection still
+  refuses (what the debug pin asserts) and inside the control's
+  transaction the condition stays false.
+- **P3-3 (taken)** — the oracle identifier and the command, both
+  previously wrapped across lines inside one code span (the
+  identifier rendered with a stray space), now sit unsplit on their
+  own lines; the checks paragraph states what prettier actually
+  normalized instead of claiming a cleanup the file did not show.
+
+Mutation note: no test changed — the post-review diff is comment
+and record text only, re-verified by the same check chain
+(lint:workflows, ensure tests 13/13, format:check, grep oracle at
+ci.yml:274).
