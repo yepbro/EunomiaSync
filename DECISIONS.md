@@ -98175,3 +98175,60 @@ activity-window read (P3-4), the battery's fifth unparked project
 added so one read asserts all three shapes (P3-5), reading 6's
 512-thread shared-pool ceiling recorded (P3-6), and P3-2 went to the
 follow-up list (logging.rs fenced). Verdict: APPROVE.
+
+### D-612 — CI 49176410323: the T-620 split left the cross-module test imports ungated and broke the Windows CI leg — the service fix restores the pre-split gating, with a local cross-target reproduction — 2026-12-13
+
+Problem: the batch push `0704b35..cc79cde` reddened the
+`test-matrix (windows-latest)` leg of CI run 49176410323 at the
+test-build step (`cargo test --workspace --no-run`) with 4× E0432:
+`no running_as_root_is_untestable / symlink_or_report_untestable in
+paths::test_util` at `paths/availability.rs:214`,
+`paths/git_root.rs:305`, `paths/identity.rs:537` and
+`paths/target_tests.rs:36`. The T-620 split (c9fdc93, D-608) moved the
+single-file test suite into four concern modules; the helpers stayed
+`#[cfg(unix)]` in `test_util.rs` (as in the pre-split file, where they
+were gated in-module at :1757/:2165) and every calling TEST kept its
+gate — but the NEW cross-module import statements lost theirs. Linux
+and macOS compile the unix branch, so every local check was green; the
+Windows branch only compiles on the Windows runner (the 15 other jobs
+of the run were green, including both full ubuntu test legs).
+
+Diagnosis (rule 2, first-hand): a call-site→gate map over the pre-split
+`c9fdc93^:crates/eunomia-fs/src/paths.rs` and the split tree shows the
+per-test gates identical and only the imports ungated. Refinement: in
+`identity.rs`, `repo_with_git_entry` serves only the
+`cfg(target_os = "linux")` non-UTF-8 canonicalize test — so the macOS
+legs had carried an unused-import warning since the split (green, but
+dirty).
+
+Solution (service commit `3449cc3`, after the merged T-620 — no task
+consumed; one review round on the CI-fix chain): import gating only,
+no behavior/test/API change —
+
+- availability.rs, git_root.rs, target_tests.rs:
+  `#[cfg(unix)]` on the imports of the two unix-only helpers;
+  `repo_with_git_entry` stays ungated there (all-platform tests).
+- identity.rs: `repo_with_git_entry` takes the same
+  `cfg(target_os = "linux")` gate as its only consumer — killing the
+  macOS warning too (the rationale comment sits at the import site).
+- test_util.rs: `use std::io;` is now `#[cfg(unix)]` (it only feeds
+  the symlink helper) — the second Windows warning.
+
+Verification: the CI failure was reproduced LOCALLY before the fix —
+`cargo check -p eunomia-fs --lib --tests --target
+x86_64-pc-windows-msvc` red (4× E0432 + both warnings, exit 101, byte-
+identical to the CI log) — and green and silent after it; the
+`aarch64-apple-darwin` cross-check is green and warning-free. Host
+chain: fmt, clippy `--workspace --all-targets -D warnings`,
+nextest `-p eunomia-fs` 329/329, doc tests, prettier. Limitation:
+a workspace-wide Windows test compile cannot run locally
+(`libsqlite3-sys` needs MSVC `lib.exe`), so the re-run of the batch
+push is the final oracle — the production `build (windows-latest)` job
+was green throughout, the exposure was test-code-only.
+
+Lesson (the class): a split/move refactor that relocates
+platform-gated test helpers across module boundaries must add a local
+cross-target check (`rustup target add x86_64-pc-windows-msvc` +
+`cargo check -p <crate> --tests --target …`) to its verification — no
+host test can catch a cfg mismatch on another target. A follow-up card
+(INBOX) proposes adding the check to the refactor checklist.
