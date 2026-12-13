@@ -158,7 +158,7 @@ impl Drop for SyncGuard {
 
 /// The typed refusal of a second start (SYS-004): a marker, not a
 /// wire value — the command boundary renders the §7.10
-/// `E_SYNC_RUNNING` envelope from it (`commands::
+/// `E_SYNC_RUNNING` envelope from it (`app_support::
 /// sync_running_refusal`), so the service stays free of the IPC
 /// vocabulary the way the store's typed outcomes are.
 #[derive(Debug)]
