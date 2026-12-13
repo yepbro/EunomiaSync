@@ -188,7 +188,7 @@
 //! `E_VALIDATION` (§8) and [`LibraryFieldError::ReservedContent`] to
 //! `E_CONTENT_RESERVED` (§7.10's registry, D-034) in a later task —
 //! the mapping is deliberately absent here, exactly as
-//! [`crate::markers::MarkersError`] relates to `E_MARKERS_INVALID`
+//! [`crate::block_markers::MarkersError`] relates to `E_MARKERS_INVALID`
 //! (D-062).
 //!
 //! # Examples
@@ -223,14 +223,14 @@
 //!     validate_variant_text("x\n<!-- EUNOMIASYNC:BEGIN -->").unwrap_err(),
 //!     LibraryFieldError::ReservedContent {
 //!         line: 2,
-//!         marker: eunomia_core::markers::MarkerLine::Begin
+//!         marker: eunomia_core::block_markers::MarkerLine::Begin
 //!     }
 //! );
 //! ```
 
 use thiserror::Error;
 
-use crate::markers::{BEGIN_MARKER, END_MARKER, MarkerLine, classify_line};
+use crate::block_markers::{BEGIN_MARKER, END_MARKER, MarkerLine, classify_line};
 use crate::normalize;
 
 /// The name-length limit of an instruction and of a heading (§6.9:
@@ -1448,7 +1448,7 @@ mod tests {
         assert!(validate_variant_text("\u{00A0}<!-- EUNOMIASYNC:BEGIN -->").is_ok());
         // …and the other two ASCII near-whitespace characters, \f and
         // \v, which D-062's padding class (space and tab only) also
-        // leaves as content — same verdict as markers.rs itself.
+        // leaves as content — same verdict as block_markers.rs itself.
         assert!(validate_variant_text("\u{c}<!-- EUNOMIASYNC:BEGIN -->").is_ok());
         assert!(validate_variant_text("\u{b}<!-- EUNOMIASYNC:END -->").is_ok());
         // …and the creation-marker line (D-061): DB-016 reserves

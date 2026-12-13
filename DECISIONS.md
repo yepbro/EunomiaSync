@@ -97293,3 +97293,130 @@ and greppable, a one-line 82-char quote would break the file's
 ~78-80-col prose-wrap idiom, and the reviewer itself marked the fix
 optional ("leave it as is") — word-level quoting is the convention
 here. One round per the md-only ruling; the review phase is complete.
+
+### D-606 — T-616: the four misplaced core items move home — `marker.rs`/`markers.rs` (one letter apart, a wrong import compiles) become `creation_marker`/`block_markers`, `target_file_name` moves from `backup_name` to `project` (beside the vocabulary it speaks), and `Sha256Hex` moves from `hash` to a new small `digest` module — 2026-12-13
+
+Problem: the 2026-12-10 backend audit, REPORT.md part-1 P3-11. Four
+misplacement facts on the task's base c92c6be, verified live
+(rule 2; the card's coordinates predate T-615/D-603 and were
+re-anchored):
+
+1. `crates/eunomia-core/src/marker.rs` (the creation-marker LINE,
+   ALG-032) and `crates/eunomia-core/src/markers.rs` (the scheme-B
+   BLOCK parser, D-19/ALG-031) differ by one letter. Both module
+   paths exist, so a `use` meant for one that grabs the other is not
+   a compile error at the import line — the confusion only surfaces
+   at the item name, if at all (marker.rs:1, markers.rs:1 on HEAD).
+2. `target_file_name(scheme, base_name)` (§5.7's closed list of
+   watched target-file names — the target-path owner for the sync,
+   watch, preview and hash paths) lived in `backup_name.rs`, whose
+   grammar §5.5/§7.6 it only incidentally serves: 8 production call
+   sites on HEAD (content_build ×2 at :324/:673, file_watch :1283,
+   project_target_path :143, scan :1274, commands :1980, benches
+   lib :857, backup_name's own `backup_file_name` :439) plus 5 test
+   call sites — the card's "7 call sites, backup only one" predates
+   HEAD; the real count is 8+1, the reading (backup is a minority
+   consumer) unchanged.
+3. `Sha256Hex` — the plain byte-stream digest behind BKP-010's file
+   checks, `eunomia-fs`'s file hasher (7 importing files: fs's lib/
+   temp_files/atomic + atomic_platform test, src-tauri's backups/
+   sync_phase3_tests/backups_tests) — lived in `hash.rs`, the DB-020
+   build-hash module, whose docs had to keep explaining that half
+   of the module was not the build hash (hash.rs:77-83, :181-257 on
+   the base).
+4. The card's line "`dirty::ProjectState` — исчезнет с мёртвой
+   поверхностью (T-609)" is MOOT on HEAD: `dirty::ProjectState`
+   exists and is alive (dirty.rs:87, imported by content_build.rs:132
+   and fed to `is_dirty` at :398 — the DB-014 archived arm). T-609/D-588
+   removed other dead surface (e.g. `MarkerSpan`'s test-only
+   accessor, block_markers.rs's `#[cfg(test)]` impl); this item
+   predicted a removal that never happened. Nothing resurrected,
+   nothing touched.
+
+Readings, fixed before any code (rule 1):
+
+1. **Module names verbatim from the card:** `creation_marker.rs`,
+   `block_markers.rs`. No fact on HEAD argues otherwise:
+   `marker_clock` keeps its name (no collision — distinct word, the
+   one-letter hazard was `marker` vs `markers` alone), and the type
+   names (`MarkerTime`, `MarkerSpan`, `MarkerLine`, `MarkersError`)
+   stay — only the module paths move, so the diff stays mechanical.
+   Files moved with `git mv` (history follows).
+2. **`impl BaseName { project_file_name }` moves WITH
+   `target_file_name` into project.rs.** The old placement comment's
+   own rationale (D-542: "the inherent impl block sits with the
+   concern it serves — this module's target-file grammar") inverts
+   when the grammar moves: leaving the impl in `backup_name.rs`
+   would leave that comment a lie (rule 11). In `project.rs` the
+   method joins the existing `impl BaseName` block beside `as_str`/
+   `stem` (whose doc pointed at `backup_name.rs` — now updated), and
+   `target_file_name` sits right after it; `extra_files` (the other
+   `project_file_name` reader) was already a `project` consumer.
+   `backup_name.rs` imports `target_file_name` from `project` —
+   one import, the §5.5 grammar unchanged.
+3. **`to_lowercase_hex` moves to `digest.rs` with `Sha256Hex`** (the
+   renderer of every plain digest), staying `pub(crate)`:
+   `hash.rs`'s `build_hash` and `version_snapshot`'s ALG-070 hashes
+   import it from there — the build hash keeps only its formula,
+   framing and `v1` tag; the plain digest (struct, `Default`, the
+   four FIPS/chunking/spelling tests) moves whole. New module
+   `crates/eunomia-core/src/digest.rs`, per the card's "маленький
+   digest-модуль".
+4. **The folded test rename lands on the CURRENT helper spelling.**
+   The folded card (DRAFT 2026-12-13) proposed
+   `two_projects_each_build_their_own_selected_targets` after a
+   helper `selected_targets` — but D-593 dissolved that helper into
+   `assigned_targets` (body.rs:395) plus the in-seam `included` test;
+   on HEAD `selected_targets` is gone (rg → 0). Renaming to the
+   card's spelling would reference a second deleted helper,
+   recreating the stale-reference problem the fold fixes. The test
+   `two_projects_each_build_their_own_selected_variants`
+   (body.rs:1045, the card's :984 drifted) is now
+   `two_projects_each_build_their_own_assigned_targets`.
+5. **Docs: living code/docs update, DECISIONS.md stays historical.**
+   Every doc-comment, module doc, rustdoc link and prose mention of
+   the old homes updated (rule 11): lib.rs's module list, the
+   importers' doc examples, `marker_clock.rs`'s prose
+   "marker.rs's posture" ×4, `library_validators.rs:1451`
+   "markers.rs itself", `temp_files.rs`'s "hash.rs renders every
+   digest" ×3, `backup.rs`'s digest-path docs, `version_snapshot`'s
+   renderer pointer, `paths.rs:1188`'s `[target_file_name]` link
+   (previously unresolved — now qualified to
+   `eunomia_core::project::target_file_name`, a fix the move pays
+   for), and ARCHITECTURE.md's layout tree (renames + the new
+   `digest.rs` line + `project.rs`'s description gains the target
+   file name). DECISIONS.md's own historical paths stay untouched.
+
+Solution (one commit, pure relocation — no behavior change
+anywhere; the moved modules' bodies byte-identical apart from the
+doc-path edits):
+
+- `git mv marker.rs creation_marker.rs`, `git mv markers.rs
+block_markers.rs`; lib.rs mod list re-alphabetized (block_markers,
+  creation_marker, digest inserted; hash's entry now says
+  "formula only"); every importer updated — core (backup_name,
+  compare, hash, marker_clock, target_file, assembly_b,
+  library_validators, content_build, version_snapshot), store
+  (sync_runs + tests), fs (backup, temp_files, atomic, lib,
+  atomic_platform test), src-tauri (assignments, variants,
+  instructions, db_verify, sync/phase1, file_watch,
+  project_target_path, scan, commands, ipc_tests — 26 path
+  references at 13 call sites, sync_phase2/3/4 tests, backups tests), benches (lib,
+  mirror_pins, sync_pipeline_pins). Local aliases
+  (`parse as parse_markers`) kept their call sites; `use
+markers::{self, …}`-bound call sites renamed with the module.
+- `target_file_name` + the `impl BaseName` method moved to
+  project.rs with its test `target_file_name_maps_every_scheme_and_
+base_pair` (backup_name's suite otherwise unchanged);
+  `Sha256Hex` + `to_lowercase_hex` + the four digest tests moved to
+  digest.rs.
+
+Verification: the check chain green (fmt, clippy -D warnings,
+nextest --no-fail-fast, doc-tests, cargo deny, prettier);
+`rg -n 'selected_variants' crates/eunomia-core` → 0 (the folded
+oracle); repo-wide greps for the old module paths in living
+code/docs → 0 (DECISIONS.md's historical mentions excluded);
+ARCHITECTURE.md's tree matches `ls crates/eunomia-core/src/`.
+Mutation: n/a — no behavioral change (relocation), the existing
+suites are the oracle; the folded rename's falsifiability is the
+grep oracle above.

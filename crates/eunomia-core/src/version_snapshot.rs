@@ -71,7 +71,7 @@
 //! at runtime would breach the allow-list, and for two fixed
 //! two-field shapes a general JSON library is not needed: the
 //! emitter is ~25 lines over a closed set of forms, in the spirit of
-//! [`crate::hash`]'s hand-rolled hex renderer (D-064). It is NOT a
+//! [`crate::digest`]'s hand-rolled hex renderer (D-064). It is NOT a
 //! general JSON writer — do not extend it ad hoc; a third snapshot
 //! shape or a wire format is a DECISIONS.md event.
 //!
@@ -133,7 +133,7 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::hash::to_lowercase_hex;
+use crate::digest::to_lowercase_hex;
 use crate::library::InstructionState;
 
 /// Builds an instruction's version snapshot (spec §7.3, §9.8
@@ -242,7 +242,7 @@ pub fn variant_snapshot_hash(name: &str, content: &str) -> String {
 }
 
 /// The SHA-256 of a snapshot's UTF-8 bytes, in the app's canonical
-/// lowercase hex ([`crate::hash`]'s renderer — the same spelling
+/// lowercase hex ([`crate::digest`]'s renderer — the same spelling
 /// every stored SHA-256 uses).
 fn snapshot_hash(json: &str) -> String {
     to_lowercase_hex(&Sha256::digest(json.as_bytes()))

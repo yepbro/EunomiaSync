@@ -182,7 +182,7 @@ fn the_diagnostic_vocabularies_render_class_only_lines() {
             "the scheme-B file is not valid UTF-8",
         ),
         (
-            VerdictMessage::MarkersInvalid(eunomia_core::markers::MarkersError::NoMarkers),
+            VerdictMessage::MarkersInvalid(eunomia_core::block_markers::MarkersError::NoMarkers),
             "no EUNOMIASYNC marker line in the file",
         ),
         (

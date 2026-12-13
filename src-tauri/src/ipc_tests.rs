@@ -745,8 +745,8 @@ fn synced_scheme_a(target: &std::path::Path, body: &str) -> (String, String) {
             eunomia_core::project::Scheme::A,
             body,
             &lines,
-            &eunomia_core::marker::creation_marker_line(
-                eunomia_core::marker::MarkerTime {
+            &eunomia_core::creation_marker::creation_marker_line(
+                eunomia_core::creation_marker::MarkerTime {
                     year: 2026,
                     month: 11,
                     day: 21,
@@ -9891,8 +9891,8 @@ fn an_external_edit_marks_the_project_externally_modified_without_writing_anythi
 
     // The sync simulation: the file a sync would leave (the real
     // builder, the real marker) and the hash it would store.
-    let marker = eunomia_core::marker::creation_marker_line(
-        eunomia_core::marker::MarkerTime {
+    let marker = eunomia_core::creation_marker::creation_marker_line(
+        eunomia_core::creation_marker::MarkerTime {
             year: 2026,
             month: 11,
             day: 21,
@@ -10057,8 +10057,8 @@ fn deleting_a_synced_target_file_reports_target_deleted_a_never_synced_one_repor
                 local: off,
             },
         ),
-        &eunomia_core::marker::creation_marker_line(
-            eunomia_core::marker::MarkerTime {
+        &eunomia_core::creation_marker::creation_marker_line(
+            eunomia_core::creation_marker::MarkerTime {
                 year: 2026,
                 month: 11,
                 day: 21,
@@ -10143,8 +10143,8 @@ fn projects_list_carries_the_watch_service_verdicts_from_its_snapshot() {
             local: off,
         },
     );
-    let marker = eunomia_core::marker::creation_marker_line(
-        eunomia_core::marker::MarkerTime {
+    let marker = eunomia_core::creation_marker::creation_marker_line(
+        eunomia_core::creation_marker::MarkerTime {
             year: 2026,
             month: 11,
             day: 22,
@@ -10278,8 +10278,8 @@ fn an_archived_row_never_carries_watch_flags_even_from_a_stale_cache_entry() {
                 local: off,
             },
         ),
-        &eunomia_core::marker::creation_marker_line(
-            eunomia_core::marker::MarkerTime {
+        &eunomia_core::creation_marker::creation_marker_line(
+            eunomia_core::creation_marker::MarkerTime {
                 year: 2026,
                 month: 11,
                 day: 22,
@@ -10399,8 +10399,8 @@ fn an_unavailable_row_never_carries_watch_flags_even_from_a_stale_cache_entry() 
                 local: off,
             },
         ),
-        &eunomia_core::marker::creation_marker_line(
-            eunomia_core::marker::MarkerTime {
+        &eunomia_core::creation_marker::creation_marker_line(
+            eunomia_core::creation_marker::MarkerTime {
                 year: 2026,
                 month: 11,
                 day: 22,
@@ -10671,8 +10671,8 @@ fn a_scheme_b_project_reports_edits_and_deletion_through_its_own_semantics() {
     );
     seed_assigned_instruction(&database, project_id.clone(), "Style", "Be brief.");
 
-    let marker = eunomia_core::marker::creation_marker_line(
-        eunomia_core::marker::MarkerTime {
+    let marker = eunomia_core::creation_marker::creation_marker_line(
+        eunomia_core::creation_marker::MarkerTime {
             year: 2026,
             month: 11,
             day: 21,
@@ -10785,8 +10785,8 @@ fn an_unavailable_project_is_unwatched_until_its_folder_returns() {
         eunomia_store::settings::Scheme::A,
     );
     seed_assigned_instruction(&database, echo_id, "Echo Style", "Be brief.");
-    let marker = eunomia_core::marker::creation_marker_line(
-        eunomia_core::marker::MarkerTime {
+    let marker = eunomia_core::creation_marker::creation_marker_line(
+        eunomia_core::creation_marker::MarkerTime {
             year: 2026,
             month: 11,
             day: 21,
@@ -10943,8 +10943,8 @@ fn a_queued_fire_and_forget_refresh_behind_file_events_still_runs_a_full_pass() 
     seed_assigned_instruction(&database, alpha_id.clone(), "Alpha Style", "Be brief.");
     seed_assigned_instruction(&database, bravo_id.clone(), "Bravo Style", "Be brief.");
 
-    let marker = eunomia_core::marker::creation_marker_line(
-        eunomia_core::marker::MarkerTime {
+    let marker = eunomia_core::creation_marker::creation_marker_line(
+        eunomia_core::creation_marker::MarkerTime {
             year: 2026,
             month: 11,
             day: 21,
@@ -11070,8 +11070,8 @@ fn a_symlinked_target_is_watched_by_its_real_file() {
         eunomia_core::project::Scheme::A,
         "Be brief.",
         &lines,
-        &eunomia_core::marker::creation_marker_line(
-            eunomia_core::marker::MarkerTime {
+        &eunomia_core::creation_marker::creation_marker_line(
+            eunomia_core::creation_marker::MarkerTime {
                 year: 2026,
                 month: 11,
                 day: 21,
@@ -11177,8 +11177,8 @@ fn a_correctly_synced_scheme_a_project_with_extras_at_different_positions_matche
         start: vec![LOCAL_LINE.to_owned()],
         end: vec![PROJECT_LINE.to_owned()],
     };
-    let marker = eunomia_core::marker::creation_marker_line(
-        eunomia_core::marker::MarkerTime {
+    let marker = eunomia_core::creation_marker::creation_marker_line(
+        eunomia_core::creation_marker::MarkerTime {
             year: 2026,
             month: 11,
             day: 21,
@@ -12396,8 +12396,8 @@ fn an_archived_projects_edits_no_longer_reach_the_wire_while_its_active_sibling_
         enabled: false,
         position: eunomia_core::project::ExtraFilePosition::End,
     };
-    let marker = eunomia_core::marker::creation_marker_line(
-        eunomia_core::marker::MarkerTime {
+    let marker = eunomia_core::creation_marker::creation_marker_line(
+        eunomia_core::creation_marker::MarkerTime {
             year: 2026,
             month: 11,
             day: 22,
@@ -12651,8 +12651,8 @@ fn a_project_can_be_dirty_and_externally_modified_at_once() {
                 local: off,
             },
         ),
-        &eunomia_core::marker::creation_marker_line(
-            eunomia_core::marker::MarkerTime {
+        &eunomia_core::creation_marker::creation_marker_line(
+            eunomia_core::creation_marker::MarkerTime {
                 year: 2026,
                 month: 11,
                 day: 21,

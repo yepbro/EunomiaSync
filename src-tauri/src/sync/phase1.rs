@@ -162,8 +162,8 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use eunomia_core::assembly_b::markerless_block;
+use eunomia_core::block_markers::{MarkerSpan, parse as parse_markers};
 use eunomia_core::compare::contents_match;
-use eunomia_core::markers::{MarkerSpan, parse as parse_markers};
 use eunomia_core::target_file::markerless_from_managed;
 use eunomia_fs::free_space::{self, FreeSpaceError};
 use eunomia_fs::paths::{

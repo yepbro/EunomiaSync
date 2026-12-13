@@ -143,12 +143,10 @@ fn chunked_builds_equal_the_full_snapshot_builds() {
                 settings.extra_file_pair(),
             );
             let managed = managed_text(settings.scheme, &body, &lines);
-            let target_path = project
-                .root
-                .join(eunomia_core::backup_name::target_file_name(
-                    settings.scheme,
-                    settings.base_name,
-                ));
+            let target_path = project.root.join(eunomia_core::project::target_file_name(
+                settings.scheme,
+                settings.base_name,
+            ));
             let hash = build_hash(
                 settings.scheme,
                 &target_path,

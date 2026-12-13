@@ -30,7 +30,7 @@
 //! - the 8 characters are LOWERCASE HEX (`[0-9a-f]`,
 //!   the crate-private `TMP_TOKEN_ALPHABET`). The spec says "8 random characters" and
 //!   pins no alphabet; this module derives it from the repo's
-//!   conventions: `hash.rs` renders every digest as lowercase hex and
+//!   conventions: `digest.rs` renders every digest as lowercase hex and
 //!   D-080 already fixed the 8-character short-id form as the first 8
 //!   lowercase-hex characters of a SHA-256 — one alphabet across all
 //!   app-generated short identifiers, no second convention invented.
@@ -151,7 +151,7 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use eunomia_core::hash::Sha256Hex;
+use eunomia_core::digest::Sha256Hex;
 
 /// The length of the random token in a staging-file name: the spec's
 /// "8 random characters" (9.5 step 2).
@@ -159,7 +159,7 @@ pub const TMP_TOKEN_LEN: usize = 8;
 
 /// The only characters a staging-file token may contain: lowercase
 /// hexadecimal. See the module docs for why this alphabet (the repo's
-/// `hash.rs`/D-080 lowercase-hex convention; the tightest safe choice
+/// `digest.rs`/D-080 lowercase-hex convention; the tightest safe choice
 /// for deletion matching). Crate-private (T-609): the grammar's own
 /// constant; nothing outside the crate reads it.
 pub(crate) const TMP_TOKEN_ALPHABET: &str = "0123456789abcdef";
@@ -790,7 +790,7 @@ mod tests {
     fn the_token_alphabet_and_length_follow_the_repo_convention() {
         // Spec-derived oracles, hardcoded: "8 random characters"
         // (spec 9.5) pinned to the repo's lowercase-hex convention
-        // (hash.rs, D-080). Widening the alphabet is a decision that
+        // (digest.rs, D-080). Widening the alphabet is a decision that
         // must revisit this module, not a silent edit.
         assert_eq!(TMP_TOKEN_LEN, 8);
         assert_eq!(TMP_TOKEN_ALPHABET, "0123456789abcdef");

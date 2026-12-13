@@ -41,8 +41,8 @@
 //!
 //! 1. **Snapshot** — open the source once, take its size from the
 //!    open file's metadata, and stream its bytes through the
-//!    incremental SHA-256 of `eunomia-core::hash`
-//!    ([`Sha256Hex`](eunomia_core::hash::Sha256Hex); the
+//!    incremental SHA-256 of `eunomia-core::digest`
+//!    ([`Sha256Hex`](eunomia_core::digest::Sha256Hex); the
 //!    file-system layer hashes through core and never names the
 //!    `sha2` crate — §5.2's `fs` row lists `core`, D-017). The
 //!    snapshot's (size, digest) pair is the expected value for the
@@ -83,7 +83,7 @@
 //! file's record at the existing copy. The comparison is exact
 //! full-digest equality on the canonical lowercase spelling: both
 //! sides hash with the same core primitive
-//! (`Sha256Hex`, `eunomia_core::hash`), so equal
+//! (`Sha256Hex`, `eunomia_core::digest`), so equal
 //! strings mean equal content; an uppercase, truncated or otherwise
 //! non-canonical value simply compares unequal and produces a fresh
 //! copy. Whether the existing copy is still on disk is the store's
@@ -901,7 +901,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use eunomia_core::marker::MarkerTime;
+    use eunomia_core::creation_marker::MarkerTime;
 
     /// A canonical UUIDv7-shaped project id (BKP-001's ids).
     fn fixture_id() -> ProjectId {

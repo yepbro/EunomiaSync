@@ -413,7 +413,7 @@ pub enum VerdictMessage {
     /// class and line numbers, never file content).
     MarkersInvalid(
         /// The marker parse's typed refusal.
-        eunomia_core::markers::MarkersError,
+        eunomia_core::block_markers::MarkersError,
     ),
     // ---- §9.4 phase 3: the atomic write ----
     /// The staging name was refused (the fs crate's class-only

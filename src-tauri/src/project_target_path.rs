@@ -10,7 +10,7 @@
 //! §7.10 reads) while one row lookup answers it. The answer is the
 //! same `target_path` string the preview's answer carries — ONE join
 //! spelling (the D-149 one-spelling law): the stored (canonical) root
-//! joined with [`eunomia_core::backup_name::target_file_name`]'s
+//! joined with [`eunomia_core::project::target_file_name`]'s
 //! scheme file name, as TEXT through phase 0's single spelling
 //! ([`crate::sync::phase0::target_path_text`]). No second copy of the
 //! join exists anywhere on this path.
@@ -50,7 +50,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use eunomia_core::backup_name::target_file_name;
+use eunomia_core::project::target_file_name;
 use eunomia_store::projects::ProjectState;
 
 use crate::app_support::{bounded_echo, managed_db, projects_store_to_app_error, rejected_field};

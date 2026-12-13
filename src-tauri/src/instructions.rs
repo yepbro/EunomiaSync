@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
+use eunomia_core::block_markers::{BEGIN_MARKER, END_MARKER, MarkerLine};
 use eunomia_core::library::InstructionState;
 use eunomia_core::library_validators::{
     LibraryFieldError, validate_instruction_title, validate_variant_text,
 };
-use eunomia_core::markers::{BEGIN_MARKER, END_MARKER, MarkerLine};
 use eunomia_core::version_snapshot::{
     instruction_snapshot, instruction_snapshot_hash, variant_snapshot, variant_snapshot_hash,
 };

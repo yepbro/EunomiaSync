@@ -27,8 +27,9 @@
 //! path syntax at all. What the rule bars is the RAW name (or any
 //! other user text — a path, a description) reaching a path
 //! component verbatim, and the file name being typed in: it arrives
-//! only as a [`Scheme`] + [`BaseName`] pair, which this module maps
-//! onto the closed list of target file names (§5.7 watches exactly
+//! only as a [`Scheme`] + [`BaseName`] pair, which
+//! [`target_file_name`] maps onto
+//! the closed list of target file names (§5.7 watches exactly
 //! these files). No function here takes a free-form file-name
 //! string.
 //!
@@ -136,7 +137,7 @@
 //! use eunomia_core::backup_name::{
 //!     BackupTime, backup_relative_path,
 //! };
-//! use eunomia_core::marker::MarkerTime;
+//! use eunomia_core::creation_marker::MarkerTime;
 //! use eunomia_core::project::{BaseName, ProjectId, Scheme};
 //!
 //! // The §5.5 layout, whole:
@@ -166,8 +167,8 @@ use std::path::{Component, Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::marker::{MarkerTime, assert_civil_domain};
-use crate::project::{BaseName, ProjectId, Scheme};
+use crate::creation_marker::{MarkerTime, assert_civil_domain};
+use crate::project::{BaseName, ProjectId, Scheme, target_file_name};
 
 /// The longest slug BKP-001 allows: "the cleaned project name, up
 /// to 40 characters".
@@ -207,7 +208,7 @@ const SLUG_FALLBACK: &str = "project";
 ///
 /// ```
 /// use eunomia_core::backup_name::BackupTime;
-/// use eunomia_core::marker::MarkerTime;
+/// use eunomia_core::creation_marker::MarkerTime;
 ///
 /// let time = BackupTime {
 ///     time: MarkerTime {
@@ -341,75 +342,6 @@ pub(crate) fn project_slug(name: &str) -> String {
     }
 }
 
-// The scheme-C file-name spelling lives on `BaseName` here rather
-// than in the vocabulary's home module (`project.rs`): D-542's
-// placement precedent — the inherent impl block sits with the
-// concern it serves, this module's target-file grammar.
-impl BaseName {
-    /// The scheme-C project file name (spec D-20):
-    /// `<STEM>.project.md` — the file a scheme-C sync fills with the
-    /// managed snippet instead of editing the main file, and the
-    /// `.project.md` extra file the
-    /// [`extra_files`](crate::extra_files) reading line names.
-    ///
-    /// The one spelling of the two scheme-C literals (D-547, the
-    /// audit's P3-9): [`target_file_name`]'s scheme-C arm and
-    /// [`extra_files::extra_file_lines`](crate::extra_files::extra_file_lines)
-    /// both read this method, so the name a sync writes and the name
-    /// a reading line points at cannot drift apart.
-    ///
-    /// Schemes A and B write the main file — [`BaseName::as_str`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use eunomia_core::project::BaseName;
-    ///
-    /// assert_eq!(BaseName::AgentsMd.project_file_name(), "AGENTS.project.md");
-    /// assert_eq!(BaseName::ClaudeMd.project_file_name(), "CLAUDE.project.md");
-    /// ```
-    #[must_use]
-    pub const fn project_file_name(self) -> &'static str {
-        match self {
-            Self::AgentsMd => "AGENTS.project.md",
-            Self::ClaudeMd => "CLAUDE.project.md",
-        }
-    }
-}
-
-/// The target file name a project's backup carries (spec §5.5's
-/// `<file>`; SEC-006: "The target file name is only a value from
-/// the enum").
-///
-/// The closed list of §5.7's watched target files: schemes A and B
-/// write the main file (`AGENTS.md` / `CLAUDE.md`, the [`BaseName`]
-/// literal), scheme C writes `<STEM>.project.md` (D-20: the main
-/// file is not edited) — the scheme-C arm reads
-/// [`BaseName::project_file_name`], the one spelling of those two
-/// literals (D-547). There is no free-form spelling — the name
-/// arrives as two enum values and leaves as one of four literals,
-/// which is what SEC-006's "only a value from the enum" asks the
-/// backup path to contain.
-///
-/// # Examples
-///
-/// ```
-/// use eunomia_core::backup_name::target_file_name;
-/// use eunomia_core::project::{BaseName, Scheme};
-///
-/// assert_eq!(target_file_name(Scheme::A, BaseName::AgentsMd), "AGENTS.md");
-/// assert_eq!(target_file_name(Scheme::B, BaseName::ClaudeMd), "CLAUDE.md");
-/// assert_eq!(target_file_name(Scheme::C, BaseName::AgentsMd), "AGENTS.project.md");
-/// assert_eq!(target_file_name(Scheme::C, BaseName::ClaudeMd), "CLAUDE.project.md");
-/// ```
-#[must_use]
-pub fn target_file_name(scheme: Scheme, base_name: BaseName) -> &'static str {
-    match scheme {
-        Scheme::A | Scheme::B => base_name.as_str(),
-        Scheme::C => base_name.project_file_name(),
-    }
-}
-
 /// The backup directory name of a project (spec §5.5/§7.6:
 /// `<project_id>__<slug>`).
 ///
@@ -477,7 +409,7 @@ pub fn backup_dir_name(
 ///
 /// ```
 /// use eunomia_core::backup_name::{BackupTime, backup_file_name};
-/// use eunomia_core::marker::MarkerTime;
+/// use eunomia_core::creation_marker::MarkerTime;
 /// use eunomia_core::project::{BaseName, Scheme};
 ///
 /// let name = backup_file_name(
@@ -531,7 +463,7 @@ pub fn backup_file_name(
 ///
 /// ```
 /// use eunomia_core::backup_name::{BackupTime, backup_relative_path};
-/// use eunomia_core::marker::MarkerTime;
+/// use eunomia_core::creation_marker::MarkerTime;
 /// use eunomia_core::project::{BaseName, ProjectId, Scheme};
 ///
 /// let path = backup_relative_path(
@@ -1320,26 +1252,6 @@ mod tests {
             assert!(!slug.contains('.'), "{name:?} → {slug:?} keeps a dot");
             assert_all_normal(&slug);
         }
-    }
-
-    // ---- the target file name: SEC-006's enum -----------------------
-
-    #[test]
-    fn target_file_name_maps_every_scheme_and_base_pair() {
-        // §5.7's watched files, as the four literals: A and B write
-        // the main file, C writes <STEM>.project.md (D-20).
-        assert_eq!(target_file_name(Scheme::A, BaseName::AgentsMd), "AGENTS.md");
-        assert_eq!(target_file_name(Scheme::A, BaseName::ClaudeMd), "CLAUDE.md");
-        assert_eq!(target_file_name(Scheme::B, BaseName::AgentsMd), "AGENTS.md");
-        assert_eq!(target_file_name(Scheme::B, BaseName::ClaudeMd), "CLAUDE.md");
-        assert_eq!(
-            target_file_name(Scheme::C, BaseName::AgentsMd),
-            "AGENTS.project.md"
-        );
-        assert_eq!(
-            target_file_name(Scheme::C, BaseName::ClaudeMd),
-            "CLAUDE.project.md"
-        );
     }
 
     // ---- the timestamp: format pins ---------------------------------

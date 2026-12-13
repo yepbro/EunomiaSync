@@ -25,9 +25,9 @@
 
 use std::fs;
 
+use eunomia_core::block_markers;
 use eunomia_core::body::build_body;
 use eunomia_core::extra_files::extra_file_lines;
-use eunomia_core::markers;
 use eunomia_core::project::Scheme;
 use eunomia_core::target_file::build_content;
 use eunomia_load::{LoadError, PassStats, SYNC_100_PROJECTS_10KB, SyncFixture, read_snapshot};
@@ -255,8 +255,9 @@ fn a_flipped_pass_backs_up_and_rewrites_with_the_real_builders_bytes() -> Result
                 // markers (spelled from the seed literal, never
                 // through the harness's splice inputs).
                 let text = String::from_utf8(file).expect("the written B file is UTF-8");
-                let span = markers::parse(&text).expect("the written B file keeps one pair");
-                let seed_span = markers::parse(SCHEME_B_SEED).expect("the seed holds one pair");
+                let span = block_markers::parse(&text).expect("the written B file keeps one pair");
+                let seed_span =
+                    block_markers::parse(SCHEME_B_SEED).expect("the seed holds one pair");
                 assert_eq!(
                     &text[..span.managed_start],
                     &SCHEME_B_SEED[..seed_span.managed_start],

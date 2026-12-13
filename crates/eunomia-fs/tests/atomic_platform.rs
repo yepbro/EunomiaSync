@@ -45,7 +45,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use eunomia_core::hash::Sha256Hex;
+use eunomia_core::digest::Sha256Hex;
 use eunomia_fs::atomic::write_target_file;
 use tempfile::TempDir;
 

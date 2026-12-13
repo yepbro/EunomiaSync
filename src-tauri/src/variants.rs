@@ -298,8 +298,12 @@ fn library_field_to_app_error(error: LibraryFieldError) -> AppError {
             error.params.insert(
                 "marker".to_owned(),
                 match marker {
-                    eunomia_core::markers::MarkerLine::Begin => eunomia_core::markers::BEGIN_MARKER,
-                    eunomia_core::markers::MarkerLine::End => eunomia_core::markers::END_MARKER,
+                    eunomia_core::block_markers::MarkerLine::Begin => {
+                        eunomia_core::block_markers::BEGIN_MARKER
+                    }
+                    eunomia_core::block_markers::MarkerLine::End => {
+                        eunomia_core::block_markers::END_MARKER
+                    }
                 }
                 .to_owned(),
             );

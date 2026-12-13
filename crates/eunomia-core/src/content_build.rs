@@ -128,13 +128,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::assignment::AssignmentTarget;
-use crate::backup_name::target_file_name;
 use crate::body::build_body_from;
 use crate::dirty::{ProjectState, is_dirty};
 use crate::extra_files::extra_file_lines;
 use crate::hash::build_hash;
 use crate::library::ItemId;
-use crate::project::ProjectId;
+use crate::project::{ProjectId, target_file_name};
 use crate::snapshot::{BuildSnapshot, SnapshotProject};
 use crate::target_file::managed_text;
 

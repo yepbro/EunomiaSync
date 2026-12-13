@@ -4,7 +4,7 @@
 //! Scheme B writes into a marked area of a file the user has fenced
 //! by hand with the D-19 markers. [`assemble`] is the whole step for
 //! a target file's text: it finds the one marker pair (through
-//! [`markers::parse`], T-040, D-062), builds the new managed block,
+//! [`block_markers::parse`], T-040, D-062), builds the new managed block,
 //! and returns the file's new content with that block spliced
 //! **between the marker lines**:
 //!
@@ -50,7 +50,7 @@
 //!
 //! The trailing break is what keeps the end marker on its own line:
 //! without it the marker would glue to the END line and the file this
-//! write produced would fail its own next [`markers::parse`] (D-062
+//! write produced would fail its own next [`block_markers::parse`] (D-062
 //! states that precondition for exactly this splice). Every output of
 //! [`assemble`] therefore re-parses, with the begin marker unmoved —
 //! a property the tests below pin.
@@ -113,9 +113,9 @@
 //!   `E_CONTENT_RESERVED` check — whose exact line rule is that
 //!   task's decision (D-062 notes the same for `classify_line`).
 //!
-//! [`creation_marker_line`]: crate::marker::creation_marker_line
+//! [`creation_marker_line`]: crate::creation_marker::creation_marker_line
 
-use crate::markers::{self, MarkerSpan, MarkersError};
+use crate::block_markers::{self, MarkerSpan, MarkersError};
 
 /// Assembles a scheme-B target file's new content (spec §7.5, ALG-031).
 ///
@@ -123,7 +123,7 @@ use crate::markers::{self, MarkerSpan, MarkersError};
 /// `E_NOT_UTF8` check runs upstream, on the raw bytes), `managed` the
 /// project's built body ([`build_body`](crate::body::build_body)
 /// output), `marker_line` the formatted creation marker
-/// ([`creation_marker_line`](crate::marker::creation_marker_line),
+/// ([`creation_marker_line`](crate::creation_marker::creation_marker_line),
 /// ALG-032 — a single line, no break). The marker pair is looked up
 /// afresh; a file that breaks any §7.5 rule returns its
 /// [`MarkersError`] unchanged for the pipeline to map to
@@ -149,7 +149,7 @@ use crate::markers::{self, MarkerSpan, MarkersError};
 /// );
 /// ```
 pub fn assemble(content: &str, managed: &str, marker_line: &str) -> Result<String, MarkersError> {
-    let span = markers::parse(content)?;
+    let span = block_markers::parse(content)?;
     Ok(splice(content, &span, managed, marker_line))
 }
 
@@ -159,7 +159,7 @@ pub fn assemble(content: &str, managed: &str, marker_line: &str) -> Result<Strin
 /// This is [`assemble`] without the parse: `span` is trusted — a
 /// hand-built or mismatched span slices `content` where
 /// its offsets point (or panics past its end), while a span from
-/// [`markers::parse`] over this same `content` is always safe. The
+/// [`block_markers::parse`] over this same `content` is always safe. The
 /// dominant line-break style is counted over the splice's preserved
 /// outside — `content[..span.managed_start]` and
 /// `content[span.managed_end..]` — not the whole file: the replaced
@@ -170,20 +170,20 @@ pub fn assemble(content: &str, managed: &str, marker_line: &str) -> Result<Strin
 ///
 /// Panics if `marker_line` contains a line break — the marker is one
 /// line by contract
-/// ([`creation_marker_line`](crate::marker::creation_marker_line)
+/// ([`creation_marker_line`](crate::creation_marker::creation_marker_line)
 /// never emits one), and a broken one would glue the managed block to
 /// the end marker (the check is a release `assert!`, matching
-/// `marker.rs`'s posture for its own inputs' domains). Slicing panics
+/// `creation_marker.rs`'s posture for its own inputs' domains). Slicing panics
 /// for an out-of-range span are as documented above.
 ///
 /// # Examples
 ///
 /// ```
 /// use eunomia_core::assembly_b::splice;
-/// use eunomia_core::markers;
+/// use eunomia_core::block_markers;
 ///
 /// let file = "Intro.\n<!-- EUNOMIASYNC:BEGIN -->\nOld.\n<!-- EUNOMIASYNC:END -->\n";
-/// let span = markers::parse(file).expect("one pair, in order");
+/// let span = block_markers::parse(file).expect("one pair, in order");
 ///
 /// let written = splice(file, &span, "New body.", "<!-- Created by EunomiaSync … -->");
 /// assert_eq!(
@@ -350,7 +350,7 @@ fn block_without_marker(managed: &str, style: Terminator) -> String {
 /// # Panics
 ///
 /// Slices `content` at `span`'s offsets the way [`splice`] does: a
-/// span from [`markers::parse`](crate::markers::parse) over this
+/// span from [`block_markers::parse`](crate::block_markers::parse) over this
 /// same `content` is always safe, while a hand-built or mismatched
 /// span panics (or slices the wrong bytes) — [`splice`]'s own trust
 /// contract.
@@ -359,10 +359,10 @@ fn block_without_marker(managed: &str, style: Terminator) -> String {
 ///
 /// ```
 /// use eunomia_core::assembly_b::markerless_block;
-/// use eunomia_core::markers;
+/// use eunomia_core::block_markers;
 ///
 /// let file = "Intro.\n<!-- EUNOMIASYNC:BEGIN -->\nOld.\n<!-- EUNOMIASYNC:END -->\n";
-/// let span = markers::parse(file).expect("one pair, in order");
+/// let span = block_markers::parse(file).expect("one pair, in order");
 ///
 /// // The block the splice would write, minus the marker line: the
 /// // managed text in the file's style plus the blank line before the
@@ -383,8 +383,8 @@ pub fn markerless_block(content: &str, span: &MarkerSpan, managed: &str) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block_markers::{self, MarkersError};
     use crate::compare::contents_match;
-    use crate::markers::{self, MarkersError};
 
     /// The ALG-032 / D-23 example marker, verbatim — the pipeline's
     /// one-per-run input in miniature.
@@ -396,8 +396,8 @@ mod tests {
     /// spans' offsets differ — the block between them is replaced —
     /// so slicing the output at the input's offsets would be wrong.)
     fn outside_survives(input: &str, output: &str) {
-        let before = markers::parse(input).expect("the input has one pair");
-        let after = markers::parse(output).expect("the output has one pair");
+        let before = block_markers::parse(input).expect("the input has one pair");
+        let after = block_markers::parse(output).expect("the output has one pair");
         assert_eq!(
             &output[..after.managed_start],
             &input[..before.managed_start],
@@ -413,8 +413,8 @@ mod tests {
     /// Every write must leave a file its own parser accepts, with the
     /// begin marker unmoved (ALG-031 / D-062).
     fn reparses_with_moved_end(input: &str, output: &str, expected_end_line: usize) {
-        let before = markers::parse(input).expect("the input has one pair");
-        let after = markers::parse(output).expect("a written file re-parses");
+        let before = block_markers::parse(input).expect("the input has one pair");
+        let after = block_markers::parse(output).expect("a written file re-parses");
         assert_eq!(after.begin_line, before.begin_line);
         assert_eq!(after.end_line, expected_end_line);
     }
@@ -753,7 +753,7 @@ mod tests {
         let input = "Intro.\n<!-- EUNOMIASYNC:BEGIN -->\nOld.\n<!-- EUNOMIASYNC:END -->\n";
         let output = assemble(input, "New body.", MARKER).expect("valid pair");
 
-        let span = markers::parse(&output).expect("the written file re-parses");
+        let span = block_markers::parse(&output).expect("the written file re-parses");
         assert_eq!(span.managed(&output), format!("New body.\n\n{MARKER}\n"));
     }
 
@@ -771,7 +771,7 @@ mod tests {
         // managed-end break and ALG-030's empty line before the
         // (absent) marker. An LF file takes the LF shape.
         let lf = "Intro.\n<!-- EUNOMIASYNC:BEGIN -->\nOld.\n<!-- EUNOMIASYNC:END -->\n";
-        let span = markers::parse(lf).expect("valid pair");
+        let span = block_markers::parse(lf).expect("valid pair");
         assert_eq!(markerless_block(lf, &span, "New body."), "New body.\n\n");
         // A multi-line managed text rejoins in the style, and one
         // trailing break it arrives with is absorbed, not doubled.
@@ -792,14 +792,14 @@ mod tests {
         // actually write, or an app-written CRLF file would never
         // read back as its own build).
         let crlf = "Intro.\r\n<!-- EUNOMIASYNC:BEGIN -->\r\nOld.\r\n<!-- EUNOMIASYNC:END -->\r\n";
-        let span = markers::parse(crlf).expect("valid pair");
+        let span = block_markers::parse(crlf).expect("valid pair");
         assert_eq!(
             markerless_block(crlf, &span, "New body."),
             "New body.\r\n\r\n"
         );
 
         let tie = "A\r\nB\r\n<!-- EUNOMIASYNC:BEGIN -->\nOld.\n<!-- EUNOMIASYNC:END -->\n";
-        let span = markers::parse(tie).expect("valid pair");
+        let span = block_markers::parse(tie).expect("valid pair");
         // The outside is a genuine tie — two CRLF (head) against two
         // LF (the begin line's own, the end line's) — so this pins
         // the tie arm at the seam itself: CRLF must win only when
@@ -818,7 +818,7 @@ mod tests {
         let file = format!(
             "Intro.\n<!-- EUNOMIASYNC:BEGIN -->\nBody.\n\n{old_stamp}\n<!-- EUNOMIASYNC:END -->\nTail.\n"
         );
-        let span = markers::parse(&file).expect("valid pair");
+        let span = block_markers::parse(&file).expect("valid pair");
         let block = markerless_block(&file, &span, "Body.");
         let region = &file.as_bytes()[span.managed_start..span.managed_end];
         assert!(contents_match(region, &block));

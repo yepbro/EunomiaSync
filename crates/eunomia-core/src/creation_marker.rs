@@ -81,7 +81,7 @@ pub(crate) const MAX_OFFSET_MINUTES: u32 = 24 * 60;
 /// # Examples
 ///
 /// ```
-/// use eunomia_core::marker::MarkerTime;
+/// use eunomia_core::creation_marker::MarkerTime;
 ///
 /// // The ALG-032 example instant: 2026-11-17 14:03:22 local.
 /// let time = MarkerTime {
@@ -187,7 +187,7 @@ pub(crate) fn assert_civil_domain(time: MarkerTime) {
 /// # Examples
 ///
 /// ```
-/// use eunomia_core::marker::{creation_marker_line, MarkerTime};
+/// use eunomia_core::creation_marker::{creation_marker_line, MarkerTime};
 ///
 /// let time = MarkerTime {
 ///     year: 2026,

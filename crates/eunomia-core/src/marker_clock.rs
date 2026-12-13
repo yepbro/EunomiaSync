@@ -3,7 +3,7 @@
 //! ALG-032 says the marker's time "is taken once per run, at the start of
 //! the write phase, and is the same for all projects". This module is
 //! that taking: it resolves one instant against one time zone and hands
-//! the result to [`marker::creation_marker_line`], which owns the line's
+//! the result to [`creation_marker_line`], which owns the line's
 //! exact format (D-061). The split is deliberate — the formatter stays
 //! pure and clock-free, this module is the only place the app touches a
 //! clock for the marker, so "same marker for every file of the run" is
@@ -58,9 +58,9 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::backup_name::BackupTime;
-use crate::marker::MAX_OFFSET_MINUTES;
-use crate::marker::MarkerTime;
-use crate::marker::creation_marker_line;
+use crate::creation_marker::MAX_OFFSET_MINUTES;
+use crate::creation_marker::MarkerTime;
+use crate::creation_marker::creation_marker_line;
 
 /// The marker's "now": one instant resolved against one zone (ALG-032).
 ///
@@ -120,7 +120,7 @@ pub struct MarkerClock {
 /// that cannot fit (`i8` is signed; `u8` is not) is a bug, and each
 /// `expect` message names the invariant. The fields' `1..=12`
 /// / `0..=23` … domains are a different layer — checked at format
-/// time by [`crate::marker::assert_civil_domain`] — these guards
+/// time by [`crate::creation_marker::assert_civil_domain`] — these guards
 /// only refuse what cannot fit the target type. Direct
 /// `#[should_panic]` pins exercise each guard with an unfittable
 /// value (impossible for jiff, constructible for the function),
@@ -232,9 +232,9 @@ impl MarkerClock {
     /// year −9999), so `from_instant` accepts an instant whose local
     /// civil year lies outside the template's `1..=9999` —
     /// `from_instant` itself cannot panic (the year fits `i16`), and
-    /// the assert fires here, at format time. Both are marker.rs's
-    /// posture: a value outside the template's own domain is a broken
-    /// invariant, not a data condition.
+    /// the assert fires here, at format time. Both are
+    /// `creation_marker.rs`'s posture: a value outside the template's
+    /// own domain is a broken invariant, not a data condition.
     #[must_use]
     pub fn marker_line(&self) -> String {
         creation_marker_line(self.time, self.iana_zone.as_deref(), self.offset_minutes)
@@ -688,13 +688,13 @@ mod tests {
         assert!(offset.unsigned_abs() <= 24 * 60);
     }
 
-    // ---- the boundary marker.rs pins ----------------------------------------
+    // ---- the boundary creation_marker.rs pins --------------------------------
 
     #[test]
     #[should_panic(expected = "outside ±24:00")]
     fn a_synthetic_beyond_24h_offset_zone_panics_at_the_line() {
         // Offset::constant(25) is legal jiff (domain ±25:59) but
-        // outside the marker's own domain; marker.rs's
+        // outside the marker's own domain; creation_marker.rs's
         // broken-invariant posture applies through the seam. No real
         // IANA zone (±14:00 max) can build this clock.
         let clock = MarkerClock::from_instant(
@@ -877,7 +877,7 @@ mod tests {
 
     #[test]
     fn the_run_guard_passes_exactly_twenty_four_hours_through() {
-        // ±24:00 exactly is inside the marker's domain (marker.rs
+        // ±24:00 exactly is inside the marker's domain (creation_marker.rs
         // formats it; only beyond it panics), so the guard must pass
         // it through untouched — if its `<=` ever regressed to `<`, a
         // legal ±24:00 zone would silently degrade to UTC+00:00, and

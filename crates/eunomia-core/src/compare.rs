@@ -113,7 +113,7 @@ const MARKER_SUFFIX: &[u8] = b" -->";
 ///
 /// ```
 /// use eunomia_core::compare::contents_match;
-/// use eunomia_core::marker::{MarkerTime, creation_marker_line};
+/// use eunomia_core::creation_marker::{MarkerTime, creation_marker_line};
 ///
 /// let time = MarkerTime {
 ///     year: 2026,
@@ -198,8 +198,8 @@ fn is_marker_line(content: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::marker::{MarkerTime, creation_marker_line};
-    use crate::markers::{BEGIN_MARKER, END_MARKER};
+    use crate::block_markers::{BEGIN_MARKER, END_MARKER};
+    use crate::creation_marker::{MarkerTime, creation_marker_line};
 
     /// The §9.2-style managed text the tests build files around.
     const MANAGED: &str = "## Style\n\nBe brief.";

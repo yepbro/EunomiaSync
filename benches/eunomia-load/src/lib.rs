@@ -214,12 +214,12 @@ use rusqlite::Connection;
 use tempfile::TempDir;
 
 use eunomia_core::assembly_b::splice;
-use eunomia_core::backup_name::{BackupTime, target_file_name};
+use eunomia_core::backup_name::BackupTime;
+use eunomia_core::block_markers;
 use eunomia_core::compare::contents_match;
 use eunomia_core::content_build::{AssignmentGroups, BuiltProject, StoredHashes};
-use eunomia_core::marker::{MarkerTime, creation_marker_line};
-use eunomia_core::markers;
-use eunomia_core::project::{BaseName, ProjectId, Scheme};
+use eunomia_core::creation_marker::{MarkerTime, creation_marker_line};
+use eunomia_core::project::{BaseName, ProjectId, Scheme, target_file_name};
 use eunomia_core::snapshot::BuildSnapshot;
 use eunomia_core::target_file::{content_from_managed, markerless_from_managed};
 use eunomia_fs::atomic::{AtomicWriteError, write_target_file_anchored};
@@ -1103,7 +1103,7 @@ impl SyncFixture {
                         stats.skipped += 1;
                         continue;
                     };
-                    let Ok(span) = markers::parse(&text) else {
+                    let Ok(span) = block_markers::parse(&text) else {
                         // E_MARKERS_INVALID: a skip, the others continue.
                         stats.skipped += 1;
                         continue;

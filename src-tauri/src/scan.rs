@@ -1271,7 +1271,7 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
                 // (D-543), so the naming function takes them
                 // directly — the former `probe_target_name`
                 // converter is gone.
-                Path::new(&project.path).join(eunomia_core::backup_name::target_file_name(
+                Path::new(&project.path).join(eunomia_core::project::target_file_name(
                     project.scheme,
                     project.base_name,
                 ))

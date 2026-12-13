@@ -1,13 +1,15 @@
 //! Project-side domain vocabulary (spec §2, §7.5).
 //!
 //! These types describe how a project's target file is written: the
-//! write scheme, the target file base name, and the two extra-file
-//! "read this file" options (spec D-01). They are domain types, not
-//! settings: the §6.5 `default.*` settings and the §6.2 `projects`
-//! columns both speak this vocabulary, but defaults and persistence
-//! belong to `eunomia-store` (`eunomia_store::settings`, DECISIONS.md
-//! D-039) — this crate defines the words, not the storage, and does not
-//! depend on the store crate.
+//! write scheme, the target file base name, the target file name
+//! itself ([`target_file_name`] — §5.7's closed list, T-616/D-606),
+//! and the two extra-file "read this file" options (spec D-01). They
+//! are domain types, not settings: the §6.5 `default.*` settings and
+//! the §6.2 `projects` columns both speak this vocabulary, but
+//! defaults and persistence belong to `eunomia-store`
+//! (`eunomia_store::settings`, DECISIONS.md D-039) — this crate
+//! defines the words, not the storage, and does not depend on the
+//! store crate.
 //!
 //! The closed vocabularies serialize to their canonical database forms:
 //! the `projects.scheme`, `projects.base_name` and `extra_*_position`
@@ -147,13 +149,82 @@ impl BaseName {
     /// `CLAUDE`"). Scheme C derives `<STEM>.project.md` and
     /// `<STEM>.local.md` from it (spec D-20); the `.project.md`
     /// literal's single owner is [`BaseName::project_file_name`]
-    /// (`backup_name.rs`, T-614/D-547).
+    /// (below, D-547/T-614; the home moved here with
+    /// `target_file_name` in D-606).
     #[must_use]
     pub const fn stem(self) -> &'static str {
         match self {
             Self::AgentsMd => "AGENTS",
             Self::ClaudeMd => "CLAUDE",
         }
+    }
+
+    /// The scheme-C project file name (spec D-20):
+    /// `<STEM>.project.md` — the file a scheme-C sync fills with the
+    /// managed snippet instead of editing the main file, and the
+    /// `.project.md` extra file the
+    /// [`extra_files`](crate::extra_files) reading line names.
+    ///
+    /// The one spelling of the two scheme-C literals (D-547, the
+    /// audit's P3-9): [`target_file_name`]'s scheme-C arm and
+    /// [`extra_files::extra_file_lines`](crate::extra_files::extra_file_lines)
+    /// both read this method, so the name a sync writes and the name
+    /// a reading line points at cannot drift apart.
+    ///
+    /// Schemes A and B write the main file — [`BaseName::as_str`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use eunomia_core::project::BaseName;
+    ///
+    /// assert_eq!(BaseName::AgentsMd.project_file_name(), "AGENTS.project.md");
+    /// assert_eq!(BaseName::ClaudeMd.project_file_name(), "CLAUDE.project.md");
+    /// ```
+    #[must_use]
+    pub const fn project_file_name(self) -> &'static str {
+        match self {
+            Self::AgentsMd => "AGENTS.project.md",
+            Self::ClaudeMd => "CLAUDE.project.md",
+        }
+    }
+}
+
+/// The target file name a project's write carries (spec §5.5's
+/// `<file>`; SEC-006: "The target file name is only a value from
+/// the enum").
+///
+/// The closed list of §5.7's watched target files: schemes A and B
+/// write the main file (`AGENTS.md` / `CLAUDE.md`, the [`BaseName`]
+/// literal), scheme C writes `<STEM>.project.md` (D-20: the main
+/// file is not edited) — the scheme-C arm reads
+/// [`BaseName::project_file_name`], the one spelling of those two
+/// literals (D-547). There is no free-form spelling — the name
+/// arrives as two enum values and leaves as one of four literals,
+/// which is what SEC-006's "only a value from the enum" asks the
+/// target path to contain.
+///
+/// The owner of the target path's NAME across the app (T-616's
+/// relocation): the sync, watch, preview and hash call sites read
+/// this one function beside the vocabulary it speaks, and the
+/// backup grammar — the old home, one caller among many — imports
+/// it from here.
+///
+/// # Examples
+///
+/// ```
+/// use eunomia_core::project::{BaseName, Scheme, target_file_name};
+///
+/// assert_eq!(target_file_name(Scheme::A, BaseName::AgentsMd), "AGENTS.md");
+/// assert_eq!(target_file_name(Scheme::B, BaseName::ClaudeMd), "CLAUDE.md");
+/// assert_eq!(target_file_name(Scheme::C, BaseName::AgentsMd), "AGENTS.project.md");
+/// assert_eq!(target_file_name(Scheme::C, BaseName::ClaudeMd), "CLAUDE.project.md");
+/// ```
+#[must_use]
+pub fn target_file_name(scheme: Scheme, base_name: BaseName) -> &'static str {
+    match scheme {
+        Scheme::A | Scheme::B => base_name.as_str(),
+        Scheme::C => base_name.project_file_name(),
     }
 }
 
@@ -471,6 +542,24 @@ mod tests {
         }
         assert!(serde_json::from_str::<BaseName>("\"agents.md\"").is_err());
         assert!(serde_json::from_str::<BaseName>("\"GEMINI.md\"").is_err());
+    }
+
+    #[test]
+    fn target_file_name_maps_every_scheme_and_base_pair() {
+        // §5.7's watched files, as the four literals: A and B write
+        // the main file, C writes <STEM>.project.md (D-20).
+        assert_eq!(target_file_name(Scheme::A, BaseName::AgentsMd), "AGENTS.md");
+        assert_eq!(target_file_name(Scheme::A, BaseName::ClaudeMd), "CLAUDE.md");
+        assert_eq!(target_file_name(Scheme::B, BaseName::AgentsMd), "AGENTS.md");
+        assert_eq!(target_file_name(Scheme::B, BaseName::ClaudeMd), "CLAUDE.md");
+        assert_eq!(
+            target_file_name(Scheme::C, BaseName::AgentsMd),
+            "AGENTS.project.md"
+        );
+        assert_eq!(
+            target_file_name(Scheme::C, BaseName::ClaudeMd),
+            "CLAUDE.project.md"
+        );
     }
 
     #[test]

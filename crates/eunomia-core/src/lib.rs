@@ -39,7 +39,7 @@
 //! ## Modules
 //!
 //! - [`project`] — the project write vocabulary: scheme, base name,
-//!   extra files, palette color
+//!   the target file name, extra files, palette color
 //! - [`library`] — library items: instructions, headings, variants
 //! - [`assignment`] — the project ↔ instruction ↔ variant link
 //! - [`snapshot`] — the immutable build snapshot (ALG-001)
@@ -77,12 +77,17 @@
 //! - [`dirty`] — the DB-021 dirty predicate: build hash vs stored
 //! - [`extra_files`] — scheme-A extra-file reading lines,
 //!   position-split
-//! - [`hash`] — the DB-020 build hash (SHA-256)
-//! - [`marker`] — the creation-marker line format (ALG-032)
+//! - [`hash`] — the DB-020 build hash (SHA-256): the framed,
+//!   versioned formula only; the plain digest is [`digest`]'s
+//! - [`digest`] — the plain SHA-256 byte-stream digest
+//!   ([`Sha256Hex`](digest::Sha256Hex)) behind BKP-010's file
+//!   checks: `eunomia-fs`'s file hasher, `sha2` kept core-internal
+//!   (D-017)
+//! - [`creation_marker`] — the creation-marker line format (ALG-032)
 //! - [`marker_clock`] — the once-per-run clock seam: instant + zone
 //!   capture (the D-104 environment-read exemption)
-//! - [`markers`] — the Scheme-B marker parser: finds exactly one
-//!   BEGIN/END marker pair
+//! - [`block_markers`] — the Scheme-B marker parser: finds
+//!   exactly one BEGIN/END marker pair
 //! - [`target_file`] — the ALG-030 managed-text seam and the
 //!   whole-file content for schemes A and C
 //! - [`version_snapshot`] — the ALG-070 version snapshots of
@@ -91,10 +96,13 @@
 pub mod assembly_b;
 pub mod assignment;
 pub mod backup_name;
+pub mod block_markers;
 pub mod body;
 pub mod color_pick;
 pub mod compare;
 pub mod content_build;
+pub mod creation_marker;
+pub mod digest;
 pub mod dirty;
 pub mod extra_files;
 pub mod gaps;
@@ -103,9 +111,7 @@ pub mod heading_range;
 pub mod levels;
 pub mod library;
 pub mod library_validators;
-pub mod marker;
 pub mod marker_clock;
-pub mod markers;
 pub mod normalize;
 pub mod project;
 pub mod project_validators;

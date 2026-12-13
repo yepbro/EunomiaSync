@@ -982,7 +982,7 @@ mod tests {
     //! its mock app harness.
 
     use super::*;
-    use eunomia_core::marker::MarkerTime;
+    use eunomia_core::creation_marker::MarkerTime;
 
     /// A fixed run instant — 2026-11-21T10:30:00.123Z.
     fn fixed_now() -> Timestamp {

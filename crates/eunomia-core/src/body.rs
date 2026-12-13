@@ -1042,7 +1042,7 @@ mod tests {
     // ---- per-project scoping ------------------------------------------------
 
     #[test]
-    fn two_projects_each_build_their_own_selected_variants() {
+    fn two_projects_each_build_their_own_assigned_targets() {
         // One instruction, two variants; each project picks another
         // one, and one project also gets an instruction the other does
         // not.

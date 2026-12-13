@@ -25,7 +25,7 @@
 //! extra-file reading lines
 //! ([`extra_files::extra_file_lines`](crate::extra_files::extra_file_lines))
 //! and the creation-marker line
-//! ([`marker::creation_marker_line`](crate::marker::creation_marker_line))
+//! ([`creation_marker_line`](crate::creation_marker::creation_marker_line))
 //! — into the exact content a sync writes to the target file of a
 //! scheme-A or scheme-C project (ALG-030, verbatim):
 //!
@@ -124,7 +124,7 @@ use crate::project::Scheme;
 /// ([`extra_file_lines`](crate::extra_files::extra_file_lines)
 /// output — spliced in under scheme A only, ignored under scheme C
 /// even when non-empty); `marker_line` the ready creation-marker line
-/// ([`creation_marker_line`](crate::marker::creation_marker_line)
+/// ([`creation_marker_line`](crate::creation_marker::creation_marker_line)
 /// output — used verbatim, never formatted here). The result is the
 /// exact file content, D-22 discipline throughout: UTF-8 without
 /// BOM, LF line breaks, ending with exactly one line break.
@@ -153,7 +153,7 @@ use crate::project::Scheme;
 /// contains a line break, or when `body` starts or ends with a line
 /// break: the crate's broken-invariant posture (DECISIONS.md D-061)
 /// — the marker arrives from
-/// [`creation_marker_line`](crate::marker::creation_marker_line) and
+/// [`creation_marker_line`](crate::creation_marker::creation_marker_line) and
 /// the body from [`build_body`](crate::body::build_body), which
 /// guarantee those shapes, so each marks a miswired caller, not a
 /// data condition.

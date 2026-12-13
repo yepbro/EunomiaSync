@@ -20,7 +20,7 @@
 //!   (SYS-007), tolerant of unwatchable roots.
 //! - This module owns the semantics: WHICH files (active + available
 //!   projects, one file per project through
-//!   [`eunomia_core::backup_name::target_file_name`] — §5.7's closed
+//!   [`eunomia_core::project::target_file_name`] — §5.7's closed
 //!   list, D-080's reading: A|B → `AGENTS.md`/`CLAUDE.md`, C →
 //!   `<STEM>.project.md`), watched and read at their RESOLVED path
 //!   (§9.4 preflight step 2: a symlinked `CLAUDE.md` resolving to
@@ -244,11 +244,11 @@ use tauri_specta::Event;
 
 use eunomia_core::assembly_b::markerless_block;
 use eunomia_core::assignment::Assignment;
-use eunomia_core::backup_name::target_file_name;
+use eunomia_core::block_markers::parse as parse_markers;
 use eunomia_core::compare::contents_match;
 use eunomia_core::extra_files::{ExtraFileLines, extra_file_lines};
-use eunomia_core::markers::parse as parse_markers;
 use eunomia_core::project::Scheme;
+use eunomia_core::project::target_file_name;
 use eunomia_core::snapshot::{BuildSnapshot, SnapshotProject};
 use eunomia_core::target_file::{managed_text, markerless_from_managed};
 use eunomia_fs::paths::{TargetPathError, resolve_target_path};
@@ -2120,11 +2120,11 @@ mod tests {
 
     use super::*;
     use eunomia_core::assignment::AssignmentTarget;
+    use eunomia_core::creation_marker::{MarkerTime, creation_marker_line};
     use eunomia_core::extra_files::ExtraFileLines;
     use eunomia_core::library::{
         Instruction, InstructionState, ItemId, LibraryItem, Variant, VariantId,
     };
-    use eunomia_core::marker::{MarkerTime, creation_marker_line};
     use eunomia_core::project::{
         BaseName, ExtraFile, ExtraFilePosition, ProjectId, ProjectWriteSettings,
     };
@@ -4690,7 +4690,7 @@ mod tests {
     /// A scheme-B file exactly as a sync leaves it: outside text,
     /// markers, the managed block with the marker at its end.
     fn b_file(outside: &str, body: &str, marker: &str) -> String {
-        use eunomia_core::markers::{BEGIN_MARKER, END_MARKER};
+        use eunomia_core::block_markers::{BEGIN_MARKER, END_MARKER};
         let inside = if body.is_empty() {
             format!("{marker}\n")
         } else {

@@ -43,7 +43,7 @@ use std::time::SystemTime;
 use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
-use eunomia_core::hash::Sha256Hex;
+use eunomia_core::digest::Sha256Hex;
 use eunomia_core::marker_clock::MarkerClock;
 use eunomia_store::projects::NewProject;
 use eunomia_store::settings::BaseName;

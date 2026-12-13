@@ -1185,7 +1185,8 @@ impl TargetPath {
 /// canonical form, so a root behind a symlinked ancestor — on macOS
 /// every temp fixture, `/var/…` = `/private/var/…` — cannot turn a
 /// legitimate target into a false OutsideRoot). `file_name` is a
-/// single ordinary file-name component from [`target_file_name`]
+/// single ordinary file-name component from
+/// [`target_file_name`](eunomia_core::project::target_file_name)
 /// (§5.7; SEC-006: names never come from free-form strings). The
 /// containment check nevertheless runs on the FINAL write path
 /// whatever produced it — PHYSICALLY, not lexically: every branch

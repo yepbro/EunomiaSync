@@ -81,7 +81,7 @@ pub mod write_access;
 
 use std::io::{self, Read};
 
-use eunomia_core::hash::Sha256Hex;
+use eunomia_core::digest::Sha256Hex;
 
 /// The read chunk of the crate's streaming digest loop: 64 KiB, the
 /// size every digest site used before the loop consolidated

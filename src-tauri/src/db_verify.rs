@@ -533,7 +533,7 @@ fn db_015(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
 /// inside a line is legal text). Linear in the stored bytes; only
 /// candidate rows cross the SQL/Rust boundary.
 fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Error> {
-    use eunomia_core::markers::{BEGIN_MARKER, END_MARKER, MarkerLine};
+    use eunomia_core::block_markers::{BEGIN_MARKER, END_MARKER, MarkerLine};
     use eunomia_core::normalize;
 
     /// The exact reserved-line predicate, shared by both tables: the
@@ -550,7 +550,7 @@ fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
     // The `classify_line` half of the oracle, keeping the literal for
     // the report (a D-19 constant, never stored text).
     fn classify(line: &str) -> Option<&'static str> {
-        match eunomia_core::markers::classify_line(line) {
+        match eunomia_core::block_markers::classify_line(line) {
             Some(MarkerLine::Begin) => Some(BEGIN_MARKER),
             Some(MarkerLine::End) => Some(END_MARKER),
             None => None,

@@ -192,7 +192,7 @@ impl MarkerSpan {
 /// # Examples
 ///
 /// ```
-/// use eunomia_core::markers::MarkersError;
+/// use eunomia_core::block_markers::MarkersError;
 ///
 /// let error = MarkersError::ReversedOrder { begin_line: 4, end_line: 2 };
 /// assert_eq!(
@@ -256,7 +256,7 @@ pub enum MarkersError {
 /// # Examples
 ///
 /// ```
-/// use eunomia_core::markers::{classify_line, MarkerLine};
+/// use eunomia_core::block_markers::{classify_line, MarkerLine};
 ///
 /// assert_eq!(classify_line("<!-- EUNOMIASYNC:BEGIN -->"), Some(MarkerLine::Begin));
 /// assert_eq!(classify_line("  \t<!-- EUNOMIASYNC:END -->\t\t"), Some(MarkerLine::End));
@@ -289,7 +289,7 @@ pub fn classify_line(line: &str) -> Option<MarkerLine> {
 /// # Examples
 ///
 /// ```
-/// use eunomia_core::markers::{parse, MarkersError};
+/// use eunomia_core::block_markers::{parse, MarkersError};
 ///
 /// let file = "# Project\n\n<!-- EUNOMIASYNC:BEGIN -->\nOld block.\n<!-- EUNOMIASYNC:END -->\n";
 /// let span = parse(file).expect("exactly one pair, in order");

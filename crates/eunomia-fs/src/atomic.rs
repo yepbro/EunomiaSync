@@ -333,7 +333,7 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use eunomia_core::hash::Sha256Hex;
+use eunomia_core::digest::Sha256Hex;
 
 #[cfg(any(test, feature = "fault-injection"))]
 use crate::fault_injection;

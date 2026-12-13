@@ -54,7 +54,7 @@
 use std::path::{Path, PathBuf};
 
 use eunomia_core::backup_name::{backup_os_path, export_suggested_name};
-use eunomia_core::hash::Sha256Hex;
+use eunomia_core::digest::Sha256Hex;
 use eunomia_store::backup_records::{BackupRecord, BackupRecordStatus, get, list_for_project};
 use serde::{Deserialize, Serialize};
 use specta::Type;

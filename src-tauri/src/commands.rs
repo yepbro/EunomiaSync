@@ -1977,7 +1977,7 @@ pub(crate) async fn project_add_manual_impl<R: Runtime>(
             // project stays registered whatever the verdict. The row's
             // write settings are core's own types (D-543), so
             // `target_file_name` takes them directly.
-            let target = probe_root.join(eunomia_core::backup_name::target_file_name(
+            let target = probe_root.join(eunomia_core::project::target_file_name(
                 project.scheme,
                 project.base_name,
             ));
