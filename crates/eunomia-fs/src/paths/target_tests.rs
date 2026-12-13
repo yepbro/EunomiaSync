@@ -33,6 +33,7 @@ use std::error::Error as _;
 use tempfile::TempDir;
 
 use crate::paths::canonicalize;
+#[cfg(unix)]
 use crate::paths::test_util::{running_as_root_is_untestable, symlink_or_report_untestable};
 
 #[test]

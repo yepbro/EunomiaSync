@@ -211,7 +211,9 @@ mod tests {
     use std::error::Error as _;
     use tempfile::TempDir;
 
-    use crate::paths::test_util::{repo_with_git_entry, running_as_root_is_untestable};
+    use crate::paths::test_util::repo_with_git_entry;
+    #[cfg(unix)]
+    use crate::paths::test_util::running_as_root_is_untestable;
 
     #[test]
     fn a_folder_with_a_git_directory_is_available() {

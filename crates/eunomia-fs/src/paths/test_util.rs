@@ -7,6 +7,7 @@
 #![allow(clippy::print_stderr)] // fixture skip-notices print deliberately
 
 use std::fs;
+#[cfg(unix)]
 use std::io;
 use std::path::Path;
 

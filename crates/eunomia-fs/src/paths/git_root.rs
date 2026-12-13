@@ -301,9 +301,9 @@ mod tests {
     use std::error::Error as _;
     use tempfile::TempDir;
 
-    use crate::paths::test_util::{
-        repo_with_git_entry, running_as_root_is_untestable, symlink_or_report_untestable,
-    };
+    use crate::paths::test_util::repo_with_git_entry;
+    #[cfg(unix)]
+    use crate::paths::test_util::{running_as_root_is_untestable, symlink_or_report_untestable};
 
     #[test]
     fn the_chosen_folder_that_is_the_root_is_returned_canonicalized() {

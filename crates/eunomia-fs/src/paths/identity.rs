@@ -534,7 +534,14 @@ mod tests {
     use std::fs;
     use tempfile::TempDir;
 
-    use crate::paths::test_util::{repo_with_git_entry, symlink_or_report_untestable};
+    // The gate follows the consumer, not the helper: identity's only
+    // use of repo_with_git_entry is the Linux-gated non-UTF-8 fixture
+    // below, so a plain #[cfg(unix)] import would warn unused on
+    // macOS (where that fixture does not exist).
+    #[cfg(target_os = "linux")]
+    use crate::paths::test_util::repo_with_git_entry;
+    #[cfg(unix)]
+    use crate::paths::test_util::symlink_or_report_untestable;
 
     #[test]
     fn canonicalize_resolves_dotted_paths_to_the_same_absolute_form() {
