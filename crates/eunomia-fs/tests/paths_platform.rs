@@ -1,7 +1,7 @@
 //! Platform matrix tests for project-path identity (task T-070,
 //! docs/spec.md 12.1/15.3, NFR-001…003): the DB-030/DB-031 behavior
 //! of `paths` exercised against each platform's REAL filesystem —
-//! the facts the pure rule tests inside `src/paths.rs` cannot see.
+//! the facts the pure rule tests inside `src/paths/identity.rs` cannot see.
 //!
 //! Groups:
 //!

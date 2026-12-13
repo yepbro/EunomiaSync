@@ -140,37 +140,6 @@
 //! emitting a Repository event (the pinned test below), so the
 //! `Result` the functions answer exists for events from other
 //! sources, not for walk-driven consumers.
-//!
-//! # Testing plan
-//!
-//! Everything goes through the public API. The acceptance pair is
-//! end-to-end: a real fixture (two repositories plus a nested one)
-//! scanned twice through
-//! [`scan_repositories`](crate::scan::scan_repositories) — first
-//! against an empty registry (everything `new`), then against one
-//! built from the first scan's keys the way the command layer will
-//! build it from the store — and the second pass classifies every
-//! repository `known`, none `new` (PRJ-006: scanning again creates
-//! no duplicates), with the harvested keys pinned distinct,
-//! name-bearing and separator-clean so a degenerate key function
-//! cannot pass the pair. Each registry set gives its class; the
-//! priority pins are separate tests (active wins over both others;
-//! an archived project still present in the exclusions stays
-//! `archived` — the PRJ-017 coexistence). Alias spellings (doubled
-//! separator, trailing slash; NFC/NFD under a folding rule — the
-//! cross-module premise re-stated where the classifier consumes
-//! it) collapse to one key and one class; classification touches no
-//! filesystem (a missing path classifies by its text key); a scan
-//! rooted at a SYMLINK against the canonical registry classifies
-//! `new` — the documented failure mode that makes the caller's
-//! canonical-root obligation real; the D-086 addendum's pipeline
-//! pin — a real non-UTF-8 repository (Linux fixture) arrives as a
-//! `NotUtf8` skip and classifies NOTHING, even against a registry
-//! holding the lossy spelling's key, so no classified result can be
-//! lossy-known; duplicates inside a set are
-//! harmless; every [`SkipReason`] passes through with its OS code
-//! intact and its path readable through the envelope's `path()`;
-//! and a plain directory passes through unclassified.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -549,6 +518,40 @@ pub fn classify_entry<'a>(
 
 #[cfg(test)]
 mod tests {
+    //! # Testing plan
+    //!
+    //! (Moved from the module-level docs by the T-620 split, so the
+    //! plan sits next to the tests it describes.)
+    //!
+    //! Everything goes through the public API. The acceptance pair is
+    //! end-to-end: a real fixture (two repositories plus a nested one)
+    //! scanned twice through
+    //! [`scan_repositories`](crate::scan::scan_repositories) — first
+    //! against an empty registry (everything `new`), then against one
+    //! built from the first scan's keys the way the command layer will
+    //! build it from the store — and the second pass classifies every
+    //! repository `known`, none `new` (PRJ-006: scanning again creates
+    //! no duplicates), with the harvested keys pinned distinct,
+    //! name-bearing and separator-clean so a degenerate key function
+    //! cannot pass the pair. Each registry set gives its class; the
+    //! priority pins are separate tests (active wins over both others;
+    //! an archived project still present in the exclusions stays
+    //! `archived` — the PRJ-017 coexistence). Alias spellings (doubled
+    //! separator, trailing slash; NFC/NFD under a folding rule — the
+    //! cross-module premise re-stated where the classifier consumes
+    //! it) collapse to one key and one class; classification touches no
+    //! filesystem (a missing path classifies by its text key); a scan
+    //! rooted at a SYMLINK against the canonical registry classifies
+    //! `new` — the documented failure mode that makes the caller's
+    //! canonical-root obligation real; the D-086 addendum's pipeline
+    //! pin — a real non-UTF-8 repository (Linux fixture) arrives as a
+    //! `NotUtf8` skip and classifies NOTHING, even against a registry
+    //! holding the lossy spelling's key, so no classified result can be
+    //! lossy-known; duplicates inside a set are
+    //! harmless; every [`SkipReason`] passes through with its OS code
+    //! intact and its path readable through the envelope's `path()`;
+    //! and a plain directory passes through unclassified.
+
     use super::*;
     use crate::scan::{CancelToken, ScanOptions, scan_repositories};
     use std::io;
@@ -846,7 +849,7 @@ mod tests {
     fn folded_spellings_share_one_class_under_folding_rules() {
         // A doc-pin of the cross-module claim where the classifier
         // consumes it: the folding rules (Windows/macOS, DB-030 —
-        // the rule's own battery lives in `paths.rs`) collapse NFC
+        // the rule's own battery lives in `paths/identity.rs`) collapse NFC
         // and NFD spellings of one name into one key, and ONE KEY
         // MEANS ONE CLASS through this module's lookup. Run at the
         // key level with the rule fed explicitly so the property is
@@ -856,7 +859,7 @@ mod tests {
         let nfd = paths::path_key_with_rule("/srv/cafe\u{301}", paths::PathKeyRule::MacOs);
         assert_eq!(
             nfc, nfd,
-            "the premise, pinned in paths.rs: the folding rule collapses the spellings"
+            "the premise, pinned in paths/identity.rs: the folding rule collapses the spellings"
         );
 
         let registry = ScanRegistry::new(&[], &[], &[nfd]);

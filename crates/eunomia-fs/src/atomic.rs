@@ -278,55 +278,6 @@
 //! authority) and the handle binding after it — its mid-write swaps
 //! land in the entry-open directory, never a later pathname
 //! resolution.
-//!
-//! # Testing plan
-//!
-//! Colocated tests over real temporary directories drive the public
-//! entries; the one exception is the failing-probe seam (D-533): the
-//! override cannot express a FAILED probe, so the ERR-003 pins call
-//! the private `write_with_anchor` with a failing closure. Failures
-//! at each pipeline step are injected through
-//! the crate's fault-injection module (spec 15.1's "failure points
-//! in `fs`": `fault_injection`, compiled for `cfg(test)` and for the
-//! non-default `fault-injection` feature — the pause and override
-//! points of T-069 live there too), so the cleanup paths run in the
-//! production code under test. The
-//! battery: the new-file and overwrite happy paths against the FIPS
-//! "abc" oracle, the empty write, the mode copy (Unix), the
-//! disk-full shortage/exact-boundary/probe-failure decisions with a
-//! substituted source, no-space kinds (`ENOSPC` and the quota twin
-//! `EDQUOT`, D-554) mapped to `E_DISK_FULL`, a failure at
-//! EVERY step leaving the original intact and the staging file
-//! removed (or the refusal carried), the refused cleanup, the digest
-//! check catching a corrupted settled file (it reads the disk, not
-//! the buffer), token collision retry and exhaustion, the missing
-//! folder and degenerate target shapes, the caller-side symlink
-//! resolution keeping the link (T-F6's shape), and the error contract
-//! (Display, source chain, OS codes). The anchored entry's battery
-//! (D-364): the swap regression through both pause points — the root
-//! swapped for an external symlink between preflight and the write
-//! refuses typed at the anchor with the external file untouched, and
-//! the same swap AFTER staging lands the write in the moved verified
-//! directory (the external file untouched, the success shape of the
-//! binding) — plus the relative-target contract refusal, the anchored
-//! happy path, the Windows guard's pure comparison (Linux-run), and
-//! the no-follow mode copy's default-mode pin. The Windows lock retries
-//! (§9.5 step 4) run at three levels: mechanics tests against the
-//! retry loop itself (injected `ERROR_SHARING_VIOLATION` /
-//! `ERROR_ACCESS_DENIED` refusals and a recording clock pin the
-//! 100/300/900 ms schedule, the attempt count and the
-//! non-lock-refusal exits — no real sleeping anywhere), pipeline
-//! tests through a simulated locked replace driving the SAME loop
-//! (the typed `E_FILE_LOCKED` refusal, the staging cleanup and the
-//! intact original run on the Linux legs), and one real Windows test
-//! holding the target open without `FILE_SHARE_DELETE` (T-F8's
-//! editor shape, on the CI Windows leg). The streaming primitive's
-//! battery (D-557): the stage→drop window (an unpublished
-//! `StagingFile` removes its file and leaves the target untouched),
-//! the injected `TempCreate`/`Replace`/`DirSync` refusals through
-//! the SAME fault points the pipeline uses, the no-clobber arm's
-//! `NameTaken`/`Published`/failure verdicts, the owner-only
-//! creation arm's mode pin, and the token-uniqueness pin.
 
 use std::fmt;
 use std::fs::File;
@@ -925,7 +876,7 @@ fn open_verified_parent(folder: &Path) -> Result<File, io::Error> {
 /// explains itself in the error alone.
 #[cfg(any(windows, test))]
 fn canonical_parent_chain_matches(folder: &Path) -> Result<(), io::Error> {
-    match crate::paths::canonicalize_raw(folder) {
+    match crate::canonicalize_raw(folder) {
         Ok(canonical) if dunce::simplified(&canonical) == dunce::simplified(folder) => Ok(()),
         // A chain that no longer resolves at all is the same verdict:
         // the tree the preflight verified is not there.
@@ -2515,6 +2466,58 @@ impl std::error::Error for AtomicWriteError {
 
 #[cfg(test)]
 mod tests {
+    //! # Testing plan
+    //!
+    //! (Moved from the module-level docs by the T-620 split, so the
+    //! plan sits next to the tests it describes.)
+    //!
+    //! Colocated tests over real temporary directories drive the public
+    //! entries; the one exception is the failing-probe seam (D-533): the
+    //! override cannot express a FAILED probe, so the ERR-003 pins call
+    //! the private `write_with_anchor` with a failing closure. Failures
+    //! at each pipeline step are injected through
+    //! the crate's fault-injection module (spec 15.1's "failure points
+    //! in `fs`": `fault_injection`, compiled for `cfg(test)` and for the
+    //! non-default `fault-injection` feature — the pause and override
+    //! points of T-069 live there too), so the cleanup paths run in the
+    //! production code under test. The
+    //! battery: the new-file and overwrite happy paths against the FIPS
+    //! "abc" oracle, the empty write, the mode copy (Unix), the
+    //! disk-full shortage/exact-boundary/probe-failure decisions with a
+    //! substituted source, no-space kinds (`ENOSPC` and the quota twin
+    //! `EDQUOT`, D-554) mapped to `E_DISK_FULL`, a failure at
+    //! EVERY step leaving the original intact and the staging file
+    //! removed (or the refusal carried), the refused cleanup, the digest
+    //! check catching a corrupted settled file (it reads the disk, not
+    //! the buffer), token collision retry and exhaustion, the missing
+    //! folder and degenerate target shapes, the caller-side symlink
+    //! resolution keeping the link (T-F6's shape), and the error contract
+    //! (Display, source chain, OS codes). The anchored entry's battery
+    //! (D-364): the swap regression through both pause points — the root
+    //! swapped for an external symlink between preflight and the write
+    //! refuses typed at the anchor with the external file untouched, and
+    //! the same swap AFTER staging lands the write in the moved verified
+    //! directory (the external file untouched, the success shape of the
+    //! binding) — plus the relative-target contract refusal, the anchored
+    //! happy path, the Windows guard's pure comparison (Linux-run), and
+    //! the no-follow mode copy's default-mode pin. The Windows lock retries
+    //! (§9.5 step 4) run at three levels: mechanics tests against the
+    //! retry loop itself (injected `ERROR_SHARING_VIOLATION` /
+    //! `ERROR_ACCESS_DENIED` refusals and a recording clock pin the
+    //! 100/300/900 ms schedule, the attempt count and the
+    //! non-lock-refusal exits — no real sleeping anywhere), pipeline
+    //! tests through a simulated locked replace driving the SAME loop
+    //! (the typed `E_FILE_LOCKED` refusal, the staging cleanup and the
+    //! intact original run on the Linux legs), and one real Windows test
+    //! holding the target open without `FILE_SHARE_DELETE` (T-F8's
+    //! editor shape, on the CI Windows leg). The streaming primitive's
+    //! battery (D-557): the stage→drop window (an unpublished
+    //! `StagingFile` removes its file and leaves the target untouched),
+    //! the injected `TempCreate`/`Replace`/`DirSync` refusals through
+    //! the SAME fault points the pipeline uses, the no-clobber arm's
+    //! `NameTaken`/`Published`/failure verdicts, the owner-only
+    //! creation arm's mode pin, and the token-uniqueness pin.
+
     #![allow(clippy::print_stderr)] // test skip-notices and benchmark timings print deliberately
 
     use std::cell::RefCell;
@@ -4791,8 +4794,8 @@ mod tests {
         // The handed form: preflight's canonical answer (what the
         // production guard receives) — built with the project's own
         // canonicalizer, not std's twin (rule 3).
-        let canonical = crate::paths::canonicalize_raw(&verified)
-            .expect("the fixture folder must canonicalize");
+        let canonical =
+            crate::canonicalize_raw(&verified).expect("the fixture folder must canonicalize");
 
         canonical_parent_chain_matches(&canonical)
             .expect("an intact chain matches its own canonical form");
@@ -4854,7 +4857,7 @@ mod tests {
         // The canonicalizer's own answer (rule 3): the stripped
         // spelling of an under-the-bound folder.
         let stripped =
-            crate::paths::canonicalize_raw(&folder).expect("the fixture folder must canonicalize");
+            crate::canonicalize_raw(&folder).expect("the fixture folder must canonicalize");
         // The verbatim twin: the spelling the resolver hands the
         // guard when the TARGET crosses the strip bound (dunce's own
         // duality — strip under the bound, keep verbatim past it).

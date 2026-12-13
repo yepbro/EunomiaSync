@@ -97603,3 +97603,125 @@ falsifiable evidence is the environmental mutation probe (oracle 3),
 whose log is referenced above. Oracles re-run green on the amended
 tree: `pnpm run lint:workflows` 0, delivery tests 13/13,
 `pnpm run format:check` 0, `cargo fmt --all -- --check` 0.
+
+### D-608 — T-620: paths.rs splits into four concern modules behind the unchanged `paths` public surface; canonicalize_raw moves to the crate root; every # Testing plan sits with its tests — 2026-12-13
+
+Source: audit 2026-12-10 REPORT.md (part-2 P3-7), card T-620 (dev-cycle
+window 2026-12-13).
+
+Problem: `crates/eunomia-fs/src/paths.rs` was one 4 192-line file (the
+card's 3 957 predates several landings) holding four independent
+concerns with no shared private state — availability, identity
+(canonicalize/path_key), git-root lookup, target resolution — each
+with its own error type; the crate's production half was 59%
+doc-comment; and the `# Testing plan` sections lived in production
+module docs, far from the tests they describe (10 sections on HEAD —
+the card's 9 predates it; paths's own plan described its in-file
+suite and the CI-matrix platform file).
+
+Readings, fixed before any code (rule 1):
+
+1. **Public-path stability.** The card's `paths/{identity,
+availability, git_root, target}.rs` names four FILES, not four
+   public paths: the layout is `src/paths/mod.rs` (the `sync/` house
+   style, T-593/D-565) with PRIVATE submodules re-exported by `pub
+use`, so `eunomia_fs::paths::*` stays byte-stable — zero import
+   changes for the external importers (src-tauri: file_watch, scan,
+   project_register, availability, sync/phase1, project_relink,
+   scan_tests; benches/eunomia-load; this crate's tests/ suites and
+   temp_repos/scan_classify/atomic). The scan's classification half
+   keeps its rule seam: `#[cfg(test)] pub(crate) use identity::
+{PathKeyRule, path_key_with_rule}` (scan_classify's suite feeds
+   the rules on every OS; nothing outside test builds reads them).
+2. **`canonicalize_raw` → crate root** (lib.rs, still `pub(crate)`):
+   the deliberate exception to the paths/ split — its two production
+   consumers are the target resolution AND `atomic`'s Windows anchor
+   guard (D-364: one seam, not a second spelling). atomic.rs's three
+   call sites moved from `crate::paths::canonicalize_raw` to
+   `crate::canonicalize_raw`; the item's doc keeps the D-092/D-364
+   contract and notes the T-620 move.
+3. **CanonicalPath newtype: DECLINED.** `path_key`'s
+   already-canonicalized-input obligation is real (identity.rs's
+   docs, the card's :496-505), but enforcing it in the type means
+   `path_key(&CanonicalPath)`, dragging every external caller
+   (project_register.rs:90, project_relink.rs:192, scan_tests.rs,
+   scan_classify.rs:484, temp_repos.rs:57, the bench crate) beyond
+   the fs crate — beyond the task's shape. A newtype nothing is
+   forced to construct adds no compiler-enforced safety (the
+   primitive-obsession caution); the doc-comment contract stays.
+4. **Shared test helpers** (`running_as_root_is_untestable`,
+   `repo_with_git_entry`, `symlink_or_report_untestable` — each used
+   by three of the four concerns' suites) → `paths/test_util.rs`
+   (`#[cfg(test)] mod`, `pub(super)` items); `fifo_or_panic` stays
+   with target (its only consumer).
+5. **Target's tests in their own file** (`paths/target_tests.rs`,
+   reached by `#[cfg(test)] #[path = "target_tests.rs"] mod tests;`
+   in target.rs): with the tests inlined the module would land at
+   ~1 730 lines — over the card's «крупнейший файл < 1 700 строк» —
+   and `#[path]` is forced anyway because a plain `mod tests;`
+   resolves to `paths/target/tests.rs`, which the ROOT .gitignore's
+   `target/` rule (the Rust build directory) silently keeps out of
+   the repository — the file would exist only in working copies. The
+   other three concerns keep in-file `mod tests` (house style; all
+   land at 599/1 169/682 lines).
+6. **Testing-plan relocation, crate-wide.** All 10 sections moved
+   next to the tests they describe: paths's plan split into its four
+   concern portions (each the `//!` header of that concern's tests
+   module, in target's case of `target_tests.rs`), the other nine
+   (backup, watcher, atomic, temp_files, scan, perms, write_access,
+   free_space, scan_classify) into the `//!` header of their own
+   file's `mod tests`. Text verbatim apart from the paths plan's SEC-003
+   sentence (promoted into the module overview, reworded); one
+   provenance line added; sentences naming `tests/watcher.rs` or the
+   CI matrix stay as the accurate cross-references they were. The eunomia-store and
+   src-tauri plan sections are outside this task's blast radius and
+   did not move.
+
+Solution (one commit, pure relocation — no behavioral change
+anywhere; moved code byte-identical apart from import paths,
+doc-links, and the readings above):
+
+- `git mv paths.rs paths/mod.rs`; availability.rs / identity.rs /
+  git_root.rs / target.rs / target_tests.rs / test_util.rs extracted
+  by line range from the moved file (git's rename+copy detection
+  carries the region history); each concern module carries a short
+  `//!` header, identity's the moved canonicalization deep-dive.
+- `#[test]` accounting: 69 before (13 availability + 22 identity +
+  11 git_root + 23 target), 69 after — no test lost, added,
+  weakened, or re-ordered.
+- Doc truth (rule 11): 4 cross-module intra-doc link occurrences
+  re-qualified, 3 items (git_root's `check_project_available`,
+  identity's `ProjectUnavailableError`, target's `canonicalize` ×2 —
+  all to `crate::paths::…`); "the module's raw canonicalization"/"the
+  private canonicalize_raw" prose in target.rs re-stated for the
+  crate-root home; the crate-internal `paths.rs` pointers updated
+  (backup/temp_files/scan → `paths/test_util.rs`, scan_classify ×2
+  → `paths/identity.rs`, tests/paths_platform.rs →
+  `src/paths/identity.rs`, tests/fault_injection.rs →
+  `paths/target.rs`); lib.rs's module list names the four concern
+  modules.
+
+Verification: check chain green — `cargo fmt --all -- --check`,
+`cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo nextest run --no-fail-fast --test-threads=4` (2 467 passed),
+`cargo test --doc --workspace` (101 passed), `cargo deny check`,
+`pnpm run format:check`; `RUSTDOCFLAGS="-D warnings" cargo doc
+--no-deps -p eunomia-fs` shows exactly the seven unresolved links
+main already had (FileReadOnly, Limit ×2, Other, ProbeFailed ×2,
+scan_classify) plus its pre-existing `links to private item`
+diagnostics (all on unchanged lines) — zero new, zero fixed
+(pre-existing, out of scope).
+Line bounds: the four concern files + their tests all < 1 700
+(599/1 169/682/724 + 1 030); the workspace's largest production
+files remain out of this task's blast radius (logging.rs 7 611,
+atomic.rs 5 116, file_watch.rs 5 026 — follow-up material for the
+audit, not this card). Mutation: n/a — a relocation; the existing
+suites are the oracle (the D-606/T-616 relocation precedent).
+
+Deferred (follow-up cards via the orchestrator, outside this
+window's file fence): ARCHITECTURE.md's layout tree still lists
+`src/paths.rs` (only DECISIONS.md was this task's named shared-file
+exception); docs/manual-smoke.md:1218 mentions the paths.rs
+self-symlink pin; the pre-existing rustdoc unresolved links above;
+src-tauri/eunomia-store `# Testing plan` sections (same audit
+family, different blast radius).

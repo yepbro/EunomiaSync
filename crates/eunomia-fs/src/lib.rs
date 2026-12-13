@@ -31,7 +31,9 @@
 //! - [`scan`] — repository tree traversal (spec 9.6, with
 //!   [`scan_classify`] as its ALG-052/053 classification half)
 //! - [`paths`] — path normalization, validation and target-path
-//!   resolution
+//!   resolution: four concern modules (availability, identity,
+//!   git-root lookup, target resolution) behind the one `paths`
+//!   public surface since T-620
 //! - [`perms`] — SEC-007's owner-only mode enforcement (the one home
 //!   of the raw `0700`/`0600` mode values, DECISIONS.md D-540)
 //! - [`backup`] — backup copies before writes (§7.6)
@@ -80,6 +82,7 @@ pub mod watcher;
 pub mod write_access;
 
 use std::io::{self, Read};
+use std::path::Path;
 
 use eunomia_core::digest::Sha256Hex;
 
@@ -127,6 +130,26 @@ pub(crate) fn not_found_is_converged(result: io::Result<()>) -> Option<io::Error
         Err(source) if source.kind() == io::ErrorKind::NotFound => None,
         Err(source) => Some(source),
     }
+}
+
+/// The raw resolution the WRITE-path machinery runs (D-092): the same
+/// `dunce::canonicalize` the identity seam wraps
+/// ([`crate::paths::canonicalize`]), WITHOUT the UTF-8 gate — the
+/// write path carries the real bytes by that decision's own contract,
+/// and only the staging NAME is lossy text (D-088). The identity
+/// seam's refusal (the D-086 addendum) governs what may become a
+/// STORED project path; a resolved write target under an
+/// already-registered UTF-8 root is not a stored identity, so it keeps
+/// its byte-faithful resolution here. The io error is returned raw:
+/// every consumer classifies the refusal by `ErrorKind`/raw code
+/// (dangling vs loop vs plain refusal). `pub(crate)` with TWO
+/// production consumers (T-620 moved it here from `paths`, keeping
+/// the seam ONE spelling): the target resolution
+/// (`paths::target::resolve_target_path`) and `atomic`'s Windows
+/// anchor guard — the D-364 comparison, one seam, not a second
+/// spelling.
+pub(crate) fn canonicalize_raw(path: &Path) -> Result<std::path::PathBuf, io::Error> {
+    dunce::canonicalize(path)
 }
 
 #[cfg(test)]

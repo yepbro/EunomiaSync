@@ -150,24 +150,6 @@
 //! open (the D-084 honest-races posture: the same shape phase 1's
 //! read carries); the swap-after-open window only a single shared
 //! handle would close is the audit's P3-8 finding — another card's.
-//!
-//! # Testing plan
-//!
-//! Colocated tests over real temporary directories: the happy path
-//! against independently computed SHA-256 oracles (FIPS 180-2
-//! vectors), the exact builder spelling of the created name, the
-//! dedup acceptance (same digest → no copy, no folders; different →
-//! a copy), the substituted same-size corrupt copy and the truncated
-//! copy caught by the crate-private `verify_backup_copy` and removed, an untouched
-//! copy passing the check, the 8 MiB streaming case, the empty file,
-//! a missing source, folder creation including the SEC-007 mode, the
-//! never-overwrite collision, the hostile project id and hostile
-//! project name refused/contained, and the error contract (Display,
-//! source chain, OS codes). The N-th-copy failure point of spec 15.1
-//! (T-F1's fs-level half) is injected through the crate's
-//! `fault_injection` module (`cfg(test)` or the non-default
-//! `fault-injection` feature): the production removal and the
-//! `CopyFailed` classification run under it.
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -893,6 +875,27 @@ impl std::error::Error for BackupError {
 
 #[cfg(test)]
 mod tests {
+    //! # Testing plan
+    //!
+    //! (Moved from the module-level docs by the T-620 split, so the
+    //! plan sits next to the tests it describes.)
+    //!
+    //! Colocated tests over real temporary directories: the happy path
+    //! against independently computed SHA-256 oracles (FIPS 180-2
+    //! vectors), the exact builder spelling of the created name, the
+    //! dedup acceptance (same digest → no copy, no folders; different →
+    //! a copy), the substituted same-size corrupt copy and the truncated
+    //! copy caught by the crate-private `verify_backup_copy` and removed, an untouched
+    //! copy passing the check, the 8 MiB streaming case, the empty file,
+    //! a missing source, folder creation including the SEC-007 mode, the
+    //! never-overwrite collision, the hostile project id and hostile
+    //! project name refused/contained, and the error contract (Display,
+    //! source chain, OS codes). The N-th-copy failure point of spec 15.1
+    //! (T-F1's fs-level half) is injected through the crate's
+    //! `fault_injection` module (`cfg(test)` or the non-default
+    //! `fault-injection` feature): the production removal and the
+    //! `CopyFailed` classification run under it.
+
     #![allow(clippy::print_stderr)] // test skip-notices and benchmark timings print deliberately
 
     use std::error::Error as _;
@@ -972,7 +975,7 @@ mod tests {
     /// fixture was created by it): uid 0 means the tests run as root,
     /// where mode bits are not enforced — the precondition of a
     /// permission test cannot be set up. The caller skips loudly
-    /// instead of passing vacuously (house precedent: `paths.rs`,
+    /// instead of passing vacuously (house precedent: `paths/test_util.rs`,
     /// `temp_files.rs`).
     #[cfg(unix)]
     fn running_as_root_is_untestable(path: &Path) -> bool {

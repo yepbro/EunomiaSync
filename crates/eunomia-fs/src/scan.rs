@@ -155,24 +155,6 @@
 //! state and returns no `Result`. Every per-entry failure is carried on
 //! a [`ScanEvent::Skipped`] with its [`SkipReason`]; a root that cannot
 //! be inspected at all yields exactly one such skip.
-//!
-//! # Testing plan
-//!
-//! Tests go through the public API against real temporary trees
-//! (colocated, house style): nested repositories found separately, the
-//! `.git`-file skip with its exact reason, excluded names and the four
-//! system folders (skipped and not descended), the depth bound, symlink
-//! non-following, `.gitignore` blindness, the root as a repository and
-//! the root bypassing the name filters, an unreadable folder and an
-//! unreadable root (skipped loudly under root, OS code carried), a
-//! searchable-but-unlistable folder's two events, an unreadable FILE
-//! producing no event at all (nothing reads contents), the non-UTF-8
-//! repository skipped with its own reason and its subtree not walked
-//! (Linux-only fixture, the D-086 addendum), the Display and
-//! `os_code()` contract, and cancellation — pre-flipped (no events) and
-//! mid-walk (the flip lands on the first yielded entry; strictly fewer
-//! than all events arrive). Parallel delivery means every assertion is
-//! on SETS of paths, never on sequences.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -713,6 +695,27 @@ fn walk_thread_count() -> usize {
 
 #[cfg(test)]
 mod tests {
+    //! # Testing plan
+    //!
+    //! (Moved from the module-level docs by the T-620 split, so the
+    //! plan sits next to the tests it describes.)
+    //!
+    //! Tests go through the public API against real temporary trees
+    //! (colocated, house style): nested repositories found separately, the
+    //! `.git`-file skip with its exact reason, excluded names and the four
+    //! system folders (skipped and not descended), the depth bound, symlink
+    //! non-following, `.gitignore` blindness, the root as a repository and
+    //! the root bypassing the name filters, an unreadable folder and an
+    //! unreadable root (skipped loudly under root, OS code carried), a
+    //! searchable-but-unlistable folder's two events, an unreadable FILE
+    //! producing no event at all (nothing reads contents), the non-UTF-8
+    //! repository skipped with its own reason and its subtree not walked
+    //! (Linux-only fixture, the D-086 addendum), the Display and
+    //! `os_code()` contract, and cancellation — pre-flipped (no events) and
+    //! mid-walk (the flip lands on the first yielded entry; strictly fewer
+    //! than all events arrive). Parallel delivery means every assertion is
+    //! on SETS of paths, never on sequences.
+
     #![allow(clippy::print_stderr)] // test skip-notices and benchmark timings print deliberately
 
     use super::*;
@@ -816,7 +819,7 @@ mod tests {
     /// where mode bits are not enforced and a chmod-000 directory stays
     /// readable — the precondition of a permission test cannot be set
     /// up. The caller skips loudly instead of passing vacuously
-    /// (precedent: `paths.rs`, and `running_as_root_is_untestable` in
+    /// (precedent: `paths/test_util.rs`, and `running_as_root_is_untestable` in
     /// eunomia-store).
     #[cfg(unix)]
     fn running_as_root_is_untestable(temp: &Path) -> bool {

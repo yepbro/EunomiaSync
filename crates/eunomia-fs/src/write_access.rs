@@ -123,25 +123,6 @@
 //! probe alone (its read-only mark is asked about at the next sync),
 //! and a target that vanishes after the flag probe leaves the folder
 //! probe to answer for a file the write phase will then report missing.
-//!
-//! # Testing plan
-//!
-//! The card's acceptance test is the T-F5 scenario itself: a read-only
-//! existing file in a writable folder is [`WriteAccessError::FileReadOnly`]
-//! (the same `set_readonly` fixture drives the Windows CI leg — the
-//! flag is std's, so the test is platform-neutral). The folder half:
-//! a `0o555` folder (Unix-gated, permissions restored before the
-//! assertions, loud skip under root where mode bits are not enforced —
-//! the D-088 test posture) is `FolderNotWritable` with EACCES riding;
-//! a writable folder passes and leaves NO debris. The creation case
-//! (absent target) passes and creates nothing. The order pin: a
-//! read-only file answers even when the folder is also unwritable.
-//! A folder that cannot be traversed (`0o644`) makes the target's own
-//! metadata probe the refusal — `ProbeFailed`, the D-090 split. The
-//! collision path is driven through the private token seam with
-//! deterministic tokens (retry succeeds on the second name; exhaustion
-//! is `ProbeFailed`, never `FolderNotWritable`), and the refusal
-//! classification is pinned kind by kind against synthetic errors.
 
 use std::fmt;
 use std::fs;
@@ -507,6 +488,28 @@ impl std::error::Error for WriteAccessError {
 
 #[cfg(test)]
 mod tests {
+    //! # Testing plan
+    //!
+    //! (Moved from the module-level docs by the T-620 split, so the
+    //! plan sits next to the tests it describes.)
+    //!
+    //! The card's acceptance test is the T-F5 scenario itself: a read-only
+    //! existing file in a writable folder is [`WriteAccessError::FileReadOnly`]
+    //! (the same `set_readonly` fixture drives the Windows CI leg — the
+    //! flag is std's, so the test is platform-neutral). The folder half:
+    //! a `0o555` folder (Unix-gated, permissions restored before the
+    //! assertions, loud skip under root where mode bits are not enforced —
+    //! the D-088 test posture) is `FolderNotWritable` with EACCES riding;
+    //! a writable folder passes and leaves NO debris. The creation case
+    //! (absent target) passes and creates nothing. The order pin: a
+    //! read-only file answers even when the folder is also unwritable.
+    //! A folder that cannot be traversed (`0o644`) makes the target's own
+    //! metadata probe the refusal — `ProbeFailed`, the D-090 split. The
+    //! collision path is driven through the private token seam with
+    //! deterministic tokens (retry succeeds on the second name; exhaustion
+    //! is `ProbeFailed`, never `FolderNotWritable`), and the refusal
+    //! classification is pinned kind by kind against synthetic errors.
+
     #![allow(clippy::print_stderr)] // test skip-notices and benchmark timings print deliberately
 
     use super::*;

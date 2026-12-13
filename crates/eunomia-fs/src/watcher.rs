@@ -139,52 +139,6 @@
 //! Windows would churn a per-path stream per pass for no
 //! diagnosed gain), and their refusals keep the class-based
 //! evidence rule.
-//!
-//! # Testing plan
-//!
-//! Integration tests over real temporary fixtures (`tests/watcher.rs`):
-//! an external edit and an atomic rename-over both deliver a Changed
-//! event for the file; a deletion and a rename-away deliver Removed; a
-//! sibling file in the same watched directory delivers nothing (the
-//! name filter); dropping a file from the set stops its events and
-//! re-adding restores them; a repeated identical `set_files` keeps
-//! the converged set stable (idempotence); a file under a nonexistent
-//! directory converges to unwatched without an error, and the same
-//! file watches fine once the directory exists and the set is set
-//! again; two files in one directory are both served (the dedup is
-//! the watch budget's, not the events').
-//!
-//! The SYS-010 halves beyond that: the watch-limit battery runs
-//! through `TargetWatcher::with_backend` with a refusing backend
-//! — a limit hit mid-set leaves the later directories unwatched
-//! (the unwatched seam answers exactly them) while the directories
-//! armed before the hit keep their convergence on that first pass;
-//! the NEXT pass's refused re-arm of such a directory is read as
-//! proof the watch was lost (the liveness rule above), so from
-//! there on the whole set answers honestly unwatched, identically
-//! on every repeated pass, until lifting the
-//! limit lets the very next `set_files` converge everything; and
-//! every pass re-arms every wanted directory (the refused ones
-//! included — the idempotent retry). The liveness battery (D-139's
-//! phantom-entry follow-up): a wanted directory deleted for good
-//! stops counting as watched and reports the gap until it returns
-//! (a real backend), a limit-refused re-arm of a converged
-//! directory does the same (the refusal proves the watch lost),
-//! while a refusal of class `Other` keeps a converged watch
-//! counted (no evidence, no overreach) — UNLESS it is marked
-//! disarmed (D-371's round-1 P1 pin: a disarm-then-arm backend's
-//! `Other` refusal is conclusive, the production arm's shape, and
-//! the contrast is pinned back to back with the plain refusal; the
-//! real backend's arm-time permission refusal — the linux chmod
-//! shape — pins the production mapping end to end, and its healing
-//! once the permission returns). The event-queue overflow
-//! half is
-//! pinned at the extracted `dispatch` by constructing the batches
-//! notify's public API allows (the overflow is a rescan-flag
-//! `Ok` batch — pin: one `Backend` per batch, ordinary events
-//! alongside it still delivered, and a mixed batch delivers both;
-//! a stream error `Err` batch is one `Backend` too; a dead
-//! consumer is not a panic).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -1124,6 +1078,55 @@ fn wanted_dirs(files: &[PathBuf]) -> BTreeMap<PathBuf, BTreeSet<OsString>> {
 
 #[cfg(test)]
 mod tests {
+    //! # Testing plan
+    //!
+    //! (Moved from the module-level docs by the T-620 split, so the
+    //! plan sits next to the tests it describes.)
+    //!
+    //! Integration tests over real temporary fixtures (`tests/watcher.rs`):
+    //! an external edit and an atomic rename-over both deliver a Changed
+    //! event for the file; a deletion and a rename-away deliver Removed; a
+    //! sibling file in the same watched directory delivers nothing (the
+    //! name filter); dropping a file from the set stops its events and
+    //! re-adding restores them; a repeated identical `set_files` keeps
+    //! the converged set stable (idempotence); a file under a nonexistent
+    //! directory converges to unwatched without an error, and the same
+    //! file watches fine once the directory exists and the set is set
+    //! again; two files in one directory are both served (the dedup is
+    //! the watch budget's, not the events').
+    //!
+    //! The SYS-010 halves beyond that: the watch-limit battery runs
+    //! through `TargetWatcher::with_backend` with a refusing backend
+    //! — a limit hit mid-set leaves the later directories unwatched
+    //! (the unwatched seam answers exactly them) while the directories
+    //! armed before the hit keep their convergence on that first pass;
+    //! the NEXT pass's refused re-arm of such a directory is read as
+    //! proof the watch was lost (the liveness rule above), so from
+    //! there on the whole set answers honestly unwatched, identically
+    //! on every repeated pass, until lifting the
+    //! limit lets the very next `set_files` converge everything; and
+    //! every pass re-arms every wanted directory (the refused ones
+    //! included — the idempotent retry). The liveness battery (D-139's
+    //! phantom-entry follow-up): a wanted directory deleted for good
+    //! stops counting as watched and reports the gap until it returns
+    //! (a real backend), a limit-refused re-arm of a converged
+    //! directory does the same (the refusal proves the watch lost),
+    //! while a refusal of class `Other` keeps a converged watch
+    //! counted (no evidence, no overreach) — UNLESS it is marked
+    //! disarmed (D-371's round-1 P1 pin: a disarm-then-arm backend's
+    //! `Other` refusal is conclusive, the production arm's shape, and
+    //! the contrast is pinned back to back with the plain refusal; the
+    //! real backend's arm-time permission refusal — the linux chmod
+    //! shape — pins the production mapping end to end, and its healing
+    //! once the permission returns). The event-queue overflow
+    //! half is
+    //! pinned at the extracted `dispatch` by constructing the batches
+    //! notify's public API allows (the overflow is a rescan-flag
+    //! `Ok` batch — pin: one `Backend` per batch, ordinary events
+    //! alongside it still delivered, and a mixed batch delivers both;
+    //! a stream error `Err` batch is one `Backend` too; a dead
+    //! consumer is not a panic).
+
     use super::*;
     use std::ffi::OsString;
     use std::sync::mpsc;

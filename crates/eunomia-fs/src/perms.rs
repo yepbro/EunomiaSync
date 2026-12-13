@@ -24,14 +24,6 @@
 //! open-time file mode, its sidecar repair, the post-copy
 //! re-assertion before the no-clobber publish) — the one-directional
 //! store→fs edge, the Layering contract (ARCHITECTURE.md).
-//!
-//! # Testing plan
-//!
-//! The Unix behavior is pinned directly: exact modes from explicit
-//! pre-call fixture modes, and the missing-path error the callers map.
-//! The non-Unix no-op arm is asserted by its own test on CI's Windows
-//! leg (REL-001) — the Linux test run cannot execute it (the same
-//! split as every other `#[cfg(unix)]` mode step, D-048).
 
 use std::io;
 use std::path::Path;
@@ -108,6 +100,17 @@ pub fn set_owner_only(path: &Path, mode: OwnerOnlyMode) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    //! # Testing plan
+    //!
+    //! (Moved from the module-level docs by the T-620 split, so the
+    //! plan sits next to the tests it describes.)
+    //!
+    //! The Unix behavior is pinned directly: exact modes from explicit
+    //! pre-call fixture modes, and the missing-path error the callers map.
+    //! The non-Unix no-op arm is asserted by its own test on CI's Windows
+    //! leg (REL-001) — the Linux test run cannot execute it (the same
+    //! split as every other `#[cfg(unix)]` mode step, D-048).
+    //!
     //! Tests of [`set_owner_only`] against real paths under `tempfile`
     //! roots — the primitive is plain `std::fs` work, so the observable
     //! behavior (the actual mode bits after the call, the error on a

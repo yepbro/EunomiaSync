@@ -52,17 +52,6 @@
 //! without a production probe" — is gone: with both platform arms real,
 //! no code path can produce it (removed while the enum had no external
 //! consumers; D-089's addendum records the decision).
-//!
-//! # Testing plan
-//!
-//! The card's acceptance test is the substituted-source seam: fakes
-//! drive the whole decision path (enough, exactly-short, one-byte-short,
-//! way-short, probe-error passthrough) with no filesystem involved. The
-//! margin arithmetic is pinned exactly (20% of the sum, floor at the
-//! byte, saturation at `u64::MAX` where a wrapping bug would turn a
-//! full disk into "fits"). The `bavail` × `frsize` ruling is pinned
-//! against hand-built statvfs fixtures, not a live volume; the real
-//! probe gets one smoke test on a temp directory.
 
 use std::fmt;
 use std::io;
@@ -401,6 +390,20 @@ impl std::error::Error for FreeSpaceError {
 
 #[cfg(test)]
 mod tests {
+    //! # Testing plan
+    //!
+    //! (Moved from the module-level docs by the T-620 split, so the
+    //! plan sits next to the tests it describes.)
+    //!
+    //! The card's acceptance test is the substituted-source seam: fakes
+    //! drive the whole decision path (enough, exactly-short, one-byte-short,
+    //! way-short, probe-error passthrough) with no filesystem involved. The
+    //! margin arithmetic is pinned exactly (20% of the sum, floor at the
+    //! byte, saturation at `u64::MAX` where a wrapping bug would turn a
+    //! full disk into "fits"). The `bavail` × `frsize` ruling is pinned
+    //! against hand-built statvfs fixtures, not a live volume; the real
+    //! probe gets one smoke test on a temp directory.
+
     use super::*;
     use std::error::Error as _;
 

@@ -125,25 +125,6 @@
 //! `now` is an explicit [`SystemTime`] argument (D-061's posture): the
 //! sync pipeline reads the clock once per run and hands it down, so
 //! the sweep is deterministic and testable without sleeping.
-//!
-//! # Testing plan
-//!
-//! The matcher and the name builder are pure and tested against a
-//! near-miss battery (missing dot, extra suffix, wrong token length,
-//! non-hex and uppercase tokens, another target's staging name, extra
-//! prefix text) plus builder/matcher round trips. The generator is
-//! tested at the pure seam: the grammar over 200 draws, the counter's
-//! separation at a frozen salt, the salt's separation at frozen
-//! inputs, and a builder round trip for every drawn token. The sweep
-//! is tested
-//! over real temporary folders: stale deleted, fresh kept, foreign kept
-//! (with stale mtimes too), the exact one-hour boundary, multiple stale
-//! files, a missing folder, a subfolder not swept, a future mtime, and
-//! — Unix-gated where mode bits or symlinks are involved — a permission
-//! failure counted without aborting the sweep (skipped loudly on
-//! root, where mode bits are not enforced), a symlink and a directory
-//! with a tmp-shaped name left alone, and a non-UTF-8 entry name never
-//! deleted.
 
 use std::fmt;
 use std::fs;
@@ -610,6 +591,28 @@ pub fn remove_stale_tmp_files(
 
 #[cfg(test)]
 mod tests {
+    //! # Testing plan
+    //!
+    //! (Moved from the module-level docs by the T-620 split, so the
+    //! plan sits next to the tests it describes.)
+    //!
+    //! The matcher and the name builder are pure and tested against a
+    //! near-miss battery (missing dot, extra suffix, wrong token length,
+    //! non-hex and uppercase tokens, another target's staging name, extra
+    //! prefix text) plus builder/matcher round trips. The generator is
+    //! tested at the pure seam: the grammar over 200 draws, the counter's
+    //! separation at a frozen salt, the salt's separation at frozen
+    //! inputs, and a builder round trip for every drawn token. The sweep
+    //! is tested
+    //! over real temporary folders: stale deleted, fresh kept, foreign kept
+    //! (with stale mtimes too), the exact one-hour boundary, multiple stale
+    //! files, a missing folder, a subfolder not swept, a future mtime, and
+    //! — Unix-gated where mode bits or symlinks are involved — a permission
+    //! failure counted without aborting the sweep (skipped loudly on
+    //! root, where mode bits are not enforced), a symlink and a directory
+    //! with a tmp-shaped name left alone, and a non-UTF-8 entry name never
+    //! deleted.
+
     #![allow(clippy::print_stderr)] // test skip-notices and benchmark timings print deliberately
 
     use super::*;
@@ -660,7 +663,7 @@ mod tests {
     /// where mode bits are not enforced and an unwritable directory
     /// stays writable — the precondition of a permission test cannot
     /// be set up. The caller skips loudly instead of passing vacuously
-    /// (house precedent: `paths.rs`).
+    /// (house precedent: `paths/test_util.rs`).
     #[cfg(unix)]
     fn running_as_root_is_untestable(path: &Path) -> bool {
         use std::os::unix::fs::MetadataExt;
