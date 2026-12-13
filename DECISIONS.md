@@ -96655,3 +96655,81 @@ added a probe mention — the class form was chosen precisely to
 survive that. Test audit: vacuous as briefed (no test in the diff).
 No second round per the md-only ruling; the review phase is
 complete.
+
+### D-601 — T-693: CONTRIBUTING's checks section names perf.yml and ci-rerun.yml — the last two unnamed workflows get their one-phrase purposes and the ARCHITECTURE.md canon pointer — 2026-12-13
+
+**Problem.** The T-608 review round-1 follow-up (P3; the DRAFT
+triage of 2026-12-13 accepted it as T-693, the owner's ruling — a
+small md task: one line in CONTRIBUTING, README untouched). The card
+verified on HEAD 44656b0; re-verified on this worktree's base
+2fe27ec: ARCHITECTURE.md names all four workflows (ci.yml,
+release.yml, perf.yml at :1734, ci-rerun.yml at :1746 — the canon,
+its "## CI" section starting at :1676), while CONTRIBUTING.md named
+only ci.yml (:115, the Windows-manifest context) and release.yml
+(:204); perf.yml and ci-rerun.yml were unnamed — no lie, an
+incompleteness. Probe: `rg -n 'perf\.yml|ci-rerun\.yml'
+CONTRIBUTING.md` exits 1 (0 matches) before the edit. README has no
+CI section at all, and none is added — the canon for CI
+documentation is ARCHITECTURE.md; README stays the showcase (the
+card's ruling, recorded by this entry).
+
+**Solution.** One added line in CONTRIBUTING.md's checks section
+(after the e2e paragraph, closing the section before the Windows
+subsection): beyond ci.yml and release.yml, perf.yml runs the spec's
+§12.2 bench rows (the five criterion targets plus the
+`matrix-scroll-perf` spec) on manual `workflow_dispatch` (D-527),
+ci-rerun.yml re-runs CI legs cancelled by runner infrastructure
+(D-078), and ARCHITECTURE.md's CI section is named the full
+reference (the canon). Both one-phrase purposes verified
+against the workflow files themselves (rule 2): perf.yml's header —
+"workflow_dispatch-only… there is no push or tag trigger on
+purpose"; ci-rerun.yml's header — "auto-heal CI runs that
+infrastructure cancelled… ANY real failure means no-op". The card's
+gloss "re-running red legs" was deliberately NOT copied: the
+workflow explicitly never heals real red (rule 11) — the
+cancelled-only phrasing is the canon's own. md-only diff → the md
+discipline per the 2026-11-22 owner ruling (harmonized 2026-12-13,
+D-579): test suites are NOT run — stated, not executed; format
+checks still apply; ONE review round.
+
+**Oracle.** `rg -n 'perf\.yml|ci-rerun\.yml' CONTRIBUTING.md` —
+exit 0 after the edit, both names present (two occurrences on the
+one matching line — a re-runner sees one output line, not two);
+exit 1 / 0 matches before, probe-proven in the Problem; the
+oracle is CONTRIBUTING-scoped, so this record's own mentions of the
+workflow names cannot disturb it.
+`pnpm run format:check` exits 0 (prettier proseWrap stays at its
+default "preserve" — the .prettierrc.json sets none — so the new
+single-line paragraph is stable). Exit-code gated, synchronous.
+Logs: /tmp/opencode/t-693-{oracle-before.log,oracle-after.log,
+format-check.log}.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, 2026-12-13;
+APPROVE — 0×P0, 0×P1, 0×P2, 6×P3; report
+/tmp/opencode/t-693-review-round1.md). The reviewer verified
+first-hand: both workflow files (perf.yml `on: workflow_dispatch`
+only, the five `cargo bench -p eunomia-load` rows plus the
+`matrix-scroll-perf` spec; ci-rerun.yml's cancelled-only policy,
+"ANY real failure means no-op"), the ARCHITECTURE.md `## CI`
+section covering all four workflows, the set-completeness claim
+(ci.yml and release.yml already named at base :115/:204), the
+README's untouched no-CI-section state, the pure-append numstat
+(2/0, 44/0), D-601's anchors and verbatim quotes, and prettier
+(format:check exit 0, re-run). Four of the six P3s folded into this
+amended commit: P3-1 — the landed phrase names the §12.2 bench rows
+the way the canon does (the five criterion targets plus the
+`matrix-scroll-perf` spec), not an umbrella "performance
+benchmarks" that could read as the §12.2 verdict itself; P3-2 — the
+opener names ci.yml/release.yml instead of forward-referencing an
+unintroduced "set"; P3-5 — the Oracle paragraph states the
+one-line/two-occurrence shape a re-runner should expect; P3-6 —
+"the canon" (DECISIONS-only jargon, first use in CONTRIBUTING)
+became "the full reference for all four workflows", the
+ARCHITECTURE.md pointer kept. Skipped with reason: P3-3 (the
+reviewer marked no fix required — the excused derived `test` gate
+stays out of the one-phrase purpose); P3-4 (wrapping the line at
+~76 columns would break the card's one-line scope; long lines have
+precedent at :13/:65/:292 and proseWrap "preserve" keeps
+format:check green either way). Test audit: vacuous as briefed (no
+test in the diff). No second round per the md-only ruling; the
+review phase is complete.
