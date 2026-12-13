@@ -11,6 +11,34 @@ publish = false
 # Cargo.toml): no eprintln!/println! in production code.
 workspace = true
 
+[features]
+default = []
+# Fixture tooling and test-only surface (T-609, DECISIONS.md D-588;
+# the 2026-12-10 audit's part-6 P3-1 — the `fault-injection`
+# discipline of `eunomia-fs`, applied to this crate): the `data_sets`
+# module (923 production lines of the §12.2 generator) and the
+# test-only repository reads (`action_log::recent`,
+# `library::list_assignments_for_project`). Release guarantee, by
+# construction: the feature is not in `default` and no
+# `[dependencies]` edge in the workspace enables it — the only
+# automatic enablements are dev-dependency edges: this crate's own
+# self dev-dependency below (its integration suites — `tests/`
+# compiles the lib without `cfg(test)`, so the feature arm is the
+# only way its own tests see the gated items), `eunomia-sync`'s dev
+# edge (the src-tauri suites), and the bench crate's `fixtures`
+# feature (`eunomia-load`, D-109). `cargo build` and
+# `cargo build --release` never resolve dev-dependencies, so every
+# production artifact compiles this crate with the feature off.
+# Absence is verified with `strings`, not `nm` (the workspace strips
+# release symbols — the method recorded on eunomia-fs's
+# `fault-injection`): `cargo build --release -p eunomia-store` then
+# `strings target/release/libeunomia_store.rlib | grep -c
+# eunomia_store9data_sets` → 0 (baseline before T-609: 20; the
+# mangled-symbol oracle — a bare-name `grep -c data_sets` counts
+# doc-comment metadata text, which stays in the rmeta the way
+# `fault_injection`'s own doc-text strings always have).
+fixtures = []
+
 [dependencies]
 # rusqlite version must stay aligned with rusqlite_migration's own rusqlite
 # requirement (^0.41), otherwise two libsqlite3-sys copies (links = "sqlite3")
@@ -58,3 +86,17 @@ eunomia-core = { path = "../eunomia-core" }
 # workspace-resolved through the shell and the bench, so this adds no
 # new entry to the dependency graph (cargo-deny unchanged).
 eunomia-fs = { path = "../eunomia-fs" }
+
+[dev-dependencies]
+# This crate's own integration suites (`tests/`) consume the gated
+# fixture tooling and test-only reads: the `data_sets` round-trip
+# suite, `action_log`'s and `sync_runs`' `recent` assertions,
+# `library`'s assignment listing. A package dev-depending on itself
+# by path is cargo's supported way to turn a feature on for test
+# builds only (the eunomia-fs precedent, D-101): the edge
+# participates in `cargo test` and is invisible to `cargo build` /
+# `--release`, keeping the release guarantee recorded on the feature
+# above intact. Integration tests compile the library WITHOUT
+# `cfg(test)`, which is why the feature arm — not a `cfg(test)` gate
+# — carries the gated items.
+eunomia-store = { path = ".", features = ["fixtures"] }

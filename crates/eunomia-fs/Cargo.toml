@@ -37,6 +37,39 @@ default = []
 # of the same crate as the control (the scan finds the symbols
 # there). See src/fault_injection.rs for the point catalogue.
 fault-injection = []
+# Fixture tooling and test-only surface for THIS crate's own suites
+# and the external test consumers (T-609, DECISIONS.md D-588; the
+# 2026-12-10 audit's part-6 P3-1 — the inverse of the
+# `fault-injection` discipline the same crate already keeps): the
+# `temp_repos` module (194 production lines of §12.2 benchmark
+# roots), the `tempfile` dependency it needs, and the test-only
+# public items (`canonical_path_key`, `with_backend`,
+# `watched_files`/`unwatched_files`, `WatcherInitError::new`).
+# Release guarantee, by construction — the same posture as
+# `fault-injection` above: the feature is not in `default` and no
+# `[dependencies]` edge in the workspace enables it; the only
+# automatic enablements are dev-dependency edges — this crate's own
+# self dev-dependency (its integration suites), `eunomia-sync`'s
+# dev edge (`ipc_tests`, `project_relink_tests`, the kill/pipeline
+# suites over `temp_repos`), and the bench crate's `fixtures`
+# feature (`eunomia-load`, D-109). `cargo build` and
+# `cargo build --release` never resolve dev-dependencies, so every
+# production artifact compiles this crate with the feature off.
+# Absence is verified with `strings`, NOT `nm` (the workspace strips
+# release symbols — the method recorded on `fault-injection` above
+# applies verbatim): `cargo build --release -p eunomia-fs` then
+# `strings target/release/libeunomia_fs.rlib | grep -c
+# eunomia_fs10temp_repos` → 0 (baseline before T-609: 5; the
+# mangled-symbol oracle — a bare-name `grep -c temp_repos` counts
+# doc-comment metadata text, which stays in the rmeta the way
+# `fault_injection`'s own 6 doc-text strings always have), with a
+# feature-enabled dev build of the same crate as the control (115).
+# Unlike `fault-injection`, the
+# module carries NO `not(debug_assertions)` refusal: the bench
+# crate legitimately compiles fixtures in the bench (release-derived)
+# profile — the guarantee is "absent from production builds", not
+# "absent from every release-profile compilation".
+fixtures = ["dep:tempfile"]
 
 [dependencies]
 # Dependency set pinned by the spec (docs/spec.md 5.2) and the owner
@@ -54,14 +87,22 @@ fault-injection = []
 #   itself is `ignore`'s walker; every data-directory sweep today is a
 #   single-folder `read_dir`, never recursive — the `temp_files`
 #   stale-file sweep included);
-# - `tempfile` supplies RAII temporary directories: `TempRepos`
-#   (`temp_repos.rs`, the spec 12.2 benchmark/integration fixture
-#   roots, task T-136; consumed by the `eunomia-load` benchmark crate,
-#   D-109, which feeds the roots to eunomia-store's `data_sets`) and
-#   the crate-wide `TempDir` test scaffolding (unit tests, integration
-#   tests, doctests); the atomic write's same-folder staging (spec 9.5)
-#   is the crate's own `temp_files::tmp_file_name` grammar, not
-#   `tempfile`;
+# - `tempfile` supplies the RAII temporary directories of the test
+#   and fixture tooling: the crate-wide `TempDir` scaffolding (unit
+#   tests, integration tests, doctests) and `temp_repos`'s
+#   self-cleaning roots (`temp_repos.rs`, the spec 12.2
+#   benchmark/integration fixture roots, task T-136; consumed by the
+#   `eunomia-load` benchmark crate, D-109, which feeds the roots to
+#   eunomia-store's `data_sets`). Optional since T-609 (D-588): the
+#   edge is enabled only through the `fixtures` feature — the
+#   dev-dependency edges above turn it on for every test build, and
+#   no production build resolves it (a plain dev-dependency cannot
+#   express that: this crate's dev-dependencies are NOT resolved when
+#   it compiles as a dependency of eunomia-sync's or the bench's test
+#   builds, so the optional-dependency-plus-feature form is the only
+#   one that reaches all three test consumers). The atomic write's
+#   same-folder staging (spec 9.5) is the crate's own
+#   `temp_files::tmp_file_name` grammar, not `tempfile`;
 # - `dunce` canonicalizes paths without Windows verbatim (`\\?\`) prefixes
 #   — the DB-030 canonical form (paths), and the stored path is its
 #   verbatim output; active since the canonicalization task landed;
@@ -108,7 +149,7 @@ rustix = { version = "1", features = ["fs"] }
 notify-debouncer-full = "0.7"
 ignore = "0.4"
 walkdir = "2"
-tempfile = "3"
+tempfile = { version = "3", optional = true }
 dunce = "1"
 # Domain types for scan/backup results (spec 5.2 lists `core`). Deliberate
 # departure from D-017's store rule (core edge only with the first
@@ -138,10 +179,12 @@ windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
 [dev-dependencies]
 # The crate's own integration tests (tests/) drive the spec 15.1
 # fault points through the public API the `fault-injection` feature
-# exposes. A package dev-depending on itself by path is cargo's
-# supported way to turn a feature on for test builds only: the edge
-# participates in `cargo test` (so the points are exercised without
-# a command-line flag) and is invisible to `cargo build` /
-# `--release`, keeping the release guarantee recorded on the feature
-# above intact.
-eunomia-fs = { path = ".", features = ["fault-injection"] }
+# exposes, and use the `fixtures` tooling (temp_repos' own suite,
+# canonical_path_key in the platform suites). A package
+# dev-depending on itself by path is cargo's supported way to turn
+# features on for test builds only: the edges participate in
+# `cargo test` (so the points are exercised and the fixtures are
+# visible without a command-line flag) and are invisible to
+# `cargo build` / `--release`, keeping the release guarantees
+# recorded on both features above intact.
+eunomia-fs = { path = ".", features = ["fault-injection", "fixtures"] }

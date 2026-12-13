@@ -69,7 +69,7 @@
 //!    acceptance: a substituted damaged copy is caught by the check);
 //!    the removal failure itself is carried in
 //!    [`VerifyFailed::cleanup`] for the run's `discarded` sweep to
-//!    retry. [`verify_backup_copy`] is the check as its own function —
+//!    retry. `verify_backup_copy` is the check as its own function —
 //!    the same removal-on-failure contract — so callers and tests can
 //!    drive it directly.
 //!
@@ -158,7 +158,7 @@
 //! vectors), the exact builder spelling of the created name, the
 //! dedup acceptance (same digest → no copy, no folders; different →
 //! a copy), the substituted same-size corrupt copy and the truncated
-//! copy caught by [`verify_backup_copy`] and removed, an untouched
+//! copy caught by the crate-private `verify_backup_copy` and removed, an untouched
 //! copy passing the check, the 8 MiB streaming case, the empty file,
 //! a missing source, folder creation including the SEC-007 mode, the
 //! never-overwrite collision, the hostile project id and hostile
@@ -259,7 +259,12 @@ pub struct BackupCopy {
 /// [`BackupError::VerifyFailed`] for every check outcome that is not
 /// an exact match; it never returns another variant (I/O trouble on
 /// the copy is part of the failure data, not a separate error).
-pub fn verify_backup_copy(
+///
+/// Crate-private (T-609): the check's one production caller is
+/// `backup_target_file`'s verification step; the export cannot use
+/// this entry by contract (it removes the copy on mismatch), and the
+/// in-crate suite drives it directly.
+pub(crate) fn verify_backup_copy(
     copy_path: &Path,
     expected_size: u64,
     expected_sha256_hex: &str,

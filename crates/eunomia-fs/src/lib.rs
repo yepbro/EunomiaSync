@@ -47,7 +47,11 @@
 //!   release builds by construction; see its docs)
 //! - `temp_repos` — self-cleaning temporary `.git` repository roots
 //!   for the §12.2 benchmark data sets (fixture tooling, not product
-//!   flow; task T-136)
+//!   flow; task T-136), behind the non-default `fixtures` feature
+//!   (T-609, DECISIONS.md D-588 — the same dev-edge-only posture as
+//!   `fault-injection`: absent from every production build, present
+//!   for this crate's own suites and the external test consumers
+//!   through their dev-dependency edges)
 //!
 //! The module boundaries above are the crate's public contract
 //! (DECISIONS.md D-019): implementing tasks fit their code into the
@@ -70,6 +74,7 @@ pub mod perms;
 pub mod scan;
 pub mod scan_classify;
 pub mod temp_files;
+#[cfg(any(test, feature = "fixtures"))]
 pub mod temp_repos;
 pub mod watcher;
 pub mod write_access;

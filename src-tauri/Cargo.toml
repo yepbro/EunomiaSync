@@ -146,19 +146,35 @@ tauri = { version = "2", features = ["test"] }
 # dependency graph: `tempfile` 3 is already resolved workspace-wide via
 # eunomia-fs; this only adds a dev-only edge for src-tauri.
 tempfile = "3"
-# eunomia-fs's fault-injection feature, enabled for THIS package's test
-# builds only (T-130, DECISIONS.md D-226) — the same pattern the fs
-# crate's own self dev-dependency uses, applied cross-crate: the edge
+# eunomia-fs's fault-injection and fixtures features, enabled for
+# THIS package's test builds only (T-130, DECISIONS.md D-226; the
+# fixtures half is T-609, D-588) — the same pattern the fs crate's
+# own self dev-dependency uses, applied cross-crate: the edge
 # participates whenever eunomia-sync's test targets resolve
-# dev-dependencies (`cargo test -p eunomia-sync`, a workspace-wide test
-# build), so `eunomia_fs::fault_injection`'s pause points — spec 15.1's
-# "force-killing the process" mechanism — are visible to the kill-test
-# suite; `cargo build` / `cargo build --release` never resolve
-# dev-dependencies, so every production artifact still compiles
-# eunomia-fs with the feature off. Not a new crate in the graph (the
-# regular `eunomia-fs` edge above already builds it); no features are
-# added to the release path.
-eunomia-fs = { path = "../crates/eunomia-fs", features = ["fault-injection"] }
+# dev-dependencies (`cargo test -p eunomia-sync`, a workspace-wide
+# test build), so `eunomia_fs::fault_injection`'s pause points —
+# spec 15.1's "force-killing the process" mechanism — are visible
+# to the kill-test suite, and the fixture surface (`temp_repos`,
+# `canonical_path_key`, `with_backend`, `watched_files`) is visible
+# to the suites that consume it (`sync_kill_tests`,
+# `sync_pipeline_tests`, `ipc_tests`, `project_relink_tests`,
+# `file_watch`'s own in-file battery); `cargo build` /
+# `cargo build --release` never resolve dev-dependencies, so every
+# production artifact still compiles eunomia-fs with both features
+# off. Not a new crate in the graph (the regular `eunomia-fs` edge
+# above already builds it); no features are added to the release
+# path.
+eunomia-fs = { path = "../crates/eunomia-fs", features = ["fault-injection", "fixtures"] }
+# eunomia-store's fixtures feature, same pattern and same release
+# guarantee (T-609, D-588): the store's fixture tooling
+# (`data_sets`, the §12.2 generator) and the test-only repository
+# reads (`action_log::recent`,
+# `library::list_assignments_for_project`) are visible to this
+# package's test targets (`startup_tests`, `dirty_recalc_tests`,
+# and the suites reading the journal or the assignment lists) and
+# absent from every production artifact — the regular
+# `eunomia-store` edge above stays feature-free.
+eunomia-store = { path = "../crates/eunomia-store", features = ["fixtures"] }
 # The updater pubkey well-formedness oracle of `config_tests.rs` (T-133,
 # DECISIONS.md D-229): the pin decodes the `plugins.updater` pubkey the
 # same way the plugin does at artifact-verification time — base64

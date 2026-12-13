@@ -202,12 +202,15 @@ fn the_d037_fallback_builder_has_one_spelling_in_the_workspace() {
     // D-388 folded the fixed-label inline constructions of this
     // envelope into the helper, and D-423 folded that sweep's
     // residuals — what remains outside it is kept by RULING, not by
-    // shape: the no-message `SyncRunsJournalWrite` arm and the
-    // variable-code classifier are shape-different; `retention.rs`'s
-    // single instance is the SAME shape, kept by D-274's
-    // single-instance ruling (outside the folding tasks' zones) —
-    // not a copy of this one. The CONSTRUCTOR spelling (inline
-    // envelope bodies) has its own pin below.
+    // shape: the variable-code classifier is shape-different, not a
+    // copy of this one (`retention.rs`'s single instance is the SAME
+    // shape, kept by D-274's single-instance ruling, outside the
+    // folding tasks' zones). The other recorded non-copy — the
+    // no-message `SyncRunsJournalWrite` arm — went with T-609/
+    // D-588's removal of the never-produced `SyncRunsError::Journal`
+    // envelope; the home table below already records the closure.
+    // The CONSTRUCTOR spelling (inline envelope bodies) has its own
+    // pin below.
     let files = crate::config_tests::workspace_rust_sources();
     assert!(
         !files.is_empty(),
@@ -265,13 +268,16 @@ fn no_inline_d037_envelope_construction_outside_the_recorded_homes() {
     // follow-up card asked for): with the frozen-window and
     // out-of-zone residuals folded, an inline construction of the
     // D-037 envelope — `AppError::new(<…ErrorCode::DbLocked>)` —
-    // exists in exactly two recorded homes. `errors.rs` is the
-    // shared builder itself; `db.rs` is the no-message
-    // `SyncRunsJournalWrite` arm (the shape-different non-copy D-388
-    // rules, pinned in db_tests.rs). The third home T-591 closed:
+    // exists in exactly one recorded home, `errors.rs` (the shared
+    // builder itself). The second home T-591 closed:
     // `retention.rs`'s `unclassified_storage_shape` (the D-274
     // single-instance ruling) folded into `d037_fallback` with the
-    // store seam. Any OTHER production
+    // store seam; the third — `db.rs`'s no-message
+    // `SyncRunsJournalWrite` arm — went with T-609/D-588's removal
+    // of the never-produced `SyncRunsError::Journal` envelope (its
+    // non-SQL fallback was the arm's unreachable tail; the fold
+    // now routes a failing journal statement through `Sql` and the
+    // shared classifier). Any OTHER production
     // spelling is the drift class the consolidation closed: route
     // the arm through `d037_fallback`. Arrange & Act: every
     // workspace `.rs` source (comments stripped — the shared
@@ -318,7 +324,7 @@ fn no_inline_d037_envelope_construction_outside_the_recorded_homes() {
     // file (the unity pin's rule).
     const LOGGING_TEST_ANCHOR: &str = "\n#[cfg(test)]\npub(crate) mod test_support";
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let expected = [(src.join("db.rs"), 1), (src.join("errors.rs"), 1)];
+    let expected = [(src.join("errors.rs"), 1)];
     let mut homes = Vec::new();
     for file in &files {
         let name = file

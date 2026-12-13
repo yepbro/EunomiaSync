@@ -445,7 +445,12 @@ pub enum WriteAccessError {
 
 impl WriteAccessError {
     /// The target path this failure is about (lossy form, the same
-    /// text the §10 log line shows).
+    /// text the §10 log line shows) — a test-only accessor (T-609:
+    /// zero production readers; the app layer maps the variants and
+    /// carries its own path text, and this crate's in-crate suite
+    /// asserts the path through it, so it compiles only under
+    /// `cfg(test)`).
+    #[cfg(test)]
     #[must_use]
     pub fn path(&self) -> &str {
         match self {

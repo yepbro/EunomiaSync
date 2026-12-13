@@ -55,7 +55,7 @@
 //! prunes in one transaction.
 //!
 //! Reading comes in two seams with two different orderings, both
-//! deterministic. [`recent`] is the journal-replay seam: the newest
+//! deterministic. `recent` is the journal-replay seam: the newest
 //! `limit` entries by **insert order** (descending id) — what "the
 //! last N things written" means. [`list`] is the "Activity" window's
 //! query (T-027, §7.7 UI row): filtered by date range, project,
@@ -744,7 +744,7 @@ impl<'a> LogEntry<'a> {
     }
 }
 
-/// One stored journal row, as [`recent`] and [`list`] return it: every
+/// One stored journal row, as `recent` and [`list`] return it: every
 /// column, typed back. `details` comes back as parsed JSON (the read
 /// path validates that the cell is JSON; interpreting the fields is
 /// the reading task's business, T-027).
@@ -933,6 +933,13 @@ pub fn insert(conn: &Connection, entry: &LogEntry<'_>) -> Result<i64, StorageErr
 /// The minimal read seam: the "Activity" window's filters and
 /// pagination (by date, project, type, result) are T-027's; this
 /// query proves the round-trip and gives that task its row shape.
+/// T-027 landed as `list`, so the production surface reads through
+/// that paged form — this one is the assertion-side twin the test
+/// suites read with (18 src-tauri suite files, this crate's own
+/// `action_log`/`sync_runs` suites, T-609's census), and it compiles
+/// only for tests and under the non-default `fixtures` feature (the
+/// dev-dependency edges that enable it, D-588); every production
+/// artifact compiles this crate without it.
 ///
 /// Every vocabulary cell is validated on the way out: an unknown
 /// action, level, visibility, result or entity_type, a `ts` cell
@@ -949,6 +956,7 @@ pub fn insert(conn: &Connection, entry: &LogEntry<'_>) -> Result<i64, StorageErr
 ///
 /// Returns [`StorageError::ActionLog`] when a row fails validation
 /// and [`StorageError::Sql`] when the query fails.
+#[cfg(any(test, feature = "fixtures"))]
 pub fn recent(conn: &Connection, limit: u32) -> Result<Vec<LogRecord>, StorageError> {
     let mut statement = conn.prepare(
         "SELECT id, ts, level, visibility, action, entity_type, entity_id,
@@ -1046,7 +1054,7 @@ pub struct ActivityPage {
 /// Ordering is `ts DESC, id DESC`: time is the window's user-visible
 /// axis, and the id tiebreaker makes the order of entries sharing one
 /// millisecond deterministic — the same `ActivityQuery` always returns
-/// the same pages ([`recent`] keeps its insert-order semantics for
+/// the same pages (`recent` keeps its insert-order semantics for
 /// journal replay; see the module docs). The `ix_log_ts` index serves
 /// the range scans.
 ///
@@ -1056,7 +1064,7 @@ pub struct ActivityPage {
 /// filter value can change the query's shape.
 ///
 /// Every vocabulary cell of every returned row is validated on the way
-/// out, exactly like [`recent`] (the D-039 corrupt-cells policy):
+/// out, exactly like `recent` (the D-039 corrupt-cells policy):
 /// an unknown action, level, visibility, result or entity_type, a
 /// `ts` cell outside the DB-002 shape, or a `details` cell that is
 /// not valid JSON, fails the whole read with

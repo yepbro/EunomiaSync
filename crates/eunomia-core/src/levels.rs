@@ -262,9 +262,7 @@ pub enum LevelError {
     /// instruction index, or an unknown id — every error
     /// [`heading_branch`](crate::heading_range::heading_branch) can
     /// return. The two index forms of this module surface only
-    /// `IndexOutOfBounds` and `NotAHeading` (via `heading_branch`);
-    /// `HeadingNotFound` waits for a by-id form, should the command
-    /// layer ever add one (D-070/D-071 set that precedent).
+    /// `IndexOutOfBounds` and `NotAHeading` (via `heading_branch`).
     #[error(transparent)]
     Branch(#[from] HeadingBranchError),
 }

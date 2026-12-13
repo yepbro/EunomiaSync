@@ -392,12 +392,13 @@ impl AppError {
 /// way: the unity pin scans the workspace for a second copy of the
 /// signature or the exact kind line, and the constructor pin holds
 /// the inline form to the recorded homes. What remains outside the
-/// helper is kept by RULING, not by shape: `db.rs`'s
-/// `SyncRunsJournalWrite` arm writes no `os_message` (a storage
-/// error's `Display` can embed stored text — SEC-008, and this
-/// helper always writes `Some(message)`) and
+/// helper is kept by RULING, not by shape:
 /// `sqlite_error_to_app_error` carries the classifier's variable
-/// code verdict — those two are shape-different.
+/// code verdict — that one is shape-different. (The other recorded
+/// non-copy, `db.rs`'s no-message `SyncRunsJournalWrite` arm, went
+/// with T-609/D-588's removal of the never-produced
+/// `SyncRunsError::Journal` envelope — the constructor pin's home
+/// table already records it as closed.)
 ///
 /// The class-only diagnostic discipline (rule 8) lives at the CALL
 /// sites: the kind labels the producing family (`"ProjectsCorrupt"`,

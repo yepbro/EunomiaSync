@@ -22,6 +22,13 @@ pub mod action_log;
 pub mod backup_records;
 pub mod backup_retention;
 pub mod build_snapshot;
+/// Fixture tooling and test-only repository reads (spec §12.2's
+/// generator, `recent`, `list_assignments_for_project`) — behind the
+/// non-default `fixtures` feature (T-609, DECISIONS.md D-588): this
+/// crate's own suites and the external test consumers reach it
+/// through dev-dependency edges; every production build compiles it
+/// out.
+#[cfg(any(test, feature = "fixtures"))]
 pub mod data_sets;
 pub mod library;
 pub mod library_versions;

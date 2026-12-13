@@ -11,6 +11,31 @@ publish = false
 # Cargo.toml): no eprintln!/println! in production code.
 workspace = true
 
+[features]
+default = []
+# The harness's own gate over the two library crates' fixture
+# tooling (T-609, DECISIONS.md D-588): `eunomia-fs`'s `temp_repos`
+# roots and `eunomia-store`'s `data_sets` generator compile only
+# under their `fixtures` features, and this crate's whole library is
+# the fixture composition (D-109: the composition the two library
+# halves cannot host) — so the feature turns on the tooling AND the
+# harness together: `src/lib.rs` gates its entire body on it
+# (`#![cfg(feature = "fixtures")]`), which keeps fixture symbols out
+# of workspace-built binaries (`cargo build --workspace` compiles
+# this crate as an empty lib; only the crate's test/bench targets
+# resolve dev-dependencies and see the real one). The only automatic
+# enablement is the self dev-dependency below (the eunomia-fs
+# precedent, D-101), so `cargo bench -p eunomiasync-load` and
+# `cargo test -p eunomia-load` — and the workspace's test and clippy
+# runs — build the harness with the feature on, no command-line flag
+# needed (ci.yml's and perf.yml's plain invocations stay as they
+# are); no `[dependencies]` edge anywhere enables it.
+fixtures = [
+    "dep:tempfile",
+    "eunomia-fs/fixtures",
+    "eunomia-store/fixtures",
+]
+
 [dependencies]
 # The build mechanics under measurement (spec 9.2 body, ALG-030 managed
 # text, DB-020 hash, DB-021 predicate, ALG-001 snapshot types) — the same
@@ -19,9 +44,12 @@ eunomia-core = { path = "../../crates/eunomia-core" }
 # TempRepos, the T-136 fixture roots (D-109): the temporary Git folders
 # the generator's ProjectRoot inputs come from. The two library crates
 # share no dependency edge by design, so the composition lives here, in
-# the benchmark crate D-109 named.
+# the benchmark crate D-109 named. The `temp_repos` module itself is
+# behind eunomia-fs's `fixtures` feature, reached through this crate's
+# own `fixtures` feature above.
 eunomia-fs = { path = "../../crates/eunomia-fs" }
-# The data set generator (data_sets), the build snapshot read
+# The data set generator (data_sets, behind the store's `fixtures`
+# feature, reached through this crate's own), the build snapshot read
 # (build_snapshot), the projects read behind the stored hashes, and the
 # open_db/run_migrations production configuration of the fixture
 # database (DB-001 pragmas included).
@@ -33,10 +61,20 @@ eunomia-store = { path = "../../crates/eunomia-store" }
 # precedent); rusqlite 0.41 is already resolved workspace-wide.
 rusqlite = "0.41"
 # The fixture database's self-cleaning home directory (the TempRepos
-# pattern). Already resolved workspace-wide via eunomia-fs.
-tempfile = "3"
+# pattern). Optional since T-609 (D-588): the edge rides this crate's
+# `fixtures` feature (the harness's body compiles only with the feature
+# on, so a plain `cargo build --workspace` does not resolve it at all —
+# neither through this edge nor through eunomia-fs's optional one).
+tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
+# The harness's own feature gate, self dev-depended (the eunoma-fs
+# precedent, D-101): the edge turns `fixtures` on for THIS package's
+# test and bench builds only — `cargo bench -p eunomia-load`,
+# `cargo test -p eunomia-load`, and the workspace's test/clippy runs
+# resolve dev-dependencies and compile the real harness; a plain
+# `cargo build` does not. Not a new crate in the graph.
+eunomia-load = { path = ".", features = ["fixtures"] }
 # Spec 15.1's Load row names criterion; task T-137's card sanctions the
 # crate (DECISIONS.md D-entry of this task records the version pin and
 # the feature cut). "=0.8.2": pinned exactly, the tauri-specta precedent

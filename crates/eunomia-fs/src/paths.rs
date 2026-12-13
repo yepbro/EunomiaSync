@@ -51,8 +51,8 @@
 //! to the same key as its precomposed spelling. On Linux the key
 //! keeps case and bytes (DB-030's last clause): two byte-different
 //! names are two different folders there, and get different keys.
-//! The rule itself lives in [`PathKeyRule`]:
-//! [`path_key_with_rule`] is the pure rule-parameterized builder
+//! The rule itself lives in the crate-private `PathKeyRule`:
+//! `path_key_with_rule` is the pure rule-parameterized builder
 //! (unit-testable on every OS by feeding the rule explicitly),
 //! [`path_key`] selects the running platform's rule.
 //!
@@ -102,8 +102,8 @@
 //! is tested against real fixtures for the dotted and symlinked
 //! forms, the typed failure, and the verbatim stored bytes, and the
 //! key rules are tested purely — the Linux, Windows and macOS
-//! behaviors all run on every OS by feeding [`PathKeyRule`]
-//! explicitly, with per-OS literal pins on the platform wrappers
+//! behaviors all run on every OS by feeding the crate-private
+//! `PathKeyRule` explicitly, with per-OS literal pins on the platform wrappers
 //! riding the CI matrix (including Windows-leg tests of the verbatim
 //! prefix and the DB-031 symlink collapse), the NFC-vs-NFD collapse,
 //! the simple-fold fidelity battery (ﬁ/ſ/ß/ẞ/İ/KELVIN SIGN),
@@ -343,20 +343,12 @@ impl std::error::Error for ProjectUnavailableError {
 /// stand-in for the NTFS `$UpCase` comparison), and a platform that
 /// later diverges changes one variant instead of the shared body. The
 /// variants are also the pure builder's test surface:
-/// [`path_key_with_rule`] feeds any rule on any OS.
-///
-/// # Examples
-///
-/// ```
-/// use eunomia_fs::paths::{path_key_with_rule, PathKeyRule};
-///
-/// // Linux keeps case; Windows and macOS fold it away:
-/// assert_eq!(path_key_with_rule("/Repo", PathKeyRule::Linux), "/Repo");
-/// assert_eq!(path_key_with_rule("/Repo", PathKeyRule::Windows), "/repo");
-/// assert_eq!(path_key_with_rule("/Repo", PathKeyRule::MacOs), "/repo");
-/// ```
+/// `path_key_with_rule` feeds any rule on any OS. Crate-private
+/// (T-609): the rule is the key builder's own machinery — its one
+/// production consumer is that builder — and the cross-OS behavior
+/// is pinned by this module's in-crate suite, not by public API.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum PathKeyRule {
+pub(crate) enum PathKeyRule {
     /// Linux: separators only — case kept, no Unicode normalization
     /// (DB-030: "on Linux, case is kept and no normalization is
     /// applied").
@@ -448,10 +440,14 @@ pub fn canonicalize(path: &Path) -> Result<std::path::PathBuf, CanonicalizeError
 /// calling this: the add flow runs `validate_ui_path` →
 /// `find_git_root` → `path_key` (src-tauri's `commands`), and the
 /// SEC-003 gate and the scan key their already-canonical paths the
-/// same way (`session_paths`, `scan_classify`). The callers of this
-/// composition today are the tests; it remains the module's one-call
-/// composition for consumers that want the canonical key in one
-/// step.
+/// same way (`session_paths`, `scan_classify`). T-609 therefore
+/// retired the function from the production surface: it compiles
+/// only for tests (this crate's own suites) and for the non-default
+/// `fixtures` feature — the dev-dependency edges of this crate,
+/// `eunomia-sync` and the bench crate turn that feature on for
+/// their test builds, so the external suites (`ipc_tests`,
+/// `project_relink_tests`) keep it while every production artifact
+/// compiles this crate without it.
 ///
 /// # Errors
 ///
@@ -480,6 +476,7 @@ pub fn canonicalize(path: &Path) -> Result<std::path::PathBuf, CanonicalizeError
 /// assert!(key.ends_with("repo"));
 /// assert!(!key.ends_with('/'));
 /// ```
+#[cfg(any(test, feature = "fixtures"))]
 pub fn canonical_path_key(path: &Path) -> Result<String, CanonicalizeError> {
     let canonical = canonicalize(path)?;
     path_key(&canonical).map_err(|source| CanonicalizeError::NotUtf8 {
@@ -488,7 +485,7 @@ pub fn canonical_path_key(path: &Path) -> Result<String, CanonicalizeError> {
 }
 
 /// The identity key of an ALREADY-CANONICALIZED path (DB-030): the
-/// platform's [`PathKeyRule`] applied to the path text — `/`
+/// platform's key rule (`PathKeyRule`) applied to the path text — `/`
 /// separators, interior and trailing separator runs collapsed, and on
 /// Windows/macOS NFC plus simple case folding.
 ///
@@ -496,7 +493,7 @@ pub fn canonical_path_key(path: &Path) -> Result<String, CanonicalizeError> {
 /// But DB-030/DB-031's identity promises hold only for canonical
 /// input: a non-canonical path gets the key of its TEXT (e.g. `/repo`
 /// and a symlink spelled `/alias` key differently until
-/// canonicalized), which is why [`canonical_path_key`] is the
+/// canonicalized), which is why `canonical_path_key` is the
 /// ready-made one-call composition for consumers starting from a raw
 /// path; the landed flows compose the primitives themselves instead
 /// (its doc names the callers). The repository scan (ALG-053) keys the
@@ -539,34 +536,16 @@ pub fn path_key(canonical: &Path) -> Result<String, PathKeyError> {
 /// OS-independent core of the key builder, so every platform's
 /// behavior is unit-testable everywhere (the Linux machine runs the
 /// Windows and macOS rules by passing them in; the per-OS wrappers
-/// get their literal pins on the CI matrix).
+/// get their literal pins on the CI matrix). Crate-private (T-609):
+/// the pure core's one production caller is `path_key` itself; the
+/// cross-OS pins live in this module's in-crate suite.
 ///
 /// The pipeline, per the module docs: separators normalize per rule,
-/// then — for [`PathKeyRule::Windows`] and [`PathKeyRule::MacOs`] —
-/// NFC, simple case folding, NFC again. For [`PathKeyRule::Linux`]
+/// then — for `PathKeyRule::Windows` and `PathKeyRule::MacOs` —
+/// NFC, simple case folding, NFC again. For `PathKeyRule::Linux`
 /// the separator-normalized text IS the key.
-///
-/// # Examples
-///
-/// ```
-/// use eunomia_fs::paths::{path_key_with_rule, PathKeyRule};
-///
-/// // The NFC/NFD pair: one name, two spellings, one folding key —
-/// // and two byte-distinct keys on Linux, where they are two real
-/// // folder names:
-/// let nfc = "caf\u{e9}";
-/// let nfd = "caf\u{65}\u{301}";
-/// assert_eq!(
-///     path_key_with_rule(nfc, PathKeyRule::MacOs),
-///     path_key_with_rule(nfd, PathKeyRule::MacOs),
-/// );
-/// assert_ne!(
-///     path_key_with_rule(nfc, PathKeyRule::Linux),
-///     path_key_with_rule(nfd, PathKeyRule::Linux),
-/// );
-/// ```
 #[must_use = "the key is the value; building it and dropping it wastes the allocation"]
-pub fn path_key_with_rule(canonical: &str, rule: PathKeyRule) -> String {
+pub(crate) fn path_key_with_rule(canonical: &str, rule: PathKeyRule) -> String {
     let keyed = normalize_separators(canonical, rule == PathKeyRule::Windows);
     match rule {
         // Linux: separators only — case kept, bytes kept (DB-030).
@@ -760,7 +739,7 @@ impl PathKeyError {
 
     /// Consumes the error into the lossy path text — for callers that
     /// re-wrap the refusal into their own envelope (the composition
-    /// in [`canonical_path_key`]).
+    /// in `canonical_path_key`).
     #[must_use]
     pub fn into_path(self) -> String {
         self.path
@@ -967,6 +946,12 @@ impl NotARepoError {
     /// walk whose ascent found no repository, or by the scan's
     /// own-root gate where the ascent answered with an ancestor's
     /// root (lossy form, the same text the §10 log line shows).
+    /// Alive public API: the app layer's repository-admission mapper
+    /// reads it (`src-tauri/src/project_register.rs`) — kept through
+    /// T-609's dead-surface sweep (the audit's "no production
+    /// caller" row was stale; the two `path()` twins of
+    /// `TargetPathError` and `WriteAccessError` are the test-only
+    /// ones).
     #[must_use]
     pub fn path(&self) -> &str {
         match self {
@@ -1675,7 +1660,11 @@ impl TargetPathError {
     /// The path text this failure is about: the link spelling or
     /// joined target for the probe-backed variants, the resolved real
     /// path for `OutsideRoot` and `IsDir` (lossy form, the same text
-    /// the §10 log line shows).
+    /// the §10 log line shows). A test-only accessor (T-609: zero
+    /// production readers — the app layer maps the variants and
+    /// carries its own path text; this crate's in-crate suite asserts
+    /// the path through it, so it compiles only under `cfg(test)`).
+    #[cfg(test)]
     #[must_use]
     pub fn path(&self) -> &str {
         match self {

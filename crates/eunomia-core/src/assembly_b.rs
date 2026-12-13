@@ -156,9 +156,8 @@ pub fn assemble(content: &str, managed: &str, marker_line: &str) -> Result<Strin
 /// The ALG-031 splice proper, for a caller that already holds the
 /// [`MarkerSpan`] (spec §7.5, ALG-031; D-062's splice contract).
 ///
-/// This is [`assemble`] without the parse: `span` is trusted the way
-/// [`MarkerSpan::managed`](crate::markers::MarkerSpan::managed)
-/// trusts it — a hand-built or mismatched span slices `content` where
+/// This is [`assemble`] without the parse: `span` is trusted — a
+/// hand-built or mismatched span slices `content` where
 /// its offsets point (or panics past its end), while a span from
 /// [`markers::parse`] over this same `content` is always safe. The
 /// dominant line-break style is counted over the splice's preserved

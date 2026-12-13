@@ -733,50 +733,16 @@ fn sync_runs_failures_map_to_the_wire_through_the_one_mapper() {
         serde_json::json!("a stored status cell is outside its vocabulary")
     );
 
-    // The `Journal` arm (T-371/D-244): the sweep's journal insert
-    // failure. The reachable member — `insert`'s `Sql` — rides the
-    // same SQLite classifier the `Sql` arm rides (the fold is
-    // lossless, DiskFull as the representative class); a non-SQL
-    // storage member keeps the class-only fallback, and the hostile
-    // stored text an `ActionLog` member's Display embeds appears
-    // nowhere in the wire — the `Member` arm's own exclusion, the
-    // reason the fallback's `os_message` stays None.
-    let journal_sql = sync_runs_to_app_error(SyncRunsError::Journal(
-        eunomia_store::storage::StorageError::Sql(rusqlite::Error::SqliteFailure(
-            SqliteError::new(SQLITE_FULL),
-            Some("the journal table says no".to_owned()),
-        )),
-    ));
-    let journal_wire =
-        serde_json::to_value(&journal_sql).expect("a classified error must serialize");
-    assert_eq!(journal_wire["code"], serde_json::json!("E_DISK_FULL"));
-    assert_eq!(
-        journal_wire["message_key"],
-        serde_json::json!("errors.disk_full")
-    );
-    assert_eq!(
-        journal_wire["details"]["os_kind"],
-        serde_json::json!("DiskFull")
-    );
-
-    let hostile = sync_runs_to_app_error(SyncRunsError::Journal(
-        eunomia_store::storage::StorageError::ActionLog {
-            source: eunomia_store::action_log::ActionLogError::TsCell {
-                found: "corrupt-ts<script>".to_owned(),
-            },
-        },
-    ));
-    let hostile_wire = serde_json::to_value(&hostile).expect("the fallback must serialize");
-    assert_eq!(hostile_wire["code"], serde_json::json!("E_DB_LOCKED"));
-    assert_eq!(
-        hostile_wire["details"]["os_kind"],
-        serde_json::json!("SyncRunsJournalWrite")
-    );
-    let hostile_text = hostile_wire.to_string();
-    assert!(
-        !hostile_text.contains("corrupt-ts<script>"),
-        "the storage error's own Display must not enter the class-only wire, got: {hostile_text}"
-    );
+    // The `Journal` arm (T-371/D-244) went with T-609: the store's
+    // journal-insert fold now routes through `Sql` (the arm the
+    // sql_cases loop above pins on the wire — a failing journal
+    // statement maps exactly as any other statement failure, which
+    // is what the arm's reachable member always produced), and the
+    // arm's non-SQL fallback wire path — `E_DB_LOCKED` over the
+    // `SyncRunsJournalWrite` kind — no longer exists to pin: the
+    // envelope cannot be constructed (the compiler proves the
+    // variant's absence), and the SEC-008 hostile-text exclusion it
+    // demonstrated is the `Member` arm's own pin, asserted above.
 }
 
 #[test]
@@ -819,27 +785,14 @@ fn the_assertion_side_helper_panics_on_the_unreachable_member_envelope() {
     // copies used to produce. The oracle is the documented contract
     // text itself (the `# Panics` section and the panic message):
     // re-mapping the arm, or rewording the panic into a return, turns
-    // this red. T-289/D-162.
+    // this red. T-289/D-162. The `Journal` guard that used to share
+    // this shape went with its envelope (T-609): the variant's
+    // absence is compiler-proved now, so a cannot-happen guard for it
+    // has nothing left to guard.
     let _ = sync_runs_app_error_for_tests(eunomia_store::sync_runs::SyncRunsError::Member {
         column: "status",
         found: "paused".to_owned(),
     });
-}
-
-#[test]
-#[should_panic(expected = "hit the `Journal` envelope")]
-fn the_assertion_side_helper_panics_on_the_unreachable_journal_envelope() {
-    // The twin's second cannot-happen guard (T-371/D-250): only the
-    // sweep's own write path journals, and its failures ride the
-    // production mapper — a `Journal` envelope reaching the
-    // assertion-side helper is the same loud-panic contract, pinned
-    // the same way the `Member` guard above is.
-    let _ = sync_runs_app_error_for_tests(eunomia_store::sync_runs::SyncRunsError::Journal(
-        eunomia_store::storage::StorageError::JournalMode {
-            path: std::path::PathBuf::from("/data/eunomiasync.db"),
-            mode: "delete".to_owned(),
-        },
-    ));
 }
 #[test]
 fn setup_opens_and_manages_the_database_after_logging() {

@@ -85,9 +85,9 @@
 
 use std::ops::Range;
 
-use crate::library::{HeadingLevel, ItemId, LibraryItem};
+use crate::library::{HeadingLevel, LibraryItem};
 
-/// The error [`heading_branch`] and [`heading_branch_by_id`] return
+/// The error [`heading_branch`] returns
 /// when the requested branch cannot exist.
 ///
 /// # Examples
@@ -129,14 +129,6 @@ pub enum HeadingBranchError {
     NotAHeading {
         /// The index of the instruction.
         index: usize,
-    },
-    /// No heading with the requested id is among the items (an
-    /// instruction id is rejected here too: headings cannot be
-    /// assigned, but they are the only branch roots).
-    #[error("no heading with id {id} among the items")]
-    HeadingNotFound {
-        /// The requested identifier.
-        id: ItemId,
     },
 }
 
@@ -256,56 +248,6 @@ pub fn heading_branch(
     })
 }
 
-/// The same branch, addressed by the heading's id instead of its
-/// index — the form a reorder command naturally holds (the UI knows
-/// which heading the user grabbed, not where it sits in the slice).
-/// Should ids ever repeat (the database's primary key forbids it,
-/// §6.2), the first occurrence in collection order wins.
-///
-/// # Errors
-///
-/// [`HeadingBranchError::HeadingNotFound`] when no heading with the
-/// id is among the items, plus every error [`heading_branch`] can
-/// return for the index it resolves to.
-///
-/// # Examples
-///
-/// ```
-/// use eunomia_core::heading_range::heading_branch_by_id;
-/// use eunomia_core::library::{Heading, HeadingLevel, ItemId, LibraryItem};
-///
-/// let items = vec![
-///     LibraryItem::Heading(Heading {
-///         id: ItemId::new("style".to_owned()),
-///         level: HeadingLevel::H2,
-///         title: "Style".to_owned(),
-///     }),
-///     LibraryItem::Heading(Heading {
-///         id: ItemId::new("release".to_owned()),
-///         level: HeadingLevel::H2,
-///         title: "Release".to_owned(),
-///     }),
-/// ];
-///
-/// let branch = heading_branch_by_id(&items, &ItemId::new("style".to_owned())).unwrap();
-/// assert_eq!(branch.range, 0..1); // Release closes Style immediately
-/// ```
-pub fn heading_branch_by_id(
-    items: &[LibraryItem],
-    heading_id: &ItemId,
-) -> Result<HeadingBranch, HeadingBranchError> {
-    let heading_index = items
-        .iter()
-        .position(|item| match item {
-            LibraryItem::Heading(heading) => heading.id == *heading_id,
-            LibraryItem::Instruction(_) => false,
-        })
-        .ok_or_else(|| HeadingBranchError::HeadingNotFound {
-            id: heading_id.clone(),
-        })?;
-    heading_branch(items, heading_index)
-}
-
 /// The exclusive end of the branch: the index of the first heading
 /// after `heading_index` whose level is `level` or higher — that is,
 /// whose schema integer is less than or equal to `level`'s (§2: `##`
@@ -329,7 +271,7 @@ mod tests {
     use std::convert::TryFrom;
 
     use super::*;
-    use crate::library::{Heading, Instruction, InstructionState, Variant, VariantId};
+    use crate::library::{Heading, Instruction, InstructionState, ItemId, Variant, VariantId};
 
     // ---- fixtures ------------------------------------------------------
 
@@ -605,57 +547,6 @@ mod tests {
             HeadingBranchError::NotAHeading { index: 2 }.to_string(),
             "item at index 2 is not a heading"
         );
-        assert_eq!(
-            HeadingBranchError::HeadingNotFound {
-                id: ItemId::new("h9".to_owned())
-            }
-            .to_string(),
-            "no heading with id h9 among the items"
-        );
-    }
-
-    // ---- the id-addressed form -------------------------------------------
-
-    #[test]
-    fn the_id_form_resolves_to_the_same_branch_as_the_index_form() {
-        let items = vec![
-            heading("style", 2, "Style"), // 0
-            instruction("concise"),       // 1
-            heading("tone", 3, "Tone"),   // 2
-            instruction("friendly"),      // 3
-            heading("release", 2, "Rel"), // 4
-        ];
-        let by_id = heading_branch_by_id(&items, &ItemId::new("tone".to_owned())).unwrap();
-        let by_index = heading_branch(&items, 2).unwrap();
-        assert_eq!(by_id, by_index);
-        assert_eq!(by_id.range, 2..4);
-    }
-
-    #[test]
-    fn the_id_form_rejects_unknown_and_instruction_ids() {
-        let items = vec![
-            instruction("concise"),       // 0: an instruction id is not a root
-            heading("style", 2, "Style"), // 1
-        ];
-        // The empty structure has nothing to resolve to.
-        assert_eq!(
-            heading_branch_by_id(&[], &ItemId::new("style".to_owned())),
-            Err(HeadingBranchError::HeadingNotFound {
-                id: ItemId::new("style".to_owned())
-            })
-        );
-        assert_eq!(
-            heading_branch_by_id(&items, &ItemId::new("missing".to_owned())),
-            Err(HeadingBranchError::HeadingNotFound {
-                id: ItemId::new("missing".to_owned())
-            })
-        );
-        assert_eq!(
-            heading_branch_by_id(&items, &ItemId::new("concise".to_owned())),
-            Err(HeadingBranchError::HeadingNotFound {
-                id: ItemId::new("concise".to_owned())
-            })
-        );
     }
 }
 
@@ -675,7 +566,7 @@ mod property_tests {
     use proptest::test_runner::{Config as ProptestConfig, RngSeed};
 
     use super::*;
-    use crate::library::{Heading, Instruction, InstructionState, Variant, VariantId};
+    use crate::library::{Heading, Instruction, InstructionState, ItemId, Variant, VariantId};
 
     /// The deterministic run policy: 256 cases, one fixed seed.
     fn config() -> ProptestConfig {
@@ -722,8 +613,9 @@ mod property_tests {
     fn raw_items() -> impl Strategy<Value = Vec<LibraryItem>> {
         // Item ids collide across positions on purpose (the generator
         // does not dedupe): the range walk only ever reads kinds and
-        // levels, so uniqueness is not a precondition here. Ids drive
-        // only the by-id form, which the properties below do not use.
+        // levels, so uniqueness is not a precondition here — the ids
+        // drive no lookup the properties read (the by-id form went
+        // with T-609's dead-surface removal).
         prop::collection::vec(raw_item(), 0..=24)
     }
 

@@ -86,8 +86,6 @@ use crate::marker::creation_marker_line;
 /// // The ALG-032 example instant: 2026-11-17 14:03:22 Europe/Prague.
 /// let instant: Timestamp = "2026-11-17T13:03:22Z".parse().unwrap();
 /// let clock = MarkerClock::from_instant(instant, TimeZone::get("Europe/Prague").unwrap());
-/// assert_eq!(clock.iana_zone(), Some("Europe/Prague"));
-/// assert_eq!(clock.offset_minutes(), 60);
 /// assert_eq!(
 ///     clock.marker_line(),
 ///     "<!-- Created by EunomiaSync 2026-11-17 14:03:22 Europe/Prague +01:00 -->",
@@ -212,21 +210,31 @@ impl MarkerClock {
         }
     }
 
-    /// The captured local wall-clock time.
+    /// The captured local wall-clock time — a test-only accessor
+    /// (T-609: zero production readers; the in-crate suite reads the
+    /// capture through it, so it compiles only under `cfg(test)`).
+    #[cfg(test)]
     #[must_use]
     pub fn time(&self) -> MarkerTime {
         self.time
     }
 
     /// The zone's IANA name, `None` when the zone has none — the case
-    /// D-23's `UTC±hh:mm` fallback exists for.
+    /// D-23's `UTC±hh:mm` fallback exists for — a test-only accessor
+    /// (T-609: zero production readers; the in-crate suite reads the
+    /// capture through it, so it compiles only under `cfg(test)`).
+    #[cfg(test)]
     #[must_use]
     pub fn iana_zone(&self) -> Option<&str> {
         self.iana_zone.as_deref()
     }
 
     /// The zone's offset at the captured instant, whole minutes east of
-    /// UTC (`+60` is `+01:00`, `-300` is `-05:00`).
+    /// UTC (`+60` is `+01:00`, `-300` is `-05:00`) — a test-only
+    /// accessor (T-609: zero production readers; the in-crate suite
+    /// reads the capture through it, so it compiles only under
+    /// `cfg(test)`).
+    #[cfg(test)]
     #[must_use]
     pub fn offset_minutes(&self) -> i32 {
         self.offset_minutes

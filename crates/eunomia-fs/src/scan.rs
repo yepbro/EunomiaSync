@@ -445,13 +445,6 @@ pub enum ScanOutcome {
     Cancelled,
 }
 
-impl ScanOutcome {
-    /// Whether the scan was interrupted by cancellation.
-    pub fn is_cancelled(&self) -> bool {
-        matches!(self, ScanOutcome::Cancelled)
-    }
-}
-
 /// Walks `root` for repositories, reporting every found, checked, or
 /// skipped folder through `on_event`.
 ///

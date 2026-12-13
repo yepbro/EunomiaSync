@@ -94845,6 +94845,261 @@ Taken into the amended commit:
   measurements of the same static compile, the variance is run noise,
   the record's numbers are accurate as stated.
 
+### D-588 — T-609: the audit's dead surface goes — the full-dead items deleted, the test seams gated, the two fixture modules and `tempfile` behind a non-default `fixtures` feature (the fault-injection posture), and `SyncRunsError::Journal` dies with its hand-rolled `PartialEq` — 2026-12-12
+
+Problem: the 2026-12-10 audit's REPORT §3.6/§4 proposal 7 (part-6
+P2-2/P3-1; part-1 P3-1/P3-6; part-2 P3-1; part-3 P3). Three public
+items had zero callers anywhere, ≈40 more were production-dead
+(test/bench-only), and the two fixture modules — `temp_repos` (fs,
+194 lines) and `data_sets` (store, 923 lines) — compiled into every
+production build of their crates together with fs's only production
+use of `tempfile` (1 117 lines of test tooling in two rlibs), the
+inverse of the `fault-injection` discipline the same fs crate keeps.
+`SyncRunsError::Journal` was the store's never-produced variant,
+carried by a hand-rolled `PartialEq` that existed only to compare
+its uncomparable `StorageError` payload by display. `walkdir` (0
+call sites) held under D-019/D-087/D-151.
+
+Readings taken before the code (rule 2 — the audit's numbers were
+re-verified on the worktree's base 35f887f, and several rows had
+drifted):
+
+- **The audit's census was stale in both directions.**
+  `validate_file_name` was already deleted; `NotARepoError::path` has
+  TWO production callers (`src-tauri/src/project_register.rs:408/416`
+  — kept, the "grew a caller" class); `is_app_tmp_file` is production
+  API of the shell (`config.rs:367`, `recovery.rs:757` — kept);
+  `WatchRefused::new`/`disarmed`, `classify_repository`,
+  `InstructionOp`/`VariantOp`, `RevisionOp`/`RevisionEntityType`,
+  `ScanEvent::path` all keep production callers (kept). In the other
+  direction, two "full-dead" rows were test-seams, not dead:
+  `MarkerSpan::managed`'s audit grep `\.managed\(\)` can never match
+  the real call form `.managed(&content)` — the method has in-crate
+  test and doctest callers (gated `cfg(test)`, not deleted), and both
+  `NotARepoError::path`-twins (`TargetPathError::path`,
+  `WriteAccessError::path`) likewise turned out to have in-crate
+  test callers the audit's production-half census never counted.
+  The one item that IS full-dead by the compiler's own oracle:
+  `ScanOutcome::is_cancelled`.
+- **The `pub(crate)` empiric (probe-verified by the stopped first
+  run, re-confirmed here):** `pub(crate)` fires `dead_code` in the
+  plain lib build for items whose only callers are in-crate tests —
+  it works only with in-crate PRODUCTION callers. Dispositions
+  therefore split three ways: in-crate-production items →
+  `pub(crate)` (`project_slug`, `verify_backup_copy`,
+  `required_for`/`MARGIN_PERCENT`, `is_valid_tmp_token`/
+  `TMP_TOKEN_ALPHABET`, `path_key_with_rule`/`PathKeyRule`,
+  `classify_key`); in-crate-test-only seams → `#[cfg(test)]`
+  (`MarkerClock`'s three getters, `ExtraFileLines::is_empty`,
+  `MarkerSpan::managed`, `HeadingLevelGap::jump`/`expected_level`,
+  `TargetPathError::path`, `WriteAccessError::path`); external-test
+  seams → `#[cfg(any(test, feature = "fixtures"))]`
+  (`canonical_path_key`, `with_backend`, `watched_files`/
+  `unwatched_files`, `WatcherInitError::new`, `action_log::recent`,
+  `library::list_assignments_for_project`).
+- **The deleted surface:** `MarkerSpan`'s public-`managed` form is
+  gone (the splice and comparison read the span's public offsets);
+  the by-id pair `move_branch_by_id`/`heading_branch_by_id` and
+  `HeadingBranchError::HeadingNotFound` die with their doctests and
+  by-id suite (the T-045 round-trip test re-pins through an inline
+  position lookup + `heading_branch`; the property suite's by-id
+  equivalence arm goes with the API it cross-checked);
+  `ScanOutcome::is_cancelled` dies; `SyncRunsError::Journal` dies
+  with its Display/source arms and the app-layer mapper arm — and
+  the `PartialEq` derives again (the workspace's resolved rusqlite
+  0.41.1 implements `PartialEq` for `Error`, `src/error.rs:164` —
+  the lock's single rusqlite; the hand-rolled impl existed only for
+  the Journal arm's display comparison).
+- **`insert_error`'s redirect (the Journal fold):** `insert`'s
+  `# Errors` contract pins its write-side surface to
+  `StorageError::Sql` (its body maps the one statement error), so
+  the lossless fold is `Sql` — identical wire behavior for the
+  reachable arm (`sqlite_error_to_app_error` both before and
+  after). The non-Sql members are unreachable by construction; the
+  old catch-all that carried them (`Journal`) is replaced by a
+  class-only `panic!` guard naming the broken contract — the same
+  posture as core's one sanctioned contract panic
+  (`target_file.rs`'s `Scheme::B`), message carrying no payload
+  text (rule 8). The audit's alternative (return `rusqlite::Error`
+  from `insert`) would have reddened `app_support.rs:346`
+  (`journal_and_record`), a card-out-of-window file — declined.
+- **The fixtures feature (the fault-injection posture, applied to
+  fixture tooling):** fs `fixtures = ["dep:tempfile"]` with
+  `tempfile = { version = "3", optional = true }` — an optional
+  dependency, NOT a plain dev-dependency, because this crate's
+  dev-dependencies are not resolved when fs compiles as a
+  dependency of eunomia-sync's or the bench's test builds (the
+  probe-verified empiric); the feature arm is the only form that
+  reaches all three test consumers. Store `fixtures = []`.
+  eunomia-load gets its OWN `fixtures = ["dep:tempfile",
+"eunomia-fs/fixtures", "eunomia-store/fixtures"]` plus the self
+  dev-edge and `#![cfg(feature = "fixtures")]` at the lib root: a
+  plain `cargo build --workspace` compiles the bench lib EMPTY,
+  which is what keeps fixture symbols out of workspace-built
+  binaries while `cargo clippy --workspace --all-targets` still
+  lints every harness line (the bench is a dev-target consumer).
+  The enablement set — fs's self edge (its own integration suites,
+  which compile the lib without `cfg(test)`), store's self edge
+  (same reason: `tests/action_log.rs`, `tests/sync_runs.rs`,
+  `tests/library.rs`, `tests/data_sets.rs` read the gated items),
+  eunomia-sync's two dev edges (fs gains `fixtures` beside
+  `fault-injection`, D-226's pattern; a new eunomia-store edge),
+  and the bench's self edge — is dev-dependency-only, so `cargo
+build` and `cargo build --release` never resolve it: ci.yml's and
+  perf.yml's plain `cargo test`/`cargo bench -p eunomia-load`
+  invocations need no new flags.
+- **No `compile_error!` guard, deliberately:** unlike
+  `fault-injection`, the fixtures modules carry no
+  `not(debug_assertions)` refusal — the bench legitimately compiles
+  them in the bench profile (release-derived). The guarantee this
+  feature states is "absent from production builds" (no
+  dev-dependencies resolved), not "absent from every
+  release-profile compilation"; the strings oracle below is the
+  production-build proof.
+- **Doctests stop compiling on `cfg(test)`/`pub(crate)` items** —
+  the expected cost, handled per the stopped first run's plan: each
+  trimmed example's coverage was checked against the in-crate suite
+  first (the `path_key_with_rule`/`PathKeyRule`/`classify_key`/
+  `project_slug` examples are pinned by in-crate literals; the
+  `markers::parse` example re-pins on the public offsets
+  `&file[span.managed_start..span.managed_end]`, and
+  `extra_files`' module example on the public `start`/`end` fields,
+  so the demonstrated behavior is unchanged). Intra-doc links from
+  always-on public docs to newly-private items were unlinked
+  (plain code spans) so a bare `cargo doc` cannot warn on them.
+
+Scope — kept out of this change deliberately (each is a follow-up
+card, not a silently dropped audit row): `walkdir` (the owner's
+D-019/D-087/D-151 hold — this entry recommends closing it as "never
+needed: `ignore` covers every traversal the app does, and every
+data-directory sweep is a single-folder `read_dir`"; options: drop
+the edge, or keep the hold and mark it the one intentional idle
+dependency — the manifest's five-line justification is re-read by
+every reviewer of the dependency list); core's serde canonical
+forms (the audit's own fork: bridge to specta or delete — an owner
+decision); `ProjectState::Archived` and `is_dirty`'s state
+parameter (a signature change over a design claim, not a visibility
+fix); the ten app-side `allow(dead_code)` sites (src-tauri
+production files outside this task's window); ARCHITECTURE.md's
+layout-tree lines could optionally name the feature beside
+`fault_injection`'s line (its current text stays true, so rule 11
+does not force it).
+
+Falsifiability (the card's acceptance, each an exit-code-gated
+oracle): the production-build absence is `strings`, not `nm` (the
+workspace strips release symbols — the method D-101 recorded), and
+the oracle is the MANGLED symbol prefix, not the bare module name —
+a bare-name grep counts doc-comment metadata text, which the rmeta
+keeps for gated modules exactly the way it always kept
+`fault_injection`'s six doc-text strings (main's release rlib today:
+6 bare `fault_injection` hits with the feature off — residue, not
+code). `cargo build --release -p eunomia-fs -p eunomia-store`, then
+`strings target/release/libeunomia_fs.rlib | grep -c
+eunomia_fs10temp_repos` → 0 (baseline captured BEFORE the change —
+the tree re-measured via the sanctioned stash round-trip — same
+command: 5) and `strings target/release/libeunomia_store.rlib | grep
+-c eunomia_store9data_sets` → 0 (baseline: 20); the app binary
+(`cargo build --release -p eunomia-sync`, LTO+strip) shows 0 under
+both greps; the control — a feature-enabled dev build of fs — finds
+the symbols (115). The doc-text residue itself is honestly measured:
+bare-name `temp_repos` 9 → 2, `data_sets` 23 → 1, the same class
+fault-injection lives with. The bench compiles with the feature via
+plain `cargo bench -p eunomia-load --no-run` (the self dev-edge, no
+command-line flag). Mutation demonstrated: re-enabling `temp_repos`
+by deleting its `#[cfg]` re-reddens the oracle (the baseline state
+IS the mutation — gate absent, symbols present) — the oracle pins
+the gate, not the build's goodwill. The clippy/nextest/doc/deny
+chain gates the rest; no new deny ignores (the feature adds no
+crates — tempfile was already in the graph through eunomia-sync's
+dev edge and the bench).
+
+Test churn, all justified by the removals themselves: the by-id
+suite sections and the two Journal mapper sections died with their
+APIs (the Journal reachable wire — `Sql` → `E_DISK_FULL` — is the
+`sql_cases` loop's own pin, now literally the arm the fold routes
+through; the unreachable non-Sql fallback wire
+(`E_DB_LOCKED`/`SyncRunsJournalWrite`) no longer exists to pin, and
+its SEC-008 hostile-text exclusion is the `Member` arm's own pin in
+the same test); the `should_panic` Journal guard test died with the
+envelope (the compiler now proves the variant's absence — a guard
+for it has nothing to guard); the doctest trims above keep their
+assertions on public surface. No suite was weakened: every
+surviving pin is byte-identical or re-landed on the same observable
+behavior.
+
+Rule-10 deviation (the D-578 convention, recorded): ONE collateral
+pin update outside this task's window file list —
+`src-tauri/src/errors_tests.rs`'s
+`no_inline_d037_envelope_construction_outside_the_recorded_homes`
+expected-homes table (`db.rs` had exactly one
+`AppError::new(ErrorCode::DbLocked)` construction: the Journal arm's
+unreachable fallback, which this change removed). The pin reddened
+on the removal (nextest, exit 100) — its expectation was this
+change's own collateral, the D-584/D-538 rider precedent (a
+falsified pin expectation lands in the same change); the one-line
+table edit plus its doc sentence (db.rs's home died with the
+Journal envelope) is the whole deviation. **Reconciliation: none
+owed** — the table now states the committed truth (one recorded
+home, `errors.rs`); **Board: no card owed** — nothing remains to
+reconcile (the D-578 "no card is owed" phrasing, deviation-closed
+on landing).
+
+Round-1 review (deepseek-v4.1-flash) — CHANGES REQUESTED, no P0/P1,
+one P2, five P3; the P2 and four P3 fixed, one P3 declined to a
+follow-up per the reviewer's own disposition. Every disposition, the
+feature-gate shape, the deny posture and the four-check test audit
+were independently re-verified clean; the findings were doc/record
+hygiene:
+
+- **P2-1 taken (rule 11):** three prose sites still described the
+  removed `Journal`/`SyncRunsJournalWrite` arm as live —
+  `db.rs`'s `Db::mark_interrupted_runs` `# Errors` (the fold now
+  names `Sql` and D-588), `errors.rs`'s `d037_fallback` ruling list
+  (the non-copy entry dropped, one non-copy left:
+  `sqlite_error_to_app_error`), and `errors_tests.rs`'s unity-pin
+  rationale (same). The second site is this task's second rule-10
+  collateral deviation: `errors.rs` is outside the window's file
+  list, but the sentence was falsified BY this change and the
+  reviewer requested the fix — the D-584/D-538 rider precedent
+  again. **Reconciliation: none owed** (the texts now state the
+  committed truth); **Board: no card owed** (deviation closed on
+  landing, the D-578 phrasing).
+- **P3-2 taken:** eight intra-doc links to now-gated/now-private
+  items survived in always-on public docs (gaps.rs's module doc →
+  `jump`/`expected_level`; paths.rs's `into_path` →
+  `canonical_path_key`; action_log.rs ×4 → `recent`; library.rs →
+  `list_assignments_for_project`; temp_files.rs ×2 →
+  `TMP_TOKEN_ALPHABET`) — all unlinked to plain code spans; D-588's
+  "unlinked" claim is now true of the whole diff, not most of it.
+- **P3-3 taken (rule 2):** the rusqlite `PartialEq` citation named
+  0.32.1 `error.rs:153` — a registry version the lock does not
+  resolve; the workspace's single rusqlite is 0.41.1, whose impl
+  sits at `src/error.rs:164`. Both re-verified against
+  `Cargo.lock` and the installed sources; the entry now cites the
+  resolved version.
+- **P3-4 taken:** `mark_interrupted_runs` gained the `# Panics`
+  section the new `insert_error` guard owes its callers (both
+  guards named: the pre-existing debug-only transaction assert, and
+  the unconditional class-only contract panic — the store's only
+  production `panic!`, a fact this entry now states instead of
+  gesturing at core's precedent).
+- **P3-5 taken:** the oracle numbers were inconsistent — the commit
+  message carried the mangled-symbol baselines (5/20) while this
+  entry and both manifest comments carried the bare-name counts
+  (9/23) with the bare-name command, whose post-change value is 2/1
+  (doc-text residue), not the claimed 0. All three in-tree
+  statements now carry the mangled-symbol oracle with its true
+  baseline and the residue measured honestly (9→2, 23→1, the class
+  `fault_injection`'s 6 strings already live in); the commit body
+  was already correct and stands.
+- **P3-6 declined to a follow-up (the reviewer's own
+  disposition):** a structural pin that no non-dev dependency table
+  in the workspace enables `fixtures` (a `layering_tests.rs`
+  extension beside `crate_layer_boundaries_hold`, or a CI strings
+  step). Not merged here: `layering_tests.rs` is outside this
+  task's window, and the reviewer filed it "not a merge blocker" —
+  reported to the board through the task report instead.
+
 ### D-589 — T-680: the D-566 reading-3 gap closes — the config-tests pin walks `crates/eunomia-store/tests/`, every integration-test root must carry `#![forbid(unsafe_code)]`, the count is a `>=` floor and the attribute check moves into one shared helper — 2026-12-12
 
 Source: the DRAFT triage of 2026-12-12 took the T-653 follow-up as

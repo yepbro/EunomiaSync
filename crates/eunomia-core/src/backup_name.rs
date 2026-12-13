@@ -134,15 +134,10 @@
 //!
 //! ```
 //! use eunomia_core::backup_name::{
-//!     BackupTime, backup_relative_path, project_slug,
+//!     BackupTime, backup_relative_path,
 //! };
 //! use eunomia_core::marker::MarkerTime;
 //! use eunomia_core::project::{BaseName, ProjectId, Scheme};
-//!
-//! // The slug: cleaned, kebab-cased, at most 40 characters.
-//! assert_eq!(project_slug("My Project"), "my-project");
-//! assert_eq!(project_slug("../etc/passwd"), "etc-passwd");
-//! assert_eq!(project_slug("Проект"), "project"); // dropped, not transliterated
 //!
 //! // The §5.5 layout, whole:
 //! let path = backup_relative_path(
@@ -307,19 +302,12 @@ pub enum BackupNameError {
 /// empty, specials-only and non-ASCII names addressable (BKP-001:
 /// "the main key is `project_id`").
 ///
-/// # Examples
-///
-/// ```
-/// use eunomia_core::backup_name::project_slug;
-///
-/// assert_eq!(project_slug("My Project"), "my-project");
-/// assert_eq!(project_slug("EunomiaSync"), "eunomiasync");
-/// assert_eq!(project_slug("a--b__c"), "a-b-c");
-/// assert_eq!(project_slug("../.."), "project"); // no dot survives
-/// assert_eq!(project_slug(&"x".repeat(100)).len(), 40);
-/// ```
+/// Crate-private (T-609): the one production caller is
+/// [`backup_dir_name`] below; the slug's own battery is this
+/// module's in-crate suite, so the function is `pub(crate)`, not
+/// public API.
 #[must_use]
-pub fn project_slug(name: &str) -> String {
+pub(crate) fn project_slug(name: &str) -> String {
     // One pass, code point by code point: kept characters append,
     // the FIRST character of a separator run appends the run's
     // single hyphen, the rest of the run appends nothing.
@@ -425,7 +413,7 @@ pub fn target_file_name(scheme: Scheme, base_name: BaseName) -> &'static str {
 /// The backup directory name of a project (spec §5.5/§7.6:
 /// `<project_id>__<slug>`).
 ///
-/// `project_name` is cleaned by [`project_slug`] here — the caller
+/// `project_name` is cleaned by `project_slug` here — the caller
 /// cannot pass a stale or raw slug. The ID is validated against
 /// `[0-9A-Za-z_-]` first: BKP-001's ids are the store's UUIDv7
 /// strings, but the column is opaque TEXT to core (D-042), and

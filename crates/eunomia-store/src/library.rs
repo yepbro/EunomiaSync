@@ -2430,9 +2430,18 @@ pub fn get_assignment(
 /// (DB-013: they stay matrix data); the build filters them (D-11) —
 /// that filter is the caller's.
 ///
+/// Test/fixture-only since T-609 (DECISIONS.md D-588): the
+/// production read path composes the paged `list` form's filters,
+/// and this project-scoped twin serves the assertion suites (this
+/// crate's `library` suite, the src-tauri restore/archive/relink
+/// suites) — it compiles for tests and under the non-default
+/// `fixtures` feature (the dev-dependency edges that enable it),
+/// and no production artifact carries it.
+///
 /// # Errors
 ///
 /// Returns [`LibraryError::Sql`] when the query fails.
+#[cfg(any(test, feature = "fixtures"))]
 pub fn list_assignments_for_project(
     conn: &Connection,
     project_id: &str,
@@ -2459,7 +2468,7 @@ pub fn list_assignments_for_project(
 /// The order is the snapshot's own reading order: projects by
 /// `sort_order`, and within one project the assigned instructions in
 /// library `position` order (OUT-001, the same order
-/// [`list_assignments_for_project`] produces for a single project).
+/// `list_assignments_for_project` produces for a single project).
 /// Assignments of hidden instructions are included (DB-013) — the
 /// build filters them (D-11), the snapshot carries them.
 ///

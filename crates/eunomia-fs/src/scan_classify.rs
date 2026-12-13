@@ -60,7 +60,8 @@
 //! by the key of its text; canonical aliasing (DB-031) is the ADD
 //! flow's concern, answered by keying the canonical root — the
 //! canonicalize-then-key composition
-//! ([`canonical_path_key`](crate::paths::canonical_path_key)), taken
+//! (`crate::paths::canonical_path_key`, a test/fixture seam since
+//! T-609), taken
 //! step by step by the app layer (the gate's canonicalization, then
 //! the key at the add site) — never the classifier's. Two
 //! spellings that collapse to one key (a doubled separator; NFC/NFD
@@ -248,22 +249,28 @@ impl fmt::Display for ScanClass {
 /// # Examples
 ///
 /// ```
-/// use eunomia_fs::scan_classify::{classify_key, ScanClass, ScanRegistry};
+/// use eunomia_fs::scan_classify::{classify_repository, ScanClass, ScanRegistry};
+/// use std::path::Path;
 ///
 /// // Archiving a scan-found project keeps the archived row AND
 /// // writes the exclusion (PRJ-017) — the overlap resolves to
 /// // `archived`, not an error:
-/// let key = "/srv/repos/eunomia".to_string();
+/// let key = "/srv/repos/eunomia";
 /// let registry = ScanRegistry::new(
 ///     &[],
-///     std::slice::from_ref(&key),
-///     std::slice::from_ref(&key),
+///     std::slice::from_ref(&key.to_owned()),
+///     std::slice::from_ref(&key.to_owned()),
 /// );
-/// assert_eq!(classify_key(&key, &registry), ScanClass::Archived);
+/// assert_eq!(
+///     classify_repository(Path::new(key), &registry).expect("valid UTF-8 text keys").class(),
+///     ScanClass::Archived
+/// );
 ///
 /// // A key no set knows is new:
 /// assert_eq!(
-///     classify_key("/srv/repos/other", &registry),
+///     classify_repository(Path::new("/srv/repos/other"), &registry)
+///         .expect("valid UTF-8 text keys")
+///         .class(),
 ///     ScanClass::New
 /// );
 /// ```
@@ -284,7 +291,7 @@ impl ScanRegistry {
     /// No validation happens here and none is needed: duplicates
     /// collapse (set semantics), and keys present in more than one
     /// list classify by the fixed priority documented on the module
-    /// and on [`classify_key`] — the overlap is data, not an error.
+    /// and on the crate-private `classify_key` — the overlap is data, not an error.
     pub fn new(active: &[String], archived: &[String], excluded: &[String]) -> Self {
         Self {
             active: active.iter().cloned().collect(),
@@ -405,21 +412,11 @@ impl ClassifiedScanEvent<'_> {
 /// bare exclusion answers only when no project row exists, and a
 /// key no set knows is new.
 ///
-/// # Examples
-///
-/// ```
-/// use eunomia_fs::scan_classify::{classify_key, ScanClass, ScanRegistry};
-///
-/// let key = "/srv/repos/eunomia".to_string();
-/// let registry = ScanRegistry::new(std::slice::from_ref(&key), &[], &[]);
-///
-/// // Active wins even over a leftover exclusion:
-/// let conflicted =
-///     ScanRegistry::new(std::slice::from_ref(&key), &[], std::slice::from_ref(&key));
-/// assert_eq!(classify_key(&key, &conflicted), ScanClass::Known);
-/// ```
+/// Crate-private (T-609): its one production caller is
+/// [`classify_repository`]; the priority pins live in this module's
+/// in-crate suite.
 #[must_use = "the class is the answer; computing and dropping it was wasted lookup"]
-pub fn classify_key(path_key: &str, registry: &ScanRegistry) -> ScanClass {
+pub(crate) fn classify_key(path_key: &str, registry: &ScanRegistry) -> ScanClass {
     if registry.active.contains(path_key) {
         ScanClass::Known
     } else if registry.archived.contains(path_key) {
@@ -440,7 +437,7 @@ pub fn classify_key(path_key: &str, registry: &ScanRegistry) -> ScanClass {
 /// a canonicalized scan root — the CALLER's obligation, not the
 /// walker's guarantee (see the module docs: the walker accepts a
 /// symlinked root and reports its link-spelled paths). The class is
-/// [`classify_key`] on that key.
+/// the crate-private `classify_key` applied to that key.
 ///
 /// # Errors
 ///

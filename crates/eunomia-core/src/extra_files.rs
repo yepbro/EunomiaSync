@@ -56,7 +56,7 @@
 //!     ExtraFile { enabled: false, position: ExtraFilePosition::End },
 //!     ExtraFile { enabled: false, position: ExtraFilePosition::End },
 //! );
-//! assert!(off.is_empty());
+//! assert!(off.start.is_empty() && off.end.is_empty());
 //! ```
 
 use crate::project::{BaseName, ExtraFile, ExtraFilePosition};
@@ -84,7 +84,11 @@ pub struct ExtraFileLines {
 }
 
 impl ExtraFileLines {
-    /// Whether no line is enabled at either position.
+    /// Whether no line is enabled at either position — a test-only
+    /// accessor (T-609: zero production readers; the in-crate suite
+    /// asserts the generator's empty case through it, so it compiles
+    /// only under `cfg(test)`).
+    #[cfg(test)]
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.start.is_empty() && self.end.is_empty()

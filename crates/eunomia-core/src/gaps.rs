@@ -60,8 +60,8 @@
 //! needs (which row carries it, and which levels the tooltip
 //! names). The icon's row is the LATER heading — the one that
 //! arrives too deep; the earlier index is included so the parent
-//! can be named. [`HeadingLevelGap::jump`] is the observed depth of
-//! the arrival and [`HeadingLevelGap::expected_level`] the shallowest
+//! can be named. `HeadingLevelGap::jump` is the observed depth of
+//! the arrival and `HeadingLevelGap::expected_level` the shallowest
 //! legal next step (`##` then `####` skipped the `###` that
 //! `expected_level` returns); anything further about the icon is
 //! the UI's to decide. Following [`HeadingBranch`]'s precedent, the
@@ -116,8 +116,6 @@
 //! assert_eq!(gaps[0].to_index, 2);
 //! assert_eq!(gaps[0].from_level, HeadingLevel::H2);
 //! assert_eq!(gaps[0].to_level, HeadingLevel::H4);
-//! assert_eq!(gaps[0].jump(), 2); // one level skipped…
-//! assert_eq!(gaps[0].expected_level(), HeadingLevel::H3); // …this one
 //!
 //! // A close is not a skip, and neither is a sibling.
 //! let dense = vec![
@@ -163,7 +161,12 @@ impl HeadingLevelGap {
     /// The observed jump: how many levels the later heading arrives
     /// below the earlier one. A skip means at least `2` (one level
     /// skipped); H2 → H5 jumps `3` with two levels skipped. The count
-    /// of skipped levels is therefore `jump() - 1`.
+    /// of skipped levels is therefore `jump() - 1`. A test-only
+    /// helper (T-609: zero production readers — the walk's one
+    /// production consumer reads the report's fields; the in-crate
+    /// suite asserts the geometry through it, so it compiles only
+    /// under `cfg(test)`).
+    #[cfg(test)]
     #[must_use]
     pub fn jump(&self) -> u8 {
         // saturating_sub keeps the helper total for a hand-built
@@ -179,9 +182,12 @@ impl HeadingLevelGap {
     /// an H4 (the arrival is deeper still and within 2–6), so the
     /// answer is always an H3…H5; a hand-built pair rooted at an H6
     /// saturates at H6, keeping the helper total the way [`jump`]
-    /// is.
+    /// is. A test-only helper (T-609: zero production readers; the
+    /// in-crate suite asserts the geometry through it, so it compiles
+    /// only under `cfg(test)`).
     ///
     /// [`jump`]: Self::jump
+    #[cfg(test)]
     #[must_use]
     pub fn expected_level(&self) -> HeadingLevel {
         let value = self.from_level.as_u8() + 1;
@@ -238,9 +244,8 @@ impl HeadingLevelGap {
 /// let gaps = heading_level_gaps(&items);
 /// assert_eq!(gaps.len(), 2);
 /// assert_eq!((gaps[0].from_index, gaps[0].to_index), (0, 1));
-/// assert_eq!(gaps[0].jump(), 2);
 /// assert_eq!((gaps[1].from_index, gaps[1].to_index), (3, 4));
-/// assert_eq!(gaps[1].jump(), 4); // H2 → H6: three levels skipped
+/// assert_eq!(gaps[1].to_level, HeadingLevel::H6); // H2 → H6: three levels skipped
 ///
 /// // No headings, no pairs.
 /// assert!(heading_level_gaps(&[]).is_empty());

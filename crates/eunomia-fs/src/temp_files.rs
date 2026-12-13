@@ -28,7 +28,7 @@
 //!   project only ever removes staging files of its own target;
 //! - `.eunomia-` is the app marker — a name without it is never ours;
 //! - the 8 characters are LOWERCASE HEX (`[0-9a-f]`,
-//!   [`TMP_TOKEN_ALPHABET`]). The spec says "8 random characters" and
+//!   the crate-private `TMP_TOKEN_ALPHABET`). The spec says "8 random characters" and
 //!   pins no alphabet; this module derives it from the repo's
 //!   conventions: `hash.rs` renders every digest as lowercase hex and
 //!   D-080 already fixed the 8-character short-id form as the first 8
@@ -160,8 +160,9 @@ pub const TMP_TOKEN_LEN: usize = 8;
 /// The only characters a staging-file token may contain: lowercase
 /// hexadecimal. See the module docs for why this alphabet (the repo's
 /// `hash.rs`/D-080 lowercase-hex convention; the tightest safe choice
-/// for deletion matching).
-pub const TMP_TOKEN_ALPHABET: &str = "0123456789abcdef";
+/// for deletion matching). Crate-private (T-609): the grammar's own
+/// constant; nothing outside the crate reads it.
+pub(crate) const TMP_TOKEN_ALPHABET: &str = "0123456789abcdef";
 
 /// How many distinct staging tokens one `create_new` collision loop
 /// may try before failing typed: the crate's ONE bound, drawn by both
@@ -211,7 +212,7 @@ const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 /// resolves symlinks before staging: a `CLAUDE.md` link stages as
 /// `.AGENTS.md.eunomia-*.tmp`), so it is a single file name with no
 /// path separators; `token` is the caller's random token, which must
-/// be [`TMP_TOKEN_LEN`] characters from [`TMP_TOKEN_ALPHABET`] — the
+/// be [`TMP_TOKEN_LEN`] characters from `TMP_TOKEN_ALPHABET` — the
 /// writer picks its characters from that alphabet, and every name this
 /// function returns is recognized by [`is_app_tmp_file`] for the same
 /// target name (pinned by tests), so a staging file can never be
@@ -244,14 +245,16 @@ pub fn tmp_file_name(target_name: &str, token: &str) -> Result<String, TmpNameEr
 }
 
 /// Whether `token` is a valid staging-file token: exactly
-/// [`TMP_TOKEN_LEN`] characters, all from [`TMP_TOKEN_ALPHABET`]
-/// (lowercase hex, case-sensitive).
+/// `TMP_TOKEN_LEN` characters, all from the crate-private
+/// `TMP_TOKEN_ALPHABET` (lowercase hex, case-sensitive).
 ///
 /// The writer validates each token candidate with this before paying
 /// for the name; [`is_app_tmp_file`] validates with the same function,
 /// so the two can never disagree about the grammar.
+/// Crate-private (T-609): the grammar's own validator; both callers
+/// live in this crate.
 #[must_use = "an unvalidated token produces names the sweep never matches"]
-pub fn is_valid_tmp_token(token: &str) -> bool {
+pub(crate) fn is_valid_tmp_token(token: &str) -> bool {
     token.len() == TMP_TOKEN_LEN
         && token
             .bytes()
@@ -273,7 +276,7 @@ pub(crate) fn clock_nanos() -> u64 {
 }
 
 /// Draws one staging token: exactly [`TMP_TOKEN_LEN`] lowercase hex
-/// characters ([`TMP_TOKEN_ALPHABET`]) — the token half of the
+/// characters (`TMP_TOKEN_ALPHABET`) — the token half of the
 /// staging-name grammar, and the grammar's ONLY entropy source: the
 /// atomic writer and the write-access probe both draw here (D-530;
 /// the CI 46865697564 incident grew out of the two-generator split
@@ -460,7 +463,7 @@ pub enum TmpNameError {
     /// sweep can never reach.
     InvalidTargetName,
     /// The token is not [`TMP_TOKEN_LEN`] characters of
-    /// [`TMP_TOKEN_ALPHABET`]; such a name would be debris the sweep
+    /// lowercase hex (`TMP_TOKEN_ALPHABET`); such a name would be debris the sweep
     /// never recognizes.
     InvalidToken,
 }

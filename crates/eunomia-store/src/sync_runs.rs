@@ -246,12 +246,12 @@ impl SyncRunProjectStatus {
 /// [`SyncRunsError::Sql`] arm through a `From` impl so `?` composes
 /// inside the repositories. `PartialEq` for the tests' exact-value
 /// assertions (the decoded vocabulary arms compare by member, not by
-/// source error) — hand-rolled because the derive cannot hold since
-/// T-371/D-244: the [`SyncRunsError::Journal`] arm's `StorageError`
-/// implements none, and the arm is compared by its display (it is
-/// unreachable through any current producer; two different storage
-/// failures spell differently).
-#[derive(Debug)]
+/// source error) — derived since T-609 dropped the
+/// `SyncRunsError::Journal` arm (its `StorageError` payload
+/// implemented none, the one reason the impl used to be hand-rolled
+/// over a display comparison; rusqlite's `Error` does implement
+/// `PartialEq`, so the derive holds over the surviving arms).
+#[derive(Debug, PartialEq)]
 pub enum SyncRunsError {
     /// A stored cell holds a value outside its closed vocabulary
     /// (`status` of either table). Every writer goes through these
@@ -269,14 +269,6 @@ pub enum SyncRunsError {
     /// refuses; a duplicate project in one run's input hitting the
     /// composite PRIMARY KEY), a closed connection, a tampered schema.
     Sql(rusqlite::Error),
-    /// The journal entry a sync-runs writer produces failed to insert
-    /// (the D-244 sweep's one `sync.run_interrupted` entry per corpse
-    /// run): the storage error kept whole instead of folded, so the
-    /// failure's own name survives — in practice always the
-    /// [`StorageError::Sql`] member (the journal's `insert` has no
-    /// other write-side failure, its doc), the remaining members
-    /// belonging to open/migrate/read producers no INSERT reaches.
-    Journal(StorageError),
 }
 
 impl fmt::Display for SyncRunsError {
@@ -286,7 +278,6 @@ impl fmt::Display for SyncRunsError {
                 write!(f, "{found:?} is not a valid {column} value")
             }
             SyncRunsError::Sql(err) => write!(f, "database error: {err}"),
-            SyncRunsError::Journal(err) => write!(f, "journal entry failed: {err}"),
         }
     }
 }
@@ -295,28 +286,7 @@ impl std::error::Error for SyncRunsError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             SyncRunsError::Sql(err) => Some(err),
-            SyncRunsError::Journal(err) => Some(err),
             _ => None,
-        }
-    }
-}
-
-impl PartialEq for SyncRunsError {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (
-                Self::Member {
-                    column: a,
-                    found: b,
-                },
-                Self::Member {
-                    column: c,
-                    found: d,
-                },
-            ) => a == c && b == d,
-            (Self::Sql(a), Self::Sql(b)) => a == b,
-            (Self::Journal(a), Self::Journal(b)) => a.to_string() == b.to_string(),
-            _ => false,
         }
     }
 }
@@ -1596,14 +1566,33 @@ pub fn finish_run(
 ///
 /// # Errors
 ///
-/// Returns [`SyncRunsError::Sql`] when a statement fails and
-/// [`SyncRunsError::Journal`] when a journal insert fails (its
-/// [`StorageError`] kept whole; in practice the `Sql` member — see
-/// the variant). Zero matched rows is `Ok(0)`, not an error (see
+/// Returns [`SyncRunsError::Sql`] when a statement fails — the
+/// sweep's own statements and the journal insert alike: `insert`'s
+/// only write-side failure is its statement (its doc, the same
+/// contract `insert_error` below pins), folded losslessly so the
+/// journal's failure rides the same classifier as any statement
+/// error. Zero matched rows is `Ok(0)`, not an error (see
 /// above) — and writes no entry, the healthy-startup silence.
 ///
 /// Debug builds enforce this contract (the entry panics on an
 /// autocommit connection); release builds compile the check out.
+///
+/// # Panics
+///
+/// Two guards, both behind documented contracts:
+///
+/// - debug builds: the entry asserts the caller's transaction (see
+///   above — `assert_joins_caller_transaction`); release builds
+///   compile that check out;
+/// - debug and release alike: the journal-insert fold
+///   (`insert_error`, below) — the store's only production `panic!`
+///   — fires if [`action_log::insert`] ever answers with a
+///   `StorageError` member other than `Sql`: insert's own
+///   `# Errors` contract pins its write-side surface to the
+///   statement, so a stray member is a broken caller contract, not a
+///   run failure to misclassify. The message is class-only (rule 8);
+///   the branch is unreachable through insert's own body by
+///   construction.
 pub fn mark_interrupted_runs(conn: &Connection, finished_at: &str) -> Result<usize, SyncRunsError> {
     assert_joins_caller_transaction(conn);
     // The corpse ids, before the bulk UPDATE (D-244): the entries
@@ -1655,14 +1644,26 @@ pub fn mark_interrupted_runs(conn: &Connection, finished_at: &str) -> Result<usi
 /// type. `insert`'s only write-side failure is the statement itself
 /// (its doc: a failing write surfaces as [`StorageError::Sql`] — the
 /// enums only produce members, so no CHECK rejection exists), so the
-/// lossless fold is the `Sql` member; the remaining `StorageError`
-/// members belong to open/migrate/read producers no INSERT reaches,
-/// and they keep the original error whole under
-/// [`SyncRunsError::Journal`] rather than pretend to classify them.
+/// lossless fold is the `Sql` member, exactly what every other
+/// statement of the sweep produces; the arm T-371/D-244 used to
+/// carry the remaining `StorageError` members whole
+/// (`SyncRunsError::Journal`) was never produced in practice and
+/// went with T-609 — one of those members arriving here now is a
+/// broken caller contract, not a run failure to misclassify, and
+/// the guard fails loudly with class-only wording (rule 8: no
+/// payload text, not even the error's own display) — the same
+/// posture as the one contract panic core's `build_content` keeps
+/// for its scheme-B caller contract.
 fn insert_error(err: StorageError) -> SyncRunsError {
     match err {
         StorageError::Sql(sql) => SyncRunsError::Sql(sql),
-        other => SyncRunsError::Journal(other),
+        // Unreachable through insert's own body by construction; the
+        // message stays class-only (the arriving member's Display can
+        // embed stored text, rule 8), so it is not interpolated.
+        _ => panic!(
+            "action_log::insert failed with a non-SQL storage member; \
+             its # Errors contract allows only StorageError::Sql"
+        ),
     }
 }
 

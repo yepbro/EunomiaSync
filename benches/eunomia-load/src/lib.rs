@@ -185,6 +185,21 @@
 //! — the honest startup pass, where DB-021's first clause marks every
 //! project with assignments dirty (D-121's L probe measured the same
 //! state).
+//!
+//! # Feature gate (T-609, DECISIONS.md D-588)
+//!
+//! This whole library is the fixture composition: `TempRepos` and
+//! `data_sets` compile only under their library crates' non-default
+//! `fixtures` features, and this crate's own `fixtures` feature —
+//! the one the self dev-dependency turns on for every test and
+//! bench build of this package — enables both and this body with
+//! them. A plain `cargo build` (any workspace build without test
+//! targets) compiles this crate as an EMPTY lib, which is what keeps
+//! the fixture tooling out of workspace-built binaries while
+//! `cargo clippy --workspace --all-targets` still lints every line
+//! here.
+
+#![cfg(feature = "fixtures")]
 
 use std::fmt;
 use std::fs;

@@ -38,7 +38,7 @@
 //! keeps the rest), however many times it runs and whatever the
 //! previous set was. A directory that CANNOT be watched — the root
 //! is gone, a dead drive, permissions — is not an error: the file
-//! simply leaves the converged set [`TargetWatcher::watched_files`]
+//! simply leaves the converged set `TargetWatcher::watched_files`
 //! answers, and the next `set_files` retries it (an unavailable
 //! project has no watch, per SYS-007's removal rule; the
 //! availability gate itself is the caller's) — with one deliberate
@@ -54,7 +54,7 @@
 //! exist (the phantom shapes D-139 recorded — a directory deleted
 //! for good, a watch lost to a delete-recreate with the limit
 //! blocking the re-add — no longer count as watched and surface in
-//! [`TargetWatcher::unwatched_files`] instead), a refusal of
+//! `TargetWatcher::unwatched_files` instead), a refusal of
 //! class [`WatchRefusalKind::Other`] is no evidence, the entry's
 //! last known liveness standing — and a refusal marked
 //! [`WatchRefused::disarmed`] (the production arm's
@@ -83,7 +83,7 @@
 //! the file stays out of the converged set (freshly refused, or —
 //! once the refusal's class proves the watch dead, the liveness
 //! rule above — refused on re-arm), and the caller
-//! reads the gap from [`TargetWatcher::unwatched_files`] instead
+//! reads the gap from `TargetWatcher::unwatched_files` instead
 //! (turning a refusal into an event would loop: `Backend` →
 //! re-check → `set_files` → `Backend`, with nothing new to say).
 //! [`TargetWatcher::set_files`]'s own answer carries the same gap
@@ -111,7 +111,7 @@
 //! Tests substitute a backend with a controlled refusal and drive
 //! the REAL convergence, while [`TargetWatcher::new`] stays the
 //! unchanged production constructor and
-//! [`TargetWatcher::with_backend`] is the seam's way in.
+//! `TargetWatcher::with_backend` is the seam's way in.
 //!
 //! The production arm is DISARM-THEN-ARM on Linux (the platform
 //! whose `RecommendedWatcher` is the inotify backend; D-371, the
@@ -155,7 +155,7 @@
 //! the watch budget's, not the events').
 //!
 //! The SYS-010 halves beyond that: the watch-limit battery runs
-//! through [`TargetWatcher::with_backend`] with a refusing backend
+//! through `TargetWatcher::with_backend` with a refusing backend
 //! — a limit hit mid-set leaves the later directories unwatched
 //! (the unwatched seam answers exactly them) while the directories
 //! armed before the hit keep their convergence on that first pass;
@@ -213,7 +213,7 @@ pub enum WatchEvent {
     /// (SYS-010's event-queue overflow — delivered by inotify as a
     /// rescan flag riding an ordinary batch — or a stream error
     /// batch; a refused watch is NOT this, see
-    /// [`TargetWatcher::unwatched_files`]). The failure's details
+    /// `TargetWatcher::unwatched_files`). The failure's details
     /// belong to the app layer's logging; the sanctioned reaction
     /// here is one full re-check of every target file.
     Backend,
@@ -232,7 +232,12 @@ impl WatcherInitError {
     /// never file content. The construction seam for callers that need
     /// to state an init failure the backend did not produce (the
     /// logging facade's line tests; a fake backend's refusal),
-    /// mirroring [`WatchRefused::new`].
+    /// mirroring [`WatchRefused::new`]. Test/fixture-only since
+    /// T-609: production init failures come from the backend itself;
+    /// the external line tests reach this constructor through the
+    /// `fixtures` feature (eunomia-sync's dev edge), and this crate's
+    /// own suites through `cfg(test)`.
+    #[cfg(any(test, feature = "fixtures"))]
     pub fn new(reason: String) -> Self {
         Self(reason)
     }
@@ -650,11 +655,11 @@ const LOCK_BROKEN: &str = "the watch map is locked only inside short synchronous
 /// Generic over the [`WatchBackend`] seam (module docs): the default
 /// is the production [`NotifyBackend`], so plain `TargetWatcher`
 /// everywhere means the real thing, and
-/// [`TargetWatcher::with_backend`] is the test seam's way in.
+/// `TargetWatcher::with_backend` is the test seam's way in.
 pub struct TargetWatcher<B: WatchBackend = NotifyBackend> {
     /// The watching backend (the seam, module docs):
     /// [`NotifyBackend`] from [`TargetWatcher::new`], a test fake
-    /// through [`TargetWatcher::with_backend`].
+    /// through `TargetWatcher::with_backend`.
     backend: B,
     /// The live watch map (module docs) — shared with the event
     /// closure, which filters by it.
@@ -687,10 +692,10 @@ pub struct TargetWatcher<B: WatchBackend = NotifyBackend> {
     /// The converged file set: every wanted file whose directory is
     /// actually watched LIVE right now. This, not the last
     /// `set_files` input and not bare map membership, is the truth
-    /// [`TargetWatcher::watched_files`] answers.
+    /// `TargetWatcher::watched_files` answers.
     files: BTreeSet<PathBuf>,
     /// The last `set_files` input verbatim — the "wanted" half of
-    /// [`TargetWatcher::unwatched_files`]'s difference.
+    /// `TargetWatcher::unwatched_files`'s difference.
     wanted: BTreeSet<PathBuf>,
 }
 
@@ -728,8 +733,12 @@ impl<B: WatchBackend> TargetWatcher<B> {
     /// to refuse a watch on an existing healthy directory, the one
     /// refusal shape no filesystem fixture can produce. Production
     /// code has no reason past [`TargetWatcher::new`].
+    /// Test/fixture-only since T-609: this crate's own suites reach
+    /// it under `cfg(test)`, the app layer's `file_watch` tests
+    /// through the `fixtures` feature (eunomia-sync's dev edge).
     ///
     /// The watcher starts with an empty set, exactly as `new` does.
+    #[cfg(any(test, feature = "fixtures"))]
     pub fn with_backend(backend: B) -> Self {
         Self {
             backend,
@@ -755,7 +764,7 @@ impl<B: WatchBackend> TargetWatcher<B> {
     /// and the gap stays OBSERVABLE through this call's own answer
     /// (the class-carrying form the SYS-010 notice and warn line
     /// read, D-155) and its path-set twin
-    /// [`TargetWatcher::unwatched_files`] (the form this crate's
+    /// `TargetWatcher::unwatched_files` (the form this crate's
     /// own battery asserts on).
     ///
     /// The re-arm's outcome is EVIDENCE about the watch's life, read
@@ -922,7 +931,12 @@ impl<B: WatchBackend> TargetWatcher<B> {
     /// non-evidential refusal (the liveness half of the map; a
     /// refused re-arm that proves the watch dead leaves the names in
     /// the filter map but does not count). A BTreeSet for a stable,
-    /// order-independent answer.
+    /// order-independent answer. Test/fixture-only since T-609:
+    /// production reads the class-carrying form of the same fact
+    /// (`set_files`'s return value, D-541); this crate's own suites
+    /// assert on the path-set twin under `cfg(test)` and the
+    /// `fixtures` feature.
+    #[cfg(any(test, feature = "fixtures"))]
     #[must_use]
     pub fn watched_files(&self) -> BTreeSet<PathBuf> {
         self.files.clone()
@@ -945,6 +959,10 @@ impl<B: WatchBackend> TargetWatcher<B> {
     /// persistent fact the next `set_files` re-evaluates, and turning
     /// it into an event would loop (`Backend` → full re-check →
     /// `set_files` → `Backend`) with nothing new to say.
+    /// Test/fixture-only since T-609: same disposition as
+    /// `watched_files` above — the app layer reads the class-carrying
+    /// form, this crate's own battery asserts on this twin.
+    #[cfg(any(test, feature = "fixtures"))]
     #[must_use]
     pub fn unwatched_files(&self) -> BTreeSet<PathBuf> {
         self.wanted

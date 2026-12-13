@@ -148,9 +148,13 @@ pub struct MarkerSpan {
     pub managed_end: usize,
 }
 
+#[cfg(test)]
 impl MarkerSpan {
     /// The managed block between the marker lines, as a slice of the
-    /// parsed content.
+    /// parsed content — a test-only accessor (T-609: zero production
+    /// readers; the splice and the comparison read the span's public
+    /// offsets directly, and the in-crate suites assert the parsed
+    /// region through it, so it compiles only under `cfg(test)`).
     ///
     /// For a pair of adjacent marker lines this is the empty string:
     /// an empty managed region is a valid state a sync fills in
@@ -290,7 +294,7 @@ pub fn classify_line(line: &str) -> Option<MarkerLine> {
 /// let file = "# Project\n\n<!-- EUNOMIASYNC:BEGIN -->\nOld block.\n<!-- EUNOMIASYNC:END -->\n";
 /// let span = parse(file).expect("exactly one pair, in order");
 /// assert_eq!((span.begin_line, span.end_line), (3, 5));
-/// assert_eq!(span.managed(file), "Old block.\n");
+/// assert_eq!(&file[span.managed_start..span.managed_end], "Old block.\n");
 ///
 /// // T-F4's reversed file is one of the error shapes:
 /// let reversed = "<!-- EUNOMIASYNC:END -->\n<!-- EUNOMIASYNC:BEGIN -->\n";

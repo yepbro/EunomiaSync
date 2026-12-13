@@ -1251,6 +1251,7 @@ dependencies = [
  "criterion",
  "eunomia-core",
  "eunomia-fs",
+ "eunomia-load",
  "eunomia-store",
  "rusqlite",
  "tempfile",
@@ -1262,6 +1263,7 @@ version = "0.1.0"
 dependencies = [
  "eunomia-core",
  "eunomia-fs",
+ "eunomia-store",
  "jiff 1.0.1",
  "rusqlite",
  "rusqlite_migration",

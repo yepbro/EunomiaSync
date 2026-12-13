@@ -130,10 +130,10 @@
 
 use std::ops::Range;
 
-use crate::heading_range::{HeadingBranchError, heading_branch, heading_branch_by_id};
-use crate::library::{ItemId, LibraryItem};
+use crate::heading_range::{HeadingBranchError, heading_branch};
+use crate::library::LibraryItem;
 
-/// The error [`move_range`], [`move_branch`] and [`move_branch_by_id`]
+/// The error [`move_range`] and [`move_branch`]
 /// return when the requested move cannot run.
 ///
 /// # Examples
@@ -388,59 +388,14 @@ pub fn move_branch(
     move_range(items, branch.range, target)
 }
 
-/// The same branch move, addressed by the heading's id instead of its
-/// index — the form a reorder command naturally holds (the UI knows
-/// which heading the user grabbed; D-070's by-id precedent).
-///
-/// # Errors
-///
-/// [`ReorderError::Branch`] when no heading with the id is among the
-/// items (an instruction id is rejected too), then whatever
-/// [`move_range`] rejects for the resolved range.
-///
-/// # Examples
-///
-/// ```
-/// use eunomia_core::library::{Heading, HeadingLevel, ItemId, LibraryItem};
-/// use eunomia_core::reorder::move_branch_by_id;
-///
-/// let items = vec![
-///     LibraryItem::Heading(Heading {
-///         id: ItemId::new("style".to_owned()),
-///         level: HeadingLevel::H2,
-///         title: "Style".to_owned(),
-///     }),
-///     LibraryItem::Heading(Heading {
-///         id: ItemId::new("release".to_owned()),
-///         level: HeadingLevel::H2,
-///         title: "Release".to_owned(),
-///     }),
-/// ];
-///
-/// let moved = move_branch_by_id(&items, &ItemId::new("style".to_owned()), 2).unwrap();
-/// let ids: Vec<&str> = moved.iter().map(|i| i.item_id().as_str()).collect();
-/// assert_eq!(ids, ["release", "style"]);
-///
-/// // An unknown id resolves to no branch at all.
-/// assert!(move_branch_by_id(&items, &ItemId::new("nope".to_owned()), 0).is_err());
-/// ```
-pub fn move_branch_by_id(
-    items: &[LibraryItem],
-    heading_id: &ItemId,
-    target: usize,
-) -> Result<Vec<LibraryItem>, ReorderError> {
-    let branch = heading_branch_by_id(items, heading_id)?;
-    move_range(items, branch.range, target)
-}
-
 #[cfg(test)]
 mod tests {
     use std::convert::TryFrom;
 
     use super::*;
-    use crate::heading_range::{HeadingBranchError, heading_branch, heading_branch_by_id};
+    use crate::heading_range::{HeadingBranchError, heading_branch};
     use crate::library::{
-        Heading, HeadingLevel, Instruction, InstructionState, Variant, VariantId,
+        Heading, HeadingLevel, Instruction, InstructionState, ItemId, Variant, VariantId,
     };
 
     // ---- fixtures ------------------------------------------------------
@@ -792,12 +747,6 @@ mod tests {
                 len: 0,
             }))
         );
-        assert_eq!(
-            move_branch_by_id(&[], &ItemId::new("h".to_owned()), 0),
-            Err(ReorderError::Branch(HeadingBranchError::HeadingNotFound {
-                id: ItemId::new("h".to_owned()),
-            }))
-        );
     }
 
     #[test]
@@ -901,33 +850,6 @@ mod tests {
         );
     }
 
-    // ---- the by-id form ---------------------------------------------------
-
-    #[test]
-    fn the_id_form_moves_the_same_branch_as_the_index_form() {
-        let items = three_branch_tree();
-        let by_index = move_branch(&items, 0, 6).unwrap();
-        let by_id = move_branch_by_id(&items, &ItemId::new("alpha".to_owned()), 6).unwrap();
-        assert_eq!(by_index, by_id);
-    }
-
-    #[test]
-    fn the_id_form_rejects_unknown_and_instruction_ids() {
-        let items = three_branch_tree();
-        assert_eq!(
-            move_branch_by_id(&items, &ItemId::new("missing".to_owned()), 0),
-            Err(ReorderError::Branch(HeadingBranchError::HeadingNotFound {
-                id: ItemId::new("missing".to_owned()),
-            }))
-        );
-        assert_eq!(
-            move_branch_by_id(&items, &ItemId::new("a-one".to_owned()), 0),
-            Err(ReorderError::Branch(HeadingBranchError::HeadingNotFound {
-                id: ItemId::new("a-one".to_owned()),
-            }))
-        );
-    }
-
     // ---- the T-045 integration: real range, real move, roundtrip ---------
 
     #[test]
@@ -939,7 +861,15 @@ mod tests {
         // Alpha (0..4, the FIRST branch) down to the end of the list…
         let original_branch = heading_branch(&items, 0).unwrap();
         let moved_down = move_range(&items, original_branch.range.clone(), items.len()).unwrap();
-        let moved_branch = heading_branch_by_id(&moved_down, &alpha).unwrap();
+        // The moved branch is found by its heading's id in the moved
+        // tree (the by-id lookup the deleted `heading_branch_by_id`
+        // used to provide, spelled inline here: the branch's root is
+        // the first heading whose id is the one moved).
+        let alpha_index = moved_down
+            .iter()
+            .position(|item| item.item_id() == &alpha)
+            .expect("alpha stays in the moved tree");
+        let moved_branch = heading_branch(&moved_down, alpha_index).unwrap();
         // …the branch arrives whole: same items, same internal order.
         assert_eq!(
             ids(&moved_down[moved_branch.range.clone()]),
@@ -954,7 +884,11 @@ mod tests {
         // Gamma (6..8, the LAST branch) up to the top of the list…
         let original_branch = heading_branch(&items, 6).unwrap();
         let moved_up = move_range(&items, original_branch.range.clone(), 0).unwrap();
-        let moved_branch = heading_branch_by_id(&moved_up, &gamma).unwrap();
+        let gamma_index = moved_up
+            .iter()
+            .position(|item| item.item_id() == &gamma)
+            .expect("gamma stays in the moved tree");
+        let moved_branch = heading_branch(&moved_up, gamma_index).unwrap();
         assert_eq!(moved_branch.range, 0..original_branch.range.len());
         // …and back: the inverse target sits after the items that
         // were before the branch — the branch's length plus its
@@ -989,7 +923,7 @@ mod property_tests {
     use super::*;
     use crate::heading_range::heading_branch;
     use crate::library::{
-        Heading, HeadingLevel, Instruction, InstructionState, Variant, VariantId,
+        Heading, HeadingLevel, Instruction, InstructionState, ItemId, Variant, VariantId,
     };
 
     /// The deterministic run policy: 256 cases, one fixed seed.
@@ -1134,14 +1068,6 @@ mod property_tests {
                     let branch = heading_branch(&tree, index).unwrap();
                     for target in 0..=len {
                         check(branch.range.clone(), target)?;
-                        // The by-id form resolves the same branch and
-                        // moves it to the same place: ids are unique
-                        // in this generator, so the resolution is
-                        // unambiguous.
-                        prop_assert_eq!(
-                            move_branch_by_id(&tree, tree[index].item_id(), target),
-                            move_range(&tree, branch.range.clone(), target)
-                        );
                     }
                 }
                 // ALG-061's special case: one item, no inside.

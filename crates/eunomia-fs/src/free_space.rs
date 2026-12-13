@@ -16,8 +16,8 @@
 //!
 //! The module is three pieces:
 //!
-//! - [`required_for`] — the pure arithmetic: the total size of the
-//!   future copies plus a 20% margin ([`MARGIN_PERCENT`], a spec-fixed
+//! - `required_for` — the pure arithmetic: the total size of the
+//!   future copies plus a 20% margin (`MARGIN_PERCENT`, a spec-fixed
 //!   constant, no settings read).
 //! - [`check_space`] — the pure decision: is there at least that much
 //!   free space. No I/O, no clock, no configuration.
@@ -73,8 +73,9 @@ use crate::os_code_of;
 /// The spec-fixed margin over the total size of the copies, in percent
 /// (spec 9.4: "the total size of the copies plus a 20% margin"). A named
 /// constant, not a setting: §9.4 fixes the number, and the module reads
-/// no configuration.
-pub const MARGIN_PERCENT: u64 = 20;
+/// no configuration. Crate-private (T-609): the margin is
+/// `required_for`'s own arithmetic; nothing outside the crate reads it.
+pub(crate) const MARGIN_PERCENT: u64 = 20;
 
 /// The space the sync pipeline must verify on the data-directory volume:
 /// the sum of the future backup copies plus a 20% margin of that sum,
@@ -90,7 +91,11 @@ pub const MARGIN_PERCENT: u64 = 20;
 /// An empty copy list requires zero bytes; whether the pipeline consults
 /// the probe at all for a backupless run is §9.4 phase logic, not this
 /// function's.
-pub fn required_for(copies: &[u64]) -> u64 {
+///
+/// Crate-private (T-609): the requirement is [`check_space`]'s own
+/// input, and nothing outside the crate reads it; the margin
+/// arithmetic is pinned by this module's in-crate suite.
+pub(crate) fn required_for(copies: &[u64]) -> u64 {
     let total = total_of(copies);
     // `sum × 20 / 100` in `u128`: the multiplication is exact for every
     // `u64` total (an `saturating_mul`-then-divide would distort the
