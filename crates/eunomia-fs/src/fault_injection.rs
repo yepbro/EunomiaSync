@@ -96,6 +96,18 @@
 //!   the D-364 follow-up's point, T-466). A paused call parks until
 //!   released; a kill test kills the paused process and inspects
 //!   the disk.
+//! - **Substitution at the backup's between-passes seam** —
+//!   [`arm_backup_source_hook`]: the one-shot hook runs ON THE
+//!   OPERATION'S THREAD right after the backup's snapshot pass and
+//!   before its copy pass (the audit part-2 P3-8 window, T-621) —
+//!   the crate's substitution battery plants the swapped entry or
+//!   parent there while the operation holds the source handle open.
+//!   Not a [`PausePoint`] on purpose: that enum is the kill-suite's
+//!   child-protocol surface, matched exhaustively in the app layer,
+//!   and no kill test parks inside the backup operation today — a
+//!   kill-test card that wants this window promotes the seam into
+//!   `PausePoint` (and grows the app-layer wire word) in one change
+//!   (DECISIONS.md D-611).
 //!
 //! # The armed-fault discipline
 //!
@@ -307,6 +319,7 @@ thread_local! {
     static LOCKED_REPLACE: RefCell<Option<LockedReplacePlan>> = const { RefCell::new(None) };
     static LOCK_PAUSES: RefCell<Option<Vec<Duration>>> = const { RefCell::new(None) };
     static BACKUP_COPY: RefCell<Option<BackupCopyFault>> = const { RefCell::new(None) };
+    static BACKUP_SOURCE_HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static FREE_SPACE: RefCell<Option<u64>> = const { RefCell::new(None) };
     static PAUSE: RefCell<Option<ArmedPause>> = const { RefCell::new(None) };
 }
@@ -335,6 +348,7 @@ impl Drop for Armed {
         LOCKED_REPLACE.with(|cell| *cell.borrow_mut() = None);
         LOCK_PAUSES.with(|cell| *cell.borrow_mut() = None);
         BACKUP_COPY.with(|cell| *cell.borrow_mut() = None);
+        BACKUP_SOURCE_HOOK.with(|cell| *cell.borrow_mut() = None);
         FREE_SPACE.with(|cell| *cell.borrow_mut() = None);
         PAUSE.with(|cell| *cell.borrow_mut() = None);
     }
@@ -354,6 +368,27 @@ pub fn arm_backup_copy_failure(fail_on_copy: usize, source: io::Error) -> Armed 
             fail_on_copy,
             source,
         })
+    });
+    Armed
+}
+
+/// Arms a one-shot hook at the backup operation's between-passes
+/// seam (T-621/D-611, the audit part-2 P3-8 window): the closure
+/// runs ON THE OPERATION'S THREAD right after the backup's snapshot
+/// pass and before its copy pass — exactly where an entry or parent
+/// substitution lands — and the operation then proceeds on the
+/// source handle it already holds. One-shot: consumed by the
+/// firing. The closure owns its fixture data (it is stored in a
+/// thread-local, so no cross-thread bounds are needed — but it must
+/// not borrow test-thread locals). Not a [`PausePoint`] on purpose:
+/// that enum is the kill-suite's child-protocol surface, matched
+/// exhaustively in the app layer, and no kill test parks inside the
+/// backup operation today — a kill-test card that wants this window
+/// promotes the seam into `PausePoint` (and grows the app-layer
+/// wire word) in one change (D-611's follow-up note).
+pub fn arm_backup_source_hook(hook: impl FnOnce() + 'static) -> Armed {
+    BACKUP_SOURCE_HOOK.with(|cell| {
+        *cell.borrow_mut() = Some(Box::new(hook));
     });
     Armed
 }
@@ -576,6 +611,20 @@ pub(crate) fn inject_backup_copy_failure() -> Option<io::Error> {
             None => None,
         }
     })
+}
+
+/// The one-shot consumption point of the backup between-passes hook
+/// (see [`arm_backup_source_hook`]): runs the armed closure, if any,
+/// on the calling thread — the backup operation's own thread,
+/// between its snapshot pass and its copy pass. The hook is taken
+/// OUT of the cell before it runs (the module's discipline: no
+/// fixture state stays borrowed while injected code executes — a
+/// hook that re-enters this seam must find it un-borrowed).
+pub(crate) fn run_backup_source_hook_if_armed() {
+    let hook = BACKUP_SOURCE_HOOK.with(|cell| cell.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
 }
 
 /// The free-space observation override: an armed override replaces

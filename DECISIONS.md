@@ -98176,6 +98176,344 @@ added so one read asserts all three shapes (P3-5), reading 6's
 512-thread shared-pool ceiling recorded (P3-6), and P3-2 went to the
 follow-up list (logging.rs fenced). Verdict: APPROVE.
 
+### D-611 — T-621: the backup read anchors on one held source handle — hash and copy read the same inode (audit part-2 P3-8) — 2026-12-13
+
+Source: card T-621 (the 2026-12-10 backend audit, part-2 finding
+P3-8: "the write side is anchored, and the backup read side is not"
+— `.opencode/review/2026-12-10-backend/part-2-fs.md`).
+
+Problem: `backup_target_file`'s two passes each opened the source BY
+PATHNAME — `hash_source` (the `File::open` behind the T-589/D-532
+entry-kind gate) and `copy_file` (its own gate plus its own
+`File::open`). The write side has been anchored since D-364 (§9.5
+rides an open parent-directory handle through fd-relative steps);
+the read side rode two independent name resolutions. Between the two
+opens the source's entry — or any parent component of the resolved
+path — could be swapped, so the inode the snapshot hashed and the
+inode the copy read could differ (the audit's Essence); across the
+pipeline's phase-1→2 handoff the same two opens read whatever the
+(swapped) tree held at each resolution.
+
+Facts (rule 2; verified 2026-12-13 against the installed sources):
+
+- `File::try_clone` on the installed std 1.99.1
+  (library/std/src/fs.rs:1137-1139) "creates a new `File` instance
+  that shares the same underlying file handle … Reads, writes, and
+  seeks will affect both `File` instances simultaneously", with the
+  doc's own example at :1155-1173 (seeking one handle at :1168
+  moves the other's read position): the clone's file offset is
+  SHARED, not independent — a pass that reads to EOF leaves the
+  clone parked at EOF.
+- D-364's anchor machinery is private to `atomic.rs`:
+  `open_verified_parent` (the Unix no-follow walk, atomic.rs:793) and
+  `canonical_parent_chain_matches` (the Windows guard, atomic.rs:878)
+  are plain `fn`, not `pub(crate)` — a read-side reuse of the walk is
+  a cross-module export this task's file window (backup.rs plus the
+  fault-injection surface) does not carry.
+- The audit's own fix line puts the single open first and the
+  no-follow walk second ("if parity with D-364 is wanted"); the card
+  mirrors that ordering — the walk is optional parity, the one open
+  is the fix.
+- The kill-suite's child protocol matches `PausePoint` exhaustively
+  in the app layer (`src-tauri/src/sync_kill_tests.rs:389-395`,
+  `encode_point`) — extending that enum requires an app-layer arm,
+  which sits OUTSIDE this task's file window (backup.rs plus the
+  fault-injection surface). Surfaced by
+  `cargo clippy --workspace --all-targets` as E0004 the moment a
+  `BackupSourceHashed` variant existed; the variant was reverted and
+  the seam took the in-window shape below.
+
+Readings (written before the code, rule 1):
+
+1. **One open, one inode, one region.** The source is opened ONCE
+   (the T-589/D-532 entry-kind gate still guards that one open), and
+   the handle is held across the whole operation — the snapshot, the
+   dedup decision, the name/folder building, the copy pass (rule 7's
+   region: the guard spans every phase it protects). The hash pass
+   reads the open handle; the copy pass reads a `try_clone` of the
+   SAME handle. The hashed inode and the copied inode are the same
+   inode by construction, and the operation performs one pathname
+   resolution where it used to perform two.
+2. **The seek is the deliberate re-read.** The clone shares the
+   underlying handle's offset (the std fact above), so each pass
+   repositions explicitly — `seek(SeekFrom::Start(0))` before the
+   hash read and before the copy read. The hash-then-copy sequence
+   reads the same bytes twice BY DESIGN: the check (pass 3) then
+   judges exactly the bytes both passes read. The hash pass's seek
+   on a fresh open is a no-op in position (a fresh open starts at 0)
+   and is carried deliberately: the "each pass starts at 0" contract
+   stays true under any refactor that reads the handle first. A
+   dropped copy-pass seek is not silent: the clone parks at EOF, the
+   copy comes out empty, the size check fails and removes it — the
+   existing healthy-path battery reddens.
+3. **The copy pass's own gate retires with its open.** The second
+   gate (T-589's round-1 P3-2 defense: a special file swapped
+   between the two opens refused at the second gate) guarded the
+   second NAME-based open — an open that no longer exists. The
+   window it closed is now closed structurally: after the one open
+   there is no second traversal for a swap to redirect. The gate
+   stays exactly once, before the one open. Its direct-drive test
+   (`the_copy_pass_gates_the_entry_kind_before_its_own_open`) is
+   retired with a successor that pins the STRONGER invariant: a FIFO
+   substituted at the source path between the passes can neither
+   block nor redirect the copy — the copy pass consults no path at
+   all — behind the same watchdog discipline, with a content-level
+   oracle. (The retired test pinned the gate's presence; the
+   successor catches any path READ or OPEN in the copy pass — an
+   ungated open blocks on the FIFO, a gated one refuses, a
+   name-based read lands foreign bytes; a metadata-only consultation
+   of the path is deliberately NOT caught — nothing in the copy
+   pass needs it, and the tests make no claim about it.)
+4. **The card's acceptance verdict, re-read against the anchored
+   shape.** The card demands "a substitution between hash and copy →
+   a SourceFailed-class verdict, not an ok-record". A
+   SourceFailed-class verdict for a between-passes substitution is
+   producible only by code that re-consults the source path between
+   the passes — exactly the un-anchored shape this fix removes. One
+   anchored alternative WAS considered and rejected: after the
+   copy, re-stat the source PATH and compare `(dev, ino)` with the
+   held handle's metadata, answering `SourceFailed` on divergence —
+   a detection-only check (the bytes still come from the held
+   inode). Rejected because it re-resolves the very path whose
+   resolution is untrusted (the attacker controls the timing: the
+   swap can be reversed before the stat, and a divergent stat turns
+   an HONEST success — the copy holds the hashed bytes — into a
+   failure verdict on evidence the check itself cannot trust);
+   identity-against-path is the parity walk's problem, and belongs
+   on the same follow-up card (reading 5). The anchored verdict
+   follows D-364's own post-anchor precedent ("a root swapped
+   after staging lands in the moved verified directory"): the
+   operation completes on the inode it opened, and the ok-record's
+   copy holds the HASHED bytes — the forbidden ok-record is the one
+   holding FOREIGN bytes. The acceptance is pinned at the content
+   level: after a between-passes substitution the copy holds the
+   snapshot's bytes, the substituted file is untouched, and no
+   foreign byte reaches the backups tree.
+   SourceFailed-class verdicts stay pinned where they genuinely
+   occur — the source-side open/metadata/clone/seek failures (the
+   missing-source pin already in the battery).
+5. **The D-364 parity walk: DECLINED, the residual documented.** The
+   no-follow parent walk would narrow a different window — the
+   pipeline's phase-1→2 handoff (a parent swapped BEFORE the
+   backup's open: the one open follows the swapped link and the
+   ok-record holds foreign bytes — the audit's full scenario).
+   Declined because: (a) the one-open fix closes the finding's
+   inode-disagreement claim dead and shrinks the pre-open exposure
+   from two name resolutions to one; (b) the walk's machinery is
+   private to `atomic.rs` (the facts above) — outside this task's
+   file window, and duplicating the walk into backup.rs would create
+   exactly the twin-implementation duplication the audit's P3-3/P3-4
+   cluster and D-557's consolidation exist to remove; (c) a shared
+   read-side anchor (the walk exported for both modules) is a
+   coherent follow-up card, not a rider on this one. The residual —
+   the [phase-1 resolution, the backup's open] window, the same
+   shape phase 1's own read carries (D-084's honest-races posture) —
+   is stated in the module docs.
+6. **The new failure surfaces map to the source class.** A
+   `try_clone` or seek failure is a source-side handle failure:
+   `SourceFailed` (nothing partial exists — the copy has not been
+   created). Read failures inside the copy loop stay `CopyFailed`
+   (today's classification: the source read is part of the copy's
+   write path, and the partial-copy removal runs for real). The
+   spec-15.1 N-th-copy fault point is unchanged — it still fires
+   after the destination exists, inside the write path.
+7. **The window is a one-shot fault-injection hook, not a
+   `PausePoint`.** The between-passes seam is
+   `fault_injection::arm_backup_source_hook`: a one-shot closure
+   fixture (thread-local, RAII guard, consumed by the firing — the
+   module's armed-fault discipline) that runs ON THE OPERATION'S
+   THREAD right after the snapshot and before the copy pass, where
+   the test plants its substitution. A `PausePoint` variant was the
+   first shape and was REVERTED: that enum is the kill-suite's
+   child-protocol surface, matched exhaustively in the app layer
+   (the facts above) — extending it needs a `src-tauri` edit outside
+   the window, and no kill test parks inside the backup operation
+   today; the hook keeps the diff inside the fence at the cost of
+   one more fixture kind. A future kill-test card that wants this
+   window promotes the seam into `PausePoint` (and grows the
+   app-layer wire word) in one change — the recorded follow-up. The
+   substitution battery's fixtures (symlink plants, mkfifo,
+   rename/unlink of a held entry) are `#[cfg(unix)]`: they ride
+   POSIX semantics (rename of an open file's entry is guaranteed;
+   the Windows std handle share mode is not locally verifiable —
+   rule 2), following the atomic.rs precedent (`a_root_swapped_*`,
+   all unix-gated). The healthy path, including the seek contract
+   (reading 2), is pinned on every platform by the existing
+   battery.
+
+Solution: `hash_source` opens once (gate → open → seek → metadata →
+digest) and returns the handle WITH the facts; `backup_target_file`
+holds that handle across the dedup decision, the name/folder
+building and the copy call; `copy_file` takes the handle (plus the
+source path, for the error facts), clones it, repositions it, and
+streams — the second gate and the second open are gone.
+`fault_injection.rs` gains the one-shot `arm_backup_source_hook`
+fixture (the between-passes seam) and its consumption point. The
+module docs' snapshot/copy pass descriptions and the TOCTOU section
+are re-truthed: the after-open window the docs called "the audit's
+P3-8 finding — another card's" is the one this task closes, and the
+pre-open residual is stated in its place.
+
+Fenced stale claims (the round-1 review's P2-1, rule 11 via rule
+10): two doc comments in `src-tauri/src/backups.rs` justified the
+`backup_save` export's own pathname re-opens by pointing at the fs
+crate's copy pass — `:392` ("the fs crate's `copy_file` re-gates its
+own second open for the same window") and `:538` ("the sync path's
+`copy_file` closes the same window") — both TRUE at `cc79cde` and
+stale after this change (the copy pass no longer opens by name at
+all). `src-tauri/**` is outside this task's file window, so the two
+sentences retire via a FOLLOW-UP CARD (the orchestrator's board
+rule): re-truth them to the export's own gate order (its measure
+re-open and write-payload re-open are each gated for their own
+[stat, open] window; the fs crate's backup read now anchors one
+open, D-611, and is not reusable there because the export's source
+is the stored copy, not a held handle).
+
+Tests (the substitution battery, unix, hook-driven at the seam —
+the closure runs between the passes on the operation's own thread;
+the FIFO shape runs behind the 60-s watchdog on a worker thread,
+the thread-local fixture armed there; plus the seam's own
+discipline pin in the integration suite):
+
+- `the_backup_source_hook_fires_once_and_dies_with_its_guard`
+  (`tests/fault_injection.rs`, the round-1 review's P3-1): a
+  counter-carrying hook fires exactly once across two backup calls
+  (one-shot consumption), and a guard dropped before the call never
+  fires (the drop disarm) — the same pins the N-th-copy fault's
+  sibling test carries.
+
+- `a_source_replaced_between_the_passes_lands_the_hashed_bytes_not_the_substituted_ones`
+  — a same-size foreign file (`xyz` for `abc`) takes the source's
+  path between the passes: the outcome is `Created`, the copy holds
+  `abc` byte for byte with the FIPS digest oracle, and the
+  substituted entry stays as substituted (the operation never writes
+  the source).
+- `a_parent_swapped_between_the_passes_cannot_redirect_the_copy` —
+  the audit's exact shape: the source's parent renamed away and a
+  symlink to an external directory planted at its pathname between
+  the passes; the outcome is `Created` with the hashed bytes, the
+  external bait file is byte-identical, no debris in the external
+  tree, the moved original untouched.
+- `a_fifo_substituted_between_the_passes_cannot_block_or_redirect_the_copy`
+  — the P3-2 successor (reading 3): a FIFO takes the source's path
+  between the passes; behind the 60-s watchdog the operation still
+  settles `Created` with the hashed bytes — the copy pass consults
+  no path, so a special file can neither block it nor redirect it.
+
+Mutation checks (rule 4), red then reverted byte-for-byte
+(checksum `ac63b08b…` verified before and after each restore — that
+checksum is the MUTATION-SNAPSHOT state, taken before the round-1
+doc wordings landed; the landed `backup.rs` is `c55151ab…`, and
+`/tmp/opencode/t-621-backup-pristine.rs` has been refreshed to it —
+a future mutation run must restore from the refreshed copy, never
+from a pre-round-1 one, or it would silently revert the doc fixes
+— the round-2 review's P3-2):
+
+- The copy pass reverted to a second NAME-based open — the clone and
+  the seek replaced by a bare `File::open` (the gate already removed
+  with the clone, so the open is ungated): all three battery tests
+  redden — the replaced-entry shape answers `VerifyFailed` with the
+  SUBSTITUTED digest (`3608bca1…`, the digest of `xyz` — the
+  foreign bytes reached the copy, the P3-8 bug reproduced
+  verbatim); the parent-swap shape answers `VerifyFailed` with the
+  external bait's size (13 vs 3); the FIFO shape does not settle at
+  all — the ungated open parks on the empty FIFO and the 60-s
+  watchdog fires. The exact PRE-FIX shape (gate + open, the
+  `cc79cde` code) was re-run by the round-1 reviewer: the same
+  tests redden in 0.01 s, the FIFO one with `SourceNotFile` at the
+  restored gate — same verdicts for the replaced-entry and
+  parent-swap shapes, the gate answering the FIFO before the open
+  can park.
+- The copy pass's `seek(SeekFrom::Start(0))` dropped (reading 2's
+  claim that the shared offset makes the seek load-bearing) — the
+  clone parks at EOF, the copy comes out empty, and the healthy-path
+  battery reddens
+  (`a_backup_copy_is_created_with_the_exact_builder_name_and_content`
+  fails the check against the snapshot, `actual_size: 0`).
+
+Verification (all synchronous, `CARGO_BUILD_JOBS=2`, exit codes gated
+on `$?`/`PIPESTATUS` directly, never a piped tail/grep chain; `free -h`
+showed 16–19 Gi available before each heavy stage):
+
+- `cargo fmt --all -- --check` — exit 0 (after `cargo fmt --all`
+  reflowed the new code once).
+- `cargo clippy --workspace --all-targets -- -D warnings` — exit 0
+  (the run that first caught the `PausePoint` E0004 in the app layer
+  after the enum-extension attempt — green again after the revert to
+  the hook seam).
+- `cargo nextest run --no-fail-fast --test-threads=4` — exit 0
+  (2472/2472 after the round-1 fixes added the fixture-discipline
+  test — 2471/2471 before it; eunomia-fs's backup module 28/28
+  including the three new substitution tests, the crate's
+  fault-injection integration suite 13/13 including the discipline
+  pin).
+- `cargo test --doc --workspace` — exit 0 (101 doc-tests; D-195).
+- `cargo deny check` — exit 0 (advisories/bans/licenses/sources ok,
+  no new ignores).
+- `pnpm run format:check` — exit 0 (prettier clean).
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, synchronous,
+report `/tmp/opencode/review-t-621-r1.md`): CHANGES REQUESTED —
+P0/P1 none, one P2, five P3s; the reviewer re-ran both mutations
+(worktree left byte-identical, checksum verified), re-ran the
+battery/clippy/fmt, and audited the tests. Dispositions — all
+TAKEN:
+
+- P2 (two `src-tauri/src/backups.rs` doc comments at `:392`/`:538`
+  justified the export's own re-opens by pointing at the fs crate's
+  copy pass — stale after this change, and `src-tauri` is outside
+  the file window): taken via the recorded-fence route — D-611's
+  "Fenced stale claims" paragraph (above) carries the exact lines
+  and the re-truth wording; the sentences retire via a follow-up
+  card (the board rule: a D-entry alone does not track them).
+- P3 (the hook's one-shot/guard-drop discipline unpinned):
+  `the_backup_source_hook_fires_once_and_dies_with_its_guard`
+  added to `tests/fault_injection.rs`.
+- P3 (`SourceFailed`'s docs implied a copy-pass read failure maps
+  there, contradicting `CopyFailed`): both doc sites scoped.
+- P3 (D-611 imprecise: std cites off by ~3 lines; the recorded
+  mutation dropped the gate with the clone — the exact pre-fix
+  shape (gate + open) reddens with `SourceNotFile`, per the
+  reviewer's own run; "ANY path consultation" overstated): all
+  three corrected.
+- P3 (reading 4 hid the detection-only `(dev, ino)` re-check
+  alternative): recorded as considered-and-rejected with the
+  reason.
+- P3 (the hook ran while its `RefCell` was mutably borrowed — a
+  re-entrant hook would panic `BorrowMutError`):
+  `run_backup_source_hook_if_armed` now takes the hook out before
+  running it, the module's own take-out-then-act shape.
+
+Review round 2 (`opencode-go/hy4-flash`, synchronous, report
+`/tmp/opencode/review-t-621-r2.md`): ACCEPT — P0/P1/P2 none, two
+P3s, both TAKEN: the stale `Review: [pending]` placeholder (this
+section replaces it) and the mutation-checksum note (the snapshot
+checksum predates the round-1 doc edits; the landed checksum
+`c55151ab…` and the refreshed pristine copy are recorded in the
+Mutation checks section above). The reviewer verified the full
+commit (both seeks, the one-region span, the fence facts, the
+`encode_point` exhaustion, the std cites), re-ran the eunomia-fs
+suite and workspace clippy green, and audited the tests (all four
+checks pass; the one retirement is the recorded one with its
+stronger successor). The cycle is complete: ONE commit, TWO review
+rounds on two different models, every finding dispositioned
+(round 1: 6 TAKEN; round 2: 2 TAKEN). (T-621, D-611 — the record
+is closed.)
+
+Follow-ups (for the orchestrator's cards, outside this window's
+file fence):
+
+- The two stale `src-tauri/src/backups.rs` doc sentences (`:392`,
+  `:538`) — the fenced round-1 P2 (re-truth to the export's own
+  gate order; the fs crate's backup read anchors one open, D-611).
+- The shared read-side parent walk: export D-364's
+  `open_verified_parent`/`canonical_parent_chain_matches` for the
+  backup's open — the D-611 reading 5 residual (the phase-1→2
+  handoff window).
+- The `PausePoint` promotion of the between-passes seam (with the
+  kill-suite's `encode_point`/`decode_site` wire words) when a kill
+  test wants the window — D-611 reading 7.
+
 ### D-612 — CI 49176410323: the T-620 split left the cross-module test imports ungated and broke the Windows CI leg — the service fix restores the pre-split gating, with a local cross-target reproduction — 2026-12-13
 
 Problem: the batch push `0704b35..cc79cde` reddened the

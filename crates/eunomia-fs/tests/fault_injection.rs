@@ -8,6 +8,10 @@
 //! * the N-th backup copy failure (T-F1's fs-level half): only the
 //!   armed copy refuses, the partial bytes are removed by the real
 //!   cleanup, the copies before and after land;
+//! * the backup between-passes hook (T-621/D-611, the audit part-2
+//!   P3-8 window): the seam's own discipline — the hook fires once
+//!   and dies with its guard (the substitution battery that drives
+//!   the seam lives in the crate's unit suite, `backup.rs`'s tests);
 //! * the replace failure (15.1's "`rename` failure"): the original
 //!   stays whole, the staging file is cleaned, and the fault dies
 //!   with its guard;
@@ -65,7 +69,8 @@ compile_error! {
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -225,6 +230,56 @@ fn the_nth_backup_copy_failure_hits_only_that_copy() {
     backup_call(&source, &data_dir).expect("a copy after the guard dropped must land");
     contents = backup_contents(&data_dir);
     assert_eq!(contents.len(), 3, "no fault leaked past the guard");
+}
+
+// ---- the backup between-passes hook (T-621/D-611) ---------------------
+
+#[test]
+fn the_backup_source_hook_fires_once_and_dies_with_its_guard() {
+    // The fixture discipline the module promises in prose: one-shot
+    // consumption and guard-drop disarm — the same pins the N-th-copy
+    // fault carries above. The counter is the oracle: a hook left
+    // armed by a broken `take()` re-fires on the second backup call;
+    // a guard that fails to disarm fires after its drop.
+    let dir = TempDir::new().expect("a temporary directory must be creatable");
+    let data_dir = dir.path().join("data");
+    fs::create_dir(&data_dir).expect("creating the fixture data dir must work");
+    let source = existing(&data_dir, "AGENTS.md", b"one");
+
+    let fired = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&fired);
+    // `_guard` (not `_`): the binding must stay ALIVE through both
+    // calls — armed for the first, spent but present for the second.
+    let _guard = fault_injection::arm_backup_source_hook(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+
+    backup_call(&source, &data_dir).expect("the first backup must be created");
+    // Different bytes: a second copy under a distinct name (the same
+    // content would collide on the fixed stamp), so the second call
+    // passes the seam again for real.
+    fs::write(&source, b"two").expect("rewriting the source must work");
+    backup_call(&source, &data_dir).expect("the second backup must be created");
+    assert_eq!(
+        fired.load(Ordering::SeqCst),
+        1,
+        "the hook is one-shot: the second pass through the seam must not re-fire it"
+    );
+
+    // The guard's drop disarms the fixture: a later call sees no hook.
+    let later = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&later);
+    let guard = fault_injection::arm_backup_source_hook(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    drop(guard);
+    fs::write(&source, b"three").expect("rewriting the source must work");
+    backup_call(&source, &data_dir).expect("the third backup must be created");
+    assert_eq!(
+        later.load(Ordering::SeqCst),
+        0,
+        "a dropped guard leaves no armed hook behind"
+    );
 }
 
 // ---- the replace failure (spec 15.1 "rename failure") ---------------

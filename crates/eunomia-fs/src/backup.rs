@@ -39,20 +39,37 @@
 //! A copy counts as created only after the check passes, so the
 //! operation runs three passes over the bytes:
 //!
-//! 1. **Snapshot** — open the source once, take its size from the
-//!    open file's metadata, and stream its bytes through the
-//!    incremental SHA-256 of `eunomia-core::digest`
+//! 1. **Snapshot** — open the source ONCE (the one `File::open` the
+//!    operation performs, guarded by the entry-kind gate below),
+//!    take its size from the open file's metadata, and stream its
+//!    bytes through the incremental SHA-256 of
+//!    `eunomia-core::digest`
 //!    ([`Sha256Hex`](eunomia_core::digest::Sha256Hex); the
 //!    file-system layer hashes through core and never names the
 //!    `sha2` crate — §5.2's `fs` row lists `core`, D-017). The
 //!    snapshot's (size, digest) pair is the expected value for the
-//!    check.
-//! 2. **Copy** — stream the source into a freshly created copy
-//!    (`create_new`: an existing file under the destination name is
-//!    never overwritten — a backup is history, and a name collision
-//!    means a retried run within the same millisecond, surfaced as
-//!    [`BackupError::CopyFailed`]). The copy is `sync_all`-ed before
-//!    the check so the verification judges settled bytes. Content
+//!    check. The OPEN HANDLE rides back with the facts
+//!    (T-621/D-611, the audit part-2 P3-8): it is held across the
+//!    dedup decision, the name/folder building and the copy pass —
+//!    the read side's anchor, the twin of D-364's held write-side
+//!    directory handle.
+//! 2. **Copy** — stream the SOURCE HANDLE into a freshly created
+//!    copy: the copy pass reads a `try_clone` of the snapshot's own
+//!    handle — the same inode the digest describes, never a second
+//!    pathname open (one fewer open, and an entry or parent
+//!    substituted at the source's path between the passes can
+//!    neither block nor redirect the copy). The clone shares the
+//!    underlying handle's file offset (std's `try_clone` contract:
+//!    reads and seeks affect both instances simultaneously), so
+//!    each pass repositions to the start explicitly — the
+//!    hash-then-copy sequence reads the same bytes twice
+//!    deliberately, and the check judges exactly those bytes. The
+//!    destination is created `create_new`: an existing file under
+//!    the destination name is never overwritten — a backup is
+//!    history, and a name collision means a retried run within the
+//!    same millisecond, surfaced as [`BackupError::CopyFailed`]).
+//!    The copy is `sync_all`-ed before the check so the
+//!    verification judges settled bytes. Content
 //!    only: the copy's permission bits are not pinned by the BKP
 //!    specs, and §5.5 places the whole backups tree under the data
 //!    directory, whose `backups` root is created `0700` on Unix
@@ -129,31 +146,47 @@
 //! # Races are honest (TOCTOU)
 //!
 //! The source is a live file; the operation pretends no snapshot
-//! atomicity it does not have. Ordering: hash the source, then copy,
-//! then re-hash the copy — so a source change between the passes
-//! surfaces as a verification mismatch (the copy simply is not the
-//! snapshot's bytes), and the corrupt copy is removed. A source
-//! changing size mid-hash likewise fails the check against the
-//! metadata size taken at open. The one window no post-hoc check can
-//! close is a same-size mutation of the source DURING the hash read
-//! itself: the snapshot is then internally consistent but may never
-//! have been the file's content; the pipeline bounds this (phase 2
-//! backs up files phase 1 just read, and the written target is
-//! verified separately in §9.5), and the check's threat model is
-//! silent copy corruption, not adversarial concurrent mutation.
-//! The source file is never modified by this module. The entry-kind
-//! gate (T-589/D-532, [`gate_regular_source`]) probes WITHOUT
-//! following a final link before EACH source open — the hashing pass
-//! and the copy pass — so a special file swapped in between the two
-//! opens is refused at the second gate too (the round-1 review's
-//! P3-2). Each gate's own window is the swap between its stat and its
-//! open (the D-084 honest-races posture: the same shape phase 1's
-//! read carries); the swap-after-open window only a single shared
-//! handle would close is the audit's P3-8 finding — another card's.
+//! atomicity it does not have. Ordering: hash the source, then copy
+//! from the SAME held handle, then re-hash the copy — so a source
+//! whose CONTENT changes mid-flight (the underlying inode's bytes
+//! growing or being rewritten while the passes read) surfaces as a
+//! verification mismatch (the copy simply is not the snapshot's
+//! bytes), and the corrupt copy is removed. A source changing size
+//! mid-hash likewise fails the check against the metadata size taken
+//! at open. The one window no post-hoc check can close is a
+//! same-size mutation of the source DURING the hash read itself: the
+//! snapshot is then internally consistent but may never have been
+//! the file's content; the pipeline bounds this (phase 2 backs up
+//! files phase 1 just read, and the written target is verified
+//! separately in §9.5), and the check's threat model is silent copy
+//! corruption, not adversarial concurrent mutation.
+//! The source file is never modified by this module. The source is
+//! opened ONCE and the handle is held across the whole operation
+//! (T-621/D-611, the audit part-2 P3-8): the hashing pass reads the
+//! open handle, the copy pass reads a `try_clone` of the same
+//! handle — the hashed inode and the copied inode are the same inode
+//! by construction. An entry or a parent component substituted at
+//! the source's path BETWEEN the passes therefore lands the
+//! snapshot's bytes in the copy (D-364's post-anchor precedent — "a
+//! root swapped after staging lands in the moved verified
+//! directory" — the read side's twin): the substitution can neither
+//! block the copy nor redirect it, and the ok-record's copy holds
+//! the bytes the digest describes. The entry-kind gate
+//! (T-589/D-532, [`gate_regular_source`]) probes WITHOUT following
+//! a final link before THE one open, so a special file sitting at
+//! the source path is refused before any read can block. Two
+//! windows stay open and are stated, not papered over (D-084's
+//! honest-races posture): the gate's own [stat, open] window — the
+//! same shape phase 1's read carries — and the pipeline's
+//! phase-1→2 handoff, the [resolution, this open] window: a parent
+//! swapped BEFORE the backup's open is followed by the one open
+//! (both passes, one inode, read the substituted tree), which is
+//! the D-611 residual — closing it wants the D-364 no-follow parent
+//! walk shared with the write side, a follow-up card of its own.
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use eunomia_core::backup_name::{
@@ -328,7 +361,9 @@ pub struct BackupTarget<'a> {
 ///   project folder could not be created (a missing data directory
 ///   included).
 /// - [`BackupError::SourceFailed`]: the source could not be opened,
-///   statted or read to the end; nothing was created.
+///   statted, cloned or repositioned, or read to the end for its
+///   snapshot; no copy was created (a read failure INSIDE the copy
+///   loop is [`BackupError::CopyFailed`], its own class).
 /// - [`BackupError::SourceNotFile`]: the source entry is not a
 ///   regular file (a FIFO, device node, or a symlink — T-589/D-532's
 ///   gate, refused before the open so a blocking or endless read
@@ -353,8 +388,21 @@ pub fn backup_target_file(target: &BackupTarget<'_>) -> Result<BackupOutcome, Ba
     } = target;
 
     // Pass 1: the snapshot. The size comes from the open file's own
-    // metadata; the digest streams through core's incremental SHA-256.
-    let (size, sha256_hex) = hash_source(source)?;
+    // metadata; the digest streams through core's incremental
+    // SHA-256. The OPEN HANDLE rides back with the facts
+    // (T-621/D-611): it is the one handle the whole operation reads
+    // — held across the dedup decision, the name/folder building and
+    // the copy pass, which reads a `try_clone` of it (rule 7's
+    // region: the anchor spans every phase it protects).
+    let (source_file, size, sha256_hex) = hash_source(source)?;
+
+    // The P3-8 window, parked for the fault-injection tests: the
+    // snapshot is settled and the handle is held; the copy has not
+    // started. A test's armed hook runs here and substitutes the
+    // source entry under the same path — the copy pass must ride
+    // the held handle, not the substituted path.
+    #[cfg(any(test, feature = "fault-injection"))]
+    fault_injection::run_backup_source_hook_if_armed();
 
     // Dedup (BKP-010): exact full-digest equality against the caller's
     // last-known copy digest. No folder, no copy, no name.
@@ -392,8 +440,10 @@ pub fn backup_target_file(target: &BackupTarget<'_>) -> Result<BackupOutcome, Ba
     ensure_backup_folders(data_dir, &copy_path)?;
 
     // Pass 2: the copy — fresh file, settled bytes; a partial write
-    // removes itself.
-    copy_file(source, &copy_path)?;
+    // removes itself. The reader is the SAME handle the snapshot
+    // hashed: `copy_file` takes the held handle (and the source
+    // path, for the error facts), never the path for reading.
+    copy_file(&source_file, source, &copy_path)?;
 
     // Pass 3: the check (BKP-010). A failed check removes the copy
     // inside `verify_backup_copy`.
@@ -407,9 +457,11 @@ pub fn backup_target_file(target: &BackupTarget<'_>) -> Result<BackupOutcome, Ba
     }))
 }
 
-/// The entry-kind gate both source-opening passes share (T-589/D-532):
-/// the source is probed WITHOUT following a final link first — a
-/// FIFO, socket, device node or a symlink refuses as
+/// The entry-kind gate before the source's ONE open (T-589/D-532;
+/// since T-621/D-611 it is the only one — the copy pass reads a
+/// clone of the opened handle and consults no path): the source is
+/// probed WITHOUT following a final link first — a FIFO, socket,
+/// device node or a symlink refuses as
 /// [`BackupError::SourceNotFile`] BEFORE the open (an open-for-read
 /// on an empty FIFO blocks, the D-131 host-verified fact; a device
 /// node can stream without end). The gate is a belt under the
@@ -436,16 +488,32 @@ fn gate_regular_source(source: &Path) -> Result<(), BackupError> {
     }
 }
 
-/// Streams `source` through the incremental SHA-256, returning the
-/// size taken from the open file's metadata and the full lowercase-hex
-/// digest of the bytes actually read. The source passes the
-/// entry-kind gate (see [`gate_regular_source`]) before the open.
-fn hash_source(source: &Path) -> Result<(u64, String), BackupError> {
+/// Snapshots `source` for the backup: the size taken from the open
+/// file's metadata, the full lowercase-hex digest of the bytes
+/// actually read, and — the point of the return shape (T-621/D-611,
+/// the audit part-2 P3-8) — the OPEN HANDLE itself. The source
+/// passes the entry-kind gate (see [`gate_regular_source`]) before
+/// the ONE open; the handle rides back so the copy pass reads the
+/// same inode the digest describes (a `try_clone` of it, never a
+/// second pathname open). The pass repositions to the start
+/// explicitly before it reads: by std's `try_clone` contract the
+/// clone shares the underlying handle's offset, and the
+/// hash-then-copy sequence must read the same bytes twice
+/// deliberately.
+fn hash_source(source: &Path) -> Result<(File, u64, String), BackupError> {
     gate_regular_source(source)?;
     let mut file = File::open(source).map_err(|err| BackupError::SourceFailed {
         path: source.to_owned(),
         source: err,
     })?;
+    // The deliberate reposition: a fresh open starts at 0, and the
+    // seek pins that contract here — the pass reads from the start
+    // whatever preceded it.
+    file.seek(SeekFrom::Start(0))
+        .map_err(|err| BackupError::SourceFailed {
+            path: source.to_owned(),
+            source: err,
+        })?;
     let expected_size = file
         .metadata()
         .map_err(|err| BackupError::SourceFailed {
@@ -457,27 +525,41 @@ fn hash_source(source: &Path) -> Result<(u64, String), BackupError> {
         path: source.to_owned(),
         source: err,
     })?;
-    Ok((expected_size, sha256_hex))
+    Ok((file, expected_size, sha256_hex))
 }
 
-/// Copies `source` to `copy_path` in one streaming pass and syncs the
-/// copy to disk. The destination is created with `create_new`: an
-/// existing file is never clobbered. On any write-path error the
-/// partial copy is removed (a refused removal is reported in the
-/// error's `cleanup`).
-fn copy_file(source: &Path, copy_path: &Path) -> Result<(), BackupError> {
-    // The copy re-opens the source by pathname after the hashing pass
-    // — its own gate (the same helper) closes the same window the
-    // hash's gate closes: a special file swapped in between the two
-    // opens is refused here instead of blocking or streaming (the
-    // round-1 review's P3-2; the swap-after-open window a single
-    // shared handle would close instead is the audit's P3-8, another
-    // card's).
-    gate_regular_source(source)?;
-    let mut reader = File::open(source).map_err(|err| BackupError::SourceFailed {
-        path: source.to_owned(),
-        source: err,
-    })?;
+/// Copies the source into `copy_path` in one streaming pass and
+/// syncs the copy to disk. The reader is a `try_clone` of the handle
+/// the snapshot pass hashed (T-621/D-611, the audit part-2 P3-8):
+/// the same inode, never a second pathname open — an entry or a
+/// parent component substituted at the source's path between the
+/// passes can neither block this pass nor redirect it. The clone
+/// shares the underlying handle's file offset (std's `try_clone`
+/// contract: reads and seeks affect both instances simultaneously),
+/// so the pass repositions to the start before it reads — the
+/// hash-then-copy sequence reads the same bytes twice deliberately.
+/// The destination is created with `create_new`: an existing file is
+/// never clobbered. On any write-path error the partial copy is
+/// removed (a refused removal is reported in the error's `cleanup`).
+fn copy_file(source_handle: &File, source: &Path, copy_path: &Path) -> Result<(), BackupError> {
+    // A refused clone or reposition is a source-side failure before
+    // anything exists on the destination side: nothing to clean up,
+    // so the error carries no cleanup.
+    let mut reader = source_handle
+        .try_clone()
+        .map_err(|err| BackupError::SourceFailed {
+            path: source.to_owned(),
+            source: err,
+        })?;
+    // The deliberate reposition: the hash pass left the shared
+    // offset at EOF, and this pass reads the same bytes from the
+    // start.
+    reader
+        .seek(SeekFrom::Start(0))
+        .map_err(|err| BackupError::SourceFailed {
+            path: source.to_owned(),
+            source: err,
+        })?;
     // Open failure leaves nothing behind: cleanup is None. The most
     // realistic failure here is AlreadyExists — a same-millisecond
     // name collision — and the existing file is someone's real copy.
@@ -520,8 +602,10 @@ fn copy_file(source: &Path, copy_path: &Path) -> Result<(), BackupError> {
             }
         },
     };
-    // Close both handles BEFORE removing: on Windows an open handle
-    // would make the removal fail with a sharing violation.
+    // Close the writer BEFORE removing: on Windows an open handle to
+    // the copy would make its removal fail with a sharing violation.
+    // (The reader is the source's clone — a handle to a different
+    // file — dropped here for hygiene, not necessity.)
     drop(writer);
     drop(reader);
 
@@ -726,8 +810,12 @@ pub enum BackupError {
         /// The OS failure, carrying the raw error code.
         source: io::Error,
     },
-    /// The source file could not be opened, statted or read to the
-    /// end for its snapshot. Nothing was created.
+    /// The source file could not be opened, statted, cloned,
+    /// repositioned, or read to the end for its snapshot (the
+    /// snapshot's open, metadata and digest; the copy pass's handle
+    /// clone and reposition — T-621/D-611; a read failure inside the
+    /// copy loop is `CopyFailed`, its own class). No copy was
+    /// created.
     SourceFailed {
         /// The source file's path.
         path: PathBuf,
@@ -894,7 +982,15 @@ mod tests {
     //! (T-F1's fs-level half) is injected through the crate's
     //! `fault_injection` module (`cfg(test)` or the non-default
     //! `fault-injection` feature): the production removal and the
-    //! `CopyFailed` classification run under it.
+    //! `CopyFailed` classification run under it. The read-side
+    //! anchor's substitution battery (T-621/D-611) plants its swaps
+    //! through the one-shot `arm_backup_source_hook` fixture — the
+    //! closure runs between the snapshot and the copy pass, on the
+    //! operation's own thread — pinning that the copy lands the
+    //! HASHED bytes and the substituted file is untouched (unix: the
+    //! fixtures ride POSIX rename-while-open semantics; the healthy
+    //! path, including the seek contract, is pinned on every
+    //! platform by the battery above).
 
     #![allow(clippy::print_stderr)] // test skip-notices and benchmark timings print deliberately
 
@@ -1641,50 +1737,193 @@ mod tests {
         worker.join().expect("the backup worker must not panic");
     }
 
+    // ---- the read-side anchor: substitution between the passes ----
+
+    /// The card's acceptance, pinned at the content level (D-611
+    /// reading 4): a same-size foreign file substituted under the
+    /// source's path between the passes must not reach the copy —
+    /// the operation completes on the inode it hashed, so the
+    /// ok-record's copy holds the snapshot's bytes and the
+    /// substituted entry stays as substituted.
     #[cfg(unix)]
     #[test]
-    fn the_copy_pass_gates_the_entry_kind_before_its_own_open() {
-        // The round-1 review's P3-2: the copy pass re-opens the source
-        // by pathname after the hashing pass, so its own gate
-        // ([`gate_regular_source`]) is what refuses a special file
-        // swapped in between the two opens. Driven directly (the
-        // public entry's hashing pass would refuse first — this arm
-        // is reachable only through that race), behind the same
-        // watchdog: an ungated open on the FIFO blocks.
+    fn a_source_replaced_between_the_passes_lands_the_hashed_bytes_not_the_substituted_ones() {
         let dir = TempDir::new().expect("a temporary directory must be creatable");
         let data_dir = dir.path().join("data");
         fs::create_dir(&data_dir).expect("creating the fixture data dir must work");
-        let fifo = data_dir.join("pipe-source.md");
-        let status = std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .expect("running mkfifo must work");
-        assert!(status.success(), "mkfifo must create the fixture");
-        let copy_path = data_dir.join("copy.md");
+        let source = write_source(&data_dir, b"abc");
 
-        let worker_fifo = fifo.clone();
-        let worker_copy = copy_path.clone();
-        let (settled, watchdog) = std::sync::mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            let result = copy_file(&worker_fifo, &worker_copy);
-            settled.send(result).expect("the channel must be alive");
+        // THE SUBSTITUTION runs AT the seam (the one-shot hook fires
+        // between the snapshot and the copy, on the operation's own
+        // thread — the audit's attack position): same size,
+        // different bytes, so the size half of the check alone
+        // cannot see the swap.
+        let substituted = source.clone();
+        let _guard = fault_injection::arm_backup_source_hook(move || {
+            fs::remove_file(&substituted).expect("replacing the entry must work");
+            fs::write(&substituted, b"xyz").expect("planting the substituted file must work");
         });
-        let error = match watchdog.recv_timeout(std::time::Duration::from_secs(60)) {
-            Ok(result) => result.expect_err("the copy pass must refuse a FIFO source"),
-            Err(_) => panic!(
-                "the copy pass's gate regressed: it did not settle within \
-                 60 s — the FIFO open is blocking the copy"
-            ),
+
+        let outcome =
+            backup_call(&source, &data_dir, None).expect("the backup must land the hashed bytes");
+        let BackupOutcome::Created(copy) = outcome else {
+            panic!("the substituted source must not fail the backup, got: {outcome:?}");
         };
-        let BackupError::SourceNotFile { path } = &error else {
-            panic!("the copy's refusal must be SourceNotFile, got: {error:?}");
-        };
-        assert_eq!(path, &fifo);
-        assert!(
-            !copy_path.exists(),
-            "a refused copy leaves no partial bytes"
+        assert_eq!(copy.size, 3);
+        assert_eq!(copy.sha256_hex, ABC_DIGEST);
+        assert_eq!(
+            fs::read(&copy.path).expect("reading the copy must work"),
+            b"abc",
+            "the copy holds the HASHED bytes, not the substituted ones"
         );
-        worker.join().expect("the copy worker must not panic");
+        assert_eq!(
+            fs::read(&source).expect("reading the substituted entry must work"),
+            b"xyz",
+            "the substituted entry stays as substituted — the \
+             operation never writes the source"
+        );
+    }
+
+    /// The audit's exact shape (part-2 P3-8): the source's parent
+    /// renamed away and replaced by a symlink to an external
+    /// directory between the snapshot and the copy pass. The copy
+    /// rides the held handle: it lands the hashed bytes, the
+    /// external bait file is untouched, no debris in the external
+    /// tree, the moved original untouched.
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_swapped_between_the_passes_cannot_redirect_the_copy() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let data_dir = dir.path().join("data");
+        fs::create_dir(&data_dir).expect("creating the fixture data dir must work");
+        let project = data_dir.join("project");
+        fs::create_dir(&project).expect("creating the fixture project folder must work");
+        let source = project.join(SOURCE_NAME);
+        fs::write(&source, b"abc").expect("writing the fixture source must work");
+
+        // The external bait, planted for real: a same-named file with
+        // distinct bytes, so a copy that reads it through the swapped
+        // link is exactly observable.
+        let external = dir.path().join("external");
+        fs::create_dir(&external).expect("the external fixture must be creatable");
+        fs::write(external.join(SOURCE_NAME), b"EXTERNAL DATA")
+            .expect("planting the external file must work");
+
+        // THE SWAP runs AT the seam: the parent moves away, the
+        // external symlink takes its pathname — the audit's card
+        // attack, planted between the snapshot and the copy.
+        let moved = dir.path().join("project-moved");
+        let swap = {
+            let project = project.clone();
+            let external = external.clone();
+            let moved = moved.clone();
+            move || {
+                fs::rename(&project, &moved).expect("the parent must move");
+                symlink(&external, &project).expect("planting the replacement must work");
+            }
+        };
+        let _guard = fault_injection::arm_backup_source_hook(swap);
+
+        let outcome = backup_call(&source, &data_dir, None)
+            .expect("the swapped parent must not fail the backup");
+        let BackupOutcome::Created(copy) = outcome else {
+            panic!("the swapped parent must not fail the backup, got: {outcome:?}");
+        };
+        assert_eq!(copy.size, 3);
+        assert_eq!(copy.sha256_hex, ABC_DIGEST);
+        assert_eq!(
+            fs::read(&copy.path).expect("reading the copy must work"),
+            b"abc",
+            "the copy holds the hashed bytes — the held inode, not the bait"
+        );
+        assert_eq!(
+            fs::read(external.join(SOURCE_NAME)).expect("the external file must be readable"),
+            b"EXTERNAL DATA",
+            "the external bait was never touched"
+        );
+        let external_names: Vec<String> = fs::read_dir(&external)
+            .expect("the external tree must be readable")
+            .map(|entry| {
+                entry
+                    .expect("reading an external entry must work")
+                    .file_name()
+                    .to_str()
+                    .expect("the fixture names are ASCII")
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(
+            external_names,
+            [SOURCE_NAME],
+            "no debris in the external tree"
+        );
+        assert_eq!(
+            fs::read(moved.join(SOURCE_NAME)).expect("the moved original must be readable"),
+            b"abc",
+            "the moved original is untouched"
+        );
+    }
+
+    /// The T-589 P3-2 successor (D-611 reading 3): a FIFO
+    /// substituted at the source's path between the passes can
+    /// neither block nor redirect the copy — the copy pass consults
+    /// no path at all, so the pre-fix shape's failure mode (an
+    /// open-for-read parking forever on an empty FIFO, the D-131
+    /// host-verified fact) cannot happen. Behind the same watchdog
+    /// the retired gate test carried, with a content-level oracle.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_substituted_between_the_passes_cannot_block_or_redirect_the_copy() {
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let data_dir = dir.path().join("data");
+        fs::create_dir(&data_dir).expect("creating the fixture data dir must work");
+        let source = write_source(&data_dir, b"abc");
+
+        // The substitution hooks the seam and the call runs on a
+        // worker BEHIND the watchdog (the thread-local fixture must
+        // be armed on the operation's own thread): a copy pass that
+        // regressed to a pathname open would park forever on the
+        // empty FIFO the hook plants.
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let worker = {
+            let source = source.clone();
+            let data_dir = data_dir.clone();
+            std::thread::spawn(move || {
+                let planted = source.clone();
+                let _guard = fault_injection::arm_backup_source_hook(move || {
+                    // THE SUBSTITUTION: a FIFO takes the source's
+                    // path, between the passes.
+                    fs::remove_file(&planted).expect("replacing the entry must work");
+                    let status = std::process::Command::new("mkfifo")
+                        .arg(&planted)
+                        .status()
+                        .expect("running mkfifo must work");
+                    assert!(status.success(), "mkfifo must create the fixture");
+                });
+                let outcome = backup_call(&source, &data_dir, None);
+                done_tx
+                    .send(outcome)
+                    .expect("reporting the outcome must work");
+            })
+        };
+
+        let outcome = done_rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the copy pass must not block on the substituted FIFO")
+            .expect("the FIFO substitution must not fail the backup");
+        let BackupOutcome::Created(copy) = outcome else {
+            panic!("the FIFO substitution must not fail the backup, got: {outcome:?}");
+        };
+        assert_eq!(copy.size, 3);
+        assert_eq!(copy.sha256_hex, ABC_DIGEST);
+        assert_eq!(
+            fs::read(&copy.path).expect("reading the copy must work"),
+            b"abc",
+            "the copy holds the hashed bytes, not the FIFO"
+        );
+        worker.join().expect("the backup worker must not panic");
     }
 
     #[test]
