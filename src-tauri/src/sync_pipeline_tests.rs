@@ -63,6 +63,7 @@
 //! | `a_symlinked_claude_md_target_writes_the_real_file_and_the_link_survives` | T-F6, §9.4 phase 1 step 2 (D-092), ALG-020…022, BKP-001, OUT-020 |
 //! | `a_project_folder_deleted_between_preflight_and_the_write_fails_only_that_project` | T-F7, §9.4 phase 3 step 3, §10 `E_WRITE_FAILED` (the D-099 fold), OUT-020 |
 //! | `a_locked_target_fails_its_project_with_e_file_locked_and_the_backup_stays` | T-F8, §9.4 phase 3 step 3, §10 `E_FILE_LOCKED`, §9.5 step 4 (D-099's ladder, pinned in `eunomia-fs`), OUT-020 |
+//! | `a_typical_sync_fires_the_commit_hook_only_for_hash_stamp_commits` | DB-022 scoped trigger (T-637/D-625): of a sync's commits only the hash-stamp commits touch a build input; the explicit after-sync pass still records the clean verdicts |
 //!
 //! # The "no file observer" clause
 //!
@@ -495,6 +496,17 @@ struct World {
     /// The watch command bus, held until [`go_live`] hands it to the
     /// service — a receiver nobody consumes is the D-137 hang shape.
     bus: Option<tauri::async_runtime::Receiver<file_watch::Command>>,
+    /// How often the managed `Db`'s commit hook fired since the
+    /// world was built (T-637/D-625): `build` installs a counting
+    /// hook before managing the `Db` — the seam `lib.rs`'s session
+    /// tail arms with the dirty service's trigger in production —
+    /// so a test can pin exactly which of a sync's commits
+    /// schedule a dirty recalculation. The dirty service itself is
+    /// never spawned here (its bus receiver is dropped in
+    /// `build`), so the count is the deterministic oracle the
+    /// debounced pass counter cannot be under the pipeline's
+    /// timing.
+    hook_fires: Arc<AtomicUsize>,
     data_root: tempfile::TempDir,
     /// Underscore-named: holding the fixture IS the effect — it removes
     /// the repositories with the world — nothing reads it back.
@@ -544,8 +556,19 @@ fn build(specs: &[WriteSettings]) -> World {
     let data_root = tempfile::tempdir().expect("failed to create a temp directory");
     data_dirs::ensure_data_layout(data_root.path())
         .expect("creating the data-directory layout in a temp directory must work");
-    let database =
+    let mut database =
         Db::open(data_root.path()).expect("opening a fresh database in a temp directory must work");
+    // The counting commit hook (T-637/D-625): installed here, before
+    // `manage`, exactly where production's session tail installs the
+    // dirty service's trigger — the field is per-`Db`-value, so a
+    // later clone could not retrofit it onto the managed state.
+    let hook_fires = Arc::new(AtomicUsize::new(0));
+    {
+        let counter = Arc::clone(&hook_fires);
+        database.set_commit_hook(Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }));
+    }
     let app = mock_builder()
         .build(mock_context(noop_assets()))
         .expect("failed to build mock app");
@@ -579,6 +602,7 @@ fn build(specs: &[WriteSettings]) -> World {
     World {
         app,
         bus: Some(bus),
+        hook_fires,
         data_root,
         _repos: repos,
         projects,
@@ -1213,6 +1237,57 @@ fn a_first_sync_creates_the_missing_target_in_schemes_a_and_c_and_never_in_schem
         stamps(&world, 1),
         (None, None),
         "a skipped project is never stamped"
+    );
+}
+
+#[test]
+fn a_typical_sync_fires_the_commit_hook_only_for_hash_stamp_commits() {
+    // T-637/D-625 (DB-022 scope): a sync commits many times — the
+    // run row, the backup records, the per-project verdicts, the
+    // journal entries, the finish — but only the hash-stamp
+    // commits touch a build-input table (`projects`): phase 3
+    // stamps each WRITTEN project in its own short transaction
+    // (DB-024's "updated right away"), and phase 4 stamps the
+    // UNCHANGED ones in its finish transaction (none here — both
+    // written projects stamped in phase 3, the skipped one never
+    // stamped). So exactly two of the sync's commits fire the
+    // hook that schedules a debounced dirty pass, and the
+    // explicit after-sync pass still runs and records the clean
+    // verdicts. Un-scoping the executor predicate reddens the
+    // count (every row-changing commit fires); dropping
+    // `projects` from the scope reddens it to zero. The count is
+    // read after `run_sync` returns — fires are synchronous at
+    // commit, so no timing is involved.
+    let (world, _library, _events) = three_scheme_world(
+        BaseName::AgentsMd,
+        BaseName::ClaudeMd,
+        BaseName::ClaudeMd,
+        None,
+    );
+    world.hook_fires.store(0, Ordering::SeqCst);
+
+    let summary = run_sync(&world, None);
+
+    assert_eq!(
+        summary.verdict, "partial",
+        "the standard three-scheme outcome (B skipped, A/C written)"
+    );
+    assert_eq!(
+        world.hook_fires.load(Ordering::SeqCst),
+        2,
+        "only the two phase-3 hash-stamp commits may schedule a dirty pass"
+    );
+
+    // Verdict identity after the scoped sync: the written
+    // projects are stamped with the hash the pass compares
+    // against (clean), the skipped one is not (dirty) — the same
+    // post-sync world the unscoped trigger produced.
+    assert!(stamps(&world, 0).1.is_some(), "scheme A stored its hash");
+    assert!(stamps(&world, 2).1.is_some(), "scheme C stored its hash");
+    assert_eq!(
+        stamps(&world, 1),
+        (None, None),
+        "the skipped scheme-B project stored no hash"
     );
 }
 

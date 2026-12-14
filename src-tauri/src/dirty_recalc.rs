@@ -13,12 +13,16 @@
 //!   database is managed; the spawn puts the startup trigger on the
 //!   bus itself, so "spawned" and "startup pass scheduled" cannot
 //!   drift apart.
-//! - **After each committed transaction** — the executor's point seam:
-//!   `Db::run` fires the hook this module's [`commit_hook`] builds
-//!   after a transaction **committed with at least one row change**
-//!   (a read-only transaction, or a write that changed nothing, fires
-//!   nothing), the closure drops a [`Trigger::Commit`] permit on the
-//!   bus, and the service task debounces it 150 ms before
+//! - **After each committed transaction that touched a build
+//!   input** — the executor's point seam: `Db::run` fires the hook
+//!   this module's [`commit_hook`] builds after a transaction
+//!   **committed having changed at least one build-input table's
+//!   row** (T-637/D-625: the four tables the snapshot and the
+//!   stored hashes are read from — a read-only transaction, a
+//!   zero-row write and a bookkeeping-only write such as a sync
+//!   run row fire nothing, because none of them can change a
+//!   verdict), the closure drops a [`Trigger::Commit`] permit on
+//!   the bus, and the service task debounces it 150 ms before
 //!   recalculating.
 //! - **After a sync** — the reusable entry is the function itself: the
 //!   future sync pipeline (§9.4 phase 4 step 5, T-118) awaits
@@ -56,7 +60,7 @@
 //! changed projects, in `sort_order`, and is not emitted at all when
 //! the diff is empty: repeated passes over an unchanged database are
 //! silent, which is what makes firing one after every committed
-//! transaction safe. `projects_list` reads the same cache
+//! build-input transaction safe. `projects_list` reads the same cache
 //! ([`DirtyState::last_verdict`], T-254 closing D-121's follow-up):
 //! every verdict the wire serves is one the service truthfully
 //! recorded, the command inherits the clean baseline (before the
@@ -69,7 +73,12 @@
 //! **Delivery is at-least-once, with a stale-record guard.** The new
 //! verdicts are recorded only *after* the event was emitted
 //! successfully; a failed emit leaves the cache stale so the next
-//! trigger re-detects and re-emits the same diff. Overlapping passes
+//! trigger re-detects and re-emits the same diff. Since the scoped
+//! trigger (T-637/D-625) that next trigger is a build-input commit,
+//! an explicit pass, or the next start — a bookkeeping-only commit
+//! no longer retries a pending emission (the verdicts are
+//! unaffected; `projects_list`'s read above settles the dot).
+//! Overlapping passes
 //! (the service task's and a future sync pipeline's direct await) can
 //! finish out of order; the cache's ticket guard refuses an older
 //! pass's recording after a newer one's, so the cache only moves
@@ -241,8 +250,9 @@ impl Event for DirtyEvent {
 // is one.
 #[derive(Debug, Clone)]
 pub(crate) enum Trigger {
-    /// A transaction committed with row changes: recalculate no
-    /// sooner than [`DEBOUNCE`] after the commit.
+    /// A transaction committed having touched a build-input table
+    /// (T-637/D-625): recalculate no sooner than [`DEBOUNCE`] after
+    /// the commit.
     Commit,
     /// Recalculate now: the DB-022 startup pass (sent by
     /// [`spawn_service`] itself).
@@ -710,8 +720,9 @@ pub(crate) fn spawn_service_with_window<R: Runtime>(
 /// Builds the executor's commit seam closure (the shared session
 /// tail hands it to `Db::set_commit_hook`, D-186 — the tail runs in
 /// the `setup` hook and in the recovery commands' path alike): one
-/// [`Trigger::Commit`] permit onto
-/// the bus per committed write transaction. The closure runs on the
+/// [`Trigger::Commit`] permit onto the bus per committed
+/// build-input-touching transaction (the executor scopes the fire
+/// to those — T-637/D-625). The closure runs on the
 /// blocking pool while the connection's mutex is still held, so it
 /// must never block — `try_send` onto the capacity-1 bus is exactly
 /// that, and a full bus is the coalescing, not a loss (the pending

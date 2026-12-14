@@ -170,6 +170,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -209,6 +210,35 @@ const BUSY_RETRY_COUNT: usize = 3;
 /// construction — the loop reads the pause for its retry from here
 /// and treats a missing entry as "retries exhausted".
 const BUSY_RETRY_PAUSES_MS: [u64; BUSY_RETRY_COUNT] = [100, 300, 900];
+
+/// The tables whose writes can change a dirty verdict — the DB-022
+/// commit hook's scope (T-637/D-625). The set is derived, not
+/// chosen: the dirty pass (`dirty_recalc::recalc_and_emit`) reads
+/// the ALG-001 build snapshot plus the active projects'
+/// `last_synced_hash` cells, and the snapshot read
+/// (`eunomia_store::build_snapshot::read`) is four SELECTs —
+/// `projects` (active list and, in the pass's second read, the
+/// stored hashes), `library_items` (all items),
+/// `instruction_variants` (active variants) and
+/// `project_instructions` (the active projects' assignments).
+/// A write to any other table (`settings`, `project_exclusions`,
+/// `revisions`, `sync_runs`, `sync_run_projects`,
+/// `backup_records`, `action_log`) touches no build field, no
+/// stored hash and no project membership or order, so it cannot
+/// flip a verdict and must not schedule a pass. Membership rule
+/// for a future table: it joins this set the day a build input or
+/// the stored hash moves into it — the closed-set pin in
+/// `dirty_recalc_tests.rs`
+/// (`the_build_input_scope_classifies_every_schema_table`) holds
+/// the schema's eleven tables partitioned between this set and
+/// the seven bookkeeping tables, so a new migration table reddens
+/// until it is classified one way or the other.
+pub(crate) const BUILD_INPUT_TABLES: [&str; 4] = [
+    "projects",
+    "library_items",
+    "instruction_variants",
+    "project_instructions",
+];
 
 /// The application database state (SYS-002): the one SQLite
 /// connection behind a mutex, published as managed state by the
@@ -250,19 +280,37 @@ pub(crate) struct Db {
     /// database" is a fresh bootstrap). Consumed by the `app_info`
     /// command (T-031).
     created_fresh: bool,
-    /// The "a write committed" seam (DB-022, T-101): fired by
-    /// [`Db::run`] after a transaction **committed with at least one
-    /// row change** — read-only transactions and no-op writes fire
-    /// nothing, which is what keeps the dirty-recalc service's own
-    /// snapshot read from re-triggering itself. `None` until
-    /// [`Db::set_commit_hook`] installs one (the shared session tail
-    /// does, for the startup open and the recovery reopen alike, with
-    /// `dirty_recalc::commit_hook`); a `Db` without a hook behaves
-    /// exactly as before the seam existed. The closure runs
-    /// on the blocking pool while the connection mutex is still held,
-    /// so it must never block — the installed one only `try_send`s
-    /// onto a capacity-1 channel.
+    /// The "a build input committed" seam (DB-022, T-101/D-121,
+    /// scoped by T-637/D-625): fired by [`Db::run`] after a
+    /// transaction **committed having touched at least one
+    /// build-input table** ([`BUILD_INPUT_TABLES`]) — read-only
+    /// transactions, zero-row writes and bookkeeping-only writes
+    /// fire nothing, which is what keeps the dirty-recalc service's
+    /// own snapshot read (and every sync bookkeeping commit) from
+    /// scheduling passes that cannot change a verdict. `None`
+    /// until [`Db::set_commit_hook`] installs one (the shared
+    /// session tail does, for the startup open and the recovery
+    /// reopen alike, with `dirty_recalc::commit_hook`); a `Db`
+    /// without a hook behaves exactly as before the seam existed.
+    /// The closure runs on the blocking pool while the connection
+    /// mutex is still held, so it must never block — the installed
+    /// one only `try_send`s onto a capacity-1 channel.
     commit_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The per-attempt build-input flag (T-637/D-625): the SQLite
+    /// update hook registered on the connection in [`Db::open`]
+    /// sets it when a row change lands in a [`BUILD_INPUT_TABLES`]
+    /// member; [`attempt_once`] resets it under the connection
+    /// guard at attempt start and reads it on the
+    /// successful-commit branch — the scoped replacement for the
+    /// `total_changes` delta D-121 discriminated with. Shared by
+    /// `Arc` because the hook closure is `'static` (owned by the
+    /// connection) while the executor borrows the flag per
+    /// attempt; every `Db` clone is a handle to the same
+    /// connection, so one flag serves them all. An `AtomicBool`
+    /// suffices — the connection mutex serializes writers, so the
+    /// flag has exactly one writer thread at a time and one
+    /// reader (the attempt that reset it).
+    build_input_touched: Arc<AtomicBool>,
 }
 
 impl Db {
@@ -394,16 +442,52 @@ impl Db {
         // open. Nothing is deleted here: the debris is made visible
         // and the decision stays with the user (D-190).
         crate::backup_orphans::report(data_dir, &connection);
+        // The build-input scope of the DB-022 commit hook
+        // (T-637/D-625): SQLite's update hook fires per changed
+        // row while a transaction runs; the closure only raises
+        // the flag when the changed table is a build input (see
+        // `BUILD_INPUT_TABLES` for the derivation), and
+        // `attempt_once` reads the flag after COMMIT — the hook
+        // itself never fires the seam, so a rolled-back input
+        // write still stays silent (D-121's contract). Registered
+        // last in the open, after migrations: the migration
+        // rebuilds write the input tables wholesale and must not
+        // raise anything (and no operation can run before this
+        // `Db` exists anyway). A registration failure aborts the
+        // open: silently proceeding would leave the flag forever
+        // down and the dirty service permanently stale — the
+        // failure mode this seam exists to prevent.
+        let build_input_touched = Arc::new(AtomicBool::new(false));
+        {
+            let flag = Arc::clone(&build_input_touched);
+            connection
+                .update_hook(Some(
+                    move |_action: rusqlite::hooks::Action,
+                          db_name: &str,
+                          table_name: &str,
+                          _row_id: i64| {
+                        if db_name == "main" && BUILD_INPUT_TABLES.contains(&table_name) {
+                            flag.store(true, Ordering::Release);
+                        }
+                    },
+                ))
+                .map_err(|error| DbInitError::Open {
+                    path: db_path.clone(),
+                    source: Box::new(StorageError::Sql(error)),
+                })?;
+        }
         Ok(Db {
             connection: Arc::new(Mutex::new(connection)),
             backups_dir,
             created_fresh,
             commit_hook: None,
+            build_input_touched,
         })
     }
 
-    /// Installs the "a write committed" seam ([`Db::run`]'s hook,
-    /// DB-022/T-101) — the one writer of the [`Db::commit_hook`]
+    /// Installs the "a build input committed" seam ([`Db::run`]'s
+    /// hook, DB-022/T-101, scoped T-637/D-625) — the one writer of
+    /// the [`Db::commit_hook`]
     /// field. Called once per open path by the shared session tail
     /// (`crate::start_database_session`: the `setup` hook's healthy
     /// launch and the recovery commands' reopen both run it) after a
@@ -654,6 +738,7 @@ impl Db {
         // installed, is shared with every run, never per-call).
         let connection = Arc::clone(&self.connection);
         let commit_hook = self.commit_hook.clone();
+        let build_input_touched = Arc::clone(&self.build_input_touched);
         let joined = async_runtime::spawn_blocking(move || {
             let mut operation = operation;
             // 0-based: attempt 0 is the original run; retries are
@@ -665,7 +750,12 @@ impl Db {
                 // The guard is dropped inside `attempt_once` before
                 // this returns — the connection is free during the
                 // pause, and the next attempt re-locks it.
-                match attempt_once(&connection, commit_hook.as_ref(), &mut operation) {
+                match attempt_once(
+                    &connection,
+                    commit_hook.as_ref(),
+                    &build_input_touched,
+                    &mut operation,
+                ) {
                     AttemptOutcome::Success(value) => return Ok(value),
                     AttemptOutcome::Failed(error) => return Err(error),
                     AttemptOutcome::Busy(error) => {
@@ -715,14 +805,20 @@ impl Db {
 /// failed `commit` drops it the same way), which is what makes the
 /// caller's retry a fresh run rather than a resume.
 ///
-/// `commit_hook` is the DB-022/T-101 "a write committed" seam: after
-/// a successful commit, the transaction fires it **iff it changed at
-/// least one row** — the `total_changes` delta over the guarded
-/// connection, read while the guard is still held so no other
-/// operation's writes can blur it. Reads and no-op writes stay
-/// silent, a busy-retry run fires exactly once (only its successful
-/// attempt reaches this branch), and a rolled-back attempt never
-/// fires. The hook runs with the mutex still held (the guard drops at
+/// `commit_hook` is the DB-022/T-101 "a build input committed"
+/// seam: after a successful commit, the transaction fires it
+/// **iff it touched at least one build-input table**
+/// ([`BUILD_INPUT_TABLES`], T-637/D-625) — the shared
+/// `build_input_touched` flag the connection's SQLite update hook
+/// raises per changed input row, reset under the guard at attempt
+/// start and read here while the guard is still held so no other
+/// operation's writes can blur it. Reads, zero-row writes and
+/// bookkeeping-only writes stay silent, a busy-retry run fires
+/// exactly once (only its successful attempt reaches this branch,
+/// and the flag is reset per attempt), and a rolled-back attempt
+/// never fires (the flag is only read on this branch; the next
+/// attempt's reset discards whatever the rolled-back rows raised).
+/// The hook runs with the mutex still held (the guard drops at
 /// the function's end), so it must never block.
 ///
 /// The attempt's [`crate::logging::MirrorBuffer`] is created here,
@@ -740,18 +836,23 @@ impl Db {
 fn attempt_once<T, F>(
     connection: &Mutex<Connection>,
     commit_hook: Option<&Arc<dyn Fn() + Send + Sync>>,
+    build_input_touched: &AtomicBool,
     operation: &mut F,
 ) -> AttemptOutcome<T>
 where
     F: FnMut(&Transaction<'_>, &mut crate::logging::MirrorBuffer) -> Result<T, AppError>,
 {
     let guard = lock_recovering_poison(connection);
-    // The row-change baseline of this attempt: `total_changes` counts
-    // every INSERT/UPDATE/DELETE the connection ever ran, so the
-    // delta across the transaction is exactly "this transaction wrote
-    // rows" — the discrimination DB-022's trigger needs (a read-only
-    // transaction's commit fires nothing).
-    let changes_before = guard.total_changes();
+    // The build-input baseline of this attempt (T-637/D-625): the
+    // connection's update hook raises `build_input_touched` per
+    // changed row in a build-input table, so clearing it here —
+    // under the guard, before `BEGIN` — makes the flag at commit
+    // exactly "this transaction touched a build input". The reset
+    // also discards anything a write outside `attempt_once` (the
+    // direct-lock paths) raised since the last attempt: the mutex
+    // serializes every connection user, so nothing can raise the
+    // flag between this reset and the commit below.
+    build_input_touched.store(false, Ordering::Release);
     let transaction = match guard.unchecked_transaction() {
         Ok(transaction) => transaction,
         // `BEGIN DEFERRED` takes no lock, so busy here is unlikely —
@@ -776,7 +877,7 @@ where
                 // row a rollback could still erase (D-051's rule,
                 // the mirror half).
                 mirror.flush_committed();
-                if guard.total_changes() != changes_before
+                if build_input_touched.swap(false, Ordering::AcqRel)
                     && let Some(hook) = commit_hook
                 {
                     hook();

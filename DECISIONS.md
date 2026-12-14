@@ -100349,3 +100349,231 @@ on the retry") narrowed here and in `phase2.rs`'s comment to the
 verified shape above (compile failure for a literal move;
 silent backup-skip for take/drain). Comment/docs-only fix; the
 test audit was clean on all four checks.
+
+### D-625 — T-637: the DB-022 commit hook is scoped to the build-input tables — SQLite's update hook arms a per-attempt flag the executor reads at commit; bookkeeping commits no longer schedule passes — 2026-12-14
+
+Problem: the 2026-12-10 audit (REPORT.md part-5 P3, taken as
+T-637). At this worktree's HEAD (`9b9292f`) the card's anchors
+hold with drift: the unscoped trigger is `attempt_once`
+(`src-tauri/src/db.rs:740-794`) — after a successful commit it
+fires the commit hook iff the connection's `total_changes()`
+moved (`db.rs:779-783`), i.e. on **any** row-changing transaction,
+bookkeeping included; the explicit after-sync pass the card cites
+at `commands.rs:1861-1882` now lives at
+`crate::dirty_recalc::recalc_and_emit` called from
+`sync/run.rs:699-702` (`production_dirty`, phase 4's seam).
+D-121 settled the debounce (the capacity-1 bus) and the
+row-change discrimination, but never the table scope: a sync's
+own bookkeeping commits — the run row (`sync_runs`), the backup
+records, the per-project verdict rows (`sync_run_projects`), the
+journal entries (`action_log`), the finish — each schedule a full
+rebuild-and-hash pass, and journal-only writers outside a sync do
+the same. At the §12.2 set-L scale one pass is ~0.3–0.5 s of CPU
+(D-121/D-135 measurements), so the waste is real.
+
+The verdict a pass computes depends only on database state: the
+pass (`dirty_recalc.rs:514-593`) reads the ALG-001 build snapshot
+in one transaction plus the active projects' `last_synced_hash`
+cells, builds each project's managed text from the snapshot, and
+compares hashes (DB-021). Filesystem state never enters the
+verdict. The snapshot read (`crates/eunomia-store/src/
+build_snapshot.rs:191-260`) is exactly four SELECTs over four
+tables: `projects` (active list: identity, name, path, the write
+settings columns, `state`/`sort_order` for filtering and order),
+`library_items` (all items), `instruction_variants` (active
+variants), `project_instructions` (assignments of active
+projects) — and the pass's second read is `projects` again (the
+stored hashes). The schema has eleven tables
+(`migrations/0001_init.sql`, rebuilt by `0005`); the other seven
+— `settings`, `project_exclusions`, `revisions`, `sync_runs`,
+`sync_run_projects`, `backup_records`, `action_log` — cannot
+change any verdict: no build field, no stored hash, and no
+project's active/archived membership or order lives in them.
+(Careful with the card's shorthand "project settings": the write
+settings the build reads are columns of the `projects` row
+(`scheme`, `base_name`, `extra_local_*`, `extra_project_*` —
+`snapshot_project`, `build_snapshot.rs:267-282`), not the global
+`settings` table, whose writes stay unobserved exactly like the
+other bookkeeping. `project_exclusions` likewise: exclusions
+gate scan discovery and file-write skip lists, never the build
+body or its hash, so an exclusion-only commit cannot flip a
+verdict.)
+
+Readings (rule 1, decided before code; verified at HEAD):
+
+- (A) CHOSEN — table-scoped hook inside the executor. SQLite's
+  update hook (`sqlite3_update_hook`, via rusqlite 0.41's
+  `Connection::update_hook` — `hooks/mod.rs:376-381` in the
+  installed rusqlite 0.41.1 sources: `FnMut(Action, &str, &str,
+i64)`, database name, table name, rowid) is registered once on
+  the `Db` connection in `Db::open`, after migrations. It does
+  one thing: when the changed table is one of the four
+  build-input tables, it sets a shared `AtomicBool`. The
+  executor's job does not change shape — `attempt_once` still
+  fires the installed commit hook after a successful `COMMIT`
+  and only then — but the predicate changes from the
+  `total_changes` delta to the flag: reset under the connection
+  guard at attempt start, read (and cleared) on the
+  successful-commit branch. Rollback and busy paths never read
+  it (the next attempt's reset discards it), so a rolled-back
+  input write stays silent exactly as D-121 pinned; a busy retry
+  still fires at most once, from its successful attempt. Writes
+  the hook observes outside `attempt_once` cannot pollute the
+  next attempt — the reset happens under the same guard, before
+  `BEGIN`, and the connection mutex serializes every user of the
+  connection. The two direct-lock paths keep their current
+  semantics untouched: `ensure_daily_backup` (`VACUUM INTO`
+  changes no rows) and `mark_interrupted_runs` (writes only
+  `sync_runs`/`action_log` — bookkeeping, correctly silent under
+  the new scope as it already was without a hook fire there).
+  Enabling the work needs rusqlite's `hooks` feature
+  (`hooks = ["wal"]` in rusqlite 0.41.1's manifest) declared on
+  the existing `rusqlite` edge in `src-tauri/Cargo.toml`: no new
+  crate enters the graph, `Cargo.lock`'s package set is
+  unchanged, and no `unsafe` lands in this codebase (rusqlite
+  wraps the C hook safely; the closure only stores to an atomic).
+  The card's own "SQLite update_hook" wording is the mandate;
+  recorded here per rule 9 because it is a feature enablement.
+- (B) REJECTED — suppress the hook while the sync flag is raised
+  (the card's alternative reading). Three reasons, in ascending
+  weight: it couples the DB seam to sync state — a back-read
+  from the hook closure is possible (`commit_hook` already
+  captures the `AppHandle`), but the executor would then carry
+  a second, sync-aware decision beside the table scope. It is also
+  strictly weaker on the failure path: a hash write suppressed
+  mid-sync is only re-observed if the explicit after-sync pass
+  runs — a run aborted between the phase-4 hash commit and that
+  pass would leave the UI stale until the next user edit, where
+  reading (A) still schedules the debounced pass from the hash
+  commit itself. And it does nothing for journal-only writers
+  outside a sync (the retention pass, `action_log`-only
+  commands), which are half the audit finding. Verdict identity
+  under (A) needs no timing argument at all: every
+  verdict-relevant write touches an input table by construction
+  (the read set above), so no pass that could change a verdict
+  is ever skipped — the skipped passes are exactly the ones
+  whose diff was provably empty, with one honest caveat (round-1
+  P3-1): a failed-emit retry that the old trigger would have
+  serviced from the next bookkeeping commit now waits for the
+  next build-input commit, an explicit pass, or a restart. The
+  verdicts are identical; only that delivery retry is rarer.
+- (C) REJECTED — a post-commit fingerprint of the input tables
+  (counts/sums compared per transaction): O(input rows) per
+  committed write to save an O(input rows) pass only sometimes —
+  on set L it reads the 100k-row assignment table after every
+  bookkeeping commit, which is most of the cost it claims to
+  save, and it races the debounce's reason to exist.
+- (D) REJECTED — schema triggers on the input tables writing a
+  flag row: a migration, a new writable surface inside every
+  user transaction, and still no commit-time observation point
+  without an update hook to read the flag back. Dominated by (A)
+  on every axis.
+
+FK-cascade note (verified against the v5 schema): cascades run
+only `sync_runs → sync_run_projects` (CASCADE) and
+`backup_records.sync_run_id` (SET NULL) — both endpoints
+bookkeeping. Every FK into an input table is RESTRICT, so no
+cascade can change a verdict without a direct input-table write
+in the same transaction (which the hook observes); and where a
+cascade does fire update-hook events, both tables are outside
+the set, so the flag correctly stays down.
+
+Spec reading: DB-022 (`docs/spec.md:400`) prescribes recalculation
+"150 ms after each committed transaction". This change narrows
+the trigger to committed transactions that touch a build input.
+The observable contract DB-022 exists for — verdicts and
+`state://dirty` events after any change that could flip one,
+at startup, and after a sync — is unchanged (proven by the read
+set above and pinned by the existing dirty suites staying
+green); what disappears is passes over provably unchanged
+verdict-relevant state, which were silent by contract anyway
+(empty diffs emit nothing). The spec sentence itself is owned by
+the parallel docs window this cycle (`docs/**` is T-628's zone);
+the wording follow-up is reported to the orchestrator, not
+edited here. The in-code claims this change falsifies
+(`db.rs`'s seam docs, `dirty_recalc.rs`'s module doc) are updated
+in the same diff.
+
+Tests (the falsifiable oracles; numbers land with the
+implementation in this entry's completion addendum): the
+executor-seam matrix gains one pin per table — a row-changing
+write to each input table fires exactly once, a row-changing
+write to each of the seven bookkeeping tables stays silent
+(existing read/zero-row/rollback pins unchanged); a sync-level
+pin counts commit-hook fires across a full pipeline sync in
+`sync_pipeline_tests` and pins the scoped count (mutation:
+un-scoping the predicate must redden it — the unscoped count is
+the "before" number). Verdict identity rides the existing
+suites: every dirty verdict pin and every sync pipeline
+verdict/summary pin must stay green unmodified.
+
+Completion addendum (measured on this machine at this HEAD):
+the sync-level pin's fixture (the standard three-scheme world,
+one full sync) fires the commit hook **5 times unscoped → 2
+times scoped** — 5 _scheduled_ passes (fires) before scoping,
+the audit's "≥5 per sync" in scheduling terms; the 150 ms
+debounce coalesces some of them, so the wall-clock pass drop is
+at most the fire drop (round-1 P3-2). The 2 survivors are
+phase 3's per-written-project hash
+stamps (A and C; the unchanged-stamp transaction in phase 4
+fires only when a project is `unchanged`). The explicit
+after-sync pass is untouched and still records the verdicts
+(the pin asserts the stamped/unstamped hash cells). Mutations
+verified and restored: un-scoping the table predicate reddened
+both new pins (matrix silences + sync count 5≠2); dropping
+`instruction_variants` from the set reddened its matrix pin
+only. The `dirty_recalc` bench (set L, release; it measures the
+pass internals in `eunomia-load`, which this change does not
+touch — the executor is not in its graph): full pass median
+455 ms [418, 481], snapshot read 392 ms [376, 405], under the
+parallel-window load of this cycle (reference-machine numbers
+in D-593 stand; the pass code is byte-identical). Files:
+`src-tauri/src/db.rs` (scope, flag, open-time hook, docs),
+`src-tauri/Cargo.toml` (rusqlite `hooks` feature),
+`src-tauri/src/dirty_recalc.rs` (module/closure docs),
+`src-tauri/src/dirty_recalc_tests.rs` (the matrix pin),
+`src-tauri/src/sync_pipeline_tests.rs` (counting hook in the
+world harness + the sync pin), `src-tauri/src/ipc_tests.rs`
+(the shared-tail baseline drain: its probe-marker commit no
+longer schedules the pass the drain waited on — two explicit
+probes carry it; the one pre-existing pin whose assumption this
+change falsifies, updated to the new contract). Frozen zones untouched (`sync/
+phase{0,1,2}.rs`, snapshot types, `docs/**`, `ARCHITECTURE.md`,
+`SECURITY.md`, `updater*`, `bindings.ts`); the spec/ARCHITECTURE
+wording follow-ups are reported for board cards, not edited
+here.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`): no P0/P1 —
+scoping correctness, verdict identity, the explicit pass and
+the feature enablement all verified against the SQL and the
+callers; the whole lib suite re-ran green in the review. Fixed
+in the same commit: P2-1 — the const doc promised an oracle
+that did not exist; the closed-set pin
+`the_build_input_scope_classifies_every_schema_table` now
+partitions `sqlite_master` against `BUILD_INPUT_TABLES` plus
+the seven bookkeeping literals, so a new table forces a
+classification (mutation: a renamed scope entry reddens it).
+P2-2 — three stale trigger claims reworded (`lib.rs` session
+tail steps 1–2, `Trigger::Commit`'s doc, the older seam pin's
+comment). P2-3 — the matrix pin gained INSERT (a second
+project) and DELETE (`library::unassign`) cases (mutation: an
+UPDATE-only action filter reddens the INSERT pin). P3-1 — the
+narrowed failed-emit retry surface is now stated in
+`dirty_recalc.rs`'s at-least-once paragraph and in reading
+(B)'s caveat above. P3-2 — the 5 → 2 count is worded as
+scheduled fires above. P3-3 — reading (B)'s premise corrected
+(the back-read exists; the rejection stands on coupling, the
+lost-trigger path, and journal-only writers).
+
+Review round 2 (`opencode-go/hy4-flash`): no P0/P1/P2 — scoping,
+verdict identity, explicit pass, pin falsifiability and the
+round-1 fixes all verified; suite green in-review (1221/0).
+P3-1 taken: the shared-tail comment misidentified the marker's
+table (it is the test-only `probe` table, not `settings`) —
+comment and the helper's own doc corrected. P3-2 declined as a
+documented limitation: the closed-set pin partitions tables but
+cannot prove scope ≡ read set for a future SELECT from an
+already-classified table; the docs claim only the partition,
+and the equivalence still rests on review (a shared read-set
+constant was judged more invasive than the drift it would
+catch; recorded here for the orchestrator's follow-up triage).

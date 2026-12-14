@@ -904,9 +904,10 @@ fn recovered_database_of(app: &tauri::App<tauri::test::MockRuntime>) -> crate::d
 }
 
 /// Writes the session-identity probe: a `probe` table holding one
-/// row, through the executor (a committed write — through a handle
-/// that carries the hook, it is also a commit trigger). Replay-safe
-/// for the executor's busy-retry: the table is dropped first.
+/// row, through the executor (a committed write — the test-only
+/// table is no build input, so even through a hooked handle it
+/// schedules no dirty pass since T-637/D-625). Replay-safe for the
+/// executor's busy-retry: the table is dropped first.
 fn write_probe_marker(database: &crate::db::Db, value: &'static str) {
     let database = database.clone();
     tauri::async_runtime::block_on(database.run(move |tx| {
@@ -1874,14 +1875,16 @@ fn the_shared_tail_publishes_a_database_and_arms_the_services_once_per_session()
     assert_eq!(read_probe_marker(&managed), "first");
     wait_for_availability_slot(&app);
     // The settled baseline, deterministically (the one-shot recovery
-    // test's probe shape): the marker write is itself a commit
-    // through the hooked handle, so its recalculation pass is
-    // observed first — the wait below is satisfied by that pass
-    // whether it is still pending or already noted — then one probe
-    // pass per service drains whatever else could be queued. Over
-    // this project-less world the queues are otherwise empty: the
-    // retention startup deletes nothing (the commit hook fires only
-    // on row-writing transactions) and the recheck never emits an
+    // test's probe shape): two explicit probe passes drain whatever
+    // could be queued. The marker write above is itself a commit
+    // through the hooked handle, but its row lands in the test-only
+    // `probe` table (and its DDL raises no update hook) — neither is
+    // a build input, so under the scoped trigger
+    // (T-637/D-625) it schedules no recalculation pass and the
+    // probes carry the drain alone. Over this project-less world
+    // the queues are otherwise empty: the retention startup deletes
+    // nothing (and could only touch bookkeeping tables, which the
+    // scoped hook ignores anyway) and the recheck never emits an
     // empty diff. The availability lane is the one source this
     // cannot fully observe: the recheck task is spawned by the tail
     // and merely queued, and the slot poll sees it free until it
@@ -1890,6 +1893,8 @@ fn the_shared_tail_publishes_a_database_and_arms_the_services_once_per_session()
     // residual window the old fixed sleep covered by time (D-278's
     // round-1 record). The counts are read only after observed
     // completions.
+    app.state::<crate::dirty_recalc::DirtyState>()
+        .trigger(crate::dirty_recalc::Trigger::Immediate);
     wait_for_dirty_passes(&app, before_marker + 1);
     app.state::<crate::dirty_recalc::DirtyState>()
         .trigger(crate::dirty_recalc::Trigger::Immediate);

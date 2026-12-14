@@ -1107,8 +1107,10 @@ fn a_full_bus_cannot_swallow_the_stop() {
 fn the_commit_seam_fires_only_for_row_changing_transactions() {
     // The Db-level mechanics, no app: a write commits and fires once;
     // a read-only transaction and a zero-row UPDATE commit and stay
-    // silent (the `total_changes` discrimination); a failing
-    // transaction rolls back and never fires.
+    // silent (no row changed — the table-scoped half of the
+    // discrimination is `the_commit_seam_fires_only_for_build_input_tables`
+    // below, T-637/D-625); a failing transaction rolls back and
+    // never fires.
     let temp = tempfile::tempdir().expect("failed to create a temp directory");
     data_dirs::ensure_data_layout(temp.path())
         .expect("creating the data-directory layout in a temp directory must work");
@@ -1197,6 +1199,272 @@ fn the_commit_seam_fires_only_for_row_changing_transactions() {
     assert!(
         fired_receiver.try_recv().is_err(),
         "a rolled-back transaction must not fire"
+    );
+}
+
+#[test]
+fn the_commit_seam_fires_only_for_build_input_tables() {
+    // T-637/D-625: the seam's predicate is table-scoped, not
+    // row-change-scoped. One row-changing write per build-input
+    // table fires exactly once; one per bookkeeping table stays
+    // silent; a mixed transaction fires once (the input half
+    // raises the flag); an input write rolled back stays silent
+    // (the flag is read only after COMMIT — firing straight from
+    // the update hook would redden this). Removing any table
+    // from the scope reddens its pin; un-scoping the predicate
+    // reddens every silence pin.
+    let temp = tempfile::tempdir().expect("failed to create a temp directory");
+    data_dirs::ensure_data_layout(temp.path())
+        .expect("creating the data-directory layout in a temp directory must work");
+    let mut database =
+        Db::open(temp.path()).expect("opening a fresh database in a temp directory must work");
+    // Seed the parents every write below needs (one project, one
+    // instruction with its variant, one assignment) BEFORE the
+    // counting hook lands, so the seed fires pollute nothing.
+    let project_id = seed_project(&database, "/repos/demo".to_string(), "/demo");
+    let (instruction_id, variant_id) = seed_instruction(&database, "Style", "Be brief.");
+    seed_assignment(
+        &database,
+        project_id.clone(),
+        instruction_id.clone(),
+        variant_id.clone(),
+    );
+
+    let (fired, fired_receiver) = std::sync::mpsc::channel::<()>();
+    database.set_commit_hook(std::sync::Arc::new(move || {
+        let _ = fired.send(());
+    }));
+
+    // One committed statement through the executor; `sql` is a
+    // literal at every call site and ids travel as parameters.
+    fn exec(database: &Db, sql: &'static str, params: Vec<String>) {
+        tauri::async_runtime::block_on(database.run(move |tx| {
+            tx.execute(sql, rusqlite::params_from_iter(params.iter()))
+                .map(|_| ())
+                .map_err(crate::db::sqlite_error_to_app_error)
+        }))
+        .expect("the row-changing write must work");
+    }
+    let assert_fired_once = |what: &str| {
+        assert_eq!(
+            fired_receiver.try_recv(),
+            Ok(()),
+            "{what} must fire the seam"
+        );
+        assert!(
+            fired_receiver.try_recv().is_err(),
+            "{what} must fire exactly once"
+        );
+    };
+    let assert_silent = |what: &str| {
+        assert!(
+            fired_receiver.try_recv().is_err(),
+            "{what} must not fire the seam"
+        );
+    };
+
+    // The four build inputs (D-625's derivation): each fires once.
+    exec(
+        &database,
+        "UPDATE projects SET label = label WHERE id = ?1",
+        vec![project_id.clone()],
+    );
+    assert_fired_once("a projects write");
+    exec(
+        &database,
+        "UPDATE library_items SET title = title WHERE id = ?1",
+        vec![instruction_id.clone()],
+    );
+    assert_fired_once("a library_items write");
+    exec(
+        &database,
+        "UPDATE instruction_variants SET content = content WHERE id = ?1",
+        vec![variant_id.clone()],
+    );
+    assert_fired_once("an instruction_variants write");
+    exec(
+        &database,
+        "UPDATE project_instructions SET custom_text = custom_text \
+         WHERE project_id = ?1 AND instruction_id = ?2",
+        vec![project_id.clone(), instruction_id.clone()],
+    );
+    assert_fired_once("a project_instructions write");
+
+    // The other two actions on input tables (round-1 P2-3): the
+    // flag closure ignores the action, and these pins keep it that
+    // way — an `SQLITE_UPDATE`-only filter would leave both silent
+    // while every UPDATE pin above stayed green. INSERT: a second
+    // project through the store writer.
+    let _second_project = seed_project(&database, "/repos/demo2".to_string(), "/demo2");
+    assert_fired_once("a projects insert");
+    // DELETE: unassigning removes the assignment row itself
+    // (MAIN-001's toggle-off — a real verdict change).
+    let project_id_delete = project_id.clone();
+    let instruction_id_delete = instruction_id.clone();
+    tauri::async_runtime::block_on(database.run(move |tx| {
+        eunomia_store::library::unassign(tx, &project_id_delete, &instruction_id_delete)
+            .map(|_| ())
+            .map_err(library_seed_error_for_tests)
+    }))
+    .expect("the unassign must work");
+    assert_fired_once("a project_instructions delete");
+
+    // The seven bookkeeping tables: each stays silent. The
+    // sync_runs row and the project it links are seeded through
+    // these very writes (each silent on its own), so the
+    // sync_run_projects / backup_records inserts below have their
+    // FK parents committed from the start.
+    exec(
+        &database,
+        "INSERT INTO settings (key, value, updated_at) VALUES (?1, '1', '2026-12-14T00:00:00Z')",
+        vec!["t637.probe".to_string()],
+    );
+    assert_silent("a settings write");
+    exec(
+        &database,
+        "INSERT INTO project_exclusions (id, path, path_key, reason, created_at) \
+         VALUES ('excl-1', '/x', '/x', 'manual', '2026-12-14T00:00:00Z')",
+        vec![],
+    );
+    assert_silent("a project_exclusions write");
+    exec(
+        &database,
+        "INSERT INTO revisions (id, entity_type, entity_id, rev_no, op, snapshot, snapshot_hash, created_at) \
+         VALUES ('rev-1', 'variant', ?1, 1, 'create', '{}', 'h', '2026-12-14T00:00:00Z')",
+        vec![variant_id.clone()],
+    );
+    assert_silent("a revisions write");
+    exec(
+        &database,
+        "INSERT INTO sync_runs (id, started_at, status) \
+         VALUES ('run-1', '2026-12-14T00:00:00Z', 'running')",
+        vec![],
+    );
+    assert_silent("a sync_runs write");
+    exec(
+        &database,
+        "INSERT INTO sync_run_projects (sync_run_id, project_id, status) \
+         VALUES ('run-1', ?1, 'written')",
+        vec![project_id.clone()],
+    );
+    assert_silent("a sync_run_projects write");
+    exec(
+        &database,
+        "INSERT INTO backup_records (id, project_id, sync_run_id, source_path, backup_path, \
+         size_bytes, sha256, status, created_at) \
+         VALUES ('bk-1', ?1, 'run-1', '/s', '/b', 1, 'h', 'ok', '2026-12-14T00:00:00Z')",
+        vec![project_id.clone()],
+    );
+    assert_silent("a backup_records write");
+    exec(
+        &database,
+        "INSERT INTO action_log (ts, level, visibility, action, result) \
+         VALUES ('2026-12-14T00:00:00Z', 'info', 'user', 't637.probe', 'ok')",
+        vec![],
+    );
+    assert_silent("an action_log write");
+
+    // Mixed: bookkeeping + input in one transaction fires once —
+    // the input half raises the flag the commit reads.
+    let project_id_mixed = project_id.clone();
+    tauri::async_runtime::block_on(database.run(move |tx| {
+        tx.execute(
+            "INSERT INTO settings (key, value, updated_at) \
+             VALUES ('t637.mixed', '1', '2026-12-14T00:00:00Z')",
+            [],
+        )
+        .map_err(crate::db::sqlite_error_to_app_error)?;
+        tx.execute(
+            "UPDATE projects SET label = label WHERE id = ?1",
+            rusqlite::params![project_id_mixed],
+        )
+        .map(|_| ())
+        .map_err(crate::db::sqlite_error_to_app_error)
+    }))
+    .expect("the mixed write must work");
+    assert_fired_once("a mixed bookkeeping+input transaction");
+
+    // Rolled back: an input write whose transaction fails after
+    // the statement ran must stay silent — the update hook raised
+    // the flag mid-transaction, but only the commit branch reads
+    // it (and the next attempt's reset discards it).
+    let project_id_rolled = project_id.clone();
+    let rolled = tauri::async_runtime::block_on(database.run(move |tx| {
+        tx.execute(
+            "UPDATE projects SET label = label WHERE id = ?1",
+            rusqlite::params![project_id_rolled],
+        )
+        .map_err(crate::db::sqlite_error_to_app_error)?;
+        // A duplicate settings key fails the statement — the
+        // transaction rolls the input write back with it.
+        tx.execute(
+            "INSERT INTO settings (key, value, updated_at) \
+             VALUES ('t637.probe', '2', '2026-12-14T00:00:00Z')",
+            [],
+        )
+        .map(|_| ())
+        .map_err(crate::db::sqlite_error_to_app_error)
+    }));
+    assert!(rolled.is_err(), "the rolled-back write must fail");
+    assert_silent("a rolled-back input write");
+}
+
+#[test]
+fn the_build_input_scope_classifies_every_schema_table() {
+    // T-637/D-625 (round-1 P2-1): the scope's correctness rests on
+    // "scope = the snapshot's read set" — a closed-world claim the
+    // per-table fire/silence pins cannot hold by themselves (a new
+    // migration table, or a reclassification, sits in neither
+    // list). This pin partitions the live schema: the tables in
+    // `sqlite_master` must be exactly the build inputs
+    // (`db::BUILD_INPUT_TABLES`) plus the seven bookkeeping tables
+    // spelled here as literals. A new table reddens until it is
+    // classified; moving a table across the line reddens both
+    // until its fire/silence pin above follows.
+    let temp = tempfile::tempdir().expect("failed to create a temp directory");
+    data_dirs::ensure_data_layout(temp.path())
+        .expect("creating the data-directory layout in a temp directory must work");
+    let database =
+        Db::open(temp.path()).expect("opening a fresh database in a temp directory must work");
+
+    let schema_tables: Vec<String> = tauri::async_runtime::block_on(database.run(|tx| {
+        let mut statement = tx
+            .prepare(
+                "SELECT name FROM sqlite_master \
+                 WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            )
+            .map_err(crate::db::sqlite_error_to_app_error)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(crate::db::sqlite_error_to_app_error)?;
+        let mut names = Vec::new();
+        for row in rows {
+            names.push(row.map_err(crate::db::sqlite_error_to_app_error)?);
+        }
+        Ok(names)
+    }))
+    .expect("the schema read must work");
+
+    let bookkeeping: [&str; 7] = [
+        "settings",
+        "project_exclusions",
+        "revisions",
+        "sync_runs",
+        "sync_run_projects",
+        "backup_records",
+        "action_log",
+    ];
+    let mut expected: Vec<String> = crate::db::BUILD_INPUT_TABLES
+        .iter()
+        .chain(bookkeeping.iter())
+        .map(|name| (*name).to_string())
+        .collect();
+    expected.sort();
+    assert_eq!(
+        schema_tables, expected,
+        "every schema table is classified exactly once: build input \
+         (db::BUILD_INPUT_TABLES) or bookkeeping (this pin's literals) — \
+         a new migration table joins one side here first"
     );
 }
 

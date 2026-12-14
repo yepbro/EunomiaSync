@@ -1427,15 +1427,17 @@ pub(crate) struct StartupDbRefusal(pub(crate) crate::errors::AppError);
 ///    crash left them (§9.4: "the project status already reflects
 ///    what was written"; T-F3), and the hashes' recalculation is the
 ///    DB-022 startup pass below (T-101). Deliberately BEFORE the
-///    commit hook: the marking's row change would otherwise drop a
-///    dirty trigger for a pass that reads projects, not runs. A
+///    commit hook: the marking touches only run rows, which the
+///    scoped trigger ignores in any case (T-637/D-625) — the order
+///    keeps the housekeeping ahead of the armed seam regardless. A
 ///    refusal degrades like the housekeeping steps (logged through
 ///    the facade, the session continues — D-046/D-054): the corpse
 ///    rows stay `running`, the next start retries the idempotent
 ///    sweep. Zero corpses (the normal case) logs nothing.
 /// 2. **The DB-022 commit seam** (T-101): every transaction that
-///    commits with row changes drops one trigger permit onto the
-///    dirty-recalc bus, which debounces it 150 ms and recalculates.
+///    commits having touched a build-input table (T-637/D-625)
+///    drops one trigger permit onto the dirty-recalc bus, which
+///    debounces it 150 ms and recalculates.
 ///    Installed on the `mut` handle before the database is managed
 ///    and the first operation can run — `set_commit_hook`'s
 ///    `&mut self` is the proof nothing is in flight while the hook

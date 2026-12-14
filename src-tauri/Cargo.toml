@@ -48,10 +48,14 @@ eunomia-core = { path = "../crates/eunomia-core" }
 # connection behind the mutex and the transaction it hands to
 # operations. Not a new crate in the graph: rusqlite 0.41 is already
 # built through eunomia-store (this adds an edge, not a version), and
-# no features are restated here — the store stays the single
-# declaration point for the build shape (bundled SQLite), which the
-# version comment in its manifest pins against rusqlite_migration.
-rusqlite = "0.41"
+# the store stays the single declaration point for the build shape
+# (bundled SQLite), which the version comment in its manifest pins
+# against rusqlite_migration. The one feature restated here is
+# `hooks` (T-637/D-625): `Connection::update_hook` is the seam that
+# scopes the DB-022 commit hook to the build-input tables — a
+# feature of the already-resolved crate (it pulls rusqlite's own
+# `wal` feature, no new crate), recorded in DECISIONS.md.
+rusqlite = { version = "0.41", features = ["hooks"] }
 # The injectable date seam of the ERR-001 daily backup (db.rs,
 # DECISIONS.md D-046): `Timestamp::now()` at the setup call site and
 # the `Timestamp` parameter the seam takes. Not a new crate in the
