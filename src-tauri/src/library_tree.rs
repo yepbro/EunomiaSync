@@ -216,12 +216,19 @@ pub(crate) struct LibraryHeadingEntry {
 pub(crate) struct LibraryRead {
     /// The items in `position` order (the served scope).
     pub(crate) items: Vec<eunomia_store::library::LibraryItem>,
-    /// Every active variant of every instruction (the snapshot's own
-    /// read, grouped per instruction by construction).
+    /// The served instructions' active variants, grouped per
+    /// instruction by construction — the whole matrix for
+    /// `library_get`, the one row's instruction for the
+    /// instruction commands' answer read (D-619).
     pub(crate) variants: Vec<eunomia_store::library::Variant>,
-    /// The active projects in `sort_order` — the label carriers.
+    /// The active projects the served assignments label, in
+    /// `sort_order` — every active project for `library_get`, the
+    /// assigned ones for the one-row read.
     pub(crate) projects: Vec<eunomia_store::projects::Project>,
-    /// The active projects' assignment rows, in the same order.
+    /// The served instructions' assignment rows of active
+    /// projects, in the projects' `sort_order` order — the whole
+    /// matrix for `library_get`, the one instruction's for the
+    /// one-row read.
     pub(crate) assignments: Vec<eunomia_store::library::Assignment>,
 }
 

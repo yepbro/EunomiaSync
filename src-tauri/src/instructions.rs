@@ -292,29 +292,44 @@ pub(crate) async fn instruction_restore_impl<R: Runtime>(
 /// between the write and the answer's read). The item is already in
 /// hand — the store's own mutators return the updated row and the
 /// no-op arms hold the current one — so this carries it, not a
-/// re-read. The three list reads are [`library_get`]'s own store
-/// calls; the per-instruction narrowing is a linear filter over the
-/// rows already in memory (rule 6) — a point mutation's answer does
-/// not need the other instructions' rows.
+/// re-read. The other three facts are read BY INSTRUCTION (D-619):
+/// the store's by-instruction readers return exactly this row's
+/// active variants and its active projects' assignments — the
+/// identical subsequences the whole-table reads filtered to this
+/// instruction — and the projects the answer labels are fetched
+/// by id, one indexed point read per assignment of this
+/// instruction. The assembly over this one-row read is
+/// [`library_get`]'s own ([`single_instruction_row`]), so the
+/// answer is the same row type with the same facts; the cost is
+/// bounded by this instruction's own variants, assignments and
+/// their projects, not by the matrix (rule 6).
 fn instruction_row_read(
     transaction: &rusqlite::Transaction<'_>,
     item: eunomia_store::library::LibraryItem,
 ) -> Result<LibraryRead, AppError> {
-    let variants: Vec<eunomia_store::library::Variant> =
-        eunomia_store::library::list_active_variants(transaction)
-            .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?
-            .into_iter()
-            .filter(|variant| variant.instruction_id == item.id)
-            .collect();
-    let projects =
-        eunomia_store::projects::list(transaction, eunomia_store::projects::ListScope::Active)
-            .map_err(projects_store_to_app_error)?;
-    let assignments: Vec<eunomia_store::library::Assignment> =
-        eunomia_store::library::list_assignments_for_active_projects(transaction)
-            .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?
-            .into_iter()
-            .filter(|assignment| assignment.instruction_id == item.id)
-            .collect();
+    let variants =
+        eunomia_store::library::list_active_variants_for_instruction(transaction, &item.id)
+            .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?;
+    let assignments = eunomia_store::library::list_assignments_for_active_projects_for_instruction(
+        transaction,
+        &item.id,
+    )
+    .map_err(|error| library_to_app_error(error, LibraryFamily::Instructions))?;
+    // Only the assigned projects enter the read — the assembly
+    // labels this row from them (an unassigned active project has
+    // no label to derive). The assignments query already JOINs
+    // active projects in this same transaction snapshot; the
+    // by-id reads recover their rows and the `Active` filter
+    // keeps the old active-list map semantics exactly.
+    let mut projects = Vec::with_capacity(assignments.len());
+    for assignment in &assignments {
+        if let Some(project) = eunomia_store::projects::get(transaction, &assignment.project_id)
+            .map_err(projects_store_to_app_error)?
+            && project.state == eunomia_store::projects::ProjectState::Active
+        {
+            projects.push(project);
+        }
+    }
     Ok(LibraryRead {
         items: vec![item],
         variants,

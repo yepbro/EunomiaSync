@@ -48,10 +48,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eunomia_store::library::{
-    AssignmentTarget, CustomMode, ItemKind, ItemScope, ItemState, ItemUpdate, LibraryError,
-    LibraryItem, NewAssignment, NewLibraryItem, NewVariant, Variant, VariantState, VariantUpdate,
-    assign, count_items, create_item, create_variant, delete_heading, delete_variant,
-    get_assignment, get_item, get_variant, hide_item, list_assignments_for_project,
+    Assignment, AssignmentTarget, CustomMode, ItemKind, ItemScope, ItemState, ItemUpdate,
+    LibraryError, LibraryItem, NewAssignment, NewLibraryItem, NewVariant, Variant, VariantState,
+    VariantUpdate, assign, count_items, create_item, create_variant, delete_heading,
+    delete_variant, get_assignment, get_item, get_variant, hide_item, list_active_variants,
+    list_active_variants_for_instruction, list_assignments_for_active_projects,
+    list_assignments_for_active_projects_for_instruction, list_assignments_for_project,
     list_assignments_for_variant, list_items, list_variants, move_item, reassign, restore_item,
     restore_variant, set_custom, set_item_order, set_main_variant, unassign, update_item,
     update_variant,
@@ -2466,6 +2468,162 @@ fn list_assignments_for_variant_lists_the_affected_projects() {
             .iter()
             .all(|a| a.target == AssignmentTarget::Variant(main.id.clone())),
         "only this variant's assignments"
+    );
+}
+
+#[test]
+fn active_variants_for_instruction_matches_the_filtered_whole_table_read() {
+    // D-619 (T-629): the by-instruction reader must return exactly
+    // the subsequence the whole-table active read yields for this
+    // instruction — active only, this instruction only, creation
+    // order — because the instruction commands' one-row answer
+    // switched from filtering the whole-table read in memory to
+    // this reader. The whole-table read is the independent oracle;
+    // a soft-deleted sibling and the neighbour instruction's
+    // variants are the decoys.
+    let (conn, _dir) = library_db("active-variants-for-instruction");
+    let _tx = joined_transaction(&conn);
+    let (item, main) = seed_instruction(&conn, 1);
+    // The decoy names are chosen so name order and creation order
+    // DISAGREE for the active pair (creation: Main, Alpha; the
+    // `ux_variant_name` index order: Alpha, Main, Zeta) — dropping
+    // the reader's ORDER BY and being served by the name index
+    // must redden the order assert below (round-1 P3-3).
+    let alt = create_variant(
+        &conn,
+        &NewVariant {
+            instruction_id: &item.id,
+            name: "Alpha",
+            content: "alpha text",
+            is_main: false,
+        },
+    )
+    .expect("create should succeed");
+    let doomed = create_variant(
+        &conn,
+        &NewVariant {
+            instruction_id: &item.id,
+            name: "Zeta",
+            content: "zeta text",
+            is_main: false,
+        },
+    )
+    .expect("create should succeed");
+    delete_variant(&conn, &doomed.id, None).expect("delete should succeed");
+    let (_neighbour, neighbour_main) = seed_instruction(&conn, 2);
+
+    // Act
+    let listed = list_active_variants_for_instruction(&conn, &item.id)
+        .expect("the by-instruction read should succeed");
+
+    // Assert: exactly this instruction's active variants, in
+    // creation order, field-for-field equal to the oracle.
+    let oracle: Vec<Variant> = list_active_variants(&conn)
+        .expect("the whole-table read should succeed")
+        .into_iter()
+        .filter(|variant| variant.instruction_id == item.id)
+        .collect();
+    assert_eq!(
+        listed, oracle,
+        "the narrowed read serves the filtered subsequence"
+    );
+    let listed_ids: Vec<&String> = listed.iter().map(|v| &v.id).collect();
+    assert_eq!(
+        listed_ids,
+        vec![&main.id, &alt.id],
+        "creation order, deleted sibling out"
+    );
+    assert!(
+        listed.iter().all(|v| v.state == VariantState::Active),
+        "only active variants are served"
+    );
+    assert!(
+        !listed.iter().any(|v| v.id == neighbour_main.id),
+        "the neighbour instruction's variants stay out"
+    );
+
+    // Boundary: an instruction without variants reads empty, not an error.
+    let heading = seed_heading(&conn, 9, 2);
+    assert!(
+        list_active_variants_for_instruction(&conn, &heading.id)
+            .expect("the empty read should succeed")
+            .is_empty(),
+        "no active variants reads as an empty list"
+    );
+}
+
+#[test]
+fn assignments_for_instruction_for_active_projects_matches_the_filtered_whole_table_read() {
+    // D-619 (T-629): the by-instruction assignments reader must
+    // return exactly the subsequence the whole-table active-project
+    // read yields for this instruction — this instruction only,
+    // active projects only, in the projects' `sort_order` (the
+    // label column order). The whole-table read is the independent
+    // oracle; the decoys are a neighbour instruction's assignment,
+    // an archived project's kept assignment (DB-014) and an
+    // assignment order scrambled against both creation and
+    // `sort_order` (the reorder makes the ORDER BY load-bearing).
+    let (conn, _dir) = library_db("assignments-for-instruction");
+    let _tx = joined_transaction(&conn);
+    let (item, main) = seed_instruction(&conn, 1);
+    let (neighbour, neighbour_main) = seed_instruction(&conn, 2);
+    let p1 = seed_project(&conn, 1);
+    let p2 = seed_project(&conn, 2);
+    let p3 = seed_project(&conn, 3);
+    project_repo::reorder(&conn, &[&p3.id, &p1.id, &p2.id]).expect("the reorder should succeed");
+
+    // Assign out of sort order (insertion p1 before p3, so even a
+    // row-order scan disagrees with the expected label order);
+    // p2 is archived after assigning.
+    for (project_id, instruction_id, variant_id) in [
+        (&p2.id, &item.id, &main.id),
+        (&p1.id, &item.id, &main.id),
+        (&p3.id, &item.id, &main.id),
+        (&p1.id, &neighbour.id, &neighbour_main.id),
+    ] {
+        assign(
+            &conn,
+            &NewAssignment {
+                project_id,
+                instruction_id,
+                variant_id,
+            },
+        )
+        .expect("assign should succeed");
+    }
+    project_repo::archive(&conn, &p2.id).expect("archive should succeed");
+
+    // Act
+    let listed = list_assignments_for_active_projects_for_instruction(&conn, &item.id)
+        .expect("the by-instruction read should succeed");
+
+    // Assert: field-for-field equal to the filtered oracle, and
+    // the project order is the reordered `sort_order` (p3, p1) —
+    // neither creation order (p1, p2, p3) nor assignment order
+    // (p2, p1, p3).
+    let oracle: Vec<Assignment> = list_assignments_for_active_projects(&conn)
+        .expect("the whole-table read should succeed")
+        .into_iter()
+        .filter(|assignment| assignment.instruction_id == item.id)
+        .collect();
+    assert_eq!(
+        listed, oracle,
+        "the narrowed read serves the filtered subsequence"
+    );
+    let project_ids: Vec<&String> = listed.iter().map(|a| &a.project_id).collect();
+    assert_eq!(
+        project_ids,
+        vec![&p3.id, &p1.id],
+        "sort_order label order; the archived project and the neighbour assignment stay out"
+    );
+
+    // Boundary: an instruction without assignments reads empty.
+    let lonely = seed_instruction(&conn, 3).0;
+    assert!(
+        list_assignments_for_active_projects_for_instruction(&conn, &lonely.id)
+            .expect("the empty read should succeed")
+            .is_empty(),
+        "no assignments reads as an empty list"
     );
 }
 

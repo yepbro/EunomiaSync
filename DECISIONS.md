@@ -99409,6 +99409,145 @@ the gate names so the boundaries stay named, and lift every magic
 length the property fixes into a named constant next to the body
 that checks it.
 
+### D-619 — T-629: `instruction_row_read` reads by instruction instead of loading the whole matrix — 2026-12-13
+
+Problem: the 2026-12-10 backend audit's part-4 P3 (REPORT.md): the
+answer row for `instruction_update`/`instruction_hide`/
+`instruction_restore` was gathered by loading every active variant
+(with content), every active project and every active project's
+assignment, then filtering in memory to the one instruction. The
+filter is linear (rule 6 held), but the cost per rename/hide/restore
+is O(V+P+A) over the whole matrix — on set L (500 projects, 1,000
+instructions, 100,000 assignments, 3 variants per instruction;
+`docs/spec.md` §12.2) that is ~3,000 variant rows decoded including
+their content and 100,000 assignment rows decoded, to answer one
+row. The card's anchor (`commands.rs:6372-6397`) has drifted: at
+HEAD `9d63f3b` the function is `instruction_row_read` at
+`src-tauri/src/instructions.rs:299-324` (the T-593/D-565 split moved
+the instruction bodies out of `commands.rs`); its three callers are
+the update/hide/restore impls in the same file, and the assembly it
+feeds is `single_instruction_row` (`library_tree.rs:506`), shared
+with `library_get` unchanged.
+
+Readings (rule 1, decided before code; verified at HEAD):
+
+- (A) CHOSEN — two new by-instruction store readers in
+  `crates/eunomia-store/src/library.rs`, beside the whole-table
+  readers they narrow, plus the existing by-id project reader:
+  `list_active_variants_for_instruction(conn, instruction_id)`
+  (`WHERE instruction_id = ?1 AND state = 'active' ORDER BY
+created_at, id` — the subsequence `list_active_variants`'s
+  `instruction_id, created_at, id` order yields for one instruction,
+  so the served variant order is byte-identical; the
+  `ux_variant_name` index on the `instruction_id` prefix
+  (migration `0001_init.sql:123`, recreated partial
+  `WHERE state = 'active'` at `0005_state_floors_and_sync_run_index.sql:281`;
+  `ux_variant_main` is partial on `is_main = 1` and cannot serve
+  this query — round-1 P3-2, plan-verified) makes the predicate an
+  index range, not a scan),
+  and `list_assignments_for_active_projects_for_instruction(conn,
+instruction_id)` (the `list_assignments_for_active_projects`
+  JOINs — projects and library items, `p.state = 'active'` — plus
+  `a.instruction_id = ?1`, ordered by `p.sort_order, i.position`;
+  for one instruction the position term is constant, so the label
+  order is the projects' column order, identical to the filtered
+  whole-table read; `ix_project_instructions_instruction_id`
+  indexes the predicate). `instruction_row_read` then collects the
+  projects the answer actually labels via the existing by-id reader
+  `projects::get` (`projects.rs:654`) — one PK lookup per assignment
+  of THIS instruction, keeping only `Active` rows, so the
+  `LibraryRead` handed to `single_instruction_row` and both
+  corrupt-fallback arms downstream (D-560) keep their exact
+  meaning. The gather stays inside the command's own transaction
+  (T-379 atomicity unchanged); item already in hand, no re-read.
+- (B) REJECTED — reuse `list_variants(instruction_id)`
+  (`library.rs:1914`) and filter `state == Active` in the caller:
+  it decodes this instruction's soft-deleted variants too
+  (including their content), and a corrupt `state` cell on a
+  DELETED variant would newly fail the read with `Member` where
+  the active-scoped query simply does not select the row (the
+  D-105 nuance `list_active_variants` documents). The new reader
+  mirrors the old query's semantics exactly; the by-instruction
+  list's deleted rows are the restore picker's surface, not this
+  answer's.
+- (C) REJECTED — reuse `variant_get`'s by-id read
+  (`src-tauri/src/variants.rs:449`, store `get_variant`): the row
+  answer needs ALL of the instruction's active variants, whose
+  ids are not known without a list read first; per-id fetches
+  would be an N+1 on top of a list read that already returns the
+  rows. `get_variant` serves active-or-deleted single rows for
+  the editor; it is the wrong shape here.
+- (D) REJECTED — keep `projects::list(Active)` and narrow only
+  variants and assignments: the card names the full active-project
+  load as part of the defect, and `projects::get` already exists.
+  The per-assignment PK lookups are bounded by this instruction's
+  own assignment count (set L: ~100 per instruction), each an
+  indexed point read; the whole-table alternative decodes every
+  active project whether assigned or not.
+
+Accepted consequence, recorded here: the corrupt-cell blast radius
+narrows to the rows the answer needs. A corrupt vocabulary cell on
+an UNASSIGNED active project, another instruction's variant or
+another instruction's assignment no longer fails this rename/hide/
+restore (previously the whole-table decodes surfaced it). For
+every healthy database the answer is identical — same item, same
+variant subsequence and order, same assignments and label order,
+same projects map for the labels that exist — and the existing
+command tests pin exactly that (`library_tests.rs`:
+`instruction_update_answers_the_updated_row_matching_the_stored_post_state`,
+`instruction_hide_answers_the_hidden_row_with_labels_kept`,
+`instruction_restore_answers_the_restored_row` all assert the
+answer EQUALS the widened `library_get` row). Complexity after
+the change: O(variants of this instruction + assignments of this
+instruction + their projects) rows decoded, all index-backed;
+the assembly pass over the one-row `LibraryRead` is unchanged.
+
+Tests: store-level pins for both new readers in
+`crates/eunomia-store/tests/library.rs` through the public API —
+active-only + this-instruction-only + creation order for variants
+(soft-deleted sibling and neighbour instruction's variants are
+decoys); this-instruction-only + active-projects-only +
+`sort_order` label order for assignments (an archived project's
+assignment and a neighbour assignment are decoys). Each mutation
+verified red (drop the `state` predicate, drop the
+`instruction_id` predicate, drop the active-project predicate,
+break the ordering), then restored.
+
+Solution: reading (A) lands in one commit — behavior unchanged
+(the existing command tests stay green unmodified, including their
+answer-equals-`library_get`-row pins), no wire change. Measured
+on a generated set L (500 projects, 1,000 instructions, 100,000
+assignments; dev profile, this machine, 20 iterations plus
+warmup, target instruction carrying 95 assignments): the old
+whole-table gather medians 1.49 s per call, the new by-instruction
+gather 18.9 ms (min 1.03 s vs 10.6 ms) — roughly two orders of
+magnitude, and the per-assignment `projects::get` lookups do not
+come close to eating the win.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`, the single
+flash round): no P0/P1 — behavior identity and the index-backed
+complexity were verified from the code and from query plans.
+Fixed in the same commit: P2-1 — `LibraryRead`'s field docs in
+`library_tree.rs` still described only the `library_get` fill
+("every active variant of every instruction"); reworded to the
+contract both fills share, with the one-row narrowing named.
+P3-2 — the index claim in reading (A) named `ux_variant_main`,
+which the query cannot use; corrected to `ux_variant_name`.
+P3-3 — the variant test's decoy names made name order coincide
+with creation order for the active pair, so dropping `ORDER BY`
+and being served by the name index stayed green; the decoys are
+now `Alpha` (kept) / `Zeta` (deleted) so the two orders separate
+(mutation-verified red on the dropped `ORDER BY`, plus the
+`state`-predicate mutation re-verified with the new names).
+P3-4 — the label-order identity claim gained its `sort_order`
+permutation qualifier in the reader's doc. P3-5 — cosmetic
+`let _ = neighbour;` removed. Declined with reason: P3-6 (one
+JOIN returning project rows beside the assignments, replacing
+the per-assignment `projects::get` prepares) — an idea, not a
+finding; the set L measurement shows the loop far from the cost
+floor, and it is recorded here as the option if
+`instruction_row_read` ever grows more per-assignment work.
+
 ### D-620 — T-667: the three cancel mechanisms audited in one map (D-549 reading 6) — residual windows, behavioral oracles, invariants and consolidation proposals; no code changed — 2026-12-13
 
 Problem: D-549's reading 6 (`DECISIONS.md:88563-88569`) recorded the

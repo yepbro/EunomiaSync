@@ -1954,6 +1954,39 @@ pub fn list_active_variants(conn: &Connection) -> Result<Vec<Variant>, LibraryEr
     collect_rows::<VariantRow>(&mut statement, [])
 }
 
+/// Lists the **active** variants of **one** instruction — the
+/// by-instruction narrowing of [`list_active_variants`] the
+/// instruction commands' one-row answer reads (D-619: the row
+/// gather must not decode every instruction's variants to serve
+/// one row).
+///
+/// The order is the subsequence the whole-table read yields for
+/// this instruction (`instruction_id, created_at, id` with the
+/// instruction term constant): the same creation order
+/// [`list_variants`] produces. Soft-deleted variants stay out —
+/// unlike [`list_variants`] (the editor's and restore picker's
+/// surface, which needs them), this read's `state = 'active'`
+/// predicate never selects them, so a corrupt `state` cell on a
+/// deleted row simply does not surface (the
+/// [`list_active_variants`] D-105 nuance).
+///
+/// # Errors
+///
+/// Returns [`LibraryError::Sql`] when the query fails.
+/// [`LibraryError::Member`] is unreachable for the same reason as
+/// in [`list_active_variants`]: the `WHERE` filter selects only
+/// the `'active'` literal.
+pub fn list_active_variants_for_instruction(
+    conn: &Connection,
+    instruction_id: &str,
+) -> Result<Vec<Variant>, LibraryError> {
+    let mut statement = conn.prepare(&format!(
+        "SELECT {VARIANT_COLUMNS} FROM instruction_variants \
+         WHERE instruction_id = ?1 AND state = 'active' ORDER BY created_at, id"
+    ))?;
+    collect_rows::<VariantRow>(&mut statement, [instruction_id])
+}
+
 // ---- Variants: update, main flag, delete, restore ---------------------------------
 
 /// The mutable fields of a variant (LIB-009…016), as an update
@@ -2494,6 +2527,45 @@ pub fn list_assignments_for_active_projects(
          ORDER BY p.sort_order, i.position"
         ),
         [],
+    )
+}
+
+/// Lists the assignments of **one** instruction held by **active
+/// projects** — the by-instruction narrowing of
+/// [`list_assignments_for_active_projects`] the instruction
+/// commands' one-row answer reads (D-619: the row gather must not
+/// decode the whole assignment matrix to serve one row).
+///
+/// The scoping is this read's, as in the whole-table twin: an
+/// archived project's kept assignment rows (DB-014) stay out, and
+/// the order is the projects' `sort_order` (the snapshot's column
+/// order; the `i.position` term of the whole-table read is
+/// constant for one instruction, so the label order is identical
+/// to filtering the whole-table read — `sort_order` is a
+/// permutation through create/reorder, so the column order is
+/// total; only a constraint-bypassing database could tie two
+/// projects, and then both reads leave the tie order
+/// unspecified). Assignments of a hidden instruction are included
+/// (DB-013), as in the twin.
+///
+/// # Errors
+///
+/// Returns [`LibraryError::Sql`] when the query fails.
+pub fn list_assignments_for_active_projects_for_instruction(
+    conn: &Connection,
+    instruction_id: &str,
+) -> Result<Vec<Assignment>, LibraryError> {
+    query_assignments(
+        conn,
+        &format!(
+            "SELECT {ALIASED_ASSIGNMENT_COLUMNS}
+         FROM project_instructions a
+         JOIN projects p ON p.id = a.project_id
+         JOIN library_items i ON i.id = a.instruction_id
+         WHERE p.state = 'active' AND a.instruction_id = ?1
+         ORDER BY p.sort_order, i.position"
+        ),
+        [instruction_id],
     )
 }
 
