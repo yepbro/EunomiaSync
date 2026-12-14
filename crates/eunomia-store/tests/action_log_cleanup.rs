@@ -173,10 +173,13 @@ fn seed_project(conn: &Connection, id: &str) {
     .expect("seeding a projects row should work");
 }
 
-/// Inserts one `sync_runs` row with an explicit `started_at`.
+/// Inserts one `sync_runs` row with an explicit `started_at` — a
+/// finished run, so the pair floor stamps `finished_at` too (the
+/// service shape a `success` row always carries since 0005).
 fn seed_run(conn: &Connection, id: &str, started_at: &str) {
     conn.execute(
-        "INSERT INTO sync_runs (id, started_at, status) VALUES (?1, ?2, 'success')",
+        "INSERT INTO sync_runs (id, started_at, finished_at, status) \
+         VALUES (?1, ?2, '2026-01-02T00:00:00.000Z', 'success')",
         rusqlite::params![id, started_at],
     )
     .expect("seeding a sync_runs row should work");

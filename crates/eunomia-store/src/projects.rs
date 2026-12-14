@@ -275,7 +275,8 @@ pub struct Project {
     pub updated_at: String,
     /// When the row was archived (§6.4); `None` while active. The
     /// invariant `archived_at IS NOT NULL ⟺ state = 'archived'` is
-    /// maintained by [`archive`]/[`restore`].
+    /// maintained by [`archive`]/[`restore`] and floored by the v5
+    /// schema CHECK (migration 0005, D-614).
     pub archived_at: Option<String>,
 }
 

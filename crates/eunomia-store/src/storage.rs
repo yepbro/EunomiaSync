@@ -12,7 +12,10 @@
 //! `project_instructions` for MAIN-007's variant-or-custom-text target;
 //! version 4 (`migrations/0004_assignment_extend.sql`) widens the same
 //! table's CHECK for MAIN-034's extend cell (a base variant beside the
-//! supplement).
+//! supplement); version 5
+//! (`migrations/0005_state_floors_and_sync_run_index.sql`) adds the
+//! `backup_records` sync-run index and the state-invariant CHECK floors
+//! (the parent-table rebuilds of D-614).
 //!
 //! Before every migration applied to an existing database,
 //! [`run_migrations`] writes a safety copy of the current state into a
@@ -96,12 +99,28 @@ use crate::settings::SettingsError;
 /// rows are variant-only or custom-only, so the copy is lossless. After it
 /// runs, `PRAGMA user_version` is 4.
 ///
+/// Version 5 (`migrations/0005_state_floors_and_sync_run_index.sql`,
+/// T-622/D-614) lands the audit's schema floors: the
+/// `ix_backup_records_sync_run` index (LOG-006's prune deletes `sync_runs`
+/// parents whose `ON DELETE SET NULL` action scanned `backup_records` once
+/// per deleted run), the four `*_at ⟺ state` CHECK pairs (`projects`,
+/// `library_items`, `instruction_variants`, `sync_runs`) and the
+/// `sort_order >= 1` floor. Adding a CHECK to an existing table means a
+/// rebuild; these four tables are PARENTS, so each renamed-away old copy
+/// forces a rebuild of every table that referenced it (the child rebuild
+/// recreates the FK against the new parent), and the old tables drop only
+/// once nothing references them — with `foreign_keys=ON` a still-referenced
+/// DROP runs an implicit `DELETE FROM` whose FK actions fire (D-614's
+/// mechanism reading, verified against the bundled SQLite). After it runs,
+/// `PRAGMA user_version` is 5.
+///
 /// [`last_checked`]: crate::backup_records::last_checked
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_backup_records_pair_index.sql"),
     include_str!("../migrations/0003_assignment_custom_text.sql"),
     include_str!("../migrations/0004_assignment_extend.sql"),
+    include_str!("../migrations/0005_state_floors_and_sync_run_index.sql"),
 ];
 
 /// Builds the [`Migrations`] set from the embedded SQL files.
@@ -535,11 +554,19 @@ pub fn open_db(path: &Path) -> Result<Connection, StorageError> {
 /// the rebuild-style cases (SQLite's twelve-step `ALTER TABLE`
 /// procedure): each keeps `foreign_keys=ON` throughout, renames only the
 /// child `project_instructions` table (nothing references it), copies the
-/// rows and drops the old table inside the one migration transaction. The
-/// populated v2→v4 test (`tests/schema_v3.rs`) and the v3-data test
-/// (`tests/schema_v4.rs`) verify the copy plus
-/// `PRAGMA foreign_key_check`; this is D-030's foreign-keys policy for the
-/// rebuild steps, recorded in DECISIONS.md D-192 and D-238.
+/// rows and drops the old table inside the one migration transaction.
+/// Migration 0005 lifts the rebuild to PARENT tables: renaming a parent
+/// rewrites every referencing child's FK clause, so each rebuilt parent
+/// is followed by a rebuild of the tables that referenced it (the FK
+/// recreated against the new parent), and the old copies drop only once
+/// nothing references them — a still-referenced `DROP TABLE` would run
+/// the implicit `DELETE FROM` whose FK actions fire (`sqlite3FkDropTable`;
+/// D-614's mechanism reading, verified against the bundled SQLite). The
+/// populated v2→v4 test (`tests/schema_v3.rs`), the v3-data test
+/// (`tests/schema_v4.rs`) and the v4-data test (`tests/schema_v5.rs`)
+/// verify the copy plus `PRAGMA foreign_key_check`; this is D-030's
+/// foreign-keys policy for the rebuild steps, recorded in DECISIONS.md
+/// D-192, D-238 and D-614.
 ///
 /// # Returns
 ///

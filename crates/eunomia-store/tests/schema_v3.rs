@@ -126,7 +126,7 @@ fn seed_assignment(conn: &Connection, project_id: &str, instruction_id: &str, va
 }
 
 #[test]
-fn v2_assignments_upgrade_verbatim_through_v3_to_v4() {
+fn v2_assignments_upgrade_verbatim_through_v3_v4_to_v5() {
     let temp = temp_dir("upgrade");
     let db_path = temp.path().join("db.sqlite3");
     let backup_dir = temp.path().join("db-backups");
@@ -134,12 +134,12 @@ fn v2_assignments_upgrade_verbatim_through_v3_to_v4() {
     let mut conn = open_db(&db_path).expect("database opens");
     seed_v2(&conn);
 
-    run_migrations(&mut conn, &backup_dir).expect("the v2→v4 upgrade applies");
+    run_migrations(&mut conn, &backup_dir).expect("the v2→v5 upgrade applies");
 
     assert_eq!(
         user_version(&conn),
-        4,
-        "the full v2 set now migrates through v3's rebuild to v4 (the extend arm, T-356)"
+        5,
+        "the full v2 set now migrates through v3's and v4's rebuilds to v5 (the extend arm and the state floors)"
     );
     let columns: Vec<(String, i64)> = conn
         .prepare("PRAGMA table_info(project_instructions)")

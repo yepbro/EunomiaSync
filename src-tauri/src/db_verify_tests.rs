@@ -402,6 +402,29 @@ fn plant_foreign(root: &std::path::Path, sql: &str, params: &[&str]) {
         .expect("planting through the raw side connection must work");
 }
 
+/// Plants SQL the app's own connections cannot produce since
+/// migration 0005: a RAW second connection to the same database file
+/// with the `ignore_check_constraints` pragma ON — the damaged-file
+/// world the sweep's threat model names for the DB-014 pair (data no
+/// SQL writer can leave anymore: the `*_at ⟺ state` CHECKs refuse it
+/// on every connection, so the pair mismatch reaches the database
+/// only through damage or a session that opts its checks out, the
+/// way a hand-driven sqlite3 session opts its keys out). One
+/// statement per call; runs between the executor's transactions, so
+/// the two connections never contend.
+fn plant_unchecked(root: &std::path::Path, sql: &str, params: &[&str]) {
+    let db_path = crate::data_dirs::db_file_path(root);
+    let connection =
+        rusqlite::Connection::open(&db_path).expect("opening the raw side connection must work");
+    connection
+        .execute_batch("PRAGMA ignore_check_constraints = ON;")
+        .expect("turning the raw connection's checks off must work");
+    let owned: Vec<String> = params.iter().map(|value| (*value).to_owned()).collect();
+    connection
+        .execute(sql, rusqlite::params_from_iter(owned))
+        .expect("planting through the raw side connection must work");
+}
+
 /// Reads the journal's newest entries (up to 100) through the
 /// executor — the assertions' window into what a check journaled.
 fn journal_of(database: &crate::db::Db) -> Vec<LogRecord> {
@@ -915,11 +938,13 @@ fn db_014_flags_an_archived_row_without_a_stamp() {
     .expect("archiving the project must work");
     // The plant: the stamp cleared off the archived row — the store's
     // own `archived_at IS NOT NULL ⟺ state = 'archived'` invariant,
-    // broken from outside.
-    plant(
-        &database,
+    // broken from outside. Since migration 0005 the pair is a schema
+    // CHECK, so the executor's own connection refuses the damage;
+    // the plant rides the raw check-opted-out side connection.
+    plant_unchecked(
+        temp.path(),
         "UPDATE projects SET archived_at = NULL WHERE id = ?1",
-        vec![&archived],
+        &[archived.as_str()],
     );
 
     let violations = invoke_verify(&main_webview(&app)).expect("the check must answer");
@@ -945,10 +970,10 @@ fn db_014_flags_an_active_row_with_a_stamp() {
     let (temp, app) = db_verify_app();
     let database = database_of(&app);
     let active = seed_project(&database, 1);
-    plant(
-        &database,
+    plant_unchecked(
+        temp.path(),
         "UPDATE projects SET archived_at = '2026-11-27T00:00:00.000Z' WHERE id = ?1",
-        vec![&active],
+        &[active.as_str()],
     );
 
     let violations = invoke_verify(&main_webview(&app)).expect("the check must answer");

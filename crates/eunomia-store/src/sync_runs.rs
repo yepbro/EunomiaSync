@@ -823,7 +823,9 @@ pub struct SyncRun {
     pub id: String,
     /// When the run started, DB-002 UTC ([`crate::values::now_utc`]).
     pub started_at: String,
-    /// When the run finished; `None` until phase 4 writes it.
+    /// When the run finished; `None` until phase 4 writes it. The
+    /// pair with `status` (`finished_at IS NOT NULL ⟺ terminal`) is
+    /// floored by the v5 schema CHECK (migration 0005, D-614).
     pub finished_at: Option<String>,
     /// The run's lifecycle status (§6.2 CHECK vocabulary).
     pub status: SyncRunStatus,

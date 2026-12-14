@@ -152,12 +152,12 @@ fn v3_assignments_upgrade_verbatim_to_the_v4_extend_aware_shape() {
     let mut conn = open_db(&db_path).expect("database opens");
     seed_v3(&conn);
 
-    run_migrations(&mut conn, &backup_dir).expect("the v3→v4 upgrade applies");
+    run_migrations(&mut conn, &backup_dir).expect("the v3→v5 upgrade applies");
 
     assert_eq!(
         user_version(&conn),
-        4,
-        "the spec's extend-aware schema is v4"
+        5,
+        "the spec's extend-aware schema is v5 (the state floors, T-622)"
     );
     // Both v3 shapes survive byte-for-byte: variant-only …
     assert_eq!(

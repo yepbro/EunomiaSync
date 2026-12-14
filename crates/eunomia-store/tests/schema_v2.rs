@@ -17,10 +17,11 @@
 //! Pinned behavior:
 //!
 //! * a version-1 database with rows upgrades through version 2 to the
-//!   current version 4 and keeps every seeded row verbatim — v2 adds the
+//!   current version 5 and keeps every seeded row verbatim — v2 adds the
 //!   index, v3 and v4 rebuild only assignment rows (v4 adds MAIN-034's
-//!   extend arm, T-356);
-//! * a fresh database reaches `PRAGMA user_version = 4` with the v2 index
+//!   extend arm, T-356), and v5 adds the state-invariant floors and the
+//!   sync-run index (T-622);
+//! * a fresh database reaches `PRAGMA user_version = 5` with the v2 index
 //!   present, and `PRAGMA index_info` pins its columns to exactly the
 //!   approved set, in order (an independent oracle: the task card's
 //!   decision, not whatever the SQL happens to say). The same shape is
@@ -32,9 +33,9 @@
 //!   searches through the index — no `SCAN backup_records` (this is
 //!   the test that fails without the index; see the mirror note on
 //!   [`LAST_CHECKED_SQL`]);
-//! * the upgrade run writes D-038 pre-migration copies of both source
-//!   states — `pre-migration-v1-<UTC>.sqlite3` and
-//!   `pre-migration-v2-<UTC>.sqlite3` — each valid and intact.
+//! * the upgrade run writes D-038 pre-migration copies of every source
+//!   state it leaves — `pre-migration-v1-<UTC>.sqlite3` through
+//!   `pre-migration-v4-<UTC>.sqlite3` — each valid and intact.
 //!
 //! The version-1 fixture ([`seed_v1_schema`]) is the real thing: it
 //! executes the actual `migrations/0001_init.sql` and sets
@@ -243,7 +244,7 @@ fn pair_index_exists(conn: &Connection) -> bool {
 }
 
 #[test]
-fn a_v1_database_with_rows_upgrades_to_v4_and_preserves_them() {
+fn a_v1_database_with_rows_upgrades_to_v5_and_preserves_them() {
     let (db, backup_dir, _guard) = temp_data_dir("upgrade");
     let db_path = db.join("eunomiasync.sqlite3");
     seed_v1_schema(&db_path);
@@ -255,12 +256,12 @@ fn a_v1_database_with_rows_upgrades_to_v4_and_preserves_them() {
     // The production upgrade shape: `open_db` (the DB-001 pragma set),
     // then `run_migrations` on the same connection (DB-004).
     let mut conn = open_db(&db_path).expect("the v1 database should open");
-    run_migrations(&mut conn, &backup_dir).expect("the v1→v4 upgrade should apply cleanly");
+    run_migrations(&mut conn, &backup_dir).expect("the v1→v5 upgrade should apply cleanly");
 
     assert_eq!(
         user_version(&conn),
-        4,
-        "the upgraded database is at v4 (the extend arm, T-356)"
+        5,
+        "the upgraded database is at v5 (the state floors, T-622)"
     );
     assert!(
         pair_index_exists(&conn),
@@ -394,7 +395,7 @@ fn a_v1_database_with_rows_upgrades_to_v4_and_preserves_them() {
 }
 
 #[test]
-fn a_fresh_database_reaches_user_version_four_with_the_pair_index() {
+fn a_fresh_database_reaches_user_version_five_with_the_pair_index() {
     let (db, _backup_dir, _guard) = temp_data_dir("fresh");
     let db_path = db.join("eunomiasync.sqlite3");
     let mut conn = open_db(&db_path).expect("a fresh database should open");
@@ -403,8 +404,8 @@ fn a_fresh_database_reaches_user_version_four_with_the_pair_index() {
 
     assert_eq!(
         user_version(&conn),
-        4,
-        "a fully migrated database is at version 4"
+        5,
+        "a fully migrated database is at version 5"
     );
     assert!(
         pair_index_exists(&conn),
@@ -475,7 +476,7 @@ fn the_last_checked_query_plan_uses_the_pair_index() {
 }
 
 #[test]
-fn upgrading_from_v1_writes_a_valid_pre_migration_copy_of_the_v1_state() {
+fn upgrading_from_v1_writes_a_valid_pre_migration_copy_of_every_state() {
     let (db, backup_dir, _guard) = temp_data_dir("pre-copy");
     let db_path = db.join("eunomiasync.sqlite3");
     seed_v1_schema(&db_path);
@@ -488,13 +489,12 @@ fn upgrading_from_v1_writes_a_valid_pre_migration_copy_of_the_v1_state() {
     let backups = {
         let mut conn = open_db(&db_path).expect("the v1 database should open");
         run_migrations(&mut conn, &backup_dir)
-            .expect("the v1→v4 upgrade with its safety copies should succeed")
+            .expect("the v1→v5 upgrade with its safety copies should succeed")
     };
 
-    // Three pending steps, three copies, each named for the state it
-    // preserves (D-038: `pre-migration-v1-…`, `pre-migration-v2-…`,
-    // `pre-migration-v3-…`).
-    assert_eq!(backups.len(), 3, "three upgrade steps, three copies");
+    // Four pending steps, four copies, each named for the state it
+    // preserves (D-038: `pre-migration-v1-…` … `pre-migration-v4-…`).
+    assert_eq!(backups.len(), 4, "four upgrade steps, four copies");
 
     let backup = &backups[0];
     let name = backup
@@ -603,6 +603,40 @@ fn upgrading_from_v1_writes_a_valid_pre_migration_copy_of_the_v1_state() {
         "the seeded variant-only assignment survived into the copy"
     );
 
+    // The fourth copy is the v4 state: the state floors have not run
+    // (T-622) — the copy lacks the sync-run index, and its projects
+    // table still accepts the archived-without-stamp shape the v5
+    // pair CHECK refuses.
+    let v4_name = backups[3]
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("the v4 copy name should be UTF-8");
+    assert!(
+        v4_name.starts_with("pre-migration-v4-"),
+        "copy name: {v4_name}"
+    );
+    let v4_copy = Connection::open(&backups[3]).expect("the v4 copy should open");
+    assert_eq!(
+        user_version(&v4_copy),
+        4,
+        "the fourth copy is the version-4 state"
+    );
+    let sync_run_index: i64 = v4_copy
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'index' AND name = 'ix_backup_records_sync_run'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("v4 index list reads");
+    assert_eq!(sync_run_index, 0, "the v4 copy predates the sync-run index");
+    assert!(
+        v4_copy
+            .execute("UPDATE projects SET state = 'archived'", [])
+            .is_ok(),
+        "the v4 copy's projects table has no archived_at pair CHECK yet"
+    );
+
     // No staging debris survives the run.
     let mut names: Vec<String> = std::fs::read_dir(&backup_dir)
         .unwrap()
@@ -611,8 +645,13 @@ fn upgrading_from_v1_writes_a_valid_pre_migration_copy_of_the_v1_state() {
     names.sort();
     assert_eq!(
         names,
-        vec![name.to_owned(), v2_name.to_owned(), v3_name.to_owned()],
-        "exactly the three pre-migration copies, no staging debris"
+        vec![
+            name.to_owned(),
+            v2_name.to_owned(),
+            v3_name.to_owned(),
+            v4_name.to_owned()
+        ],
+        "exactly the four pre-migration copies, no staging debris"
     );
 }
 

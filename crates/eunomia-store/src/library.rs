@@ -343,7 +343,8 @@ pub struct LibraryItem {
     pub updated_at: String,
     /// When the item was hidden (§6.4); `None` while active. The
     /// invariant `hidden_at IS NOT NULL ⟺ state = 'hidden'` is
-    /// maintained by [`hide_item`]/[`restore_item`].
+    /// maintained by [`hide_item`]/[`restore_item`] and floored by
+    /// the v5 schema CHECK (migration 0005, D-614).
     pub hidden_at: Option<String>,
 }
 
@@ -606,7 +607,8 @@ pub struct Variant {
     pub updated_at: String,
     /// When the variant was soft-deleted; `None` while active. The
     /// invariant `deleted_at IS NOT NULL ⟺ state = 'deleted'` is
-    /// maintained by [`delete_variant`]/[`restore_variant`].
+    /// maintained by [`delete_variant`]/[`restore_variant`] and
+    /// floored by the v5 schema CHECK (migration 0005, D-614).
     pub deleted_at: Option<String>,
 }
 

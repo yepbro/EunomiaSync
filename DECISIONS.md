@@ -98678,3 +98678,223 @@ first and stage the loader kit AFTER the `-p` compile. And «the
 command was verified» must mean the artifact that ships was
 executed: this step's author verified the command text; here the
 shipped run-block was extracted from the YAML and run.
+
+### D-614 — T-622: migration 0005 lands the sync_run backup index and the state-invariant floors — the parent-table rebuild (rename-away + child repoint) replaces the leaf-only 0003/0004 pattern — 2026-12-14
+
+Problem: the 2026-12-10 audit (REPORT.md part-3 P3 ×2). (1) LOG-006's
+prune deletes `sync_runs` rows; the schema's `ON DELETE SET NULL`
+compiles one `UPDATE backup_records` scan per deleted parent row
+(`fkActionTrigger`, bundled SQLite 3.54.1 sqlite3.c:139058 — the
+action is a trigger program, silent in the plan of the DELETE), and
+with no index on `backup_records.sync_run_id` every one of those
+scans walked the whole ever-growing table. (2) The floors are
+asymmetric: `position >= 1` exists (DB-005) while
+`projects.sort_order` has none, and the four `*_at ⟺ state`
+invariants — `archived_at/hidden_at/deleted_at` plus
+`finished_at ⟺ terminal` — lived only in service code, so a corrupt
+or foreign row passed every schema gate. The card mandated a new
+migration (owner decision, "schema — решение владельца").
+
+Readings recorded BEFORE code (rule 1):
+
+1. **The CHECK mechanism — SQLite cannot `ALTER ADD CONSTRAINT`, and
+   the house's leaf-rebuild does not lift to parents unchanged.**
+   0003/0004 renamed `project_instructions` (nothing referenced it) —
+   free. Renaming a PARENT rewrites every referencing child's FK
+   clause (SQLite ≥ 3.25 rename semantics, verified in the bundled
+   3.54.1: after `ALTER TABLE projects RENAME TO projects_v4` the
+   child DDLs read `REFERENCES "projects_v4"(id)`), so the old parent
+   cannot be dropped while a child still points at it: with the
+   connection's `foreign_keys=ON` (D-030, held throughout — the
+   rusqlite_migration 2.7 `goto_up` wraps each migration in one
+   transaction, and `PRAGMA foreign_keys` inside a transaction is a
+   no-op, so SQLite's own twelve-step `foreign_keys=OFF` recipe is
+   unavailable in-house), `DROP TABLE` of a referenced parent runs an
+   implicit `DELETE FROM` (`sqlite3FkDropTable`, sqlite3.c:138577):
+   RESTRICT children fail the drop (verified: constraint 1811), and
+   CASCADE/SET NULL children are silently corrupted by it (verified:
+   `DROP sync_runs` deleted both `sync_run_projects` rows and
+   NULLed both backup links). `PRAGMA defer_foreign_keys=ON` — the
+   one FK pragma that IS transaction-legal — suppresses RESTRICT
+   (sqlite3.c:139071, `OE_Restrict && SQLITE_DeferFKs → no action
+trigger`) but not CASCADE/SET NULL, and the deferred counter it
+   feeds is re-checked at COMMIT (verified: the deferred RESTRICT
+   drop itself commits with "FOREIGN KEY constraint failed", 787).
+   The mechanism that converges with FK ON throughout: **rename each
+   old parent away, create the new parent under the original name,
+   copy the rows, rebuild every referencing child with its FK text
+   recreated against the new parent (the 0003/0004 pattern, one level
+   down), then drop each old parent only once nothing references it**
+   — an unreferenced, no-outgoing-FK drop never reaches the implicit
+   `DELETE FROM` (plain drop, no FK actions; verified end to end:
+   commit clean, `PRAGMA foreign_key_check` empty, all rows and all
+   index names intact, no `_v4` leftovers). Rejected on evidence:
+   the twelve-step drop+rename (fails commit or corrupts, above) and
+   `PRAGMA legacy_alter_table` (renames without rewriting children —
+   a deprecated compatibility hack, not a mechanism this house takes
+   to production).
+2. **The scope of "CHECK'и трёх пар": the family reading — all four
+   pairs.** The card's Суть names the invariant family
+   "(archived_at/hidden_at/deleted_at, finished_at⟺terminal)"; its
+   mandate sentence counts "three pairs" — the three `*_at ⟺ state`
+   spellings — with `finished_at ⟺ terminal` the same-family fourth
+   member the same sentence's own Суть already names. Taken: all four
+   pairs land (`projects`, `library_items`, `instruction_variants`,
+   `sync_runs`), because leaving the fourth service-only would keep
+   exactly the asymmetry the audit flagged, on the one table whose
+   rebuild the migration performs anyway. The CHECK shapes mirror the
+   service docs' own wording (`(archived_at IS NOT NULL) = (state =
+'archived')`; `(finished_at IS NOT NULL) = (status != 'running')`)
+   — both sides are 0/1 under NOT NULL columns, so three-valued logic
+   cannot pass a violation. The `sort_order >= 1` floor is the column
+   CHECK twin of `position >= 1` (DB-005's DB-level floor).
+3. **The action_log CHECK stays OUT (the brief's owner-decision
+   boundary).** `action_log.action`/`entity_type` as free TEXT vs the
+   closed Rust dictionaries (D-119) is the same audit family, but its
+   fix rebuilds the largest table and interacts with the
+   version-skew gate (`E_DB_TOO_NEW` reads the vocabulary through the
+   read decoder): an owner decision, recorded here only as the
+   boundary this migration respects. Not implemented, not weakened.
+4. **The optional `sync_runs(started_at)` index: NOT added — the
+   evidence says bounded, not growing.** EXPLAIN QUERY PLAN on the v4
+   schema: every `started_at`-ordered statement (the sweep's
+   `ORDER BY started_at, id`, the last-success lookups, the prune's
+   inner `ORDER BY started_at DESC, id DESC LIMIT 500`) reports
+   `SCAN sync_runs; USE TEMP B-TREE FOR ORDER BY` — the scan is real,
+   but the table is CAPPED at 500 rows by the very LOG-006 prune that
+   would use the index (`SYNC_RUNS_KEPT`), so the cost is a constant
+   sort of ≤ 500 short rows, not the audit's growing-table class. An
+   index on `backup_records` fixes a cost that grows with data; one
+   here would fix a cost that cannot. The asymmetry is the decision.
+5. **Legacy-data safety: the pairs are true for every row this app
+   writes — and a violating row refuses the migration loudly.**
+   Verified against every writer: `archive`/`restore` stamp and clear
+   `archived_at` with `state` in one statement; `hide`/`restore` the
+   `hidden_at` pair; `variant_delete`/`variant_restore` the
+   `deleted_at` pair; `finish_run`/`abort`/`mark_interrupted_runs`
+   stamp `finished_at` with a terminal status, and `create_running`
+   leaves both NULL (a crashed run is swept to `interrupted` WITH the
+   stamp at the next startup, before any migration could run after
+   it — and a still-`running` row passes the CHECK as written). The
+   migration's row copies run the new CHECKs row by row, so a
+   hand-corrupt or foreign v4 row fails the step, the transaction
+   rolls back, the database stays at v4 with the UPD-004 pre-step
+   copy — verified by an experiment before any code landed. The
+   app is 0.1.0 and no shipped version exists (D-119's premise), so
+   no shipped database can predate a writer that ever violated the
+   pairs.
+
+Solution (T-622): migration 0005
+(`migrations/0005_state_floors_and_sync_run_index.sql`), one
+rusqlite_migration step in its own transaction: four parent rebuilds
+(`projects` + `archived_at` pair + `sort_order >= 1`, `library_items`
+
+- `hidden_at` pair, `instruction_variants` + `deleted_at` pair and the
+  FK retargeted to the rebuilt `library_items`, `sync_runs` +
+  `finished_at ⟺ terminal` pair), three child rebuilds whose only change
+  is the FK retarget (`project_instructions`, `sync_run_projects`,
+  `backup_records` — the last regaining `ix_backup_records_pair_lookup`
+  and gaining `ix_backup_records_sync_run`), the old parents dropped
+  unreferenced in dependency order (each old child first), and the
+  schema-global index names (`ix_items_position`, `ux_variant_main`,
+  `ux_variant_name`) recreated after their old owners drop. The runner's
+  discipline is untouched: `MIGRATIONS` grows one `include_str!`,
+  `latest_schema_version()` becomes 5 by construction (the app layer's
+  `E_DB_TOO_NEW` gate reads it dynamically — no out-of-crate change),
+  the pre-migration `VACUUM INTO` copy fires for every v4→v5 upgrade
+  step, and a crashed run rolls the whole step back to v4 (convergence:
+  the next run re-derives everything from the surviving v4 state — the
+  make-operations-idempotent rule; nothing the migration leaves behind
+  survives a rollback). Doc claims updated in the same change
+  (`storage.rs`'s module/version docs, the schema tests' headers).
+
+Tests (behavior, oracles independent of the migration's own text):
+`tests/schema_v5.rs` — (a) the v4→v5 upgrade preserves every seeded
+row byte-for-byte across all eleven tables, leaves
+`PRAGMA foreign_key_check` empty, recreates every index name on its
+table, and leaves no `_v4` debris; (b) the four CHECK pairs refuse
+each half of the pair (stamped-without-state and state-without-stamp)
+plus `sort_order` 0 and negative, while the legal transitions
+(archive/restore both directions) still write; (c) the EXPLAIN QUERY
+PLAN oracle: the SET NULL action of the LOG-006 prune delete-path
+reports `SEARCH backup_records USING … INDEX
+ix_backup_records_sync_run`, and the pre-index shape (`SCAN
+backup_records`) is pinned as the negation — the acceptance criterion
+the card names; (d) a v4 database holding a hand-corrupt row (archived
+state, NULL stamp) refuses the migration and stays at v4 with its rows
+intact (the rollback half of legacy safety). Updated version pins:
+`schema_v1/v2/v4.rs` and `storage_migrations.rs` move to `user_version
+= 5`; `schema_v2.rs`'s pre-migration copy test grows to four copies (the
+v1→v5 hops) and probes the v4 copy from both sides: it lacks
+`ix_backup_records_sync_run`, and its `projects` table still ACCEPTS
+the archived-without-stamp transition the v5 pair refuses — the copy
+is genuinely pre-0005. A mirror cross-check (the `schema_v2.rs`
+`LAST_CHECKED_SQL` posture) runs the mirrored prune statement and the
+production `cleanup` on twin 502-run fixtures and asserts identical
+outcomes, so the plan test's statement cannot drift from the
+production one. Mutations (rule 4):
+dropping the `ix_backup_records_sync_run` statement reddens the plan
+test (SCAN instead of SEARCH); deleting one table-level CHECK from
+0005 reddens the pair's refusal test — both reverted, both green.
+
+Forced deviation (rule 10, recorded): the brief fenced this task's
+diff to `crates/eunomia-store/**` + DECISIONS.md, but the mandated
+CHECKs make `src-tauri/src/db_verify_tests.rs`'s two DB-014 plants
+unwritable through the executor's own connection — the pair mismatch
+those tests plant (`archived` without a stamp, `active` with one) is
+exactly the shape 0005 refuses, and a green check chain (no commit
+without it) plus the owner-mandated floors left no in-fence
+alternative. The fix touches the PLANT MECHANISM only, no assertion:
+a `plant_unchecked` helper beside the existing `plant_foreign` — the
+same raw second connection, with `PRAGMA
+ignore_check_constraints=ON` — and the two DB-014 tests plant through
+it (the sweep's threat model is the damaged or foreign-writer
+database; that writer opts out of CHECKs the way it opts out of the
+keys, verified against the bundled SQLite). The T-356 precedent —
+migration 0004's own diff carried `src-tauri/src/db_verify.rs` (+19)
+and `db_verify_tests.rs` (+174) — is the recorded basis: the
+migration task owns the verify surface's blast radius. No parallel
+window task owns the file (the CI-fix agent is confined to
+`.github/workflows/ci.yml`).
+
+- _Round-1 review (deepseek-v4.1-flash: 0×P0/P1, 1×P2, 2×P3; verdict
+  ACCEPT WITH FIXES)._ The reviewer independently reproduced the plan
+  oracle both ways (index dropped → `SCAN backup_records`), the
+  corrupt-row refusal (stays at v4, rows intact), and walked every
+  v4-era writer of the eight constrained columns — no legal legacy
+  shape refused; the runner's per-step transaction, D-614's
+  sqlite3.c citations (138577/139058/139071), the optional-index
+  decision and the action_log boundary verified against the tree; the
+  test audit found no evasion (the fixture updates keep their
+  assertion strength). Applied: P3-1 — the mirror cross-check's doc
+  claim softened to the oracle's real scope (the `, id DESC`
+  tiebreaker is unobservable while `started_at` values are distinct —
+  the mirror's residual, the `schema_v2.rs` mirror's own documented
+  class). Declined with reason (the D-119 precedent — both findings
+  sit outside the brief's file fence and neither blocks the chain):
+  P2-1 — ARCHITECTURE.md:920-931's schema-lineage paragraph still
+  ends at v4 (the T-356 task updated that paragraph; this brief's
+  fence is narrower — the update is reported to the orchestrator as
+  the follow-up); P3-2 — src-tauri/src/db_verify.rs's DB-014 row
+  does not yet name the v5 floor that leaves the pair
+  damage-only-reachable (same fence, reported with it).
+- _Round-2 review (hy4-flash: no new findings; verdict ACCEPT WITH
+  FIXES — the fixes it names are the two out-of-fence follow-ups
+  below)._ The reviewer re-audited the migration SQL line by line
+  against the v1–v4 DDL (every INSERT/SELECT column list aligned, the
+  FK retargets complete, the drop order leaving each parent
+  unreferenced, the index recreation order, the expected index set),
+  re-walked the legacy writers, verified the P3-1 fix landed and its
+  claim true (the 502-run fixture's stamps are all distinct), ran the
+  store suites and the three DB-014 tests green read-only, and found
+  no new defect; the two carried findings are the declined
+  out-of-fence doc follow-ups, re-verified as accurate.
+
+Lesson (the class): a schema invariant that lives only in service
+code is invisible to every future writer — the CHECK pair is what
+makes "the service clears the stamp" a schema fact instead of a
+convention; and a parent-table rebuild in SQLite is a two-level
+operation (repoint every child, drop only unreferenced) — the
+leaf-only recipe of 0003/0004 does not lift without the child-rebuild
+half, and neither the deferred-RESTRICT nor the legacy-alter shortcut
+survives contact with `foreign_keys=ON`.

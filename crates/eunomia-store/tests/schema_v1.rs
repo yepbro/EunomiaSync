@@ -11,8 +11,9 @@
 //! * the migration applies to an empty database and creates exactly the
 //!   eleven spec tables plus its indexes — the v1 schema of
 //!   `0001_init.sql`, the v2 `backup_records` pair-lookup index, the v3
-//!   variant-or-custom and the v4 extend arm of the assignment table —
-//!   with `PRAGMA user_version = 4` (spec DB-004);
+//!   variant-or-custom and the v4 extend arm of the assignment table,
+//!   the v5 state-invariant floors and sync-run index — with
+//!   `PRAGMA user_version = 5` (spec DB-004);
 //! * every CHECK, UNIQUE and foreign-key constraint rejects invalid rows,
 //!   identified by the SQLite extended result code
 //!   (`SQLITE_CONSTRAINT_CHECK`, `_UNIQUE`, `_PRIMARYKEY`,
@@ -349,6 +350,13 @@ fn schema_v1_contains_the_spec_indexes() {
             "backup_records",
             &["project_id", "source_path", "status", "created_at"],
         ),
+        // Migration 0005's addition (T-622): the LOG-006 prune's
+        // SET NULL action searches it.
+        (
+            "ix_backup_records_sync_run",
+            "backup_records",
+            &["sync_run_id"],
+        ),
         ("ix_items_position", "library_items", &["position"]),
         ("ix_log_ts", "action_log", &["ts"]),
         (
@@ -499,12 +507,12 @@ fn schema_v1_declares_the_spec_foreign_keys() {
 }
 
 #[test]
-fn a_fully_migrated_database_records_user_version_four() {
+fn a_fully_migrated_database_records_user_version_five() {
     let conn = migrated();
     let user_version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(user_version, 4, "schema version must be exactly 4");
+    assert_eq!(user_version, 5, "schema version must be exactly 5");
 }
 
 /// Creates a unique temporary directory with an empty `db-backups/`
@@ -552,18 +560,18 @@ fn schema_v1_applies_to_a_file_backed_database() {
         let user_version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 4);
+        assert_eq!(user_version, 5);
     }
 
     // The applied version persists in the file: a reopened database is
-    // already at version 4 and re-running migrations is a no-op.
+    // already at version 5 and re-running migrations is a no-op.
     {
         let mut conn = Connection::open(&path).unwrap();
         run_migrations(&mut conn, &backup_dir).expect("re-running migrations must be a no-op");
         let user_version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(user_version, 4);
+        assert_eq!(user_version, 5);
         let tables: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
@@ -699,7 +707,7 @@ fn every_enum_member_is_accepted() {
     let cases: &[(&str, &str)] = &[
         (
             "projects.state archived",
-            "UPDATE projects SET state = 'archived'",
+            "UPDATE projects SET state = 'archived', archived_at = '2026-11-18T11:00:00.000Z'",
         ),
         (
             "projects.added_via scan",
@@ -733,11 +741,11 @@ fn every_enum_member_is_accepted() {
         ),
         (
             "library_items.state hidden (an instruction may be hidden)",
-            "UPDATE library_items SET state = 'hidden' WHERE id = 'i1'",
+            "UPDATE library_items SET state = 'hidden', hidden_at = '2026-11-18T11:00:00.000Z' WHERE id = 'i1'",
         ),
         (
             "library_items.kind heading (the row turned into an active heading)",
-            "UPDATE library_items SET kind = 'heading', heading_level = 2, state = 'active' WHERE id = 'i1'",
+            "UPDATE library_items SET kind = 'heading', heading_level = 2, state = 'active', hidden_at = NULL WHERE id = 'i1'",
         ),
         (
             "instruction_variants.is_main 0",
@@ -745,7 +753,7 @@ fn every_enum_member_is_accepted() {
         ),
         (
             "instruction_variants.state deleted",
-            "UPDATE instruction_variants SET state = 'deleted'",
+            "UPDATE instruction_variants SET state = 'deleted', deleted_at = '2026-11-18T11:00:00.000Z'",
         ),
         (
             "revisions.entity_type variant",
@@ -762,23 +770,23 @@ fn every_enum_member_is_accepted() {
         ("revisions.op revert", "UPDATE revisions SET op = 'revert'"),
         (
             "sync_runs.status success",
-            "UPDATE sync_runs SET status = 'success'",
+            "UPDATE sync_runs SET status = 'success', finished_at = '2026-11-18T11:00:00.000Z'",
         ),
         (
             "sync_runs.status partial",
-            "UPDATE sync_runs SET status = 'partial'",
+            "UPDATE sync_runs SET status = 'partial', finished_at = '2026-11-18T11:00:00.000Z'",
         ),
         (
             "sync_runs.status aborted",
-            "UPDATE sync_runs SET status = 'aborted'",
+            "UPDATE sync_runs SET status = 'aborted', finished_at = '2026-11-18T11:00:00.000Z'",
         ),
         (
             "sync_runs.status failed",
-            "UPDATE sync_runs SET status = 'failed'",
+            "UPDATE sync_runs SET status = 'failed', finished_at = '2026-11-18T11:00:00.000Z'",
         ),
         (
             "sync_runs.status interrupted",
-            "UPDATE sync_runs SET status = 'interrupted'",
+            "UPDATE sync_runs SET status = 'interrupted', finished_at = '2026-11-18T11:00:00.000Z'",
         ),
         (
             "sync_run_projects.status unchanged",
@@ -1266,7 +1274,8 @@ fn only_one_active_main_variant_is_allowed_per_instruction() {
     // active main variant may take over (DB-010 counts active variants).
     accepts(
         &conn,
-        "UPDATE instruction_variants SET state = 'deleted' WHERE id = 'v1'",
+        "UPDATE instruction_variants SET state = 'deleted', \
+                deleted_at = '2026-11-18T11:00:00.000Z' WHERE id = 'v1'",
         "soft-delete the main variant",
     );
     accepts(
@@ -1344,7 +1353,8 @@ fn variant_names_are_unique_per_instruction_while_active() {
     // A deleted variant frees the name; another instruction may reuse it.
     accepts(
         &conn,
-        "UPDATE instruction_variants SET state = 'deleted' WHERE id = 'v1'",
+        "UPDATE instruction_variants SET state = 'deleted', \
+                deleted_at = '2026-11-18T11:00:00.000Z' WHERE id = 'v1'",
         "soft-delete the variant",
     );
     accepts(
