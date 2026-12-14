@@ -183,34 +183,52 @@ const resultClass: Record<ActivityResult, string> = {
  * chip, the localized time and the project name. The composed cell
  * texts (D-492/T-571: the action and object cells name themselves
  * through visually-hidden spans, D-485 fact 3) are single-sourced here
- * so a cell's name cannot drift from what the cell shows. */
-const rowViews = computed(() =>
-  rows.value.map((entry: ActivityEntry) => {
+ * so a cell's name cannot drift from what the cell shows.
+ *
+ * Every localized word is resolved here, not in the template (T-711,
+ * D-636): the 500-row install measured 6 catalog lookups per row when
+ * the template re-translated the group, label and result (result twice
+ * for the parity pair). One lookup per distinct (key, params) per page
+ * evaluation keeps the catalog work off the per-cell path; the
+ * template renders these precomputed strings. */
+const rowViews = computed(() => {
+  const words = new Map<string, string>()
+  const word = (key: CatalogKey, params?: Readonly<Record<string, string | number>>): string => {
+    const cacheKey = params === undefined ? key : `${key}\u0000${JSON.stringify(params)}`
+    const cached = words.get(cacheKey)
+    if (cached !== undefined) return cached
+    const text = params === undefined ? t(key) : t(key, params)
+    words.set(cacheKey, text)
+    return text
+  }
+  return rows.value.map((entry: ActivityEntry) => {
     const label = activityRowLabel(entry, entityNames.value)
     const details = parseDetails(entry.details)
     const group = groupOf(entry.action)
-    const groupWord = group !== null ? t(groupKey[group]) : null
-    const labelWord = t(label.key, label.params)
+    const groupWord = group !== null ? word(groupKey[group]) : null
+    const labelWord = word(label.key, label.params)
     const code = details.code
     const path = label.key === EXCLUSION_REMOVED_KEY ? null : details.path
     const result = resultOf(entry.result)
+    const resultWord = result !== null ? word(resultKey[result]) : null
     const project = entry.project_id != null ? projectNameOf(entry.project_id) : null
     const actionText = [groupWord, labelWord, code].filter((part) => part !== null).join(' ')
     const objectText = [project ?? '—', ...(path !== null ? [path] : [])].join(' ')
     return {
       entry,
       when: formatDateTime(entry.ts),
-      label,
+      groupWord,
+      labelWord,
       code,
       path,
-      group,
       result,
+      resultWord,
       project,
       actionText,
       objectText,
     }
-  }),
-)
+  })
+})
 
 /** The filters match more than the page serves — the window says so
  * instead of pretending (D-302 reading 7), and the same fact carries
@@ -372,10 +390,8 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialog
               </td>
               <td class="act-action">
                 <span class="visually-hidden">{{ row.actionText }}</span>
-                <span v-if="row.group !== null" class="chip act-type" aria-hidden="true">
-                  {{ t(groupKey[row.group]) }} </span><span aria-hidden="true">{{
-                  t(row.label.key, row.label.params)
-                }}</span>
+                <span v-if="row.groupWord !== null" class="chip act-type" aria-hidden="true">
+                  {{ row.groupWord }} </span><span aria-hidden="true">{{ row.labelWord }}</span>
                 <span v-if="row.code !== null" class="chip act-code" aria-hidden="true">{{
                   row.code
                 }}</span>
@@ -388,14 +404,14 @@ const onClose = (raw: string): void => props.dialog.hide(toResult<ActivityDialog
                 }}</code>
               </td>
               <td class="hist-op-cell">
-                <template v-if="row.result !== null">
-                  <span class="visually-hidden">{{ t(resultKey[row.result]) }}</span>
+                <template v-if="row.result !== null && row.resultWord !== null">
+                  <span class="visually-hidden">{{ row.resultWord }}</span>
                   <span
                     class="chip hist-op act-res"
                     :class="resultClass[row.result]"
                     aria-hidden="true"
                   >
-                    {{ t(resultKey[row.result]) }}
+                    {{ row.resultWord }}
                   </span>
                 </template>
               </td>

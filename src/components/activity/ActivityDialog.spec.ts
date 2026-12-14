@@ -67,12 +67,14 @@ import { useLibraryStore } from '../../stores/library/store'
 
 // The file's timeout ceiling (the D-577 residual; the owner ruling
 // (a) 2026-12-13, superseding D-421's decline for this file): the
-// suite's ~550 ms 500-row render installs (each pager test's two —
-// mount + append — plus the truncation pin's single one) inflate
-// ×3–4.5 under parallel cargo load — the D-577 load runs measured a
-// 5.7 s worst — against vitest's 5 s default. 20 s is 5.7 s × ~3.5
-// headroom: a ceiling for the measured load band, not a license to be
-// slow (the per-cell render-cost option stays the reported follow-up).
+// suite's 500-row render installs (each pager test's two — mount +
+// append — plus the truncation pin's single one and the T-711
+// drift-oracle install, D-636) inflate ×3–4.5 under parallel cargo
+// load — the D-577 load runs measured a 5.7 s worst — against vitest's
+// 5 s default. 20 s is 5.7 s × ~3.5 headroom: a ceiling for the
+// measured load band, not a license to be slow (T-711/D-636 took the
+// per-cell catalog-lookup fix and added the drift oracle the D-577
+// addendum required).
 // The placement is file-level: vi.setConfig has no describe scope in
 // vitest 4.1.12 (it does Object.assign onto the one shared worker
 // config from the call's registration-order position; the runner
@@ -80,10 +82,11 @@ import { useLibraryStore } from '../../stores/library/store'
 // registers — probed, plus read in the installed sources), and the
 // describe-scoped alternative — the suite-option describe(name,
 // { timeout }, fn) — would cover only its own describe, while this
-// file's third 500-row install (the truncation pin) sits outside the
-// pager describe. So the call sits before every describe and honestly
-// covers the whole file. A ceiling, not an oracle (the App.spec.ts
-// precedent): no assertion is touched.
+// file's third and fourth 500-row installs (the truncation pin and
+// the drift oracle) sit outside the pager describe. So the call sits
+// before every describe and honestly covers the whole file. A
+// ceiling, not an oracle (the App.spec.ts precedent): no assertion is
+// touched.
 vi.setConfig({ testTimeout: 20000 })
 
 /** A small pinned world: 4 active projects and 1 archived (the
@@ -816,6 +819,83 @@ describe('ActivityDialog — the honest body states', () => {
     expect(paths.length).toBe(500)
     expect(paths[0]).toBe('/r/501')
     expect(paths).not.toContain('/r/1')
+  })
+})
+
+describe('ActivityDialog — the 500-row render-cost drift oracle (T-711, D-636)', () => {
+  it('translates the catalog once per distinct label and builds the date formatter once for 500 rows', async () => {
+    // The deterministic measuring step required by the D-577 addendum:
+    // a wall-clock budget would either flake in the measured ×3–4.5
+    // load band or be too loose to catch the per-row regression. This
+    // counts the work instead, so host load cannot move the pin. The
+    // row vocabulary keys are literals from the shipped catalog, not
+    // derived from the component's tables (an independent oracle).
+    const rows = bigJournal(501)
+    const groupKeys = new Set([
+      'activity.type.projects',
+      'activity.type.library',
+      'activity.type.assignments',
+      'activity.type.sync',
+      'activity.type.backups',
+    ])
+    const resultKeys = new Set([
+      'activity.result.ok',
+      'activity.result.skipped',
+      'activity.result.error',
+    ])
+    const OriginalDateTimeFormat = Intl.DateTimeFormat
+    const originalT = i18n.global.t
+    const composer = i18n.global as unknown as { t: typeof originalT }
+    let constructions = 0
+    let actionLookups = 0
+    let groupLookups = 0
+    let resultLookups = 0
+
+    try {
+      Intl.DateTimeFormat = new Proxy(OriginalDateTimeFormat, {
+        construct(target, args, newTarget) {
+          constructions += 1
+          return Reflect.construct(target, args, newTarget)
+        },
+      })
+      composer.t = function (this: unknown, ...args: Parameters<typeof originalT>) {
+        const key = String(args[0])
+        if (key.startsWith('activity.action.')) actionLookups += 1
+        else if (groupKeys.has(key)) groupLookups += 1
+        else if (resultKeys.has(key)) resultLookups += 1
+        return (originalT as (...a: unknown[]) => unknown).apply(this, args)
+      } as typeof originalT
+      mockState().activity = rows
+      const { wrapper } = mountWindow()
+      await settleUntil(() => rowsRendered(wrapper) === 500)
+
+      // The 500 served rows share one label word, one group word and
+      // the two result words. The pre-T-711 path did 6 lookups per row
+      // (3 000 here: two in the computed view, four re-evaluated by
+      // the template, the result word twice for the parity pair), so
+      // any per-row loop blows these bounds by hundreds. The group and
+      // result headroom absorbs the filter options and the chrome's
+      // render-count variation; the action bound's headroom is only
+      // the rowViews re-evaluations — this all-one-label world would
+      // need its bound revisited if the fixture ever carried many
+      // distinct parametrized labels (one lookup per distinct label).
+      // The lower bounds keep the oracle alive: a stale key literal or
+      // a wrapper that stops intercepting would otherwise read 0 and
+      // pass silently.
+      expect(actionLookups).toBeGreaterThanOrEqual(1)
+      expect(actionLookups).toBeLessThanOrEqual(16)
+      expect(groupLookups).toBeGreaterThanOrEqual(1)
+      expect(groupLookups).toBeLessThanOrEqual(100)
+      expect(resultLookups).toBeGreaterThanOrEqual(1)
+      expect(resultLookups).toBeLessThanOrEqual(100)
+      // The cached Intl formatter is constructed at most once for the
+      // whole page (0 when the module cache is already warm): a
+      // per-row formatter construction (500) reddens here.
+      expect(constructions).toBeLessThanOrEqual(1)
+    } finally {
+      composer.t = originalT
+      Intl.DateTimeFormat = OriginalDateTimeFormat
+    }
   })
 })
 

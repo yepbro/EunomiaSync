@@ -102478,3 +102478,160 @@ parallel-window constraint verified clean):
   type half + the D-202 constants half of the same test).
 
 The review phase is complete after this round (the two-round rule).
+### D-636 — T-711: the 500-row Activity install's measured cost is happy-dom DOM construction, not per-row Intl; the per-row catalog lookups (6/row) are deduped into rowViews and a deterministic lookup-count drift pin replaces a wall budget — 2026-12-14
+
+**Problem (D-577 addendum's follow-up).** D-577 measured one
+500-row Activity install at ~0.55 s in happy-dom and reported the
+per-cell render cost as a follow-up with a mandatory drift oracle;
+the working hypothesis was per-row i18n/Intl work. The owner ruled
+the card into the dev cycle on the measurement-first reading
+(rule 1: readings and the chosen root before code).
+
+**Readings (before any production edit; a throwaway spec in the
+worktree, deleted before the commit).** Method: mounted
+`ActivityDialog` over the spec's `bigJournal(501)` world in
+happy-dom, wrapped `i18n.global.t` to count catalog calls, timed with
+`performance.now()` over warm runs; isolated pieces and a plain-DOM
+500-row table baseline (the same ~15-node row shape through Vue `h()`
+in happy-dom) measured separately.
+
+- Install of the 500-row page (mount + settle): 455.9 ms first,
+  then 347.7 / 321.5 ms warm; empty dialog 23.3 / 21.1 / 21.8 ms →
+  the marginal 500-row cost is ≈ 300 ms. The existing truncation pin
+  measured 491 ms cold on the same HEAD.
+- Catalog lookups: 3 109 `t()` calls for one 500-row install = 109
+  static/chrome + 6 per row (rowViews: group word + label word = 2;
+  template: group chip word + label word + result word twice for the
+  parity pair = 4). Isolated `t()`: 1 500 calls = 22.3–23.8 ms
+  (~15 µs/call), so the 3 000 per-row calls ≈ 45–47 ms — ~15% of the
+  warm marginal cost, ~10% of the cold pin.
+- Intl date formatting is NOT per-row construction: `formatDateTime`
+  ×500 = 2.8–4.1 ms (~6–8 µs/call); `src/date.ts`'s
+  `FORMATTER_CACHE` hits. The card's "per-row Intl" hypothesis is
+  disproven (≤ 1% of the install).
+- Mapping layer: `parseDetails` + `activityRowLabel` ×500 = 1.1–1.6
+  ms (~0.5%).
+- rowViews-equivalent work ×500 (2 `t()` per row + mapping + format):
+  23.5–25.7 ms.
+- Plain DOM/Vue baseline: a 500-row table of 15 nodes/row through
+  `h()` in happy-dom = 255.7 ms first, then 172.2 / 189.8 / 165.2 ms
+  warm. Each real row carries 16 nodes (the parity pairs of
+  D-492/T-571 plus the optional path/code chips) and keyed rows, so
+  DOM construction + Vue patch is the dominant share (~55–60%) —
+  happy-dom's own element cost, not production per-row work.
+
+**Root cause (fact).** The 500-row install's cost is dominated by
+happy-dom element construction and Vue's patch of ~8 k nodes
+(~55–60%), which is test-environment cost: the DOM contract (500
+`tr` rows, the parity pairs, the 16-node row shape) is pinned by the
+spec and D-492/T-571 and is not narrowed here. The only real per-row
+work in the cut is the catalog: 6 `t()` calls per row, two of them in
+the computed view and four re-evaluated in the template on every
+render, including the same result word twice for the parity pair.
+Intl date formatting is cached and contributes ≤ 1%.
+
+**Chosen fix (strictly by fact).** Move every row text lookup into
+the `rowViews` computed (one level above the template): resolve the
+group word, the label word and the result word there, cache each
+distinct `(key, params)` translation for the page evaluation, and
+have the template render the precomputed strings. Catalog keys,
+params and texts are untouched (no locale file edited; rendered
+strings byte-identical — the existing display/parity pins hold them),
+and the install's catalog work drops from 6 lookups per row to at
+most one per distinct label (zero for repeated bulk-style rows).
+
+**After numbers (same-host A/B, alternating mounts in one
+process).** The pre-fix component (HEAD copy) and the fixed one were
+mounted alternately, 8 runs each, over `bigJournal(501)` under the
+same host load: before median 520.1 ms (range 456.6–636.6), after
+median 390.6 ms (range 340.2–478.7) — delta ~130 ms (~25%);
+catalog calls 3 109 → 113 total, a page delta over the empty dialog
+of 6 lookups — the four row-level words (one `backup.created` label,
+one `backups` group word, the `ok`/`error` result words) plus two
+paged-only chrome strings (`activity.truncated`, `activity.loadMore`)
+— vs 3 000 per-row calls before. The
+existing truncation pin ran 412–679 ms during the after-fix check
+runs (host load varied; before fix it measured 491 ms cold).
+
+**Drift oracle (required by the D-577 addendum).** A duration budget
+pin cannot carry the mutation: the measured host load band already
+inflates the whole file ×3–4.5 (D-577), so a wall budget loose
+enough for the band could not catch the ~15% per-row regression,
+and a tight one would flake. The addendum's other allowed form is
+taken: a deterministic measuring step in `ActivityDialog.spec.ts`
+(`the 500-row render-cost drift oracle`): during one 500-row install
+it wraps `i18n.global.t` and `Intl.DateTimeFormat`, counts the
+catalog lookups by the shipped row vocabulary (literal
+`activity.action.*` keys, the five type-group keys, the three
+result keys — the chrome's small constant and its render-count
+variation are absorbed by the bounds) and the formatter
+constructions, and asserts action lookups ≤ 16, group lookups ≤ 100,
+result lookups ≤ 100 and constructions ≤ 1 (0 when the module cache
+is already warm, 1 on the first use). It reddens deterministically
+when the per-row lookup path or per-row formatter construction
+returns, independent of host load.
+
+**Mutation evidence (rule 4, each restored to green afterwards).**
+(1) The pre-T-711 `ActivityDialog.vue` restored → RED:
+`actionLookups` 1000 > 16. (2) The cache removed from the `word`
+helper (precomputed strings kept) → RED: `actionLookups` 500 > 16.
+(3) Per-row formatter construction in `rowViews`
+(`new Intl.DateTimeFormat` per row, bypassing the shared cache) →
+RED: `constructions` 500 > 1.
+
+**Verification (exit-code gated, this worktree).** `pnpm lint` 0;
+`pnpm run format:check` 0; `pnpm run typecheck` 0 (vue-tsc over the
+app, e2e and node configs); `pnpm vitest run
+src/components/activity src/i18n` 0 (6 files / 166 tests, including
+the truncation pin, the eight pager tests, the parity pairs, the
+event-based-waits invariant and the new drift oracle); catalog
+locale files untouched (`git diff --name-only` shows only
+`ActivityDialog.vue`, `ActivityDialog.spec.ts`, `DECISIONS.md`).
+
+**Review (round 1, zai-coding-plan/glm-5.3#max: ACCEPT — no
+P0/P1/P2, four P3 suggestions; one boundary recorded, three
+applied).** The reviewer independently re-verified the oracle's
+interception mechanism in the installed vue-i18n 11.4.23 sources
+(empty-options `useI18n()` returns the global composer; its `t` is
+an own writable closure property), the computed's locale reactivity
+(`trackReactivityValues` reads `_locale`/`_messages`), the cache-key
+collision analysis, rendered-string equivalence (parity pins green),
+the 166-test chain and D-636's arithmetic. Applied: P3-1 — the
+oracle's four upper bounds had no liveness guard: a stale key
+literal or a wrapper that stopped intercepting would read 0 and
+pass silently; added `>= 1` lower bounds for the action, group and
+result counters (mutation: stale `activity.action.` prefix →
+`actionLookups` 0, RED `0 >= 1`, then restored green). P3-2 —
+`resultWord` used an `''` sentinel beside `groupWord`'s `null`;
+now `string | null` with the template guard
+`row.result !== null && row.resultWord !== null` (mutation: dropping
+the `row.result !== null` half leaves `resultClass[row.result]` with
+a nullable index → `vue-tsc` RED TS2538, restored green). P3-3 —
+the oracle comment now states the action bound's headroom is the
+rowViews re-evaluations on this all-one-label fixture (a mixed-label
+world would legitimately take one lookup per distinct label) and the
+group/result headroom covers the chrome. P3-4 recorded as the
+documented boundary, no code change: a creep in happy-dom DOM
+construction (the ~55–60% test-environment share) or in the mapping
+layer is not counted by this oracle; the 20 s ceiling stays that
+class's only guard (a per-row node-count pin is a reported
+follow-up candidate). The amended commit is the single task commit.
+
+**Review (round 2, opencode-go/hy4-flash: ACCEPT — no P0/P1/P2,
+two low-confidence P3 notes; both applied).** The reviewer
+re-verified the round-1 fixes in the installed vue-i18n sources
+(the global composer's `t` is an own writable property, the liveness
+bounds cannot flake on the fixture), the `resultWord` narrowing,
+rendered-string equivalence, cache-key collisions, locale
+reactivity, the oracle's bounds/literal keys/finally restoration,
+scope and D-636's arithmetic; the four-check test audit passed.
+Applied: P3-1 — the D-636 "6 lookups" gloss enumerated only the
+four row-level words; it now also names the two paged-only chrome
+strings (`activity.truncated`, `activity.loadMore`) — doc wording,
+no pin affected. P3-2 — the two test wrappers were installed just
+before the `try`; both assignments now sit inside the `try` with
+the `finally` restores unchanged (mutation: forcing the wrapper
+assignment to throw after the originalT capture still runs the
+`finally` and leaves both globals untouched — verified, then
+restored). The amended commit remains the single task commit; the
+review phase is complete after two rounds on two different models.
