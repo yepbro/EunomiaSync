@@ -1340,13 +1340,19 @@ repository is reported by a delayed follow-up pass once the root
 is back, and a removed-and-recreated repository folder (the
 whole-folder `rm -rf && git clone` shape) is watched and reported
 again — no focus, no sync, no restart in either case. Windows
-boundary (notify 8.2.2 `src/windows.rs:367-374`): the backend
-unwatches a deleted directory without emitting an event, so the
-fast-clone arm below does not apply there — the `.git` arm still
-does, and the fast-clone shape waits for the D-581 partial-skip
-follow-up when the root is gone at pass time, else an anchor; no
-`file_watch_dir_removed` WARN line appears on Windows (follow-up
-card reported).
+reach (notify 8.2.2 `src/windows.rs:367-374`): the backend unwatches
+a deleted directory without emitting an event, but since D-641 the
+watcher translates there — the children's own removal events, probed
+against the parent directory's existence at flush time, deliver the
+same `DirRemoved` signal (and the same WARN line) when the directory
+is still gone. Two residual boundaries stay: a directory deleted AND
+recreated inside the debounce window reads alive at flush time, so
+the fast-clone arm below does not apply there — the `.git` arm still
+does, and that shape waits for the D-581 partial-skip follow-up when
+the root is gone at pass time, else an anchor; and a deletion whose
+flush batch carries no watched-name removal delivers nothing at all
+(the backend's unwatch is silent, nothing to probe — the pre-T-695
+silence, healed by the anchors and the next full pass).
 
 **Prepare.** One throwaway scheme-A repo (the scenario section's
 common preparation: `git init` plus one commit — never a live
@@ -1385,8 +1391,10 @@ about 2 s after the skipping pass, so the restore must beat it).
   the app never writes the file because of a watch event (OUT-014);
   a later sync still overwrites the file as it always would.
 
-**Fast-clone arm (T-695, macOS — Linux automated; Windows does not
-emit the signal).** Prepare the same clean synced project. In the
+**Fast-clone arm (T-695, macOS — Linux automated; on Windows the
+one-step shape below recreates the folder inside the debounce window
+and stays on the D-581/anchor path — D-641's residual).** Prepare
+the same clean synced project. In the
 terminal: remove the folder and clone it back in one step
 (`rm -rf <repo> && git clone <source> <repo>` — the new folder and
 inode land before any refresh). Do NOT focus the window, run sync,

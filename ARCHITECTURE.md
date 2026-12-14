@@ -1589,13 +1589,23 @@ pass, and if the root is back by then the full pass's unconditional
 waiting for a focus or sync anchor (one shot: a root still gone at
 the follow-up pass waits for the next anchor). The trigger needs a
 watched-name event meeting the unprobing root — a missing `.git`
-entry, a folder replaced by a file — because the whole-DIRECTORY
-deletion delivers no event at the app layer at all (the debouncer
-drops the child queues with the directory's own removal, and the
-name filter drops the directory-level `Remove`; the probe is
-recorded in D-581): that scenario, and the fast-recreate-before-
-the-pass case, wait on the watcher crate's own dir-removal signal
-(a follow-up card in the board's INBOX). On Linux, the
+entry, a folder replaced by a file — while the whole-DIRECTORY
+deletion (the fast-recreate-before-the-pass fast-clone shape
+included, where the signal's own full pass re-arms the recreated
+root and re-reads it without waiting for an anchor) is served by
+the watcher's own dir-removal signal since T-695 (D-635): the
+`DirRemoved` event, delivered where the backend reports the watched
+directory's own removal (inotify's directory-level `Remove`,
+FSEvents), and on Windows — whose backend unwatches a deleted
+directory without emitting an event — translated since D-641 from
+the children's own removals (a watched name's removal whose parent
+is gone at flush time becomes the same signal). Two Windows
+residuals stay on this D-581 partial-skip/anchor path: a directory
+deleted and recreated inside the debounce window reads alive at
+flush time (ordinary watched-name events, no signal), and a
+deletion whose flush batch carries no watched-name removal delivers
+nothing at all (the backend's unwatch is silent, nothing to probe).
+On Linux, the
 `fs.inotify.max_user_watches` limit must be
 respected: an event-queue overflow degrades to one full re-check
 through the `Backend` event (SYS-010), while a REFUSED watch (an

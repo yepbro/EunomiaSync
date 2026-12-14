@@ -76,7 +76,11 @@
 //!   never a loop. The whole-DIRECTORY deletion — including the
 //!   fast-clone shape (`rm -rf <repo> && git clone`, the root back
 //!   before any pass runs) — reaches this layer as
-//!   [`eunomia_fs::watcher::WatchEvent::DirRemoved`] (T-695): the
+//!   [`eunomia_fs::watcher::WatchEvent::DirRemoved`] (T-695),
+//!   wherever the backend reports the directory's own removal and —
+//!   on Windows, through D-641's translation — whenever the deleted
+//!   directory is still gone at the debouncer's flush (the
+//!   platform-reach paragraph below scopes both): the
 //!   watcher carries the watched-name file paths the dead directory
 //!   served, the pump maps them to [`Command::DirRemoved`], and the
 //!   service routes them through `by_path`, logs the class-only WARN
@@ -90,13 +94,24 @@
 //!   The watched-name event trigger above still fires wherever a
 //!   watched-name event meets an unprobing root (a missing `.git`,
 //!   a folder replaced by a file, a lost permission). Platform
-//!   boundary: the directory-level signal exists where the backend
+//!   reach: the directory-level signal exists where the backend
 //!   reports the watched directory's own removal (Linux inotify's
-//!   `DELETE_SELF`, and the FSEvents backend); notify 8.2.2's
-//!   Windows backend unwatches a deleted directory without emitting
-//!   an event (`src/windows.rs:367-374`), so on Windows the
-//!   fast-clone shape stays on the D-581 partial-skip/anchor path
-//!   (D-635 records the boundary and the follow-up card).
+//!   `DELETE_SELF`, and the FSEvents backend) — and on Windows by
+//!   TRANSLATION since D-641 (the CI 49402372070 fix): the backend
+//!   unwatches a deleted directory without emitting an event
+//!   (`src/windows.rs:367-374`), so the watcher probes the parent's
+//!   existence at flush time and normalizes the children's own
+//!   removals into the same `DirRemoved`. Two honest residuals stay
+//!   on the D-581 partial-skip/anchor path there (D-635's original
+//!   boundary, narrowed by D-641 to these two shapes): a directory
+//!   deleted AND recreated inside the debounce window reads alive
+//!   at flush time, so its children deliver ordinary watched-name
+//!   events (the in-window fast clone); and a deletion whose flush
+//!   batch carries NO watched-name removal delivers nothing at all
+//!   — the backend's unwatch is silent, and with no child event
+//!   there is nothing to probe (the watched file's own removal
+//!   flushed in an earlier batch while the parent still lived, or
+//!   the names were absent from the directory at deletion).
 //! - **Project mutations** — SYS-007's own set points: a project
 //!   ADDED joins the watched set (`project_add_manual`'s committed
 //!   arm awaits the bounded mutation seam

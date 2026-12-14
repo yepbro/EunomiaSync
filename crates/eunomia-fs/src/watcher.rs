@@ -77,7 +77,20 @@
 //! watched file paths that directory served: the kernel ended the
 //! watch, and the event is what tells the caller to converge the
 //! watch set again (D-581's probe: without this passthrough a whole-
-//! directory deletion delivered nothing at all). `notify` access-only noise
+//! directory deletion delivered nothing at all). On Windows the
+//! backend emits NO event for the directory itself — it unwatches
+//! silently (notify 8.2.2 `src/windows.rs:367-374`, D-641's verified
+//! boundary) — so the same contract is reached by TRANSLATION there:
+//! a watched name's removal whose parent directory is gone at flush
+//! time, the only shape Windows delivers for a deleted watched
+//! directory, is normalized into the same `DirRemoved` (the
+//! existence probe is the cfg-gated platform fact, rule 3; the
+//! translation branch itself runs on every platform). Two Windows
+//! residuals stay on the anchor/next-full-pass path: a directory
+//! recreated inside the debounce window reads alive at flush (its
+//! children deliver ordinary `Removed`s), and a deletion whose
+//! flush batch carries no watched-name removal delivers nothing at
+//! all — the backend's unwatch is silent. `notify` access-only noise
 //! (reads) is dropped. The backend's LOST-EVENTS signals arrive as
 //! [`WatchEvent::Backend`] — one event per debouncer batch: the
 //! event-queue overflow (SYS-010's case, which inotify delivers as
@@ -172,15 +185,35 @@ pub enum WatchEvent {
     /// rename-away).
     Removed(PathBuf),
     /// The watched DIRECTORY itself was removed (Linux inotify's
-    /// `IN_DELETE_SELF` / a directory-level `Remove`): the kernel
+    /// `IN_DELETE_SELF` / a directory-level `Remove`): the backend
     /// ended the directory's watch, so every watched name the
     /// directory served is no longer observed (D-581's probe: the
     /// debouncer flushes the directory's own `Remove`, and the
     /// name-filter would otherwise drop it because the directory is
-    /// not a watched file name). Backend boundary: notify 8.2.2's
-    /// Windows backend unwatches a deleted directory without
-    /// emitting an event (`src/windows.rs:367-374`), so this variant
-    /// does not fire there (D-635). Carries those watched file paths —
+    /// not a watched file name). Windows translation (D-641, the CI
+    /// 49402372070 fix): notify 8.2.2's Windows backend unwatches a
+    /// deleted directory without emitting an event
+    /// (`src/windows.rs:367-374`), so `dispatch` normalizes there
+    /// instead — a watched name's removal whose parent directory is
+    /// gone at flush time (the children's own `FILE_ACTION_REMOVED`s
+    /// are the only shape the Windows stream carries for a deleted
+    /// watched directory) becomes this same variant: the platform
+    /// fact sits behind the cfg-gated existence probe
+    /// ([`watched_dir_is_gone`]) while the translation itself runs
+    /// on every platform. Residual boundaries — honestly narrower
+    /// than D-635's original, but two, both Windows-only and both
+    /// owned by the anchors and the next full pass: (i) a directory
+    /// deleted AND recreated inside the debounce window reads alive
+    /// at flush time, so its children deliver ordinary [`Removed`]
+    /// events (the pre-signal shape — the in-window fast clone);
+    /// (ii) a deletion whose flush batch carries NO watched-name
+    /// removal leaves nothing to probe — the watched file's own
+    /// removal flushed in an earlier batch while the parent still
+    /// lived, or the names were absent from the directory at
+    /// deletion — and the backend's unwatch is silent, so no event
+    /// of any kind arrives (the pre-T-695 shape, D-581's original
+    /// silence).
+    /// Carries those watched file paths —
     /// the same watched-name path vocabulary as `Changed`/`Removed`,
     /// deterministic order — so the caller can route them to the
     /// projects they name. The caller's response is ONE full refresh
@@ -470,17 +503,8 @@ impl WatchBackend for NotifyBackend {
         // refusal (if any) classifies there — as does the TOCTOU
         // race (the directory vanishing between the stat and the
         // syscall).
-        match std::fs::metadata(dir) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_not_a_directory) => {
-                return Err(WatchRefused::new(WatchRefusalKind::Gone));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(WatchRefused::new(WatchRefusalKind::Gone));
-            }
-            // An unproven stat (permissions, a dying mount) says
-            // nothing: let the backend's arming decide.
-            Err(_unproven) => {}
+        if dir_absent_by_stat(dir) {
+            return Err(WatchRefused::new(WatchRefusalKind::Gone));
         }
         // DISARM-THEN-ARM (D-371, the owner's hardening of D-256's
         // race, round-1 amended): the arm must not merge with a
@@ -951,19 +975,129 @@ impl<B: WatchBackend> TargetWatcher<B> {
     }
 }
 
+/// Whether the stat says `dir` cannot be a live watched directory:
+/// the path is missing, or a NON-DIRECTORY stands where the
+/// directory was — both mean a directory watch cannot exist there.
+/// The one classification both callers of the fact read (extracted
+/// by D-641's review round 1 so the two sites cannot drift):
+/// [`NotifyBackend::watch`]'s stat pre-check answers its `Gone`
+/// refusal from it, and the Windows flush-time probe
+/// ([`watched_dir_is_gone`]) answers "gone" from it. Any OTHER stat
+/// failure (permissions, a dying mount) answers `false` — no
+/// evidence either way; the callers' own fallbacks own that world
+/// (the arm falls through to the backend's refusal, the probe keeps
+/// the ordinary removal delivery).
+fn dir_absent_by_stat(dir: &Path) -> bool {
+    match std::fs::metadata(dir) {
+        Ok(metadata) => !metadata.is_dir(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_unproven) => false,
+    }
+}
+
+/// Whether a watched directory is GONE at flush time — the platform
+/// fact of D-641's Windows translation (rule 3: behind a cfg gate).
+/// ReadDirectoryChangesW reports a deleted watched directory as NO
+/// event at all: the `ERROR_ACCESS_DENIED` completion on a vanished
+/// directory makes notify 8.2.2 unwatch it and return
+/// (`src/windows.rs:367-374`), so the directory-level `Remove` that
+/// drives the `DirRemoved` passthrough on inotify never arrives —
+/// the only evidence the Windows stream carries is the children's
+/// own `FILE_ACTION_REMOVED`s (`src/windows.rs:465-469`), whose kind
+/// is indistinguishable from an ordinary file deletion. The
+/// directory's EXISTENCE is the discriminator, probed at flush time
+/// (after the debounce window, so the deletion has settled) and
+/// after the map lock is dropped (a stat is filesystem I/O; the
+/// critical section stays I/O-free, the module's standing rule).
+/// The classification itself is the shared, platform-neutral
+/// [`dir_absent_by_stat`] (the arm-side pre-check's own rule, pinned
+/// by a unit test on every platform — only the PROBE is Windows').
+#[cfg(target_os = "windows")]
+fn watched_dir_is_gone(dir: &Path) -> bool {
+    dir_absent_by_stat(dir)
+}
+
+/// The probe on the platforms whose backends DELIVER the watched
+/// directory's own removal (inotify's `IN_DELETE_SELF` → the
+/// directory-level `Remove` the passthrough matches; FSEvents):
+/// constant "not gone". A watched-name removal still passes through
+/// the [`Planned::Probe`] deferral there — the deferral records one
+/// item per removal event and this twin answers "the parent lives",
+/// so the delivery is the ordinary `Removed`, byte-identical to the
+/// pre-D-641 shape (nothing observable changes; the probe call
+/// itself is memoized once per directory per batch). Gating this
+/// TWIN rather than the translation branch itself is what keeps the
+/// Windows path testable everywhere: the branch runs on every
+/// platform, and only the fact it branches on is Windows' (rule 3's
+/// cfg discipline and rule 4's falsifiability, satisfied by the
+/// same shape).
+#[cfg(not(target_os = "windows"))]
+fn watched_dir_is_gone(_dir: &Path) -> bool {
+    false
+}
+
+/// One step of the dispatch walk's ordered plan: recorded under the
+/// map lock (phase 1, no I/O) and executed after it drops (phase 2).
+/// Recording instead of sending inline keeps the lock's critical
+/// section I/O-free while preserving the batch's event order — a
+/// deferred item emits exactly where its event sat.
+enum Planned {
+    /// An emission decided outright under the lock: sent unchanged,
+    /// in batch order, in phase 2.
+    Emit(WatchEvent),
+    /// A watched name's REMOVAL, deferred to the existence probe
+    /// (D-641's Windows translation): the probe's answer picks the
+    /// emission — the parent directory gone at flush time, the
+    /// `DirRemoved` naming every watched file it served; the parent
+    /// alive, the ordinary `Removed` the classification computed.
+    Probe {
+        /// The removed file's parent — a watched directory key.
+        dir: PathBuf,
+        /// That key's watched names at flush time — the
+        /// `DirRemoved` payload if the probe answers gone.
+        names: BTreeSet<OsString>,
+        /// The ordinary classification of the event — the emission
+        /// if the probe answers alive.
+        removal: Vec<WatchEvent>,
+    },
+}
+
+/// The debouncer callback's production binding: the contract and
+/// body live on [`dispatch_with_probe`]; the probe bound in here is
+/// [`watched_dir_is_gone`] — the cfg-gated platform fact (D-641), a
+/// real stat on Windows, the constant "not gone" everywhere else.
+fn dispatch(result: DebounceEventResult, dirs: &WatchedDirs, sink: &Sender<WatchEvent>) {
+    dispatch_with_probe(result, dirs, sink, watched_dir_is_gone);
+}
+
 /// The debouncer callback's body, extracted so both arms are
 /// drivable without notify's own event thread (D-137's P3-7: the
 /// fault-injection feature cannot reach notify's stream, but the
-/// mapping is the contract and it runs here unchanged). An `Ok`
-/// batch delivers the name-filtered [`classify_event`] results, plus
-/// one [`WatchEvent::DirRemoved`] per event whose path is a watched
-/// directory key itself (the watched directory's own removal, D-581's
-/// probe — the name filter would drop it, so it is matched before
-/// [`classify_event`]). The lookup is against the map's state at
-/// flush time: a full pass that converged the directory out of the
-/// map inside the debounce window drops the pending `Remove` (the
-/// directory is already unwatched — the root-unavailable anchors own
-/// that world; D-635 records the boundary). A
+/// mapping is the contract and it runs here unchanged) — and, since
+/// D-641, parameterized over the directory-existence probe so the
+/// Windows translation is drivable with synthetic probe answers on
+/// every platform. An `Ok` batch is walked in TWO phases: under the
+/// map lock every event is decided into an ordered [`Planned`]
+/// (no I/O inside the critical section — set_files never holds it
+/// across its watch syscalls, so phase 1 is never blocked behind a
+/// filesystem operation, and the probe's stat cannot run inside
+/// it); after the lock drops the plan is executed in batch order,
+/// each deferred removal probing its parent directory before its
+/// emission is picked. The plan's items: the name-filtered
+/// [`classify_event`] results; one [`WatchEvent::DirRemoved`] per
+/// event whose path is a watched directory key itself (the watched
+/// directory's own removal, D-581's probe — the name filter would
+/// drop it, so it is matched before [`classify_event`]); and the
+/// deferred watched-name removals (D-641: a parent gone at flush
+/// time emits the `DirRemoved` instead of the ordinary `Removed`,
+/// ONE per directory — the payload already names every watched file
+/// the directory served, the parity of the debouncer's own
+/// child-queue pruning on the inotify side, notify-debouncer-full
+/// 0.7 `src/lib.rs:495-496`). The lookup is against the map's state
+/// at flush time: a full pass that converged the directory out of
+/// the map inside the debounce window drops the pending `Remove`
+/// (the directory is already unwatched — the root-unavailable
+/// anchors own that world; D-635 records the boundary). A
 /// batch that carries the backend's LOST-EVENTS signal delivers ONE
 /// extra [`WatchEvent::Backend`] for the whole batch (the
 /// sanctioned response is one full re-check, not one per signal);
@@ -979,56 +1113,135 @@ impl<B: WatchBackend> TargetWatcher<B> {
 /// `classify_event` correctly maps it to nothing, so the batch-
 /// level signal is detected here, before classification), and an
 /// `Err` batch (a stream read failure).
-fn dispatch(result: DebounceEventResult, dirs: &WatchedDirs, sink: &Sender<WatchEvent>) {
+fn dispatch_with_probe(
+    result: DebounceEventResult,
+    dirs: &WatchedDirs,
+    sink: &Sender<WatchEvent>,
+    dir_is_gone: impl Fn(&Path) -> bool,
+) {
     match result {
         Ok(debounced) => {
-            // The map is read for the whole batch under one short
-            // lock: set_files never holds it across its watch
-            // syscalls (it commits after them), so this arm is
-            // never blocked behind a filesystem operation.
-            let dirs = dirs.lock().expect(LOCK_BROKEN);
-            // SYS-010's overflow rides this batch as the rescan
-            // flag; ordinary deliveries go out as usual, and one
-            // Backend for the whole batch follows them.
+            let mut plan: Vec<Planned> = Vec::new();
             let mut rescan = false;
-            for event in debounced {
-                if event.event.need_rescan() {
-                    rescan = true;
-                    continue;
+            {
+                // Phase 1 — decide the whole batch under one short
+                // lock, no I/O: set_files never holds it across its
+                // watch syscalls (it commits after them), so this
+                // phase is never blocked behind a filesystem
+                // operation, and the probe's stat runs only after
+                // it (phase 2 below).
+                let dirs = dirs.lock().expect(LOCK_BROKEN);
+                // SYS-010's overflow rides this batch as the rescan
+                // flag; ordinary deliveries go out as usual, and one
+                // Backend for the whole batch follows them.
+                for event in debounced {
+                    if event.event.need_rescan() {
+                        rescan = true;
+                        continue;
+                    }
+                    // The watched directory's own removal (inotify
+                    // DELETE_SELF or a platform directory `Remove`):
+                    // the path equals a watched directory key, not a
+                    // watched file name, so the name filter below would
+                    // drop it (D-581's probe). Surface it as
+                    // `DirRemoved` with that directory's watched-name
+                    // file paths — the caller's routing vocabulary —
+                    // before classifying the batch event.
+                    if matches!(&event.event.kind, EventKind::Remove(_))
+                        && let [dir] = event.event.paths.as_slice()
+                        && let Some(names) = dirs.get(dir)
+                    {
+                        let files: Vec<PathBuf> = names.iter().map(|name| dir.join(name)).collect();
+                        plan.push(Planned::Emit(WatchEvent::DirRemoved(files)));
+                        continue;
+                    }
+                    // A removal of a watched NAME (D-641's Windows
+                    // evidence): the Windows backend emits nothing
+                    // for a deleted watched directory itself, so the
+                    // children's own removals are all its stream
+                    // carries — a kind indistinguishable from an
+                    // ordinary file deletion. Defer the emission to
+                    // the existence probe after the lock: the parent
+                    // gone at flush time means the removal WAS the
+                    // directory's, and the emission becomes the
+                    // `DirRemoved` the inotify shape would have
+                    // delivered; the parent alive keeps the ordinary
+                    // `Removed`. On the other platforms the probe is
+                    // the constant "not gone", so every such removal
+                    // takes the ordinary path unchanged.
+                    if matches!(&event.event.kind, EventKind::Remove(_))
+                        && let [file] = event.event.paths.as_slice()
+                        && is_watched_name(&dirs, file)
+                        && let Some(dir) = file.parent()
+                        && let Some(names) = dirs.get(dir)
+                    {
+                        plan.push(Planned::Probe {
+                            dir: dir.to_owned(),
+                            names: names.clone(),
+                            removal: classify_event(&event.event.kind, &event.event.paths),
+                        });
+                        continue;
+                    }
+                    for watch_event in classify_event(&event.event.kind, &event.event.paths)
+                        .into_iter()
+                        .filter(|watch_event| match watch_event {
+                            WatchEvent::Changed(path) | WatchEvent::Removed(path) => {
+                                is_watched_name(&dirs, path)
+                            }
+                            // classify_event never emits these.
+                            WatchEvent::DirRemoved(_) | WatchEvent::Backend => false,
+                        })
+                    {
+                        plan.push(Planned::Emit(watch_event));
+                    }
                 }
-                // The watched directory's own removal (inotify
-                // DELETE_SELF or a platform directory `Remove`):
-                // the path equals a watched directory key, not a
-                // watched file name, so the name filter below would
-                // drop it (D-581's probe). Surface it as
-                // `DirRemoved` with that directory's watched-name
-                // file paths — the caller's routing vocabulary —
-                // before classifying the batch event.
-                if matches!(&event.event.kind, EventKind::Remove(_))
-                    && let [dir] = event.event.paths.as_slice()
-                    && let Some(names) = dirs.get(dir)
-                {
-                    let files: Vec<PathBuf> = names.iter().map(|name| dir.join(name)).collect();
-                    let _ = sink.send(WatchEvent::DirRemoved(files));
-                    continue;
-                }
-                for watch_event in classify_event(&event.event.kind, &event.event.paths)
-                    .into_iter()
-                    .filter(|watch_event| match watch_event {
-                        WatchEvent::Changed(path) | WatchEvent::Removed(path) => {
-                            is_watched_name(&dirs, path)
-                        }
-                        // classify_event never emits these.
-                        WatchEvent::DirRemoved(_) | WatchEvent::Backend => false,
-                    })
-                {
+            }
+            // Phase 2 — execute the plan with NO lock held: the probe
+            // may stat the filesystem (memoized per directory per
+            // batch, so one call however many children the batch
+            // carries), and the batch order is the plan's order.
+            let mut probed: HashMap<PathBuf, bool> = HashMap::new();
+            let mut dir_removed: BTreeSet<PathBuf> = BTreeSet::new();
+            for planned in plan {
+                match planned {
                     // A closed channel (the consumer was dropped)
                     // drops the event: the contract is delivery
                     // while the consumer lives, not outliving it.
-                    let _ = sink.send(watch_event);
+                    Planned::Emit(event) => {
+                        let _ = sink.send(event);
+                    }
+                    Planned::Probe {
+                        dir,
+                        names,
+                        removal,
+                    } => {
+                        let gone = *probed
+                            .entry(dir.clone())
+                            .or_insert_with(|| dir_is_gone(&dir));
+                        if !gone {
+                            // The parent lives: the removal is the
+                            // file's own — the ordinary delivery the
+                            // classification computed under the lock.
+                            for event in removal {
+                                let _ = sink.send(event);
+                            }
+                            continue;
+                        }
+                        // The parent is gone: this child removal was
+                        // the directory's — the DirRemoved the
+                        // inotify shape would have delivered. ONE
+                        // per directory: a later child of the same
+                        // gone parent is already named in the
+                        // payload (the map snapshot carried every
+                        // watched file the directory served).
+                        if dir_removed.insert(dir.clone()) {
+                            let files: Vec<PathBuf> =
+                                names.iter().map(|name| dir.join(name)).collect();
+                            let _ = sink.send(WatchEvent::DirRemoved(files));
+                        }
+                    }
                 }
             }
-            drop(dirs);
             if rescan {
                 // Same degrade as the Err arm below, one event for
                 // the whole batch; the diagnostic line is the app
@@ -1173,7 +1386,17 @@ mod tests {
     //! `Ok` batch — pin: one `Backend` per batch, ordinary events
     //! alongside it still delivered, and a mixed batch delivers both;
     //! a stream error `Err` batch is one `Backend` too; a dead
-    //! consumer is not a panic).
+    //! consumer is not a panic). Beside those, since D-641, the
+    //! Windows directory-removal translation battery at
+    //! `dispatch_with_probe`: the verified Windows event shape (the
+    //! child's own `Remove(Any)` at the FILE's path) driven with
+    //! synthetic probe answers — gone parent → the same `DirRemoved`
+    //! inotify delivers, living parent → the ordinary `Removed`, two
+    //! children of one gone directory → one coalesced `DirRemoved`
+    //! with the probe called once per directory (a mixed batch
+    //! resolving each directory independently), both probe arms'
+    //! send sites dead-consumer-safe, and the shared gone-stat
+    //! classification pinned over real temp paths on every platform.
 
     use super::*;
     use std::ffi::OsString;
@@ -1250,6 +1473,36 @@ mod tests {
             "a file standing where the directory was is Gone everywhere"
         );
         let _ = std::fs::remove_file(&not_a_directory);
+    }
+
+    #[test]
+    fn the_shared_gone_stat_classifies_the_three_shapes_on_every_platform() {
+        // D-641's review round 1 P3-3: the gone classification the
+        // arm's stat pre-check and the Windows flush-time probe
+        // share (`dir_absent_by_stat`) is one function with one pin,
+        // so the two sites cannot drift — and the pin runs on every
+        // platform, the Windows twin being only the cfg-gated
+        // binding of the probe to this helper. The arm-side shapes
+        // are already pinned end to end by
+        // `the_production_backend_refuses_a_gone_directory_as_gone_
+        // on_every_platform` above; this pin adds the third side — a
+        // LIVE directory answers "not gone" — over real temp paths.
+        let temp = tempfile::tempdir().expect("creating a temp directory must work");
+        let missing = temp.path().join("absent");
+        let file = temp.path().join("a-file.txt");
+        std::fs::write(&file, "a file, not a directory").expect("writing the fixture must work");
+        assert!(
+            dir_absent_by_stat(&missing),
+            "a missing path cannot be a watched directory"
+        );
+        assert!(
+            dir_absent_by_stat(&file),
+            "a file standing where the directory was cannot be watched"
+        );
+        assert!(
+            !dir_absent_by_stat(temp.path()),
+            "the live directory is not gone"
+        );
     }
 
     #[test]
@@ -1437,6 +1690,147 @@ mod tests {
         );
     }
 
+    /// The Windows backend's child-removal event (notify 8.2.2
+    /// `src/windows.rs:465-469`: `FILE_ACTION_REMOVED` →
+    /// `Remove(Any)` with the FILE's path) — the only shape the
+    /// Windows stream carries for a deleted watched directory
+    /// (`src/windows.rs:367-374` emits nothing for the directory
+    /// itself): the D-641 input the translation tests below drive
+    /// through the real code path with synthetic probe answers.
+    fn windows_child_removal(file: &Path) -> DebouncedEvent {
+        DebouncedEvent::new(
+            Event::new(EventKind::Remove(
+                notify_debouncer_full::notify::event::RemoveKind::Any,
+            ))
+            .add_path(file.to_path_buf()),
+            Instant::now(),
+        )
+    }
+
+    #[test]
+    fn a_child_removal_under_a_gone_directory_becomes_dir_removed() {
+        // D-641's Windows translation, the synthetic twin of the CI
+        // 49402372070 integration leg that failed on Windows: the
+        // backend there reports a deleted watched directory as NO
+        // event of its own, so the only evidence is the children's
+        // own removals — driven here through the real translation
+        // code path with the probe answering "gone" (the directory
+        // deleted and still absent at flush time). The delivery must
+        // be the SAME DirRemoved the inotify shape delivers above —
+        // the contract on every platform. Reverting the translation
+        // branch reddens this test (the delivery becomes the
+        // ordinary Removed).
+        let (sender, receiver) = mpsc::channel();
+        let dir = PathBuf::from("/repo");
+        let target = dir.join("AGENTS.md");
+        let mut names: HashMap<PathBuf, BTreeSet<OsString>> = HashMap::new();
+        names.insert(dir, BTreeSet::from([OsString::from("AGENTS.md")]));
+        let dirs: WatchedDirs = Arc::new(Mutex::new(names));
+        let removal = windows_child_removal(&target);
+        dispatch_with_probe(Ok(vec![removal]), &dirs, &sender, |_| true);
+        assert_eq!(
+            receiver.try_recv(),
+            Ok(WatchEvent::DirRemoved(vec![target]))
+        );
+        assert_eq!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty),
+            "the gone parent's child removal delivers one DirRemoved, \
+             nothing else"
+        );
+    }
+
+    #[test]
+    fn a_child_removal_under_a_living_directory_stays_removed() {
+        // The translation must not over-fire: an ordinary file
+        // deletion (the parent alive at flush time) stays the
+        // ordinary Removed — the partial-pass trigger, not the full
+        // refresh. This pin is also the non-Windows parity guard:
+        // the production probe there answers "not gone" on every
+        // watched-name removal, so making the branch fire on a
+        // living parent would turn every file deletion into a full
+        // refresh on every platform.
+        let (sender, receiver) = mpsc::channel();
+        let dir = PathBuf::from("/repo");
+        let target = dir.join("AGENTS.md");
+        let mut names: HashMap<PathBuf, BTreeSet<OsString>> = HashMap::new();
+        names.insert(dir, BTreeSet::from([OsString::from("AGENTS.md")]));
+        let dirs: WatchedDirs = Arc::new(Mutex::new(names));
+        let removal = windows_child_removal(&target);
+        dispatch_with_probe(Ok(vec![removal]), &dirs, &sender, |_| false);
+        assert_eq!(receiver.try_recv(), Ok(WatchEvent::Removed(target)));
+        assert_eq!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty),
+            "a living parent's child removal is the ordinary Removed"
+        );
+    }
+
+    #[test]
+    fn two_child_removals_of_one_gone_directory_deliver_one_dir_removed() {
+        // The coalescing half of the translation: the debouncer
+        // prunes the child queues when a directory-level `Remove`
+        // arrives (notify-debouncer-full 0.7 `src/lib.rs:495-496`),
+        // so the inotify world never flushes two child removals of a
+        // deleted directory — Windows does (one
+        // `FILE_ACTION_REMOVED` per child), and the translation
+        // keeps the parity: ONE DirRemoved whose payload names every
+        // watched file the directory served, the later child's own
+        // emission dropped as already covered. Without the memoized
+        // one-shot this batch would deliver two DirRemoveds. The
+        // counting probe pins the memoization itself (the probe
+        // answers once per DIRECTORY, not once per child — dropping
+        // the `probed` map reddens the call count) and the mixed
+        // batch (a living sibling directory beside the gone one)
+        // pins that each directory resolves independently.
+        let (sender, receiver) = mpsc::channel();
+        let dir = PathBuf::from("/repo");
+        let agents = dir.join("AGENTS.md");
+        let claude = dir.join("CLAUDE.md");
+        let living = PathBuf::from("/other");
+        let memo = living.join("MEMO.md");
+        let mut names: HashMap<PathBuf, BTreeSet<OsString>> = HashMap::new();
+        names.insert(
+            dir.clone(),
+            BTreeSet::from([OsString::from("AGENTS.md"), OsString::from("CLAUDE.md")]),
+        );
+        names.insert(living, BTreeSet::from([OsString::from("MEMO.md")]));
+        let dirs: WatchedDirs = Arc::new(Mutex::new(names));
+        let calls = std::cell::RefCell::new(0_usize);
+        dispatch_with_probe(
+            Ok(vec![
+                windows_child_removal(&agents),
+                windows_child_removal(&claude),
+                windows_child_removal(&memo),
+            ]),
+            &dirs,
+            &sender,
+            |parent| {
+                *calls.borrow_mut() += 1;
+                parent == dir.as_path()
+            },
+        );
+        assert_eq!(
+            *calls.borrow(),
+            2,
+            "the probe answers once per directory, not once per child"
+        );
+        assert_eq!(
+            receiver.try_recv(),
+            Ok(WatchEvent::DirRemoved(vec![agents, claude]))
+        );
+        assert_eq!(
+            receiver.try_recv(),
+            Ok(WatchEvent::Removed(memo)),
+            "the living sibling directory's child is the ordinary Removed"
+        );
+        assert_eq!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty),
+            "one gone directory is one DirRemoved, its whole payload"
+        );
+    }
+
     #[test]
     fn every_send_site_drops_delivery_to_a_dead_consumer_instead_of_panicking() {
         // The delivery contract is "while the consumer lives": a
@@ -1445,11 +1839,14 @@ mod tests {
         // error), which is exactly the crash SYS-010 forbids in
         // miniature. One dead consumer, then a batch through EVERY
         // send site: an ordinary Changed delivery, the overflow's
-        // trailing Backend, and a stream-error batch's Backend —
-        // each site's `let _` is its own code, so each must be
-        // pinned. The falsifiable form: re-introduce an expect() on
-        // any of the three sends and this test panics; reaching the
-        // end is the surviving behavior the module docs promise.
+        // trailing Backend, a stream-error batch's Backend, and —
+        // since D-641 — both arms of the deferred probe walk (the
+        // gone parent's DirRemoved, the living parent's ordinary
+        // Removed) — each site's `let _` is its own code, so each
+        // must be pinned. The falsifiable form: re-introduce an
+        // expect() on any of the five sends and this test panics;
+        // reaching the end is the surviving behavior the module
+        // docs promise.
         let (sender, receiver) = mpsc::channel();
         drop(receiver);
         let target = PathBuf::from("/repo/AGENTS.md");
@@ -1463,6 +1860,24 @@ mod tests {
             DebouncedEvent::new(Event::new(EventKind::Any).add_path(target), Instant::now());
         // The ordinary delivery and the overflow's Backend:
         dispatch(Ok(vec![rescan_event(), ordinary]), &dirs, &sender);
+        // The probe's gone arm (the DirRemoved of a deleted watched
+        // directory, D-641) and its alive arm (the ordinary Removed):
+        dispatch_with_probe(
+            Ok(vec![windows_child_removal(&PathBuf::from(
+                "/repo/AGENTS.md",
+            ))]),
+            &dirs,
+            &sender,
+            |_| true,
+        );
+        dispatch_with_probe(
+            Ok(vec![windows_child_removal(&PathBuf::from(
+                "/repo/AGENTS.md",
+            ))]),
+            &dirs,
+            &sender,
+            |_| false,
+        );
         // The stream-error batch's Backend:
         dispatch(Err(vec![stream_error()]), &dirs, &sender);
     }

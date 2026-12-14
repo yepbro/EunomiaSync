@@ -464,6 +464,13 @@ fn removing_the_watched_directory_delivers_dir_removed_with_its_watched_file() {
     // surfaces it as `WatchEvent::DirRemoved` carrying the watched
     // names that directory served, collected over D-581's two-second
     // window. Silence here (the pre-fix world) reddens the test.
+    // On Windows the same delivery is reached through D-641's
+    // translation: the backend emits no event of its own for the
+    // deleted directory, so the child file's own removal — the one
+    // event its stream carries — is probed against the parent's
+    // existence at flush time and normalized into this same
+    // `DirRemoved` (CI 49402372070's Windows leg was the red that
+    // closed it).
     let temp = tempfile::tempdir().expect("creating a temp directory must work");
     let dir = temp.path().join("root");
     let target = dir.join("AGENTS.md");

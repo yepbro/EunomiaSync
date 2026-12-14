@@ -103894,3 +103894,175 @@ P3 (the shell `Member` construction duplicates the store's private
 / reading 6; not taken. No fixes were required after round 2; the
 review phase is complete (two rounds on two different models) and the
 single amended task commit is final.
+
+### D-641 — CI 49402372070 service fix: the Windows directory-removal translation — a watched name's removal whose parent directory is gone at flush time becomes the same `DirRemoved` inotify delivers, through a cfg-gated existence probe, so T-695's contract holds on every platform — 2026-12-14
+
+Problem (CI run 49402372070, push `d6d0bec..e200526` — which includes
+the previous CI-fix e200526/D-637; branch `cifix-49402372070`, service
+commit outside the task window per the owner's ruling): the run is
+RED in exactly ONE real place. `test-matrix (windows-latest)`, "Rust
+tests", the `eunomia-fs` watcher suite, 24 passed / 1 failed:
+`removing_the_watched_directory_delivers_dir_removed_with_its_watched_file`
+panicked at `crates/eunomia-fs/tests/watcher.rs:477` —
+`left: [Removed("...\root\AGENTS.md")]`,
+`right: [DirRemoved(["...\root\AGENTS.md"])]` — green on every Linux
+leg. Everything the previous round repaired (D-637: the T-638 pin
+keys, the e2e root-offer stub) is green in this run, as are lint,
+deny, e2e, the ubuntu legs and the macOS test-matrix legs. Infra
+noise (NOT fixed, by the brief's ruling): the `package (macos-15)`
+leg is CANCELLED — the runner was reclaimed mid-job, no steps
+recorded (verified via the API: conclusion "cancelled") — runner
+infrastructure, to be verified gone by the next green run rather
+than silently ignored.
+
+Verified mechanism (rule 2, the run's own panic plus the installed
+sources): the failing test is T-695's integration probe (b8d9ea4,
+D-635) — remove the watched directory, expect exactly one
+`DirRemoved` naming the watched file it served. On Linux that is
+what the stack produces: the kernel's `IN_DELETE_SELF` arrives as
+the directory-level `EventKind::Remove` with the watched directory
+as the path, the debouncer's `push_remove_event` prunes the child
+queues (`notify-debouncer-full 0.7.0 src/lib.rs:495-496`,
+`queues.retain(|p, _| !p.starts_with(path) || p == path)`) and
+flushes the directory's own `Remove`, which the T-695 passthrough
+matches into `DirRemoved`. On Windows none of that machinery runs:
+ReadDirectoryChangesW completes the watch of a deleted directory
+with `ERROR_ACCESS_DENIED`, and notify 8.2.2's backend answers that
+by unwatching and returning — NO event, not even an `Err` batch
+(`src/windows.rs:367-374`) — while the directory's contents are
+deleted child by child, each a `FILE_ACTION_REMOVED` →
+`EventKind::Remove(RemoveKind::Any)` with the FILE's path
+(`src/windows.rs:465-469`, the run's `left` verbatim). So the
+Windows stream carries only the children's own removals; with no
+directory-level `Remove` ever arriving, the debouncer never prunes
+them, and the passthrough's precondition (a `Remove` whose path IS
+a watched directory key) never fires — the child removal sails
+through the name filter as the ordinary `Removed(file)`. D-635 had
+recorded the boundary honestly ("on Windows `DirRemoved` does not
+fire; a follow-up card for a Windows directory-removal signal is
+reported"), but the integration test was gated only against macOS,
+so the Windows leg pinned a contract the same task's reading had
+documented as unreached there. The reading also fixes the correct
+side by its own rejection list: it rejected re-emitting one ordinary
+`Removed` per watched name precisely because it "routes into a
+partial pass, and a partial pass runs no `set_files`" — the Windows
+delivery of today.
+
+Solution (the production side — the translation seam's whole
+point): `dispatch` now normalizes the Windows shape instead of
+documenting it away. The walk is split into two phases: under the
+map lock every event is decided into an ordered plan (`Planned`, no
+I/O inside the critical section — the module's standing rule, now
+actually load-bearing); after the lock drops the plan executes in
+batch order, and each deferred watched-name removal probes its
+PARENT directory's existence before its emission is picked. The
+probe is the platform fact, behind the cfg gate (rule 3):
+`watched_dir_is_gone` on Windows stats the directory (the two gone
+shapes mirroring the arm-side stat's classification in
+`NotifyBackend::watch` — a missing path, a non-directory standing
+where the directory was; an unproven failure answers "not gone",
+no evidence), and on the other platforms answers the constant "not
+gone" (their backends deliver the directory-level `Remove` the
+passthrough matches — nothing to probe, the delivery byte-identical
+to the pre-D-641 shape). The branch itself is platform-neutral and
+runs everywhere: a watched name's removal whose parent is gone at
+flush time becomes ONE `DirRemoved` naming every watched file that
+directory served (the flush-time map snapshot), the ordinary
+`Removed` otherwise — memoized per directory per batch, so several
+children of one deleted directory coalesce into the one signal (the
+parity of the debouncer's own child-queue pruning on the inotify
+side). The pre-existing passthrough stays first and unchanged: on
+Linux the debouncer delivers exactly that, and the deferred probe
+answers "not gone", so the Linux delivery is byte-identical and the
+existing integration battery is green untouched. `dispatch` keeps
+its signature as the production binding (the debouncer closure and
+the eight existing test call sites unchanged); the body lives on
+`dispatch_with_probe`, parameterized over the probe — the shape that
+makes the Windows path testable on every platform.
+
+Residual boundaries, honestly narrower than D-635's original but
+TWO, both Windows-only and both on the D-581 partial-skip/anchor
+path (the review round's P2-3 correction — the first draft of this
+entry overclaimed a single residual): (i) a directory deleted AND
+recreated inside the debounce window reads alive at flush time, so
+its children deliver ordinary `Removed` events (the in-window fast
+clone); (ii) a deletion whose flush batch carries NO watched-name
+removal leaves nothing to probe — the watched file's own removal
+flushed in an earlier batch while the parent still lived, or the
+names absent from the directory at deletion — and the backend's
+unwatch is silent, so no event of any kind arrives (the pre-T-695
+shape, unreachable from the dispatch layer without polling; a
+follow-up for the board). A directory still gone at flush (the
+test's shape, and a clone that lands after the flush) now delivers
+the signal and heals like Linux. The docs that carried D-635's
+boundary are updated in the same diff (rule 11):
+`WatchEvent::DirRemoved`'s doc, the watcher module docs' Events
+section, the `dispatch`/probe/planned docs, `file_watch/mod.rs`'s
+whole-directory and platform-reach paragraphs, manual-smoke entry
+21's boundary and fast-clone-arm heading, and — no longer frozen,
+T-638 having landed at `d6d0bec`, an ancestor — ARCHITECTURE.md's
+watcher paragraph, which still claimed the signal was an INBOX
+follow-up.
+
+Falsifiability (rule 4, no Windows machine): three synthetic unit
+tests in `watcher::tests` drive the EXACT Windows event shape
+(`Remove(Any)` with the FILE's path, `src/windows.rs:465-469`)
+through the real translation code path (`dispatch_with_probe`) with
+synthetic probe answers. `a_child_removal_under_a_gone_directory_
+becomes_dir_removed` (probe "gone") pins the CI failure's own
+left/right; `a_child_removal_under_a_living_directory_stays_removed`
+(probe "alive") pins the no-over-fire side — also the non-Windows
+parity guard, since the production twin answers "not gone" there on
+every removal; `two_child_removals_of_one_gone_directory_deliver_
+one_dir_removed` pins the coalescing. Verified by mutation:
+disabling the translation branch (`if false && matches!(...)`)
+reddens the gone-parent and coalescing pins with the run's own
+shapes (`left: Ok(Removed("/repo/AGENTS.md"))` /
+`right: Ok(DirRemoved([...]))`), the living-parent pin correctly
+staying green (it pins the opposite direction); restored, all three
+green. The dead-consumer pin now drives both probe arms' send sites
+(five send sites total). The REAL Windows runner is the final
+oracle: the next CI run's `test-matrix (windows-latest)` leg
+verifies the production stat path — that run closes this entry.
+
+Follow-ups reported to the orchestrator (board cards are the
+orchestrator's to touch): (a) D-635's "Windows directory-removal
+signal" follow-up card is closed in substance by this fix — the
+signal now fires on Windows; the card can be closed or annotated
+with D-641, its surviving gap being the two residuals above (the
+in-window recreation and the no-child-event silent unwatch). (b)
+The `package (macos-15)` cancelled leg is infra noise, verified by
+the next green run.
+
+Review: round 1 on `opencode-go/deepseek-v4.1-flash`, report
+`.opencode/review/cifix-49402372070-r1-report.md` — APPROVE-WITH-
+FIXES, 0×P0/P1, 3×P2, 3×P3, all six taken. P2-1: manual-smoke
+entry 21's fast-clone-arm heading still said "Windows does not emit
+the signal" — rewritten to the D-641 residual. P2-2: ARCHITECTURE.md
+still said the whole-directory deletion "delivers no event ... wait
+on the watcher crate's own dir-removal signal (a follow-up card in
+the board's INBOX)" — stale since T-695 and unfrozen since T-638
+landed at `d6d0bec`, an ancestor; rewritten to the signal's
+mechanics with both Windows residuals. P2-3: the residual claim
+itself overclaimed — the translation fires only when a watched-name
+removal is IN the flush batch, so a Windows deletion carrying no
+such event (the file's own removal flushed earlier, or the names
+absent at deletion) still delivers nothing; both residuals now
+stated at every doc site. P3-1: the non-Windows twin's doc said
+"one recorded item ... per directory per batch" — reworded (one
+item per removal event, the probe CALL memoized per directory).
+P3-2: the memoization was unpinned — the coalescing test now counts
+probe calls through a `RefCell` counter (a mixed batch of two
+directories → two calls) and pins the living sibling directory's
+ordinary `Removed` beside the gone directory's `DirRemoved`. P3-3:
+the Windows twin duplicated the arm-side stat's gone
+classification — extracted into the platform-neutral
+`dir_absent_by_stat`, now read by BOTH `NotifyBackend::watch` and
+the Windows probe, and pinned over real temp paths on every
+platform (missing → gone, a file standing in → gone, a live
+directory → not gone); the Windows twin is now only the cfg-gated
+binding of the probe to that tested helper. The mutation
+verification was re-run after the fixes: the translation-branch
+mutation still reddens the gone-parent and coalescing pins with the
+run's own shapes, and the memo mutation (dropping the `probed` map)
+reddens the new call-count assertion; restored, both green.
