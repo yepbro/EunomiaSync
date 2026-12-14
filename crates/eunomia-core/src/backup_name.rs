@@ -179,6 +179,17 @@ const SLUG_MAX: usize = 40;
 /// fallback is the spec's own common noun, no user bytes).
 const SLUG_FALLBACK: &str = "project";
 
+/// The length of the `hash8` short id a backup file name carries:
+/// BKP-010's first-8 truncation of the SHA-256 hex (see the module
+/// docs, "`hash8`").
+const HASH8_LEN: usize = 8;
+
+/// The exact length of the canonical SHA-256 spelling: 64 ASCII
+/// lowercase hexadecimal characters — the rendering DB-020 fixes
+/// for the build hash and every backup rule compares (see the
+/// module docs, "`hash8`").
+const SHA256_HEX_LEN: usize = 64;
+
 /// The UTC time a backup name stamps (spec §7.6 BKP-001:
 /// `<UTC YYYYMMDDTHHMMSSmmmZ>`).
 ///
@@ -557,13 +568,12 @@ pub fn export_suggested_name(backup_path: &str) -> Result<String, BackupNameErro
 
     // The directory component: the builders' charset only — a dot is
     // unrepresentable, so a whole `..` component cannot ride in and
-    // the layout cannot climb out of the backups tree it names.
+    // the layout cannot climb out of the backups tree it names. The
+    // walk is the shared [`is_path_safe_name`] body (the same
+    // alphabet `validate_project_id` gates the ID parameter with);
+    // the refusal maps to the layout class, not the ID class.
     let directory = components[1];
-    if directory.is_empty()
-        || !directory
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-    {
+    if !is_path_safe_name(directory) {
         return Err(refuse());
     }
 
@@ -817,14 +827,28 @@ pub fn backup_os_path(data_dir: &Path, backup_path: &str) -> Result<PathBuf, Bac
 /// all read this constant.
 pub const BACKUPS_LAYOUT_ROOT: &str = "backups";
 
-/// The `hash8` segment of a copy's file name: exactly 8 ASCII
-/// lowercase hexadecimal characters — the truncation shape
-/// [`hash8_of`] produces.
-fn is_hash8(segment: &str) -> bool {
-    segment.len() == 8
-        && segment
+/// The lowercase-hex shape of fixed length: exactly `len` ASCII
+/// LOWERCASE hexadecimal characters — the one spelling every hex
+/// value in a backup name is held to (DB-020's rendering). The two
+/// gates that test it — [`hash8_of`] (the full 64-character digest
+/// a caller supplies, [`SHA256_HEX_LEN`]) and [`is_hash8`] (the
+/// `hash8` segment a stored file name spells, [`HASH8_LEN`]) —
+/// share this one body; each keeps its own boundary and error
+/// mapping at its call site.
+fn is_lowercase_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+/// The `hash8` segment of a copy's file name: exactly [`HASH8_LEN`]
+/// ASCII lowercase hexadecimal characters — the truncation shape
+/// [`hash8_of`] produces, re-checked at the grammar's own gate
+/// ([`export_suggested_name`]) over the alphabet it shares with
+/// [`is_lowercase_hex`].
+fn is_hash8(segment: &str) -> bool {
+    is_lowercase_hex(segment, HASH8_LEN)
 }
 
 /// The `<UTC YYYYMMDDTHHMMSSmmmZ>` segment of a copy's file name: 19
@@ -839,6 +863,24 @@ fn is_utc_stamp(segment: &str) -> bool {
         && bytes[9..18].iter().all(u8::is_ascii_digit)
 }
 
+/// The path-safe name charset, shared by both gates that admit a
+/// whole name into a backup path component: non-empty, every byte
+/// in `[0-9A-Za-z_-]` (BKP-001's ID shape — the store's UUIDv7
+/// TEXT, upper case included, and the builders' directory half).
+/// The four allowed ASCII classes cannot spell a separator, a `.`,
+/// a NUL or a space — so `..` and every escape stay
+/// unrepresentable, on any platform. The two gates —
+/// [`validate_project_id`] (the builders' ID parameter) and
+/// [`export_suggested_name`]'s directory component (a parsed
+/// stored cell) — share this one body; each keeps its own boundary
+/// and error mapping at its call site.
+fn is_path_safe_name(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 /// Gates the project ID: non-empty, every byte in `[0-9A-Za-z_-]`.
 ///
 /// Bytes, not chars, on purpose: any non-ASCII code point fails (a
@@ -847,13 +889,13 @@ fn is_utc_stamp(segment: &str) -> bool {
 /// space — so `..` and every separator stay unrepresentable in a
 /// joined path. BKP-001's ids (the store's UUIDv7 TEXT) always
 /// pass; anything else is data this module refuses, not an
-/// invariant it trusts.
+/// invariant it trusts. The charset walk itself is the shared
+/// [`is_path_safe_name`] body ([`export_suggested_name`]'s
+/// directory gate reads the same alphabet); this wrapper is the
+/// builders' gate — it maps the refusal to
+/// [`BackupNameError::UnsafeProjectId`].
 fn validate_project_id(id: &str) -> Result<(), BackupNameError> {
-    let safe = !id.is_empty()
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
-    if safe {
+    if is_path_safe_name(id) {
         Ok(())
     } else {
         Err(BackupNameError::UnsafeProjectId)
@@ -891,16 +933,16 @@ fn utc_stamp(time: BackupTime) -> String {
     format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}{millisecond:03}Z")
 }
 
-/// The `hash8` of BKP-001's template: the first 8 characters of the
-/// 64-character lowercase-hex SHA-256 (see the module docs), or the
-/// typed refusal if the digest is not that shape.
+/// The `hash8` of BKP-001's template: the first [`HASH8_LEN`]
+/// characters of the 64-character lowercase-hex SHA-256 (see the
+/// module docs), or the typed refusal if the digest is not that
+/// shape. The shape test is the shared [`is_lowercase_hex`] body at
+/// [`SHA256_HEX_LEN`] — the same alphabet [`is_hash8`] re-checks a
+/// stored segment against; the truncation cut and the
+/// [`BackupNameError::InvalidSha256`] mapping stay at this gate.
 fn hash8_of(sha256_hex: &str) -> Result<&str, BackupNameError> {
-    let is_canonical = sha256_hex.len() == 64
-        && sha256_hex
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase());
-    if is_canonical {
-        Ok(&sha256_hex[..8])
+    if is_lowercase_hex(sha256_hex, SHA256_HEX_LEN) {
+        Ok(&sha256_hex[..HASH8_LEN])
     } else {
         Err(BackupNameError::InvalidSha256)
     }

@@ -98967,3 +98967,89 @@ and every place that names a version family (`channel`, a missing
 `rust-version`, `@stable` action refs) participates in the drift
 together; pin all of them or the pin is partial, and the spec row
 describing the mechanism moves in the same commit (rule 11).
+
+### D-618 — T-666: backup_name carried four local spellings of two validation classes (the D-547 hex/charset reading) — they consolidate into one length-parameterized lowercase-hex predicate and one path-safe-charset predicate — 2026-12-13
+
+Problem: `crates/eunomia-core/src/backup_name.rs` spelled two close
+validation classes four times over (the D-547 audit reading 6, "The
+hex/charset predicate pairs are NOT consolidated" — the recorded
+posture, accepted as the T-614 follow-up and taken as T-666): the
+HEX pair — `is_hash8` (the export grammar's segment gate, length 8)
+and `hash8_of` (the builders' digest gate, length 64) — each carried
+its own copy of the alphabet test
+(`is_ascii_hexdigit() && !is_ascii_uppercase()`) next to its own
+length literal; the CHARSET pair — `validate_project_id` (the
+builders' ID gate) and the directory-component check inlined in
+`export_suggested_name` — each carried its own copy of the
+`[0-9A-Za-z_-]` byte walk next to its own emptiness check. Two
+spellings of one rule can drift apart silently: an alphabet or a
+length tightened at one gate and not the other forks the grammar the
+module documents as one.
+
+Readings (rule 1, decided before code):
+
+- (A) CHOSEN — one parameterized predicate per class, the named gates
+  kept: a `is_lowercase_hex(value, len)` body parameterized by
+  length, with the fixed lengths lifted to named constants
+  (`HASH8_LEN = 8`, `SHA256_HEX_LEN = 64`), and a
+  `is_path_safe_name(value)` body for the charset class (no
+  parameter needed — both sites want non-empty plus the same
+  alphabet). `is_hash8`, `hash8_of` and `validate_project_id` remain
+  as the named gates: each names the boundary it guards and owns its
+  error mapping, which the shared body does not carry.
+- (B) REJECTED — inline the parameterized calls with bare literals at
+  all four sites: loses the named gates and re-scatters the lengths
+  the card requires as constants.
+- (C) REJECTED — a higher-order helper taking the alphabet as a
+  closure: the two classes' bodies differ structurally
+  (length-plus-alphabet vs emptiness-plus-alphabet), the charsets
+  are fixed module facts SEC-006's story names verbatim, and a
+  closure spelling hides them behind an indirection for no reuse.
+
+Same-class verification (the pairs really are one class each): both
+hex gates test exactly "ASCII lowercase hexadecimal, exactly N
+characters"; both charset gates test exactly "non-empty, every byte
+in `[0-9A-Za-z_-]`". The meaningful differences stay outside the
+shared bodies, at the call sites: which boundary each gate guards (a
+parsed stored-cell segment vs a caller-supplied digest parameter; an
+input project ID vs a parsed layout component) and which error each
+maps to (`NotABackupLayout` vs `InvalidSha256`/`UnsafeProjectId`).
+The file-component charset `[0-9A-Za-z._-]` is a DIFFERENT class
+(it carries the dot, so a whole `..` component is representable and
+the dotlessness argument does not transfer) and keeps its own
+spelling — out of scope per the card, as are `is_utc_stamp`, the
+slug cleaning, and every dictionary outside this module.
+
+Tests: no new tests — the existing in-crate battery already pins
+both consumers of both pairs through the public API (the digest
+refusal arms' length/case/charset split; the uppercase and 7-hex
+export cells; the unsafe-ID arms; the dir-climb and empty-dir cells;
+and the builder-output round trip, which pins the `_`/`-` alphabet
+on the export side — the builder's `id__slug` directories are the
+only underscore-bearing cells the grammar accepts). Verified by
+three mutations, each red on BOTH consumers of its pair, then
+restored green: dropping the lowercase exclusion reds
+`digests_that_are_not_64_lowercase_hex_are_refused` and
+`cells_that_are_not_the_layout_are_refused_not_guessed` (the
+uppercase arms); dropping the length check reds the same pair (the
+digest test on the empty arm — the empty digest passes the
+length-dropped alphabet test and the `[..8]` truncation then panics,
+the short/over-long arms sitting later in the array — and the export
+test on the 7-hex cell); admitting `.` to the charset body reds
+`unsafe_ids_are_refused_with_the_typed_error` (the `..` arm — first
+in the array to pass the mutated alphabet — not `a.b`, which the
+order never reaches) and
+`cells_that_are_not_the_layout_are_refused_not_guessed`
+(`backups/../…`, `backups/dir../…`).
+
+Solution: reading (A) lands in `backup_name.rs` in one commit;
+behavior unchanged (fmt, clippy `-D warnings`, nextest, doc-tests,
+cargo-deny and prettier all green on the pinned toolchain).
+
+Lesson (the class): a module that documents a safety property ("this
+charset cannot spell a separator, a `..`, a NUL or a space") owns ONE
+body per property — every local re-spelling of the same test is a
+second copy of the claim that can drift; consolidate the body, keep
+the gate names so the boundaries stay named, and lift every magic
+length the property fixes into a named constant next to the body
+that checks it.
