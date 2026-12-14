@@ -6,7 +6,9 @@
 //! copy's size and SHA-256 before it counts (BKP-010) — and record
 //! each copy in `backup_records` through the new
 //! [`eunomia_store::backup_records`] writer. Any error aborts the
-//! whole run before a single target byte moves.
+//! whole run before a single target byte moves — with one ruled
+//! exception (T-640/D-629): a target deleted between preflight and
+//! its copy is the creation case, not an abort (below).
 //!
 //! **Who gets a copy (§9.4 phase 2 step 1's two conditions).** "For
 //! each project that will be written and whose target file exists":
@@ -20,6 +22,26 @@
 //! record and no abort-adjacent work at all — the run continues
 //! (§9.4's pipeline has no step for "nothing to back up" because
 //! zero copies cannot fail).
+//!
+//! **The vanished target (T-640/D-629).** Eligibility above is
+//! phase 1's fact, frozen at preflight; the file can still vanish
+//! between that read and this phase's copy (an editor saves by
+//! rename, `git` cleans the tree). The fs operation answers that as
+//! [`BackupError::SourceFailed`] with an `io::ErrorKind::NotFound`
+//! origin — the entry gate's stat or the one open found nothing
+//! there ([`source_vanished`]). That one refusal class is the
+//! creation case: the copy loop moves on with no copy, no record and
+//! no journal entry for the project (nothing was copied to record),
+//! exactly as a project whose target never existed was always
+//! treated. The vanished project still reaches phase 3 on its
+//! phase-1 plan — a whole-file write creates the file; a scheme-B
+//! splice recreates it from the snapshot (D-242's accepted mid-run
+//! deletion outcome, now independent of which side of the copy the
+//! deletion landed on). Every other refusal keeps the abort below
+//! byte-identical: `SourceFailed` of any other kind (permission
+//! denied included), `CopyFailed` — a `NotFound` there is a
+//! backup-side failure, never the target — `VerifyFailed`,
+//! `SourceNotFile`, and the name/folder classes.
 //!
 //! **Dedup rides the store's lookup (BKP-010) — and writes no row.**
 //! Before each copy the phase's one read transaction asks
@@ -70,7 +92,8 @@
 //!    pattern — the fault points of spec 15.1 T-F1 live behind the fs
 //!    crate's own `fault-injection` feature, which release builds
 //!    never enable, so the app layer's seam is the honest injector).
-//!    The loop stops at the FIRST error and keeps what it made.
+//!    The loop stops at the first error that is not the
+//!    vanished-target case (the module docs) and keeps what it made.
 //! 3. ONE write transaction: every CREATED copy's record lands `ok`
 //!    (§9.4 phase 2 step 1: "add a record to `backup_records`"; the
 //!    BKP-010 check already passed inside the fs operation), with one
@@ -87,7 +110,7 @@
 //!    created; the existing row already documents the pair).
 //!
 //! **The abort path (§9.4 phase 2 step 2, BKP-005/009).** Any copy or
-//! verify error:
+//! verify error other than the vanished-target case above:
 //!
 //! * the copies THIS run created are physically deleted first — on
 //!   the blocking pool, `NotFound` already converged (D-091's
@@ -259,10 +282,12 @@ struct NewRecordInput {
 /// phase 1's ready verdicts), the copy
 /// loop on the blocking pool through the injected `backup`
 /// operation, and one write transaction for the records — or, on any
-/// copy error, the §9.4 phase 2 step 2 abort (delete this run's
-/// copies, one transaction writing the `discarded` history, the
-/// aborted run and the per-project reset, then the typed
-/// `E_BACKUP_FAILED` envelope).
+/// copy error other than the vanished-target case (the module docs:
+/// `SourceFailed` with `NotFound` continues the loop with no copy
+/// and no record for that project, T-640/D-629), the §9.4 phase 2
+/// step 2 abort (delete this run's copies, one transaction writing
+/// the `discarded` history, the aborted run and the per-project
+/// reset, then the typed `E_BACKUP_FAILED` envelope).
 ///
 /// `data_dir` is the app's data directory (the §5.5 tree's root —
 /// production passes the managed `DataRoot`'s path; the tests point
@@ -291,7 +316,9 @@ struct NewRecordInput {
 ///
 /// - The typed `E_BACKUP_FAILED` envelope (BKP-005's fields in
 ///   `details`) after the run row went `aborted` and the rows were
-///   reset — §9.4 phase 2 step 2.
+///   reset — §9.4 phase 2 step 2, minus the vanished-target case
+///   the module docs carve out (T-640/D-629: a `SourceFailed` over
+///   `NotFound` continues the run with no copy for that project).
 /// - The classified store errors of the transactions (a failed
 ///   transaction leaves the run row `running` — the crash-recovery
 ///   rule's case; the copies such a failure orphaned are deleted
@@ -633,7 +660,11 @@ where
 
 /// The copy loop: one `backup` call per eligible project, in
 /// `sort_order`, stopping at the first error and keeping what it
-/// made — the input of whichever write transaction follows.
+/// made — the input of whichever write transaction follows. The one
+/// refusal that does not stop the loop is the vanished target
+/// ([`source_vanished`], T-640/D-629): that project contributes no
+/// [`NewRecordInput`] and the pass moves to the next fact — the
+/// creation case, with phase 3 writing the file from the plan.
 ///
 /// The dedup input is honest about the disk, not just the record
 /// (BKP-005's "no forced write without a backup"): a pair whose
@@ -738,6 +769,13 @@ where
                                 copy_path: Some(copy.path.clone()),
                             });
                         }
+                        Err(error) if source_vanished(&error) => {
+                            // The source vanished between the dedup
+                            // decision and this fallback copy
+                            // (T-640/D-629): the creation case — no
+                            // record input, and the pass moves on to
+                            // the next fact.
+                        }
                         Err(error) => {
                             return CopyPass::Failed {
                                 error,
@@ -747,6 +785,15 @@ where
                         }
                     }
                 }
+            }
+            Err(error) if source_vanished(&error) => {
+                // The target vanished between phase 1's read and
+                // this copy (T-640/D-629, the owner's ruling): the
+                // creation case. No copy was made, so no record
+                // input and no journal entry may claim one — the
+                // loop moves on, and phase 3 writes the file from
+                // the phase-1 plan exactly as it writes a target
+                // that never existed.
             }
             Err(error) => {
                 return CopyPass::Failed {
@@ -841,6 +888,26 @@ fn remove_copy_with(
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
         other => other,
     })
+}
+
+/// The vanished-target refusal (T-640/D-629, the owner's ruling):
+/// the backup operation's `SourceFailed` over an `io::Error` of kind
+/// `NotFound` — the source path was not there when the snapshot
+/// looked (the entry gate's stat and the one open are its realistic
+/// sites; the held handle makes a later disappearance a copy of the
+/// snapshot's inode, not this refusal). Phase 2 reads it as the
+/// creation case: nothing exists to back up, so the project owes no
+/// copy and the run continues. Every other refusal — a
+/// `SourceFailed` of any other kind, and every other variant
+/// whatever its OS kind — keeps the abort path: a `NotFound` inside
+/// `CopyFailed` is a backup-side failure (the data directory, the
+/// copy path), never the target's absence.
+fn source_vanished(error: &BackupError) -> bool {
+    matches!(
+        error,
+        BackupError::SourceFailed { source, .. }
+            if source.kind() == std::io::ErrorKind::NotFound
+    )
 }
 
 /// The partial bytes a FAILED copy left behind and could not remove
@@ -1201,6 +1268,80 @@ mod tests {
                     "a resolved target path is not valid UTF-8 — the stored \
                      project path and the file name are UTF-8 by construction"
                 )
+            );
+        }
+    }
+
+    /// The vanished-target classifier (T-640/D-629): exactly one
+    /// refusal class reads as the creation case — `SourceFailed`
+    /// over a `NotFound` origin. Every neighbour stays an abort:
+    /// another OS kind on the same variant (permission denied), the
+    /// same `NotFound` kind on a backup-side variant (a `CopyFailed`
+    /// is the data directory's failure, never the target's), the
+    /// no-OS-fact variant, and a verification refusal whose unreadable
+    /// copy happens to answer `NotFound`. The oracle is the ruling's
+    /// own class pair, spelled as literals — widening the classifier
+    /// to every `SourceFailed` (or narrowing it to nothing) reddens
+    /// exactly the rows it touches.
+    #[test]
+    fn only_a_not_found_source_failure_reads_as_vanished() {
+        use eunomia_fs::backup::{VerifyFailed, VerifyMismatch};
+
+        let io = |kind: std::io::ErrorKind| std::io::Error::new(kind, "test fixture");
+        let source_path = || PathBuf::from("/r/AGENTS.md");
+        for (error, vanished) in [
+            (
+                BackupError::SourceFailed {
+                    path: source_path(),
+                    source: io(std::io::ErrorKind::NotFound),
+                },
+                true,
+            ),
+            (
+                BackupError::SourceFailed {
+                    path: source_path(),
+                    source: io(std::io::ErrorKind::PermissionDenied),
+                },
+                false,
+            ),
+            (
+                BackupError::CopyFailed {
+                    path: PathBuf::from("/data/backups/p/x.bak"),
+                    source: io(std::io::ErrorKind::NotFound),
+                    cleanup: None,
+                },
+                false,
+            ),
+            (
+                BackupError::FolderCreateFailed {
+                    path: PathBuf::from("/data/backups"),
+                    source: io(std::io::ErrorKind::NotFound),
+                },
+                false,
+            ),
+            (
+                BackupError::SourceNotFile {
+                    path: source_path(),
+                },
+                false,
+            ),
+            (
+                BackupError::VerifyFailed(VerifyFailed {
+                    path: PathBuf::from("/data/backups/p/x.bak"),
+                    expected_size: 3,
+                    expected_sha256_hex: "abc".to_owned(),
+                    mismatch: VerifyMismatch::Unreadable {
+                        source: io(std::io::ErrorKind::NotFound),
+                    },
+                    cleanup: None,
+                }),
+                false,
+            ),
+        ] {
+            assert_eq!(
+                source_vanished(&error),
+                vanished,
+                "error={error:?} must read vanished={vanished}"
             );
         }
     }

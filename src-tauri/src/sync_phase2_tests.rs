@@ -50,6 +50,13 @@
 //!   creation case), an `unchanged` project and a `skipped` project
 //!   get no copy, no record and no folder — and a run with NOTHING to
 //!   back up performs no copy at all and continues.
+//! * the vanished target (T-640/D-629): a target deleted between
+//!   preflight and its copy rides phase 2 as the creation case — no
+//!   copy, no record, no abort, phase 3 writes the file from the
+//!   plan — at BOTH apply sites (the initial copy, and the
+//!   digest-free re-copy a vanished dedup record starts), while a
+//!   `SourceFailed` of any other kind (permission denied) still
+//!   aborts the run `E_BACKUP_FAILED`;
 #![allow(clippy::print_stderr)] // test skip-notices and benchmark timings print deliberately
 
 use std::fs;
@@ -63,6 +70,7 @@ use tauri::test::{mock_builder, mock_context, noop_assets};
 
 use eunomia_core::backup_name::{BackupTime, backup_dir_name, backup_relative_path};
 use eunomia_core::creation_marker::MarkerTime;
+use eunomia_core::marker_clock::MarkerClock;
 use eunomia_core::project::{BaseName as CoreBaseName, ProjectId, Scheme as CoreScheme};
 use eunomia_fs::backup::{
     BackupError, BackupOutcome, BackupTarget, VerifyFailed, VerifyMismatch, backup_target_file,
@@ -374,6 +382,38 @@ fn run_phase2(
         fixed_now(),
         jiff::Timestamp::now,
     ))
+}
+
+/// The write phase's marker line at this suite's fixed instant
+/// (2026-11-21T10:30:00.123Z is 11:30:00 in Prague, +01:00 — the
+/// phase-3 suite's literal, the same instant this suite fixes):
+/// the byte-exact expectation for the files the phase-3 drives
+/// below write.
+const WRITE_MARKER_LINE: &str =
+    "<!-- Created by EunomiaSync 2026-11-21 11:30:00 Europe/Prague +01:00 -->";
+
+/// The run's fixed marker clock for the phase-3 drives below.
+fn fixed_marker_clock() -> MarkerClock {
+    MarkerClock::from_instant(
+        fixed_now(),
+        jiff::tz::TimeZone::get("Europe/Prague").expect("Europe/Prague is in the tzdb"),
+    )
+}
+
+/// Drives phase 3 with the REAL §9.5 operation and the fixed clock
+/// over a local write gate (the phase-3 suite manages its gate on
+/// the mock app; here the gate is a plain local the phase borrows).
+fn run_phase3(app: &tauri::App<tauri::test::MockRuntime>, phase1: &Phase1Outcome) {
+    let gate = crate::sync::state::SyncWriteGate::new();
+    tauri::async_runtime::block_on(crate::sync::phase3::run(
+        &database_of(app),
+        &gate,
+        phase1,
+        eunomia_fs::atomic::write_target_file_anchored,
+        fixed_marker_clock,
+        fixed_now(),
+    ))
+    .expect("phase 3 must succeed over the healthy fixtures");
 }
 
 /// A stateful injected copy operation: delegates to the REAL
@@ -2315,5 +2355,469 @@ fn a_copy_vanishing_inside_the_hash_window_is_made_fresh() {
         vec![temp.path().join(&records[0].backup_path)],
         "exactly the fresh copy exists (the vanished one is gone), \
          where the row says"
+    );
+}
+
+// ---- the vanished target (T-640/D-629) ----------------------------------
+
+/// The owner's ruling (option a) over a real deletion between a
+/// real phase 1 and phase 2: the middle project's target is removed
+/// after preflight froze its existence fact. Phase 2 must treat it
+/// as the creation case — no copy, no record, no journal entry, no
+/// abort — while the projects before AND after it are backed up
+/// normally, and phase 3 then writes all three files, the vanished
+/// one recreated byte-for-byte as a creation. An implementation
+/// that aborts on any copy error reddens this on the phase-2 `Ok` —
+/// the card's acceptance pin.
+#[test]
+fn a_target_deleted_between_preflight_and_backup_is_a_creation_not_an_abort() {
+    let (temp, app, repos) = phase2_app();
+    let (first, first_repo) = seed_repo_project(
+        &app,
+        &repos,
+        1,
+        eunomia_store::settings::Scheme::A,
+        BaseName::AgentsMd,
+    );
+    let (second, second_repo) = seed_repo_project(
+        &app,
+        &repos,
+        2,
+        eunomia_store::settings::Scheme::A,
+        BaseName::AgentsMd,
+    );
+    let (third, third_repo) = seed_repo_project(
+        &app,
+        &repos,
+        3,
+        eunomia_store::settings::Scheme::C,
+        BaseName::ClaudeMd,
+    );
+    seed_assigned_instruction(&app, &first, "First build.");
+    seed_assigned_instruction(&app, &second, "Second build.");
+    seed_assigned_instruction(&app, &third, "Third build.");
+    let first_target = first_repo.join("AGENTS.md");
+    let second_target = second_repo.join("AGENTS.md");
+    let third_target = third_repo.join("CLAUDE.project.md");
+    fs::write(&first_target, b"stale first\n").expect("writing the fixture must work");
+    fs::write(&second_target, b"stale second\n").expect("writing the fixture must work");
+    fs::write(&third_target, b"stale third\n").expect("writing the fixture must work");
+
+    let phase1 = preflight_ok(&app);
+    // The deletion the card names: editor/`git` removes the middle
+    // target between preflight and its backup copy.
+    fs::remove_file(&second_target).expect("deleting the fixture target must work");
+
+    run_phase2(&app, &phase1, temp.path())
+        .expect("a vanished target is a creation case, not an abort (D-629)");
+
+    // The records: exactly the two surviving projects', both `ok` —
+    // the vanished project holds no record (there is no copy to
+    // record), and both neighbours landed despite the gap before
+    // them in the loop.
+    let records = records_of(&app, &phase1.run_id);
+    let mut recorded: Vec<&str> = records
+        .iter()
+        .map(|record| record.project_id.as_str())
+        .collect();
+    recorded.sort_unstable();
+    let mut expected = vec![first.as_str(), third.as_str()];
+    expected.sort_unstable();
+    assert_eq!(
+        recorded, expected,
+        "only the surviving projects hold backup records"
+    );
+    assert!(
+        records.iter().all(|record| record.status == "ok"),
+        "both surviving records are `ok`"
+    );
+    assert_eq!(every_copy(temp.path()).len(), 2, "exactly two copies exist");
+
+    // The journal tells the same truth: one `backup.created` per
+    // surviving copy, no abort entry anywhere in the run.
+    let journal = journal_of(&app, &phase1.run_id);
+    let creations: Vec<Option<&str>> = journal
+        .iter()
+        .filter(|entry| entry.action == eunomia_store::action_log::Action::BackupCreated)
+        .map(|entry| entry.project_id.as_deref())
+        .collect();
+    assert_eq!(creations.len(), 2, "one creation entry per surviving copy");
+    assert!(
+        creations.contains(&Some(first.as_str())) && creations.contains(&Some(third.as_str())),
+        "the creation entries name the surviving projects: {creations:?}"
+    );
+    assert!(
+        !journal
+            .iter()
+            .any(|entry| entry.action == eunomia_store::action_log::Action::SyncRunAborted),
+        "no abort entry: the run continued"
+    );
+
+    // The run row and its verdicts: phase 2 wrote no verdict of its
+    // own — still running, every project `not_started`, exactly as
+    // after a healthy phase 2.
+    assert_eq!(
+        run_row_of(&app, &phase1.run_id).status,
+        SyncRunStatus::Running
+    );
+    for row in run_rows_of(&app, &phase1.run_id) {
+        assert_eq!(row.status, SyncRunProjectStatus::NotStarted);
+    }
+
+    // Phase 3 writes all three: the survivors their new builds, the
+    // vanished target recreated byte-for-byte as the creation case
+    // writes it (ALG-030 around the run's marker).
+    run_phase3(&app, &phase1);
+    for row in run_rows_of(&app, &phase1.run_id) {
+        assert_eq!(
+            row.status,
+            SyncRunProjectStatus::Written,
+            "every project of the run finished written"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(&second_target).expect("reading the recreated target must work"),
+        format!("Second build.\n\n{WRITE_MARKER_LINE}\n"),
+        "the vanished target is recreated as a clean creation"
+    );
+    assert_eq!(
+        fs::read_to_string(&first_target).expect("reading the first target must work"),
+        format!("First build.\n\n{WRITE_MARKER_LINE}\n")
+    );
+    assert_eq!(
+        fs::read_to_string(&third_target).expect("reading the third target must work"),
+        format!("Third build.\n\n{WRITE_MARKER_LINE}\n")
+    );
+}
+
+/// The scheme-B twin of the ruling (D-629 reading C): a B target
+/// deleted between preflight and backup is recreated by phase 3's
+/// splice from the phase-1 snapshot — the outside text preserved,
+/// the old managed text replaced by the new build — while the other
+/// project is backed up and written normally. A scheme-conditional
+/// implementation (abort, or skip, for B) reddens this: the file
+/// would not come back spliced.
+#[test]
+fn a_scheme_b_target_deleted_between_phases_is_recreated_from_the_snapshot() {
+    let (temp, app, repos) = phase2_app();
+    let (b_project, b_repo) = seed_repo_project(
+        &app,
+        &repos,
+        1,
+        eunomia_store::settings::Scheme::B,
+        BaseName::AgentsMd,
+    );
+    let (other, other_repo) = seed_repo_project(
+        &app,
+        &repos,
+        2,
+        eunomia_store::settings::Scheme::A,
+        BaseName::AgentsMd,
+    );
+    seed_assigned_instruction(&app, &b_project, "Be brief.");
+    seed_assigned_instruction(&app, &other, "Second build.");
+    let b_target = b_repo.join("AGENTS.md");
+    let other_target = other_repo.join("AGENTS.md");
+    fs::write(
+        &b_target,
+        "Intro.\n<!-- EUNOMIASYNC:BEGIN -->\nOld managed.\n<!-- EUNOMIASYNC:END -->\nTail.\n",
+    )
+    .expect("writing the fixture must work");
+    fs::write(&other_target, b"stale other\n").expect("writing the fixture must work");
+
+    let phase1 = preflight_ok(&app);
+    fs::remove_file(&b_target).expect("deleting the fixture target must work");
+
+    run_phase2(&app, &phase1, temp.path())
+        .expect("a vanished scheme-B target is a creation case, not an abort (D-629)");
+
+    let records = records_of(&app, &phase1.run_id);
+    assert_eq!(
+        records.len(),
+        1,
+        "only the surviving project holds a record"
+    );
+    assert_eq!(records[0].project_id, other);
+    assert_eq!(records[0].status, "ok");
+    assert_eq!(
+        run_row_of(&app, &phase1.run_id).status,
+        SyncRunStatus::Running
+    );
+
+    run_phase3(&app, &phase1);
+    for row in run_rows_of(&app, &phase1.run_id) {
+        assert_eq!(row.status, SyncRunProjectStatus::Written);
+    }
+
+    // The B file is back: the snapshot's outside text byte-for-byte,
+    // the marker pair intact, the new build inside, the old managed
+    // text gone (the D-242 splice over a mid-run deletion).
+    let recreated = fs::read_to_string(&b_target).expect("reading the recreated target must work");
+    assert!(
+        recreated.starts_with("Intro.\n<!-- EUNOMIASYNC:BEGIN -->\n"),
+        "the head before the markers survives the recreation: {recreated:?}"
+    );
+    assert!(
+        recreated.ends_with("<!-- EUNOMIASYNC:END -->\nTail.\n"),
+        "the tail after the markers survives the recreation: {recreated:?}"
+    );
+    assert!(
+        !recreated.contains("Old managed."),
+        "the snapshot's old managed text is replaced: {recreated:?}"
+    );
+    let span = eunomia_core::block_markers::parse(&recreated)
+        .expect("the recreated file parses as one marker pair");
+    let managed_region = &recreated[span.managed_start..span.managed_end];
+    assert!(
+        managed_region.contains("Be brief."),
+        "the managed region holds the new build: {managed_region:?}"
+    );
+}
+
+/// The distinction pin (D-629 reading A): the SAME variant with a
+/// different OS kind — permission denied opening the source — is
+/// not a vanished target and keeps the §9.4 phase 2 step 2 abort:
+/// `E_BACKUP_FAILED`, the run `aborted`, the verdicts reset, every
+/// target verbatim. Widening the classifier to every `SourceFailed`
+/// reddens this (the run would wrongly continue).
+#[test]
+fn a_source_refusal_other_than_not_found_still_aborts_the_run() {
+    let (temp, app, repos) = phase2_app();
+    let (first, first_repo) = seed_repo_project(
+        &app,
+        &repos,
+        1,
+        eunomia_store::settings::Scheme::A,
+        BaseName::AgentsMd,
+    );
+    let (second, second_repo) = seed_repo_project(
+        &app,
+        &repos,
+        2,
+        eunomia_store::settings::Scheme::A,
+        BaseName::AgentsMd,
+    );
+    seed_assigned_instruction(&app, &first, "First build.");
+    seed_assigned_instruction(&app, &second, "Second build.");
+    let first_target = first_repo.join("AGENTS.md");
+    let second_target = second_repo.join("AGENTS.md");
+    fs::write(&first_target, b"stale first\n").expect("writing the fixture must work");
+    fs::write(&second_target, b"stale second\n").expect("writing the fixture must work");
+
+    let phase1 = preflight_ok(&app);
+    let first_source = eunomia_fs::paths::canonicalize(&first_target)
+        .expect("the fixture target must canonicalize");
+    let injection = injected_backup(
+        1,
+        BackupError::SourceFailed {
+            path: first_source,
+            source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "test fixture"),
+        },
+        None,
+    );
+    let refusal = tauri::async_runtime::block_on(phase2::run_with_abort_clock(
+        &database_of(&app),
+        &phase1,
+        temp.path(),
+        injection,
+        fixed_now(),
+        fixed_abort_now,
+    ))
+    .expect_err("permission denied on the source must abort the run");
+
+    assert_eq!(refusal.code, ErrorCode::BackupFailed);
+    let details = refusal.details.expect("the envelope carries details");
+    assert_eq!(
+        details.os_kind.as_deref(),
+        Some("SourceFailed"),
+        "the envelope names the refusal's class"
+    );
+    let run = run_row_of(&app, &phase1.run_id);
+    assert_eq!(run.status, SyncRunStatus::Aborted);
+    assert_eq!(run.error_code.as_deref(), Some("E_BACKUP_FAILED"));
+    assert_eq!(run.finished_at.as_deref(), Some(ABORTED_AT));
+    assert!(
+        records_of(&app, &phase1.run_id).is_empty(),
+        "no copy was made, so no record lands"
+    );
+    assert!(every_copy(temp.path()).is_empty(), "no copy exists on disk");
+    for row in run_rows_of(&app, &phase1.run_id) {
+        assert_eq!(
+            row.status,
+            SyncRunProjectStatus::NotStarted,
+            "the abort resets every verdict (§9.4 phase 2 step 2)"
+        );
+    }
+    // No target byte moved.
+    assert_eq!(
+        fs::read(&first_target).expect("reading the target back must work"),
+        b"stale first\n"
+    );
+    assert_eq!(
+        fs::read(&second_target).expect("reading the target back must work"),
+        b"stale second\n"
+    );
+    // The abort journal entry exists and names the first project.
+    let journal = journal_of(&app, &phase1.run_id);
+    let aborts: Vec<_> = journal
+        .iter()
+        .filter(|entry| entry.action == eunomia_store::action_log::Action::SyncRunAborted)
+        .collect();
+    assert_eq!(aborts.len(), 1, "the abort is journaled once");
+    assert_eq!(aborts[0].project_id.as_deref(), Some(first.as_str()));
+}
+
+/// The ruling's SECOND apply site (D-629; the round-1 review's P2 —
+/// the rebackup arm of `copy_pass`, reached only when a recorded
+/// copy vanishes inside the hash window AND the source is gone by
+/// the digest-free re-copy): the source vanishing between the dedup
+/// decision and that fallback copy is the creation case there too —
+/// no record for the vanished project, no abort, the NEXT fact in
+/// the loop still copied. Call 2 delegates to the REAL operation
+/// with the source already deleted, so the refusal is the fs
+/// crate's own `SourceFailed` over a real `NotFound` (the entry
+/// gate's stat), never a fabricated variant — the real error class
+/// is the oracle. Phase 3 then recreates the vanished target from
+/// the plan, the same creation form the acceptance drive pins.
+/// Removing the vanished guard on the rebackup arm (only that arm)
+/// reddens exactly this test: the run would abort.
+#[test]
+fn a_target_vanishing_between_the_dedup_decision_and_the_recopy_is_a_creation() {
+    let (temp, app, repos) = phase2_app();
+    let (first, first_repo) = seed_repo_project(
+        &app,
+        &repos,
+        1,
+        eunomia_store::settings::Scheme::A,
+        BaseName::AgentsMd,
+    );
+    let (second, second_repo) = seed_repo_project(
+        &app,
+        &repos,
+        2,
+        eunomia_store::settings::Scheme::A,
+        BaseName::AgentsMd,
+    );
+    seed_assigned_instruction(&app, &first, "First build.");
+    seed_assigned_instruction(&app, &second, "Second build.");
+    let first_target = first_repo.join("AGENTS.md");
+    let second_target = second_repo.join("AGENTS.md");
+    fs::write(&first_target, b"abc").expect("writing the fixture must work");
+    fs::write(&second_target, b"stale second\n").expect("writing the fixture must work");
+
+    // The dedup premise (the hash-window test's fixture): an earlier
+    // checked record whose copy is on disk when the loop probes it.
+    let resolved = eunomia_fs::paths::canonicalize(&first_target)
+        .expect("the fixture target must canonicalize");
+    let source_path = resolved.to_str().expect("the canonical path is UTF-8");
+    let earlier_path = backup_relative_path(
+        &ProjectId::new(first.clone()),
+        "Project 1",
+        CoreScheme::A,
+        CoreBaseName::AgentsMd,
+        BackupTime {
+            time: MarkerTime {
+                year: 2026,
+                month: 11,
+                day: 20,
+                hour: 9,
+                minute: 0,
+                second: 0,
+            },
+            millisecond: 0,
+        },
+        ABC_DIGEST,
+    )
+    .expect("the builder accepts the fixture inputs");
+    seed_earlier_record(&app, &first, source_path, &earlier_path);
+    let earlier_copy = temp.path().join(&earlier_path);
+    fs::create_dir_all(
+        earlier_copy
+            .parent()
+            .expect("the builder's layout always has a parent"),
+    )
+    .expect("the earlier copy's folder must be creatable");
+    fs::write(&earlier_copy, b"abc").expect("writing the earlier copy must work");
+
+    let phase1 = preflight_ok(&app);
+
+    // The injector: call 1 answers the digest comparison with
+    // Deduplicated and deletes the recorded copy — the vanishing
+    // inside the hash window that starts the digest-free re-copy.
+    // Call 2 (that re-copy) happens after the SOURCE itself
+    // vanished, and delegates to the REAL operation. Call 3 (the
+    // second project) delegates untouched.
+    let vanished_copy = earlier_copy.clone();
+    let vanished_source = first_target.clone();
+    let calls = AtomicUsize::new(0);
+    let injection = move |target: &BackupTarget<'_>| -> Result<BackupOutcome, BackupError> {
+        match calls.fetch_add(1, Ordering::Relaxed) {
+            0 => {
+                fs::remove_file(&vanished_copy).expect("the fixture vanishing must work");
+                Ok(BackupOutcome::Deduplicated {
+                    size: 3,
+                    sha256_hex: ABC_DIGEST.to_owned(),
+                })
+            }
+            1 => {
+                fs::remove_file(&vanished_source).expect("deleting the fixture target must work");
+                backup_target_file(target)
+            }
+            _ => backup_target_file(target),
+        }
+    };
+
+    tauri::async_runtime::block_on(phase2::run_with_abort_clock(
+        &database_of(&app),
+        &phase1,
+        temp.path(),
+        injection,
+        fixed_now(),
+        jiff::Timestamp::now,
+    ))
+    .expect("a target vanishing between the dedup decision and the re-copy is a creation");
+
+    // The vanished project holds no record for THIS run (the seeded
+    // row belongs to the earlier run); the next fact was still
+    // copied — the pass moved on; no abort entry exists.
+    let records = records_of(&app, &phase1.run_id);
+    assert_eq!(
+        records.len(),
+        1,
+        "only the surviving project holds a record for this run"
+    );
+    assert_eq!(records[0].project_id, second);
+    assert_eq!(records[0].status, "ok");
+    assert_eq!(every_copy(temp.path()).len(), 1, "exactly one copy exists");
+    let journal = journal_of(&app, &phase1.run_id);
+    assert!(
+        !journal.iter().any(|entry| {
+            entry.action == eunomia_store::action_log::Action::BackupCreated
+                && entry.project_id.as_deref() == Some(first.as_str())
+        }),
+        "no creation entry for the vanished project"
+    );
+    assert!(
+        !journal
+            .iter()
+            .any(|entry| entry.action == eunomia_store::action_log::Action::SyncRunAborted),
+        "no abort entry: the run continued"
+    );
+    assert_eq!(
+        run_row_of(&app, &phase1.run_id).status,
+        SyncRunStatus::Running
+    );
+
+    // Phase 3 recreates the vanished target from the plan — the
+    // same creation form the acceptance drive pins.
+    run_phase3(&app, &phase1);
+    assert_eq!(
+        fs::read_to_string(&first_target).expect("reading the recreated target must work"),
+        format!("First build.\n\n{WRITE_MARKER_LINE}\n"),
+        "the vanished target is recreated as a clean creation"
+    );
+    assert_eq!(
+        fs::read_to_string(&second_target).expect("reading the second target must work"),
+        format!("Second build.\n\n{WRITE_MARKER_LINE}\n")
     );
 }

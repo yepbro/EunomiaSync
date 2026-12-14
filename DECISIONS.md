@@ -101015,3 +101015,230 @@ literal-mapping spellings. Merge-time note for the orchestrator:
 this branch edits `ipc_tests.rs` and `dirty_recalc_tests.rs` at
 base `fa53830`, which T-637/T-641 also edited on main after the
 base — the merge rebase resolves the overlap.
+
+### D-629 — T-640: a target deleted between preflight and backup is a creation, not a run abort — `SourceFailed` + `NotFound` in phase 2's copy loop continues the run with no copy and no record — 2026-12-14
+
+Problem: the 2026-12-10 backend audit (REPORT.md part-5 P3, taken as
+T-640) — a design fork the owner ruled on 2026-12-14: **option (a),
+`SourceFailed` + `NotFound` is treated as creation** (no copy, the run
+continues, the other projects are not rolled back to `not_started`).
+Verified at HEAD `9dec062` (the card's `sync_phase1.rs`/
+`sync_phase2.rs`/`backup.rs:411` anchors drifted in T-593/D-565 and
+T-635/D-624; every site re-verified): phase 1 decides existence once —
+the step-4 read (`src-tauri/src/sync/phase1.rs:646-664`) maps
+`NotFound` to the creation case (`existing` = `None`), frozen into
+[`ReadyProject::existing_size`] (`phase1.rs:275-279`, `:706`, `:719`);
+phase 2's eligibility is exactly `existing_size.is_some()`
+(`src-tauri/src/sync/phase2.rs:312-321`), and its copy loop stopped
+at the first error of any class (`phase2.rs:751-757`, the
+dedup-rebackup twin at `:741-747`), driving the §9.4 phase 2 step 2
+abort — this run's copies swept, the run `aborted` with
+`E_BACKUP_FAILED`, every non-`skipped` verdict reset to
+`not_started` (`phase2.rs:468-630`, the reset at `:573-574`). So an
+editor or `git` deleting one target between preflight and its backup
+copy rolled the whole run back, although the write itself would have
+been a clean creation. D-242 (`DECISIONS.md:32554`) accepts the
+scheme-B lost-update window — a different scenario with a different
+outcome; this entry does not touch it.
+
+Where the `NotFound` surfaces (verified in
+`crates/eunomia-fs/src/backup.rs`): the entry-kind gate's
+`symlink_metadata` failure maps to `SourceFailed` (`backup.rs:492-495`
+— a deleted file or parent answers here), the one `File::open`
+(`:513-516`), and the snapshot's seek/metadata/digest and the copy
+pass's handle clone/reposition (`:520-535`, `:556-570`) are all
+`SourceFailed` too; failures inside the copy loop proper (a read from
+the held handle, a write, a sync) are `CopyFailed` (`:598-627`). The
+snapshot handle is held across the whole operation (T-621/D-611,
+`backup.rs:169-191`), so a deletion landing after the open cannot
+fail the copy on the snapshot's inode — the vanished-target case
+reaches phase 2 exactly as `SourceFailed` carrying an
+`io::ErrorKind::NotFound`.
+
+Readings (rule 1, decided before code; the owner's option (a) ruling
+above settles the fork itself):
+
+- (A) Detection point and class — CHOSEN: a phase-2-local classifier
+  over the typed [`BackupError`] (`source_vanished`: `SourceFailed`
+  whose `io::Error` kind is `NotFound`), applied in `copy_pass` at
+  both error arms (the initial call and the dedup-vanished
+  `rebackup_without_digest` fallback). Phase 2 already classifies
+  `BackupError` locally (`lingering_copy_path`, `error_kind`), and
+  "no copy is owed for a file that is not there" is run semantics,
+  not an fs-operation outcome — so `eunomia-fs`'s API is unchanged
+  (a new `BackupOutcome` variant was REJECTED: it would churn every
+  consumer of `backup_target_file` for a pipeline-local decision).
+  Every other refusal keeps the abort path byte-identical:
+  `SourceFailed` with any other kind (permission denied included),
+  `CopyFailed` (a `NotFound` there is a backup-side failure — the
+  data directory or the copy path — never the target), `VerifyFailed`,
+  `SourceNotFile` (the entry was replaced by a special file),
+  `NameFailed`, `FolderCreateFailed`.
+- (B) The mapping — CHOSEN: continue the copy loop with no
+  `NewRecordInput` for that project: no copy exists to verify, so no
+  `ok` record and no `backup.created` journal entry may claim one
+  (recording either would lie). This is exactly the shape of the
+  phase-1 creation case the project already had — `existing_size`
+  `None` projects were never eligible and wrote no record
+  (`phase2.rs:322-327`'s empty-list precedent, per project). The
+  copies made for earlier projects stay `ok` in the success
+  transaction; projects after the vanished one are still copied.
+- (C) Scheme scope — CHOSEN: uniform, all schemes. REJECTED: an A/C
+  carve-out (keep aborting for scheme B). The ruling is keyed on the
+  error class, not the scheme; SYS-009's deleted-B-target skip
+  (`phase1.rs:686-697`) governs the between-syncs state phase 1
+  reads, not the mid-run window D-242 already governs by snapshot
+  trust — a B deletion landing just after the copy is today
+  recreated from the phase-1 snapshot by phase 3's splice (D-242:
+  "the file returns from the phase-1 snapshot", corruption
+  impossible), so a scheme carve-out would keep two outcomes for one
+  fact distinguished only by which side of the copy the deletion
+  landed on, and would preserve the whole-run rollback the ruling
+  removes. Consequence, stated plainly: a scheme-B target deleted
+  between preflight and backup is recreated by phase 3 from the
+  snapshot (head and tail byte-for-byte, the new managed block
+  spliced between the markers) — D-242's accepted deletion-undo,
+  now timing-independent inside the phase-2 window.
+  The sharp edge of the same ruling: a target deleted before its
+  copy and RECREATED with other content before phase 3's write is
+  replaced by the plan's bytes, and the reappearance is never backed
+  up — a silent lost update of exactly the class D-242 accepts for
+  the between-phases window (the plan is trusted; the window is
+  never corruption). The pre-change abort closed that one race only
+  as a side effect of rolling the whole run back; the ruling trades
+  it away for the run completing, which is the decision's point.
+  A post-copy edit of a surviving target is already lost the same
+  way (the backup holds copy-time content, the write replaces the
+  edit) — the reappearance narrows only WHICH mid-run edit goes
+  unrecorded, not whether one can.
+- (D) What the run records — CHOSEN: nothing new. No §10 code (the
+  run does not fail), no wire change, no verdict change: the project
+  stays `ready`/`not_started` through phase 2 exactly like a
+  phase-1 creation case, and phase 3 owns its row from there —
+  `written` on a successful write (phase 3's bytes come from the
+  plan alone, `src-tauri/src/sync/phase3.rs:422-431`), or `failed`
+  with phase 3's honest per-project refusal when the write itself
+  refuses (the parent folder deleted alongside the file: the
+  anchored write re-verifies the parent chain, `phase3.rs:8-12`,
+  and a refused write marks only that project `failed` while the
+  loop takes the next, `phase3.rs:376-407` — strictly better than
+  today's whole-run `E_BACKUP_FAILED` rollback for the same fact,
+  and the same posture a creation-case project with a vanished
+  folder already gets). The run row finishes through phase 4 as
+  usual. No new log line: the creation case is silent today, and a
+  vanished-target warn would need a new `logging.rs` helper for a
+  fact the verdict rows now tell honestly.
+
+Spec precision point (rule 11; recorded, not edited — the spec is
+the owner's document, the D-242 precedent): §9.4 phase 2 step 2
+(`docs/spec.md:689`) still reads "Any error: the run gets the
+`aborted` status with `E_BACKUP_FAILED`" — under this ruling the
+`SourceFailed`+`NotFound` case is carved out before that step, and
+§10's `E_BACKUP_FAILED` row (`docs/spec.md:755`, "A backup was not
+created or failed the check") keeps a trigger one class wider than
+the code now raises it for. The wording follow-up — both spec rows
+plus the help mirrors of the §10 table
+(`src/components/help/articles/08-limits-and-common-errors.md:37`)
+— is reported to the orchestrator for one board card, not edited
+here. Checked and left truthful on purpose: the help article
+`06-backups.md` ("When a backup fails" describes the error path,
+whose every class still aborts; the vanished target is that
+article's own line-3 creation case, "a missing target file is
+simply created", not a backup error), the manual-smoke S10 records
+(real-OS `chmod a-w` refusals — permission class, still aborting),
+and the abort-path comments in `ipc_tests.rs:14729` and
+`sync_pipeline_tests.rs:2681` (both suites inject non-`SourceFailed`
+classes whose abort behavior is unchanged). The in-code claims this
+change falsifies (`phase2.rs`'s module docs, abort-path docs,
+`copy_pass` doc and the entry's `# Errors`) are updated in the same
+diff. Frozen zones untouched: `eunomia-fs` (no API change), phase 1
+(its existence fact is read, never re-decided), phase 3 (its
+plan-only writes are the mechanism, unchanged), and every
+parallel-window file.
+
+Tests (rule 4; mutation-verified, numbers in the completion
+addendum): the classifier's table in `phase2.rs`'s unit tests
+(`SourceFailed`+`NotFound` true; `SourceFailed`+`PermissionDenied`,
+`CopyFailed`+`NotFound`, `SourceNotFile`, `FolderCreateFailed`+
+`NotFound`, `VerifyFailed`-unreadable+`NotFound` false); a real
+deletion between a real phase 1 and phase 2 over three ready
+projects (the middle target removed): phase 2 returns `Ok`, the two
+surviving projects hold `ok` records and `backup.created` entries,
+the vanished one holds neither, no abort entry exists, and phase 3
+then writes all three — the vanished file recreated byte-for-byte as
+the creation case writes it; the scheme-B twin (markers file
+deleted between phases: recreated by the splice with its outside
+text preserved, the old managed text gone); and the distinction pin
+— an injected `SourceFailed`/`PermissionDenied` still aborts the run
+`E_BACKUP_FAILED` with the verdicts reset and every target verbatim.
+Mutations that must redden: classifier forced false (both deletion
+pins: the run aborts), classifier widened to every `SourceFailed`
+(the permission pin: the run wrongly continues).
+
+Completion addendum: landed as read — `source_vanished` in
+`phase2.rs` applied at both `copy_pass` error arms, module/entry/
+`copy_pass` docs reworded in the same diff, `eunomia-fs` and phase 1
+untouched. Mutations verified and restored: inverting the kind
+guard (`NotFound` → `PermissionDenied`) reddened all four new pins
+(both deletion drives abort `E_BACKUP_FAILED` again — the pre-fix
+behavior); dropping the kind guard reddened the unit table and the
+permission pin (the run wrongly continued) while the deletion
+drives stayed green, as the widening predicts. Session note: the
+predecessor executor died on the provider's connection cap mid-task
+(this entry and the code were recovered from the stash
+`t-640/pause-1`); the replacement executor re-verified the anchors
+above at the same HEAD, re-ran every mutation named here red-then-
+green (plus the guard-forced-false variant: both deletion drives and
+the unit table red, the permission pin unaffected), and extended
+the entry (the recreate-in-window edge, the §10 row and the help
+mirrors in the follow-up). Files: `src-tauri/src/sync/phase2.rs`
+(classifier, both arms, docs, unit table),
+`src-tauri/src/sync_phase2_tests.rs` (the two real-deletion drives
+through phase 3 and the permission pin). Reported follow-up: the
+spec wording card above (`docs/spec.md:689` and `:755`, plus
+`08-limits-and-common-errors.md:37`) — for the orchestrator's
+board, not edited here.
+
+Round-1 review addendum (D-629, same task; report
+`.opencode/review/t-640-r1-report.md`, deepseek-v4.1-flash — CHANGES
+REQUESTED: 1×P2, 1×P3; both verified against the code and taken):
+
+- P2 (taken): the rebackup arm's vanished-target branch was
+  unpinned — no test staged a vanished dedup record whose
+  digest-free re-copy then lost the source, so deleting that one
+  guard left the suite green. New pin:
+  `a_target_vanishing_between_the_dedup_decision_and_the_recopy_is_a_creation`
+  (call 1 answers `Deduplicated` and deletes the recorded copy;
+  call 2 — the re-copy — delegates to the REAL operation with the
+  source already deleted, so the refusal is the fs crate's own
+  `SourceFailed` over a real `NotFound`, not a fabricated variant;
+  the next fact is still copied, no abort entry, phase 3 recreates
+  the target). Mutation-verified: removing ONLY the rebackup arm's
+  guard reddens exactly this test (the initial arm's pins stay
+  green); restored.
+- P3 (taken): the entry and the commit body claimed a `# Errors`
+  reword the diff did not contain (the reworded text was the
+  entry's description paragraph). Fixed by adding the carve-out to
+  the `# Errors` first bullet itself (the claim is now true and
+  the list names the vanished-target exception); the module doc of
+  the phase-2 suite now names both apply sites.
+
+Declined: none — both findings verified valid.
+
+Round-2 review addendum (D-629, same task; report
+`.opencode/review/t-640-r2-report.md`, hy4-flash — APPROVED, no
+findings): the reviewer re-verified the class pair against
+`eunomia-fs`'s every `SourceFailed` origin (source-side only; the
+backup-side classes are distinct variants in both directions), the
+run-continues semantics, the no-record/no-entry honesty (grepped
+every `backup_records`/`BackupCreated` consumer — none assumes a
+row per eligible project), the frozen-zone file list, both round-1
+fixes (the rebackup-arm pin's call ordering reaches the arm with a
+real-fs `NotFound` oracle; the `# Errors` bullet carries the
+carve-out), and the four-check test audit (all clean; the
+`NameFailed` absence from the unit table judged a non-boundary —
+the variant carries no OS fact, structurally like the present
+`SourceNotFile` row). Process note it left: the spec-wording
+follow-up must still become a board card — the main session's
+to-do, not a defect of this commit. The review phase is complete
+after round 2 (no third round).
