@@ -17,6 +17,8 @@
 //! honest no-database answer, the D-051 rollback proof, and the
 //! mutation-seam watch pass.
 
+use std::time::{Duration, Instant};
+
 use eunomia_core::hash::build_hash;
 use eunomia_store::action_log::{
     Action, Entity, EntityType, Level, LogEntry, LogRecord, Outcome, Visibility, insert, recent,
@@ -27,7 +29,42 @@ use eunomia_store::library::{
 };
 use eunomia_store::projects::{AddedVia, NewProject, ProjectState};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
+use eunomia_store::values::{is_db002_shape, now_utc};
 use tauri::Manager;
+
+/// Waits until the DB-002 clock reads strictly past `stamp` — exactly
+/// one tick of the stamp source, not a blind sleep.
+///
+/// Every stored stamp is written through `values::now_utc` (there is
+/// no SQL-side time source), and that clock truncates to milliseconds
+/// (D-035). A restamp oracle — a strict `>`, an `assert_ne!` between
+/// two reads, or a no-op mirror pinning "no stamp churn" — compares
+/// strings a fast runner (or an IPC round trip that fits in one
+/// millisecond) can make equal. Polling the source itself waits the
+/// one tick the oracle needs, and the deadline turns a frozen clock
+/// into a clear panic instead of a hang. The precondition is asserted
+/// on entry: `<=` is instant-ordered only for DB-002-shaped strings,
+/// and a shapeless stamp would otherwise spin to the misleading
+/// deadline panic.
+///
+/// Spelled per test file (D-630): the shared-module forms are blocked
+/// this window — a `lib.rs` registration by the file-ownership split
+/// and a `#[path]` declaration by T-341's no-path-attributes guard —
+/// and per-file helpers are this suite's established convention; the
+/// consolidation is a follow-up card.
+fn wait_for_db002_tick(stamp: &str) {
+    debug_assert!(
+        is_db002_shape(stamp),
+        "the tick wait compares DB-002 strings as instants; {stamp} is not one"
+    );
+    let deadline = Instant::now() + Duration::from_millis(100);
+    while now_utc().as_str() <= stamp {
+        if Instant::now() > deadline {
+            panic!("the DB-002 clock did not move past {stamp} within 100 ms");
+        }
+        std::hint::spin_loop();
+    }
+}
 
 /// The mutation-refresh budget of the non-wiring tests: tiny, so the
 /// degraded pass (no service task is spawned there — the tests assert
@@ -468,12 +505,10 @@ fn project_relink_moves_the_row_keeps_assignments_and_hash_and_journals_once() {
     let before = stored_project(&database, &project.id);
     let new_repo = repo_with_agents_md(temp.path(), "new-repo");
     let picked = pick_folder(&app, &new_repo);
-    // Sleeping past a millisecond boundary before the relink (the
-    // D-031 store-suite precedent) makes the stamp assertion below
-    // discriminating: seeding and the relink cannot land on the same
-    // millisecond, so a relink that stopped restamping `updated_at`
-    // would keep it equal and fail it.
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper, D-630): the
+    // strict `>` below compares millisecond-resolution stamps, and
+    // the seed sequence can complete inside its first millisecond.
+    wait_for_db002_tick(&before.updated_at);
     let webview = main_webview(&app);
 
     invoke_project_relink(&webview, &project.id, &picked)

@@ -39,12 +39,49 @@
 //! - the registration pin (`lib.rs` registers the §7.10 name exactly
 //!   once — the D-034 wiring-pin rationale).
 
+use std::time::{Duration, Instant};
+
+use eunomia_store::values::{is_db002_shape, now_utc};
 use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
 use crate::data_dirs;
 use crate::library_tree::LibraryInstructionEntry;
 use crate::library_tree::LibraryTreeItem;
+
+/// Waits until the DB-002 clock reads strictly past `stamp` — exactly
+/// one tick of the stamp source, not a blind sleep.
+///
+/// Every stored stamp is written through `values::now_utc` (there is
+/// no SQL-side time source), and that clock truncates to milliseconds
+/// (D-035). A restamp oracle — a strict `>`, an `assert_ne!` between
+/// two reads, or a no-op mirror pinning "no stamp churn" — compares
+/// strings a fast runner (or an IPC round trip that fits in one
+/// millisecond) can make equal. Polling the source itself waits the
+/// one tick the oracle needs, and the deadline turns a frozen clock
+/// into a clear panic instead of a hang. The precondition is asserted
+/// on entry: `<=` is instant-ordered only for DB-002-shaped strings,
+/// and a shapeless stamp would otherwise spin to the misleading
+/// deadline panic.
+///
+/// Spelled per test file (D-630): the shared-module forms are blocked
+/// this window — a `lib.rs` registration by the file-ownership split
+/// and a `#[path]` declaration by T-341's no-path-attributes guard —
+/// and per-file helpers are this suite's established convention; the
+/// consolidation is a follow-up card.
+fn wait_for_db002_tick(stamp: &str) {
+    debug_assert!(
+        is_db002_shape(stamp),
+        "the tick wait compares DB-002 strings as instants; {stamp} is not one"
+    );
+    let deadline = Instant::now() + Duration::from_millis(100);
+    while now_utc().as_str() <= stamp {
+        if Instant::now() > deadline {
+            panic!("the DB-002 clock did not move past {stamp} within 100 ms");
+        }
+        std::hint::spin_loop();
+    }
+}
 
 /// The healthy-app harness: a real `Db` over a temp root, the one
 /// command registered, no watch/availability services (a pure read
@@ -1470,6 +1507,10 @@ fn instruction_update_answers_the_updated_row_matching_the_stored_post_state() {
 
     let webview = main_webview(&app);
     let before = served_row(&webview, &alpha);
+    // One tick of the DB-002 clock (the D-546 helper, D-630): the
+    // restamp `assert_ne!` below is blind while the whole IPC round
+    // trip fits inside `before`'s millisecond.
+    wait_for_db002_tick(&before.updated_at);
 
     let row = invoke_instruction_update_row(&webview, &alpha, "  Renamed  ")
         .expect("the rename must succeed");
@@ -1567,6 +1608,10 @@ fn instruction_hide_answers_the_hidden_row_with_labels_kept() {
     let webview = main_webview(&app);
     let before = served_row(&webview, &alpha);
     assert_eq!(before.state, "active");
+    // One tick of the DB-002 clock (the D-546 helper, D-630): the
+    // restamp `assert_ne!` below is blind while the whole IPC round
+    // trip fits inside `before`'s millisecond.
+    wait_for_db002_tick(&before.updated_at);
 
     let row = invoke_instruction_hide_row(&webview, &alpha).expect("the hide must succeed");
 
@@ -1645,6 +1690,10 @@ fn instruction_restore_answers_the_restored_row() {
     let webview = main_webview(&app);
     invoke_instruction_hide_row(&webview, &alpha).expect("the hide must succeed");
     let hidden = served_row(&webview, &alpha);
+    // One tick of the DB-002 clock (the D-546 helper, D-630): the
+    // restamp `assert_ne!` below is blind while the whole IPC round
+    // trip fits inside `hidden`'s millisecond.
+    wait_for_db002_tick(&hidden.updated_at);
 
     let row = invoke_instruction_restore_row(&webview, &alpha).expect("the restore must succeed");
 

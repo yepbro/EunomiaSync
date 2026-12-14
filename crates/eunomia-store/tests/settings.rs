@@ -24,14 +24,48 @@
 //!   untouched (DEF-005).
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eunomia_store::settings::{
     BaseName, ExtraFile, Position, Scheme, SettingKey, SettingValue, SettingsError, get_all,
     get_base_name, get_bool, get_extra_file, get_int, get_scheme, get_str_list, set,
 };
 use eunomia_store::storage::{StorageError, open_db, run_migrations};
+use eunomia_store::values::{is_db002_shape, now_utc};
 use rusqlite::Connection;
+
+/// Waits until the DB-002 clock reads strictly past `stamp` — exactly
+/// one tick of the stamp source, not a blind sleep.
+///
+/// Every stored stamp is written through `values::now_utc` (there is
+/// no SQL-side time source), and that clock truncates to milliseconds
+/// (D-035). The rewrite oracle's `assert_ne!` between the two writes'
+/// stamps compares strings a fast runner can make equal. Polling the
+/// source itself waits the one tick the oracle needs — a healthy run
+/// exits in well under the 2 ms the sibling restamp tests used to
+/// sleep — and the deadline turns a frozen clock into a clear panic
+/// instead of a hang. The precondition is asserted on entry: `<=` is
+/// instant-ordered only for DB-002-shaped strings, and a shapeless
+/// stamp would otherwise spin to the misleading deadline panic.
+///
+/// The tests/ roots are separate binaries, so this helper is spelled
+/// per consuming root (D-630): the shared-module form is blocked by
+/// the flat-store-tests guard (D-589, whose owning file is a frozen
+/// zone this window) and the per-root duplication is D-546's
+/// sanctioned fallback; the consolidation is a follow-up card.
+fn wait_for_db002_tick(stamp: &str) {
+    debug_assert!(
+        is_db002_shape(stamp),
+        "the tick wait compares DB-002 strings as instants; {stamp} is not one"
+    );
+    let deadline = Instant::now() + Duration::from_millis(100);
+    while now_utc().as_str() <= stamp {
+        if Instant::now() > deadline {
+            panic!("the DB-002 clock did not move past {stamp} within 100 ms");
+        }
+        std::hint::spin_loop();
+    }
+}
 
 /// Creates a unique temporary directory holding a migrated database
 /// (opened through `open_db`, so the DB-001 pragma set applies) and
@@ -370,9 +404,11 @@ fn set_replaces_the_value_and_bumps_updated_at() {
         )
         .unwrap();
 
-    // `thread::sleep` sleeps at least the requested duration, so the
-    // millisecond-resolution DB-002 stamp necessarily differs.
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper): the rewrite's
+    // stamp must not land on the first write's millisecond — the wait
+    // polls the stamp source itself, so the `assert_ne!` below is
+    // discriminating by construction, not by timing hope.
+    wait_for_db002_tick(&first);
     set(&conn, SettingKey::BackupRetention, SettingValue::Int(20)).unwrap();
 
     assert_eq!(

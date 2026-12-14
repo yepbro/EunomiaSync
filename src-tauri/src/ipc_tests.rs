@@ -213,9 +213,46 @@
 use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
+use std::time::{Duration, Instant};
+
 use eunomia_core::project_validators::ProjectFieldError;
+use eunomia_store::values::{is_db002_shape, now_utc};
 
 use crate::data_dirs;
+
+/// Waits until the DB-002 clock reads strictly past `stamp` — exactly
+/// one tick of the stamp source, not a blind sleep.
+///
+/// Every stored stamp is written through `values::now_utc` (there is
+/// no SQL-side time source), and that clock truncates to milliseconds
+/// (D-035). A restamp oracle — a strict `>`, an `assert_ne!` between
+/// two reads, or a no-op mirror pinning "no stamp churn" — compares
+/// strings a fast runner (or an IPC round trip that fits in one
+/// millisecond) can make equal. Polling the source itself waits the
+/// one tick the oracle needs, and the deadline turns a frozen clock
+/// into a clear panic instead of a hang. The precondition is asserted
+/// on entry: `<=` is instant-ordered only for DB-002-shaped strings,
+/// and a shapeless stamp would otherwise spin to the misleading
+/// deadline panic.
+///
+/// Spelled per test file (D-630): the shared-module forms are blocked
+/// this window — a `lib.rs` registration by the file-ownership split
+/// and a `#[path]` declaration by T-341's no-path-attributes guard —
+/// and per-file helpers are this suite's established convention; the
+/// consolidation is a follow-up card.
+fn wait_for_db002_tick(stamp: &str) {
+    debug_assert!(
+        is_db002_shape(stamp),
+        "the tick wait compares DB-002 strings as instants; {stamp} is not one"
+    );
+    let deadline = Instant::now() + Duration::from_millis(100);
+    while now_utc().as_str() <= stamp {
+        if Instant::now() > deadline {
+            panic!("the DB-002 clock did not move past {stamp} within 100 ms");
+        }
+        std::hint::spin_loop();
+    }
+}
 
 /// Serializes this file's destructive-command tests against each other
 /// (see the module docs): the production gate is `commands::
@@ -4453,6 +4490,14 @@ fn project_get_answers_the_stored_row_field_by_field() {
     let (_temp, app, database) = project_get_app();
     let id = seed_prefilled_project(&database, 1);
     let webview = main_webview(&app);
+    // The read's pre-image, taken before the invoke: the purity mirror
+    // below compares the post-read row against THIS stamp (D-630 — the
+    // old mirror read both images after the invoke and could not fail).
+    let untouched = stored_project(&database, &id).expect("the seeded row exists");
+    // One tick of the DB-002 clock (the D-546 helper): with the clock
+    // verifiably past the pre-image's stamp, a write the read must not
+    // make is detectable.
+    wait_for_db002_tick(&untouched.updated_at);
 
     let answer =
         invoke_project_get(&webview, &id).expect("the by-id read of a stored row must succeed");
@@ -4564,7 +4609,7 @@ fn project_get_answers_the_stored_row_field_by_field() {
     );
     let after = stored_project(&database, &id).expect("the row still exists");
     assert_eq!(
-        after.updated_at, stored.updated_at,
+        after.updated_at, untouched.updated_at,
         "the read wrote nothing"
     );
 }
@@ -4889,6 +4934,11 @@ fn the_project_get_prefill_feeds_project_update_as_a_no_op_patch() {
     let before = stored_project(&database, &id).expect("the seeded row exists");
 
     let answer = invoke_project_get(&webview, &id).expect("the prefill read succeeds");
+    // One tick of the DB-002 clock (the D-546 helper, D-630): with the
+    // clock verifiably past `before`'s stamp, a restamp the verified
+    // no-op must not make is detectable — the equality below pins a
+    // real no-churn, not a same-millisecond accident.
+    wait_for_db002_tick(&before.updated_at);
     invoke_raw::<()>(
         &webview,
         "project_update",
@@ -19031,6 +19081,11 @@ fn instruction_update_to_the_same_name_creates_no_version_and_journals_nothing()
         .map_err(crate::db::sqlite_error_to_app_error)
     }))
     .expect("reading the row's updated_at must work");
+    // One tick of the DB-002 clock (the D-546 helper, D-630): with the
+    // clock verifiably past the before-stamp, a restamp the verified
+    // no-op must not make is detectable — the equality below pins a
+    // real no-churn, not a same-millisecond accident.
+    wait_for_db002_tick(&updated_at_before);
 
     invoke_instruction_update(&webview, &alpha, "  Alpha  ")
         .expect("a same-name rename is the verified no-op, not an error");

@@ -42,7 +42,7 @@
 //!   that bypassed the validators) surfaces as `Sql`.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eunomia_store::projects::{
     AddedVia, ExclusionReason, ListScope, NewExclusion, NewProject, Project, ProjectState,
@@ -52,7 +52,43 @@ use eunomia_store::projects::{
 };
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::storage::{open_db, run_migrations};
+use eunomia_store::values::{is_db002_shape, now_utc};
 use rusqlite::{Connection, Transaction};
+
+/// Waits until the DB-002 clock reads strictly past `stamp` — exactly
+/// one tick of the stamp source, not a blind sleep.
+///
+/// Every stored stamp is written through `values::now_utc` (there is
+/// no SQL-side time source), and that clock truncates to milliseconds
+/// (D-035). A restamp oracle's strict `>` — and equally a no-op
+/// mirror's equality, blind while the guard's write would land on the
+/// before-stamp's millisecond — compares strings a fast runner can
+/// make equal. Polling the source itself waits the one tick the
+/// oracle needs — a healthy run exits in well under the 2 ms the
+/// sibling restamp tests used to sleep — and the deadline turns a
+/// frozen clock into a clear panic instead of a hang. The precondition
+/// is asserted on entry: `<=` is instant-ordered only for DB-002-shaped
+/// strings, and a shapeless stamp would otherwise spin to the
+/// misleading deadline panic.
+///
+/// The tests/ roots are separate binaries, so this helper is spelled
+/// per consuming root (D-630): the shared-module form is blocked by
+/// the flat-store-tests guard (D-589, whose owning file is a frozen
+/// zone this window) and the per-root duplication is D-546's
+/// sanctioned fallback; the consolidation is a follow-up card.
+fn wait_for_db002_tick(stamp: &str) {
+    debug_assert!(
+        is_db002_shape(stamp),
+        "the tick wait compares DB-002 strings as instants; {stamp} is not one"
+    );
+    let deadline = Instant::now() + Duration::from_millis(100);
+    while now_utc().as_str() <= stamp {
+        if Instant::now() > deadline {
+            panic!("the DB-002 clock did not move past {stamp} within 100 ms");
+        }
+        std::hint::spin_loop();
+    }
+}
 
 /// A temporary database directory removed when the guard is dropped —
 /// the same teardown every sibling suite does explicitly, made
@@ -664,12 +700,11 @@ fn record_last_synced_sets_exactly_the_sync_columns() {
     assert_eq!(original.last_synced_at, None, "OUT-020: no sync has run");
     assert_eq!(original.last_synced_hash, None);
 
-    // Sleeping past a millisecond boundary before the record (the
-    // update test's D-031 precedent) makes the edit-stamp assertion
-    // below discriminating: an implementation that restamped
-    // `updated_at` would move it off the creation stamp, and only the
-    // correct one keeps them equal.
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper): with the clock
+    // verifiably past the creation stamp, a restamp the record must
+    // not make would be detectable — the equality below pins a real
+    // no-restamp, not a same-millisecond accident.
+    wait_for_db002_tick(&original.created_at);
 
     let stamped = record_last_synced(
         &conn,
@@ -741,12 +776,10 @@ fn update_writes_exactly_the_present_fields_and_restamps_updated_at() {
     let (conn, _dir) = projects_db("update-partial");
     let original = seed(&conn, 1);
 
-    // Sleeping past a millisecond boundary before the update (the
-    // D-031 test precedent) makes the stamp assertion below
-    // discriminating: create and update cannot land on the same
-    // millisecond, so an update that stopped writing the column would
-    // keep `updated_at == created_at` and fail it.
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper): the strict `>`
+    // below compares millisecond-resolution stamps, and the seed above
+    // can complete inside its first millisecond on a fast runner.
+    wait_for_db002_tick(&original.created_at);
 
     let updated = update(
         &conn,
@@ -787,7 +820,7 @@ fn update_writes_exactly_the_present_fields_and_restamps_updated_at() {
     assert_eq!(updated.sort_order, original.sort_order);
     assert_eq!(updated.created_at, original.created_at);
     // The stamp moved forward (DB-002 text order equals time order for
-    // the fixed-width shape; the sleep above guarantees the update
+    // the fixed-width shape; the tick wait above guarantees the update
     // cannot legitimately reuse the creation millisecond).
     assert!(
         updated.updated_at.as_str() > updated.created_at.as_str(),
@@ -904,12 +937,10 @@ fn relink_moves_path_and_key_together_and_restamps_only_updated_at() {
         .expect("the row must read")
         .expect("the seeded row exists");
 
-    // Sleeping past a millisecond boundary before the relink (the
-    // D-031 precedent) makes the stamp assertion below
-    // discriminating: create and relink cannot land on the same
-    // millisecond, so a relink that stopped restamping `updated_at`
-    // would keep it equal to `created_at` and fail it.
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper): the strict `>`
+    // below compares millisecond-resolution stamps, and the seed above
+    // can complete inside its first millisecond on a fast runner.
+    wait_for_db002_tick(&original.created_at);
 
     let relinked = relink(
         &conn,
@@ -943,7 +974,7 @@ fn relink_moves_path_and_key_together_and_restamps_only_updated_at() {
         Some(relinked.clone())
     );
     // The stamp moved forward (DB-002 text order equals time order
-    // for the fixed-width shape; the sleep above guarantees the
+    // for the fixed-width shape; the tick wait above guarantees the
     // relink cannot legitimately reuse the creation millisecond).
     assert!(
         relinked.updated_at.as_str() > relinked.created_at.as_str(),
@@ -962,12 +993,11 @@ fn a_relink_to_the_stored_location_pair_is_a_verified_noop() {
     let (conn, _dir) = projects_db("relink-noop");
     let project = seed(&conn, 1);
 
-    // Sleeping past a millisecond boundary before the call (the
-    // D-031 precedent) makes the no-op assertion discriminating: an
-    // implementation whose guard failed would restamp `updated_at`,
-    // and only the correct one keeps it equal to the creation stamp
-    // (create and relink cannot share a millisecond after the sleep).
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper): with the clock
+    // verifiably past the creation stamp, a restamp the same-location
+    // guard must not make is detectable — the equality below pins a
+    // real no-churn, not a same-millisecond accident.
+    wait_for_db002_tick(&project.created_at);
 
     let unchanged = relink(&conn, &project.id, &project.path, &project.path_key)
         .expect("a same-location relink should succeed");

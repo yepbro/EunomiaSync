@@ -101530,6 +101530,251 @@ follow-up must still become a board card — the main session's
 to-do, not a defect of this commit. The review phase is complete
 after round 2 (no third round).
 
+### D-630 — T-654: the twelve blind-sleep restamp guards migrate onto the DB-002 tick wait — the helper spelled per test root and per app test file (the D-546-sanctioned duplication; the shared-module forms are guard-blocked this window), the four unguarded app-layer restamp oracles get the same guard, and the §6.9 hidden-twin pins get their own test function — 2026-12-14
+
+Problem: D-546's follow-up inventory — twelve restamp guards paying the
+D-093 blind-sleep cost (`thread::sleep(2ms)` hopes the millisecond
+boundary was crossed without verifying the tick happened) and four
+UNGUARDED same-millisecond-blind restamp oracles at the app layer. CI
+fix 6ea16be (D-546) gave only the hide oracle the tick wait; this task
+migrates the rest of the inventory and re-verified every anchor against
+HEAD 5a2d6fa first (rule 2 — all D-546 line numbers had drifted):
+
+- Sleep sites at this HEAD: `crates/eunomia-store/tests/library.rs`
+  :944/:1139/:1296/:1476/:1735/:2320 (D-546 said :929/1124/1281/1461/
+  1720/2305; +15 from the T-632-era edits), `tests/projects.rs`
+  :672/:749/:912/:970 (D-546: :667/744/907/965), `tests/settings.rs`
+  :375 (D-546: :370; the card's "two sleeps, one may be non-restamp" is
+  answered by D-546's list — exactly ONE settings site exists, and it
+  guards the `assert_ne!` restamp oracle, the D-546 P3-2 shape),
+  `src-tauri/src/project_relink_tests.rs` :476 (D-546: :462).
+- Unguarded app-layer restamp oracles at this HEAD: the three
+  `assert_ne!` sites in `src-tauri/src/library_tests.rs` — :1495 (the
+  rename, D-546 said :1336), :1583 (the hide, :1421), :1663 (the
+  restore, :1496) — and the no-op `assert_eq!` mirror at
+  `src-tauri/src/ipc_tests.rs` :4924 (D-546's :4406; the T-632 merge
+  added 518 lines above it).
+
+Two same-class mirrors the inventory did not list, found while
+re-verifying the class at this HEAD (D-546's own instruction was to
+inventory the whole class, so both are protected here and recorded as a
+scope note, not a silent expansion): `ipc_tests.rs` :19058 — the
+same-name rename's no-op mirror (born T-328, aff263c, so it PREDATES
+D-546's inventory and its absence is an inventory gap), and
+`ipc_tests.rs` :4567 — `project_get`'s read-purity mirror, which is
+worse than blind: both of its reads happen AFTER the invoke
+(:4498 `stored`, :4566 `after`), so the mirror cannot detect a writing
+read at all, same millisecond or not. The fix gives it the missing
+pre-image: a stored read before the invoke, the tick wait past it, and
+the mirror retargeted to the pre-image.
+
+Readings, fixed before any code (rule 1) — and corrected once the
+compile check met the repo's own structural guards (rule 2: the first
+plan's compile red came from landed guard tests, which is a fact about
+the repo, not a license to edit them):
+
+1. **Store tests: deliberate per-root duplication (D-546's sanctioned
+   fallback), not a shared `tests/common` module.** The first plan was
+   the canonical Cargo shape — a `tests/common/mod.rs` module declared
+   by each consuming root — with a `pub` crate helper and per-root
+   duplication as the rejected candidates (a test harness does not
+   belong in the store's contract surface; three hand-copies of a
+   subtly-loaded helper are a drift surface). The compile check
+   reddened a LANDED structural guard: `config_tests::
+the_unsafe_forbid_reaches_every_store_test_root` (D-566/D-589)
+   fails closed on ANY subdirectory under `tests/` — "a `main.rs` root
+   inside it would escape the attribute guard — extend the scan
+   consciously". Extending the scan means editing `config_tests.rs`,
+   T-633's frozen zone this window (rule 10): stopped per the brief,
+   reported as a follow-up. A top-level `tests/common.rs` is no
+   better: cargo auto-discovers it as its own (empty) test target and
+   its unused helper dies under `-D warnings`. So the guard-constrained
+   form is duplication: the helper spelled in each consuming root
+   (`library.rs` keeps the 6ea16be original; `projects.rs` and
+   `settings.rs` gain adapted copies), which is also the directory's
+   existing convention — every root already owns its own `library_db`/
+   `projects_db`/`settings_db` fixtures.
+2. **App layer: the same per-file duplication, not a shared module.**
+   The three app sites live in `#[cfg(test)]` modules of ONE crate, so
+   the natural shared home is a `#[cfg(test)] mod test_clock;` line in
+   `lib.rs` — T-633's frozen zone (rule 10, stopped). The workaround
+   the first plan took, a `#[path = "test_clock.rs"]` declaration from
+   `library_tests.rs` (the D-183 shape, `lib.rs` :1665-1669 records the
+   precedent), reddened the OTHER landed guard: `db_tests::
+the_test_suites_register_without_path_attributes` (T-341) asserts NO
+   source file registers a module through `#[path]` any more — the
+   very attribute D-183's note describes as a temporary concession that
+   T-341 removed. `db_tests.rs` is likewise T-633's frozen zone, and
+   hollowing a guard to force green is exactly the evasion class this
+   task exists to remove. Final form: the helper spelled per app test
+   file (`library_tests.rs`, `ipc_tests.rs`, `project_relink_tests.rs`),
+   which is the app suite's established convention (each file already
+   owns its `main_webview`/`seed_*`/`stored_project` helpers).
+3. **The hidden-twin extraction moves BOTH §6.9 hidden-twin pins, not
+   just the create-path one (D-539 fold).** The triage asks for an
+   isolated red under the probe mutations: with only the create-path
+   pin extracted, mutation B (the probe's `state = 'active'` filter
+   dropped) still reddens the ORIGINAL test through the rename-onto-
+   hidden-twin pin D-539 P3-4 added to it — two red tests, not an
+   isolated one. Both hidden-twin pins (the create path :374-390 and
+   the rename path :421-436 at this HEAD) move into one new test
+   function, `a_hidden_twin_does_not_block_and_conflicts_at_restore`;
+   the original keeps the visible-twin loop, the heading exemption and
+   the rename-onto-visible pins, whose probes see only visible rows
+   and therefore stay green under B/B2. Mutation B must redden exactly
+   the new function; B2 (the filter dropped in update_item's path only)
+   must redden it at the rename pin.
+
+Solution: the D-546 tick-wait shape everywhere —
+`wait_for_db002_tick(&stamp)` polls `values::now_utc` itself (the exact
+source every stamp is written through) until strictly past `stamp`,
+bounded by a 100 ms deadline, with the DB-002 shape debug_assert and
+the `spin_loop` hint. Each migrated site passes the binding stamp —
+the latest write the oracle compares against: the seeded row's
+`created_at` for the strict-`>` sites (`library.rs` :944 `alt`,
+:1139 `alt`, :1476 `alt`, :1735 `heading`, `projects.rs` :749/:912
+`original`; `relink_tests.rs` :476 `before.updated_at`; the
+`library_tests.rs` trio's served-row stamps; `settings.rs` the first
+write's stamp; `library.rs` :2320 `p2_assignment.created_at`, the
+latest of the two assignment seeds). The no-op mirrors need the wait
+immediately before THEIR guarded call, not just before the test's
+first write — `library.rs` :1735's fieldless-update mirror taught this
+(the M4b record below): the first write's wait does not separate a
+wrongly written restamp from the FIRST write's own millisecond, so
+that test now waits twice, once before `renamed` and once before the
+fieldless call. With the clock verifiably past the before-stamp, any
+write the no-op must not make is detectable (`projects.rs` :672
+record-no-restamp, :970 relink-noop, `library.rs` :1296's promotion
+mirror, :1735's fieldless mirror, `ipc_tests.rs` :4924/:19058/:4567).
+Prod code untouched (the DB-002 resolution question stays the owner's,
+per D-546).
+
+Non-restamp sleeps documented (the grep-pin's second half; line
+numbers at this commit's HEAD): every remaining `thread::sleep` in
+the touched region is a different class, out of this card's scope —
+`ipc_tests.rs` :912/:926/:10152/:13163 are bounded poll-cadence loops
+(deadline-checked `while` + 10 ms cadence, the D-227
+deterministic-wait shape), :8450/:8658/:8995/:16129/:16688 are 1 ms
+holds inside deadline-checked in-flight parking loops, and :10231 is
+the quiescence settle after a waited pass; the
+`dirty_recalc_tests.rs`/`sync_kill_tests.rs`/`startup_tests.rs`/
+`db_tests.rs`/`retention.rs`/`updater_tests.rs`/`file_watch/service.rs`
+sites are debounce-window and fault-injection timings owned by T-633's
+window or outside this card. None guards a stamp oracle.
+
+Falsifiability (mutations run before the commit, each reverted after
+its run; nextest exit code gated; the tree's post-campaign `git diff`
+carries no production change): per migrated oracle, the behavior
+mutation that defeats what it pins, run against the migrated guard —
+results:
+
+- Store writers' restamp dropped: `update_variant` →
+  `updating_a_variant_writes_exactly_the_present_fields_and_restamps`
+  red at the strict `>` (library.rs:979, equal same-millisecond
+  strings); `delete_variant`'s variant row →
+  `deleting_an_unassigned_non_main_variant_soft_deletes_it` red;
+  `delete_variant`'s assignment move →
+  `deleting_the_main_variant_promotes_the_replacement_and_moves_assignments`
+  red ("the move restamps the assignment row"); `restore_variant` →
+  `restore_variant_reactivates_and_a_reused_name_is_a_typed_conflict`
+  red; `update_item` → `renaming_and_level_changes_restamp_and_a_no_op_changes_nothing`
+  red AND the app rename oracle
+  `instruction_update_answers_the_updated_row_matching_the_stored_post_state`
+  red (the `assert_ne!` holding equal strings — the same-millisecond
+  shape the wait makes visible); `reassign` →
+  `reassign_changes_only_the_calling_projects_variant` red; `hide_item`
+  → `hiding_keeps_variants_assignments_and_position_and_is_idempotent`
+  red AND the app hide oracle `instruction_hide_answers_the_hidden_row_with_labels_kept`
+  red (equal strings).
+- App writers' restamp dropped: `restore_item` →
+  `instruction_restore_answers_the_restored_row` red — with the honest
+  first try recorded: mutating the stamp to `created_at` stays GREEN,
+  because this oracle compares against the HIDDEN row's stamp, not the
+  row's own creation; the defeating mutation keeps the old stamp
+  (`updated_at = updated_at`), which reddens. Projects `relink` →
+  `relink_moves_path_and_key_together_and_restamps_only_updated_at`
+  red AND the app relink oracle
+  `project_relink_moves_the_row_keeps_assignments_and_hash_and_journals_once`
+  red at project_relink_tests.rs:538 (equal strings). Settings `set`'s
+  rewrite keeping the prior stamp (`updated_at = settings.updated_at`)
+  → `set_replaces_the_value_and_bumps_updated_at` red. Projects
+  `update` →
+  `update_writes_exactly_the_present_fields_and_restamps_updated_at`
+  red.
+- No-op guards defeated: projects `record_last_synced` forced to
+  restamp → `record_last_synced_sets_exactly_the_sync_columns` red;
+  projects `relink`'s same-location guard dropped →
+  `a_relink_to_the_stored_location_pair_is_a_verified_noop` red (the
+  churn visible because the clock verifiably moved past the creation
+  stamp); `update_item`'s fieldless no-op guard dropped → FIRST RUN
+  GREEN — the finding above: the test's first wait does not guard the
+  fieldless mirror; after adding the second wait the same mutation
+  reddens `renaming_and_level_changes_restamp_and_a_no_op_changes_nothing`
+  at `assert_eq!(unchanged, renamed)` (.057 vs .056); the rename
+  command's no-op arm routed through the store writer (a restamp with
+  no journal entry and no version) →
+  `instruction_update_to_the_same_name_creates_no_version_and_journals_nothing`
+  red AT THE STAMP MIRROR (.502 vs .504) with the journal census and
+  revisions asserts green — the tick-waited mirror is the only oracle
+  that sees a journal-silent restamp, exactly the class D-546 named;
+  `project_update`'s empty-patch path forced through the store writer
+  (restamp, `Ok(false)` keeps the journal empty) →
+  `the_project_get_prefill_feeds_project_update_as_a_no_op_patch` red
+  at the mirror (.939 vs .934), journal census green;
+  `project_get` forced to write →
+  `project_get_answers_the_stored_row_field_by_field` red at the
+  restructured pre-image mirror (.870 vs .864) — the old mirror could
+  not have failed under the same mutation by construction (both of its
+  reads happen after the invoke and carry the same written stamp).
+- Mutation B (the `active_title_taken` probe's `state = 'active'`
+  filter dropped; FULL suite run): 3 red of 2509 — the NEW
+  `a_hidden_twin_does_not_block_and_conflicts_at_restore` (the create
+  pin) plus two app-layer analogs pinning the SAME §6.9 visibility
+  behavior (`instruction_create_rejects_a_duplicate_visible_name_case_insensitively`,
+  `restore_refuses_a_name_a_visible_twin_took_while_hidden`); the
+  original `instruction_titles_are_unique_among_visible_instructions_nocase`
+  GREEN — the monolith's earlier asserts no longer take the red, the
+  isolation the D-539 fold demands.
+- Mutation B2 (a state-blind probe spelled into update_item's path
+  only): the new test red AT THE RENAME pin ("a visible instruction
+  renames onto a hidden twin's title: DuplicateInstructionTitle"); the
+  original test and `a_heading_renames_onto_any_title_a_visible_instruction_carries`
+  green.
+
+Follow-ups (board cards, for the orchestrator):
+
+- The tick-wait helper is spelled six times (three store roots, three
+  app test files) because the shared-module forms are guard-blocked:
+  `config_tests::the_unsafe_forbid_reaches_every_store_test_root`
+  (D-589) fails closed on any `tests/` subdirectory and T-341's
+  `the_test_suites_register_without_path_attributes` forbids `#[path]`,
+  while both owning files plus `lib.rs` are T-633's frozen zone this
+  window. When a window owns them: consciously extend the flat scan
+  (walk the tree, keep the attribute requirement per file) or rule
+  another shared form, register one `#[cfg(test)]` harness module per
+  crate in `lib.rs`, and collapse the six copies into two.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`,
+approve-with-fixes — no P0/P1; 2×P2, 2×P3; report
+`.opencode/review/t-654-r1-report.md`). All four accepted:
+
+- P2 — the D-630 heading stated the ABANDONED shared-module plan as
+  the landed outcome; rewritten to the per-root/per-file duplication
+  form (rule 11).
+- P2 — two assert-side comments in `tests/projects.rs` still said
+  "the sleep above guarantees"; reworded to the tick wait.
+- P3 — the non-restamp sleep list above: duplicate `:16079` mention,
+  a missed `:8608`, and an unstated baseline; rewritten from a fresh
+  grep at this commit's HEAD (10 ipc sites, baseline stated).
+- P3 — the redundant `let _ = fourth;` in the extracted hidden-twin
+  test removed (the binding is consumed via `fourth.id`).
+
+Post-fix chain re-run, all exit-code gated: `cargo fmt --all --check`
+0; `cargo clippy --workspace --all-targets -- -D warnings` 0;
+`cargo nextest run --no-fail-fast --test-threads=4` 2509/2509, exit 0;
+`cargo test --doc --workspace` 0; `cargo deny check` 0;
+`pnpm run format:check` 0.
+
 ### D-631 — T-662: the eunomia-core rustdoc warnings get cleaned (the D-542 follow-up inventory, 24 at this HEAD) and the class gets its CI gate — a workspace rustdoc step in the lint job with the three not-yet-clean members excluded — 2026-12-14
 
 **Problem.** T-613's review (D-542 P2-1) fixed its own 8 new

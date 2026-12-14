@@ -158,11 +158,17 @@ fn assert_db002_shape(value: &str) {
 /// stamp's millisecond (CI run 48849961284, the macos-15 arm64 leg).
 /// Polling the source itself waits the one tick the
 /// oracle needs — a healthy run exits in well under the 2 ms the
-/// sibling restamp tests sleep — and the deadline turns a frozen
-/// clock into a clear panic instead of a hang. The precondition is
-/// asserted on entry: `<=` is instant-ordered only for DB-002-shaped
+/// sibling restamp tests used to sleep — and the deadline turns a
+/// frozen clock into a clear panic instead of a hang. The precondition
+/// is asserted on entry: `<=` is instant-ordered only for DB-002-shaped
 /// strings, and a shapeless stamp would otherwise spin to the
 /// misleading deadline panic.
+///
+/// The tests/ roots are separate binaries, so this helper is spelled
+/// per consuming root (D-630): the shared-module form is blocked by
+/// the flat-store-tests guard (D-589, whose owning file is a frozen
+/// zone this window) and the per-root duplication is D-546's
+/// sanctioned fallback; the consolidation is a follow-up card.
 fn wait_for_db002_tick(stamp: &str) {
     debug_assert!(
         is_db002_shape(stamp),
@@ -343,7 +349,9 @@ fn get_item_returns_none_for_an_unknown_id() {
 fn instruction_titles_are_unique_among_visible_instructions_nocase() {
     // §6.9's main-instruction-name clause: "unique among visible
     // instructions, case-insensitive" — a cross-row query, so it is
-    // this layer's (D-076), not the field validators'.
+    // this layer's (D-076), not the field validators'. The hidden-twin
+    // direction lives in its own test below (the D-539 fold: those
+    // pins keep an isolated red under the probe mutations).
     let (conn, _dir) = library_db("title-nocase");
     let (item, _) = seed_instruction(&conn, 1); // titled "Instruction 1"
 
@@ -371,6 +379,47 @@ fn instruction_titles_are_unique_among_visible_instructions_nocase() {
     )
     .expect("a heading may share an instruction's title");
 
+    // The rename path is covered too, and keeping the own title is
+    // exempt.
+    let _ = seed_instruction(&conn, 2); // "Instruction 2"
+    let err = update_item(
+        &conn,
+        &item.id,
+        &ItemUpdate {
+            title: Some("instruction 2"),
+            ..ItemUpdate::default()
+        },
+    )
+    .map(|_| ())
+    .expect_err("renaming onto a visible twin must be rejected");
+    assert!(matches!(
+        err,
+        LibraryError::DuplicateInstructionTitle { .. }
+    ));
+    update_item(
+        &conn,
+        &item.id,
+        &ItemUpdate {
+            title: Some("INSTRUCTION 1"),
+            ..ItemUpdate::default()
+        },
+    )
+    .expect("keeping the own title NOCASE-equal is legal");
+}
+
+#[test]
+fn a_hidden_twin_does_not_block_and_conflicts_at_restore() {
+    // §6.9's visibility clause, extracted from the visible-uniqueness
+    // test above (the D-539 fold): the uniqueness probe counts visible
+    // instructions only, so a hidden twin does not block — the create
+    // path lets the title through, the rename path renames a visible
+    // instruction onto a title only a hidden instruction holds (the
+    // update_item doc's direction), and both conflicts surface when
+    // the hidden twin is restored. Its own function so the probe
+    // mutations redden exactly this pin and nothing earlier.
+    let (conn, _dir) = library_db("title-hidden-twin");
+    let (item, _) = seed_instruction(&conn, 1); // titled "Instruction 1"
+
     // A hidden twin does not block (it is not visible); the conflict
     // surfaces when the twin is restored.
     hide_item(&conn, &item.id).expect("hide should succeed");
@@ -389,42 +438,14 @@ fn instruction_titles_are_unique_among_visible_instructions_nocase() {
         "expected DuplicateInstructionTitle, got {err:?}"
     );
 
-    // The rename path is covered too, and keeping the own title is
-    // exempt.
-    let (third, _) = seed_instruction(&conn, 2); // "Instruction 2"
-    let err = update_item(
-        &conn,
-        &twin_item.id,
-        &ItemUpdate {
-            title: Some("instruction 2"),
-            ..ItemUpdate::default()
-        },
-    )
-    .map(|_| ())
-    .expect_err("renaming onto a visible twin must be rejected");
-    assert!(matches!(
-        err,
-        LibraryError::DuplicateInstructionTitle { .. }
-    ));
-    update_item(
-        &conn,
-        &twin_item.id,
-        &ItemUpdate {
-            title: Some("INSTRUCTION 1"),
-            ..ItemUpdate::default()
-        },
-    )
-    .expect("keeping the own title NOCASE-equal is legal");
-
-    // The hidden-twin direction the update_item doc names: a VISIBLE
-    // instruction renames onto a title only a hidden instruction
-    // holds (the hidden twin is not visible), and the conflict
-    // surfaces when the hidden one is restored.
-    let (fourth, _) = seed_instruction(&conn, 4);
+    // The rename path: a VISIBLE instruction renames onto a title only
+    // a hidden instruction holds, and the conflict surfaces when the
+    // hidden one is restored.
+    let (fourth, _) = seed_instruction(&conn, 4); // "Instruction 4"
     hide_item(&conn, &fourth.id).expect("hide should succeed");
     let renamed = update_item(
         &conn,
-        &third.id,
+        &twin_item.id,
         &ItemUpdate {
             title: Some("instruction 4"),
             ..ItemUpdate::default()
@@ -439,7 +460,6 @@ fn instruction_titles_are_unique_among_visible_instructions_nocase() {
         matches!(err, LibraryError::DuplicateInstructionTitle { .. }),
         "expected DuplicateInstructionTitle, got {err:?}"
     );
-    let _ = fourth;
 }
 
 #[test]
@@ -938,10 +958,10 @@ fn updating_a_variant_writes_exactly_the_present_fields_and_restamps() {
     )
     .expect("create should succeed");
 
-    // Sleeping past a millisecond boundary before the update (the
-    // D-031 test precedent) makes the stamp assertion below
-    // discriminating.
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper): the strict `>`
+    // below compares millisecond-resolution stamps, and the seed above
+    // can complete inside its first millisecond on a fast runner.
+    wait_for_db002_tick(&alt.created_at);
 
     let updated = update_variant(
         &conn,
@@ -1136,7 +1156,9 @@ fn deleting_an_unassigned_non_main_variant_soft_deletes_it() {
     )
     .expect("create should succeed");
 
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper): the state
+    // change's restamp must not land on the seed's millisecond.
+    wait_for_db002_tick(&alt.created_at);
     let deleted = delete_variant(&conn, &alt.id, None).expect("delete should succeed");
     assert_eq!(deleted.state, VariantState::Deleted);
     let stamp = deleted.deleted_at.clone().expect("deleted_at must be set");
@@ -1293,7 +1315,10 @@ fn deleting_the_main_variant_promotes_the_replacement_and_moves_assignments() {
     )
     .expect("assign should succeed");
 
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper): the assignment
+    // move's restamp is compared against the assignment's creation
+    // stamp, and the promotion mirror below stays discriminating.
+    wait_for_db002_tick(&assignment.created_at);
     let deleted = delete_variant(&conn, &main.id, Some(&alt.id)).expect("delete should succeed");
     assert_eq!(deleted.state, VariantState::Deleted);
     assert!(!deleted.is_main);
@@ -1473,7 +1498,9 @@ fn restore_variant_reactivates_and_a_reused_name_is_a_typed_conflict() {
     );
 
     delete_variant(&conn, &heir.id, None).expect("delete should succeed");
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper): the restore's
+    // restamp must not land on the seed's millisecond.
+    wait_for_db002_tick(&alt.created_at);
     let restored = restore_variant(&conn, &alt.id).expect("restore should succeed");
     assert_eq!(restored.state, VariantState::Active);
     assert_eq!(restored.deleted_at, None);
@@ -1732,7 +1759,10 @@ fn renaming_and_level_changes_restamp_and_a_no_op_changes_nothing() {
     let (conn, _dir) = library_db("update-item");
     let heading = seed_heading(&conn, 1, 2);
 
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper): the strict `>`
+    // below compares millisecond-resolution stamps, and the seed lands
+    // inside its first millisecond on a fast runner.
+    wait_for_db002_tick(&heading.created_at);
     let renamed = update_item(
         &conn,
         &heading.id,
@@ -1749,6 +1779,11 @@ fn renaming_and_level_changes_restamp_and_a_no_op_changes_nothing() {
         "rename and level changes restamp"
     );
 
+    // One tick of the DB-002 clock before the fieldless call too: the
+    // no-churn mirror below is blind while a wrongly written restamp
+    // lands on `renamed`'s millisecond — the first wait only separates
+    // the seed from the rename (M4b's mutation record, D-630).
+    wait_for_db002_tick(&renamed.updated_at);
     let unchanged = update_item(&conn, &heading.id, &ItemUpdate::default())
         .expect("a fieldless update should succeed");
     assert_eq!(unchanged, renamed, "no churn, no restamp");
@@ -2317,7 +2352,11 @@ fn reassign_changes_only_the_calling_projects_variant() {
     )
     .expect("assign should succeed");
 
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // One tick of the DB-002 clock (the D-546 helper): the reassign's
+    // restamp must not land on the assignment's seed millisecond (the
+    // second assignment is the later write, so waiting past it covers
+    // the reassigned one too).
+    wait_for_db002_tick(&p2_assignment.created_at);
     let changed = reassign(&conn, &p1.id, &item.id, &alt.id).expect("reassign should succeed");
     assert_eq!(changed.target, AssignmentTarget::Variant(alt.id.clone()));
     assert!(
