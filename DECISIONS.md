@@ -101922,3 +101922,219 @@ format:check` 0 (after prettier on DECISIONS.md). The gate's own
 CI greenness is verified by the next push (the orchestrator's CI
 control) — local runs cannot execute GitHub Actions, the D-607
 posture.
+
+### D-632 — T-661 reading: the failure-edge params echo takes a bounded view — 1024 code points per key and value through the house clamp, one point in the two T-626 macros plus the four hand-written §10 spellings, byte-identical below the cap — 2026-12-14
+
+Problem (T-661 card; D-553's recorded follow-up, the 2026-12-10
+audit's part-4 defense-in-depth suggestion): the facade's §10 failure
+lines echo the whole interpolation map — the raw `?`-Debug of
+`AppError.params` (`BTreeMap<String, String>`, errors.rs:308). Every
+value's boundedness today rests on producer discipline at a different
+constructor (the D-553 builder clamps for the two `E_VALIDATION`
+builders, the §6.9 validators for names, closed vocabularies for
+codes and keys) — nothing at the log point holds the line if a new
+producer inserts raw text, and D-553's own round-1 P1-1 (the `key`
+echo found unbounded at review) is the precedent that this discipline
+drifts. A producer survey at this HEAD found no live unbounded value
+(the settings `key` at store_errors.rs:476 is the closed
+`SettingKey` vocabulary; SQLite's `quick_check` detail is machine
+text) — the exposure is structural, "potentially unbounded" exactly
+as the card says, and the log point is the one place every producer's
+output funnels through. Anchors re-verified at HEAD `38ee930` (rule
+2; the card's pre-T-626 anchors drifted): the echo survives in
+exactly six spellings — the two T-626 macros (`failure_edge!`
+logging.rs:358, `degraded_edge!` :377, carrying the 58 collapsed
+edges — 56 error-level plus 2 degraded, counted at this HEAD) and the four hand-written §10 shapes the split left alone
+because their field sets differ (`db_too_new` :450,
+`db_migration_failed` :473, `db_corrupt` :499, `db_cleanup_failed`
+:581); no other workspace source Debug-echoes the map.
+
+Readings, settled before code (rule 1):
+
+1. **The cap: D-553's own 1024 code points, per key and per value,
+   through the house device.** The params map is the same content
+   class D-553 bounded at the builders (paths, ids, reasons — "real
+   paths, ids and reasons ride whole, and no caller input can rotate
+   the log"): reusing `bounded_param` (app_support.rs:308, a thin
+   cap over the D-622-consolidated `clamp_code_points` at
+   app_support.rs:249, marker `(+N more code points)`) gives one
+   clamp spelling at the documented log-line cap. Rejected:
+   D-115's 64 (the identity-echo cap D-208 also reused on the wire —
+   the T-626 golden sample's own `reason` param is 57 code points
+   and real paths routinely exceed 64); D-189's 262,144 (a
+   stored-text bound — it bounds what the database accepts, not what
+   a log line may carry); D-622's 16,384 (a display payload's cap —
+   release notes, a different class). The unit is code points, not
+   bytes: every house clamp counts code points (D-115, D-553,
+   D-622), and a byte cut splits a multibyte character — D-622's
+   multibyte-tail test exists for exactly that cut.
+2. **The form: a private `bounded_params(&BTreeMap<String, String>)
+-> String` rendering the map's own Debug shape, clamped.** Below
+   the cap the rendering is byte-identical to the map's `?`-Debug
+   (`{"key": "value", …}`, entries `", "`-joined, keys and values
+   `{:?}`-escaped) — the recorded T-626 golden lines stand unchanged;
+   over the cap the value renders as its first 1024 code points plus
+   the marker, inside the quoted form (the D-115/D-622
+   marker-inside-the-value shape). The two macros emit
+   `params = %bounded_params(&$error.params)` — the ONE point, all
+   58 collapsed edges inherit; the four hand-written §10 spellings
+   take the same token (in-file; zero macro call sites — edges — are
+   touched, the card's "edges are not touched one by one" holds).
+   Byte-identity below the cap verified against the installed
+   sources (rule 2): tracing-core-0.1.36/src/field.rs:719-731
+   (`DisplayValue::record` hands the visitor the value, whose `Debug`
+   is its `Display`) and tracing-subscriber-0.3.23's
+   `DefaultVisitor::record_debug` (`write!(writer, "{}{}{:?}", …)`)
+   — a `%`-recorded Display string writes the same bytes the
+   `?`-recorded map Debug wrote, so the golden pin stays the oracle.
+3. **Short schema-word params: no exemption list.** Keys and short
+   values ride the same clamp — a no-op below the cap, so every
+   short param logs byte-identically; an exemption list would be a
+   second vocabulary to maintain, and D-553's round-1 P1-1 rejected
+   exactly that posture for the `field` key (defense in depth:
+   every current key is a source literal; a future one passing
+   caller text stays bounded).
+4. **Non-goals, recorded.** `sync_run_failed`'s `E_BACKUP_FAILED`
+   arm keeps its `path = ?error.params.get("path")` field (D-553's
+   recorded class-only carve-out — a real §5.5 path, the
+   rule-8-legal vocabulary, not the wholesale echo this task
+   bounds). The wire envelope (`AppError.params` → bindings/UI-011)
+   is untouched — the builders' own D-553 clamps stand. The map's
+   cardinality is not count-bounded: keys are compile-time literals
+   in the constructors, so the unbounded axis is value length, which
+   the clamp bounds. The §10 lines' OTHER error-vocabulary members —
+   the OS facts in `details` (`os_message = ?…`, whose producers are
+   `io::Error`/SQLite/panic text) and the `E_BACKUP_FAILED` arm's
+   path field — keep their own recorded producer discipline
+   (unbounded by THIS task; a follow-up candidate for the board). The
+   journal mirror/writer and the facade structure are T-626/T-638
+   territory, untouched.
+
+Solution (the fence: `logging.rs`, `config_tests.rs`'s pins,
+`ARCHITECTURE.md`, this entry — nothing else; zero macro call sites
+touched, satisfying both the card's one-point rule and the parallel
+window's file freeze): the private `bounded_params` lands beside the
+macros (its doc comment carries the contract and the readings); the
+two macro bodies emit `params = %bounded_params(&$error.params)` —
+one point, all 58 collapsed edges inherit; the four hand-written §10
+shapes take the same token. The T-626 golden pin needed NO line
+changes — the under-cap rendering is byte-identical, proven live —
+its prose migrated deliberately (the comment now states the bounded
+form and points at the over-cap test). The module docs' SEC-008
+bullet list and ARCHITECTURE.md's SEC-008 paragraph gained the
+bounded-view claim (rule 11). `bounded_params` renders entries in
+map order (`BTreeMap`'s sorted iteration — the same order the map's
+own Debug prints, part of the byte-identity).
+
+Testing contract (rule 4):
+`failure_edge_params_over_the_cap_log_the_bounded_form` drives a
+2000-code-point value through a REAL
+subscriber into a macro edge (`scan_start_failed`) AND a hand-written
+site (`db_too_new`), asserting the exact bounded line — the kept
+1024-code-point prefix, the `(+976 more code points)` marker with the
+count measured independently of the clamp, and the tail's absence
+(the tail byte is `Q`, a letter the line's furniture never carries,
+so the assert keys on the tail, not the furniture — the first
+spelling used `T`, which the RFC3339 timestamp carries, and keyed on
+the furniture, not the tail). Three unit tests
+pin the rendering's spec: the map-Debug shape below the cap (quoted
+escaping included, expected as literals), the at-cap boundary (the
+off-by-one control: no marker, an oracle for a 1023 cap) and the
+multibyte code-point unit (`中`, a genuinely 3-byte UTF-8
+character, 1025 code points → 1024 whole characters kept — a
+byte-based cut splits a character mid-sequence and reddens it; the house marker's fixed plural form
+`(+1 more code points)` is pinned deliberately), and the key clamp
+(an over-cap KEY truncates too — no schema-word exemption). The grep
+oracle is a machine pin in `config_tests.rs`
+(`failure_edge_params_echo_is_always_the_bounded_view`): a raw scan
+(comments included, the macro-ban posture; the pin's own file skipped)
+over the workspace asserts BOTH raw spellings — the macro body's
+`$error` form and the hand-written sites' plain `error` form — appear
+nowhere, so reverting ANY converted site reddens it; the card's grep
+oracle (0 occurrences) is this pin's green state.
+
+Mutations (rule 4, both red first, restored after): (a) the clamp
+removed — `bounded_params` printing the raw key/value — reddens three
+tests (the subscriber-level oracle: the whole Q-tail rides the log;
+the multibyte/boundary unit test; the key-clamp unit test); (b) the
+`failure_edge!` body reverted to the raw echo — reddens BOTH the
+grep pin and the subscriber-level oracle. The at-cap control passes
+before and after (a) by design — the off-by-one boundary test is
+exactly the D-622 shape.
+
+Verification (exit-code gated, this worktree): `cargo fmt --all
+-- --check` 0; `cargo clippy --workspace --all-targets -- -D
+warnings` 0; `cargo nextest run --no-fail-fast --test-threads=4` 0
+(2526/2526); `cargo test --doc --workspace` 0 (102 doc-tests);
+`cargo deny check` 0 (no new ignores); the D-631 rustdoc gate
+(`RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace
+--exclude eunomia-fs --exclude eunomia-store --exclude
+eunomia-load`) 0 — the task touched `logging.rs` doc comments;
+`pnpm run format:check` 0 (after prettier on DECISIONS.md).
+
+**Review (round 1, deepseek-v4.1-flash: ACCEPT WITH FIXES — no
+P0/P1/P2, three P3s and two test-audit P3s; all applied).** The
+reviewer verified the one-point fence (no macro call site edited),
+the threshold against D-115/D-189/D-553/D-622, the byte-identity
+claim against the installed tracing sources, the golden lines'
+unchanged state, and the grep oracle's cleanliness (only the
+recorded E_BACKUP_FAILED carve-out remains). Applied: P3-1 — the
+module docs' new bullet overclaimed ("no producer can put an
+unbounded string on a log line through the envelope": only the
+params field is clamped; the same §10 lines still log `os_message`
+verbatim, and its producers include `d037_fallback`'s free `&str`,
+a panic payload, and `io::Error::to_string()`) — the bullet now
+scopes the claim to the params field and names the other members'
+producer discipline, and the non-goals record `os_message`
+explicitly (a follow-up candidate for the board). P3-2 — the edge
+counts: this HEAD has 56 `failure_edge!` + 2 `degraded_edge!` call
+sites = 58 collapsed edges, not the recorded 57 (and T-626's own
+"55" was already off by one) — corrected in the entry, the
+macro-family comment, and the `failure_edge!` doc. P3-3 — the entry
+described the tail-absence assertion backwards ("keyed on the
+furniture, not the tail") — reworded. P3-T1 — the multibyte test's
+character `é` is 2 bytes in UTF-8, not 3, so the claimed
+split-a-character mechanism was not exercised (the test still
+caught a byte-based cap, by count) — the input is now `中` (U+4E2D,
+3 bytes) with the real arithmetic stated. P3-T2 — the grep pin's
+needles were whitespace-exact and binding-name-specific — the pin
+now matches whitespace-normalized text (a reformatted or
+line-split raw echo still reddens; the bounded spellings and the
+path carve-out stay clean — verified by simulation before the
+edit, and the raw-echo mutation re-run red against the normalized
+pin), and its comment names the honest boundary: a renamed binding
+is invisible to a textual pin; the D-553 signature pin and the
+facade's typed constructors guard that axis. Declined with reason:
+none. Follow-up reported to the orchestrator (the board is the
+main session's): bounding the §10 lines' `os_message` member (and
+the E_BACKUP_FAILED path field) — out of T-661's scope, now
+recorded in the non-goals.
+
+**Review (round 2, hy4-flash: ACCEPT WITH FIXES — no P0/P1/P2, one
+P3 and one test-audit P3; both applied).** The reviewer
+independently re-verified the one-point fence (the diff touches
+only macro bodies, the four recorded sites, docs and tests — zero
+macro call sites), the threshold against all four precedents, the
+byte-identity claim (the golden pin passing live with unchanged
+lines), all five round-1 fixes landed, and the mutation claims by
+analysis; the test audit passed with one P3 (the direct unit calls
+on the private `bounded_params` judged acceptable — the rendering
+IS the format contract, and the real-subscriber oracles cover the
+observable path). Applied: P3-1 — the commit message body still
+said "57 collapsed edges" (round 1's count fix corrected the code
+and the entry, not the message) — amended to 58. TA-P3-1 — the
+grep pin's comment claimed the D-553 signature pin compensates the
+renamed-binding hole, but that pin rejects free-text parameter
+TYPES, not echo spellings — it closes nothing there; the fix takes
+the reviewer's structural option: the needle is now the
+binding-agnostic `params=?` (whitespace-normalized), so a raw
+echo under ANY binding name reddens — verified by a compile-valid
+mutation (a local alias `echoed` with `?echoed.params` in
+`db_corrupt`'s body: RED, then restored green) and by a tree-wide
+simulation (0 hits outside the pin's own file) — and the comment
+now names the REAL boundary: a params echo re-spelled under a
+different field name (`parameters = ?…`) is what no textual pin
+sees; the guard there is review plus the golden pin's field-shape
+expectations. Declined with reason: none. The review phase is
+complete (two rounds, the required cycle); the `os_message`
+follow-up stands as reported.

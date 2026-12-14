@@ -670,6 +670,61 @@ fn failure_edge_macros_stay_private_to_the_logging_module() {
 }
 
 #[test]
+fn failure_edge_params_echo_is_always_the_bounded_view() {
+    // The T-661 grep oracle (D-632), as a machine pin: no source in
+    // the workspace may echo an error envelope's whole params map
+    // through a raw Debug spelling — the `params` field of a §10
+    // failure line is the bounded view `logging.rs`'s private
+    // `bounded_params` builds (every key and value through the D-553
+    // clamp: 1024 code points, the cut named by its marker).
+    // The match is whitespace-normalized (all whitespace stripped on
+    // both sides, the round-1 P3-T2 fix) and BINDING-AGNOSTIC (the
+    // round-2 TA-P3-1 fix): the needle is `params=?` — the field
+    // name plus the raw-Debug marker — so a raw echo under ANY
+    // binding name (`error`, `$error`, `app_error`, `$err`, …) or
+    // spelling (`params=?x.params`, a reformatted or line-split
+    // `params = ?x.params`) reddens, while the bounded spelling
+    // `params=%bounded_params(…)` and the D-553 carve-out
+    // `path = ?error.params.get("path")` (a different field name,
+    // never `params =`) stay clean. Honest boundary, round 2's
+    // correction: a textual pin cannot see a params echo re-spelled
+    // under a DIFFERENT FIELD NAME (`parameters = ?…`) — no pin in
+    // this file closes that axis; the guard there is review plus the
+    // golden pin's field-shape expectations. (The round-1 comment
+    // wrongly named the D-553 signature pin as the compensating
+    // guard — that pin rejects free-text parameter TYPES, not
+    // echo spellings, so it closes nothing here.) Raw scan,
+    // comments included (the macro-ban posture): even a comment
+    // showing the raw echo is red, so the pin's own needles live in
+    // this file, which is skipped — cfg(test) code that never ships,
+    // the same exemption the macro privacy pin takes.
+    let files = workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+    const RAW_ECHO_NEEDLE: &str = "params=?";
+    for file in &files {
+        if file.ends_with("src-tauri/src/config_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file)
+            .unwrap_or_else(|_| panic!("a listed source file must be readable"));
+        let whitespace_stripped: String = text.chars().filter(|ch| !ch.is_whitespace()).collect();
+        assert!(
+            !whitespace_stripped.contains(RAW_ECHO_NEEDLE),
+            "`{}` must not carry a raw params Debug echo (whitespace-normalized \
+             `{RAW_ECHO_NEEDLE}`, any binding name): the §10 failure lines' \
+             params field is the bounded view (T-661, D-632 — \
+             `bounded_params` in `logging.rs`, the D-553 clamp at 1024 code \
+             points per key and value). Reverting a site to the raw echo is a \
+             conscious edit that must also update this pin",
+            file.display()
+        );
+    }
+}
+
+#[test]
 fn logging_family_event_macros_stay_at_the_recorded_sites() {
     // The T-626 site-count pin: the macro-ban pin exempts the logging
     // family BY FILE, which would let a future raw `warn!`/`info!`/

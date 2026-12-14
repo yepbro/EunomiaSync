@@ -84,6 +84,16 @@
 //!   ID, and that is the whole payload (pinned by the module tests: a
 //!   file event carries the path and the ID while the instruction text
 //!   of the very operation stays out of the file).
+//! - The §10 failure lines' `params` field is a **bounded view** (T-661,
+//!   D-632): the error envelope's interpolation map renders through
+//!   [`bounded_params`], every key and value clamped at D-553's 1024
+//!   code points with the cut named by its marker — below the cap the
+//!   rendering is byte-identical to the recorded golden, and no
+//!   producer can put an unbounded param on a §10 log line, whatever
+//!   the constructors let into the map. The bound is on THIS field:
+//!   the lines' other error-vocabulary members (the OS facts in
+//!   `details`, the `E_BACKUP_FAILED` arm's path carve-out) keep
+//!   their own recorded producer discipline (D-632's non-goals).
 //! - The one intentional exception is [`config_load_warning`]: a config
 //!   parse error may quote the offending bytes of `config.toml` itself, per
 //!   D-028 ("the warning points at the exact bytes that failed") — the
@@ -123,6 +133,7 @@
 //! docs name the split of labor — and the `setup` wiring is pinned
 //! textually in `config_tests.rs` either way.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self};
 use std::path::{Path, PathBuf};
@@ -131,6 +142,7 @@ use std::time::Duration;
 use tracing::Subscriber;
 use tracing_appender::non_blocking::WorkerGuard;
 
+use crate::app_support::bounded_param;
 use crate::config::LogLevel;
 use crate::errors::{AppError, ErrorCode};
 use eunomia_store::sync_runs::{AbortDetails, VerdictMessage};
@@ -337,6 +349,14 @@ fn tracing_level(level: LogLevel) -> tracing::Level {
 // `failure_edge!(error, target, message)`. Every edge's signature is
 // `(error: &AppError)`, the SEC-008 vocabulary.
 //
+// Since T-661 (D-632) the `params` field is the bounded view
+// `bounded_params` builds below — not the raw `?`-Debug echo of the
+// whole map the edges carried before: every key and every value rides
+// the D-553 clamp, so the line is bounded whatever a producer inserts.
+// The change lives here, in the macro body, so all 58 collapsed edges
+// (56 error-level + 2 degraded) inherit it at once — no edge is
+// edited one by one.
+//
 // Private to this module on purpose (T-626's ruling): the macros are not
 // part of the facade's vocabulary — event construction stays inside the
 // logging family, and a `config_tests.rs` pin keeps both identifiers out
@@ -346,7 +366,46 @@ fn tracing_level(level: LogLevel) -> tracing::Level {
 // level lives in the macro's name because tracing bakes it into the
 // callsite.
 
-/// The `error`-level failure-edge body — 55 edges: the command or
+/// The bounded view of an error's interpolation params (T-661, D-632):
+/// the map's own Debug shape — `{"key": "value", …}`, entries `", "`
+/// joined, keys and values `{:?}`-escaped — with every key and every
+/// value riding [`bounded_param`](crate::app_support::bounded_param)
+/// (D-553's 1024-code-point cap over the one `clamp_code_points`
+/// device), the truncation named by the `(+N more code points)`
+/// marker. The failure-edge macros and the four hand-written §10
+/// shapes below log
+/// this view instead of the raw Debug echo of the map: the values are
+/// producer-curated today, but the map's type accepts any `String` and
+/// the bound at the constructors is discipline, not structure — the log
+/// point is the one place every producer's output funnels through, so
+/// the bound lives here (the audit's part-4 defense-in-depth reading).
+/// Below the cap the rendering is byte-identical to the map's own
+/// `?`-Debug (the T-626 golden pins hold unchanged); over it, the value
+/// logs as its first 1024 code points plus the marker, inside the
+/// quoted form. No exemption for short schema-word keys and values:
+/// the clamp is a no-op below the cap, and an exemption list would be
+/// a second vocabulary to maintain (the D-553 round-1 P1-1 posture —
+/// every key a literal today, a future one passing caller text stays
+/// bounded). Linear in the input length (one clamp per key and value,
+/// rule 6).
+fn bounded_params(params: &BTreeMap<String, String>) -> String {
+    let mut out = String::from("{");
+    for (index, (key, value)) in params.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        // `{:?}` on the clamped `String` prints the same escaped,
+        // quoted form the map's own Debug prints for the unclamped
+        // one, so below the cap the whole rendering is byte-identical.
+        out.push_str(&format!("{:?}", bounded_param(key)));
+        out.push_str(": ");
+        out.push_str(&format!("{:?}", bounded_param(value)));
+    }
+    out.push('}');
+    out
+}
+
+/// The `error`-level failure-edge body — 56 edges: the command or
 /// operation itself failed. Expands to the five-field §10 payload; the
 /// per-edge doc comment above the calling function stays the edge's own
 /// record.
@@ -355,7 +414,7 @@ macro_rules! failure_edge {
         tracing::error!(
             target: $target,
             code = $error.code.as_str(),
-            params = ?$error.params,
+            params = %bounded_params(&$error.params),
             os_code = ?$error.details.as_ref().and_then(|details| details.os_code),
             os_kind = ?$error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
             os_message = ?$error.details.as_ref().and_then(|details| details.os_message.as_deref()),
@@ -374,7 +433,7 @@ macro_rules! degraded_edge {
         tracing::warn!(
             target: $target,
             code = $error.code.as_str(),
-            params = ?$error.params,
+            params = %bounded_params(&$error.params),
             os_code = ?$error.details.as_ref().and_then(|details| details.os_code),
             os_kind = ?$error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
             os_message = ?$error.details.as_ref().and_then(|details| details.os_message.as_deref()),
@@ -447,7 +506,7 @@ pub(crate) fn db_too_new(error: &AppError) {
     tracing::error!(
         target: "eunomia::db",
         code = error.code.as_str(),
-        params = ?error.params,
+        params = %bounded_params(&error.params),
         "database newer than the app; the app does not change the database — update the app"
     );
 }
@@ -470,7 +529,7 @@ pub(crate) fn db_migration_failed(error: &AppError) {
     tracing::error!(
         target: "eunomia::db",
         code = error.code.as_str(),
-        params = ?error.params,
+        params = %bounded_params(&error.params),
         "database migration failed and was rolled back; the database is \
          unchanged — install the previous app version; a copy of the \
          unchanged state is in db-backups/"
@@ -496,7 +555,7 @@ pub(crate) fn db_corrupt(error: &AppError) {
     tracing::error!(
         target: "eunomia::db",
         code = error.code.as_str(),
-        params = ?error.params,
+        params = %bounded_params(&error.params),
         "database failed the startup integrity check (quick_check); the \
          app does not change the database — start in recovery mode: pick \
          a copy from db-backups/ or an empty database"
@@ -578,7 +637,7 @@ pub(crate) fn db_cleanup_failed(error: &AppError) {
     tracing::warn!(
         target: "eunomia::db",
         code = error.code.as_str(),
-        params = ?error.params,
+        params = %bounded_params(&error.params),
         os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
         os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
         "retention cleanup failed; continuing without it (retried at the next daily tick)"
@@ -3886,12 +3945,19 @@ mod tests {
 
     #[test]
     fn failure_edge_lines_are_byte_identical_to_the_recorded_sample() {
-        // The T-626 byte-compatibility pin. The facade's failure edges
-        // are generated by the private `failure_edge!`/`degraded_edge!`
-        // macros; this test pins that every line shape the two macros
-        // produce — plus one hand-written Display-shape representative
-        // — is BYTE-identical to the sample recorded from a real test
-        // run of the pre-macro code (commit bb847db, 2026-12-13).
+        // The T-626 byte-compatibility pin, migrated to the bounded
+        // form (T-661, D-632): the facade's failure edges are generated
+        // by the private `failure_edge!`/`degraded_edge!` macros; this
+        // test pins that every line shape the two macros produce — plus
+        // one hand-written Display-shape representative — is
+        // BYTE-identical to the sample recorded from a real test run
+        // of the pre-macro code (commit bb847db, 2026-12-13). Since
+        // T-661 the `params` field is the bounded view
+        // (`bounded_params`): below the 1024-code-point cap its
+        // rendering is byte-identical to the map's own Debug — which
+        // is why these recorded lines stand unchanged — and the
+        // over-cap shape is pinned by its own test beside this one
+        // (`failure_edge_params_over_the_cap_log_the_bounded_form`).
         // One edge per shape: the full five-field error line (code +
         // params + all three OS facts), the params-only error line, the
         // no-payload error line (None fields), the hand-written
@@ -4003,6 +4069,154 @@ mod tests {
             );
         }
         drop(temp);
+    }
+
+    #[test]
+    fn failure_edge_params_over_the_cap_log_the_bounded_form() {
+        // The T-661 clamp oracle (D-632), driven through the real
+        // subscriber: a params value over the 1024-code-point cap must
+        // log as its first 1024 code points plus the exact
+        // `(+N more code points)` marker — the cut named, never
+        // silent, and never the whole value. Two spellings are driven
+        // on purpose: a macro edge (`scan_start_failed`, the
+        // `failure_edge!` body every collapsed edge shares) and one
+        // hand-written §10 site (`db_too_new`), so both routes into
+        // the log line carry the bound. The remaining count is
+        // asserted as an INDEPENDENT literal (2000 - 1024 = 976,
+        // the input's own length measured here, not the clamp's),
+        // and the tail byte of the input value must be absent — a
+        // mutation that drops the clamp (logging the map whole)
+        // reddens both asserts; a mutation that clamps to fewer
+        // code points than 1024 reddens the kept-prefix assert.
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+
+        // A value of 2000 ASCII code points: over the 1024 cap by a
+        // measured 976. The tail byte marks what must NOT survive —
+        // `Q`, a byte the line's own furniture (timestamp, level,
+        // target, message) never carries, so the assert keys only on
+        // the value's tail, not on the format's letters.
+        let over_cap: String = "a".repeat(1024) + &"Q".repeat(976);
+        assert_eq!(over_cap.chars().count(), 2000);
+        let mut scan_error = AppError::new(crate::errors::ErrorCode::DbLocked);
+        scan_error
+            .params
+            .insert("path".to_owned(), over_cap.clone());
+        let mut too_new = AppError::new(crate::errors::ErrorCode::DbTooNew);
+        too_new.params.insert("detail".to_owned(), over_cap);
+
+        tracing::subscriber::with_default(subscriber, || {
+            scan_start_failed(&scan_error);
+            db_too_new(&too_new);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        let kept_prefix = "a".repeat(1024);
+        assert!(
+            log.contains(&format!(
+                "params={{\"path\": \"{kept_prefix} (+976 more code points)\"}}"
+            )),
+            "the macro edge's over-cap value must log as its first 1024 \
+             code points plus the exact remaining-count marker, got: {log}"
+        );
+        assert!(
+            log.contains(&format!(
+                "params={{\"detail\": \"{kept_prefix} (+976 more code points)\"}}"
+            )),
+            "the hand-written site's over-cap value must log the same \
+             bounded form, got: {log}"
+        );
+        assert!(
+            !log.contains('Q'),
+            "the input value's tail (the 976 code points past the cap) must \
+             not reach the log, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn bounded_params_renders_the_map_debug_shape_below_the_cap() {
+        // The rendering contract (D-632 reading 2): below the cap the
+        // bounded view is the map's own Debug shape, byte-for-byte —
+        // entries `", "`-joined, keys and values in the quoted escaped
+        // form, `{}` for the empty map, and the `{:?}` escaping for a
+        // value containing a quote. The expected strings are literals
+        // (the spec of the shape), never derived from the map's own
+        // Debug — the byte-level oracle for this claim is the golden
+        // pin above, which compares real subscriber output.
+        let mut params = BTreeMap::new();
+        params.insert("path".to_owned(), "/data/library".to_owned());
+        params.insert("project".to_owned(), "the \"quoted\" name".to_owned());
+        assert_eq!(
+            bounded_params(&params),
+            "{\"path\": \"/data/library\", \"project\": \"the \\\"quoted\\\" name\"}"
+        );
+        assert_eq!(bounded_params(&BTreeMap::new()), "{}");
+    }
+
+    #[test]
+    fn bounded_params_keeps_an_at_cap_value_whole_and_clamps_code_points() {
+        // The boundary and the unit (D-632 reading 1): exactly 1024
+        // code points ride whole — the off-by-one control that passes
+        // before and after any clamp fix by design, its oracle the
+        // ABSENCE of the cut marker (a cap of 1023 would append
+        // `(+1 more code point)` and redden this) — and the cut
+        // counts CODE POINTS, not bytes: a byte-based clamp of a
+        // 3-byte-per-character value would split a character and
+        // redden the expected form here (the D-622 multibyte-tail
+        // trick; the remaining count is an independent literal).
+        let at_cap: String = "b".repeat(1024);
+        let mut params = BTreeMap::new();
+        params.insert("value".to_owned(), at_cap);
+        let rendered = bounded_params(&params);
+        assert_eq!(
+            rendered,
+            format!("{{\"value\": \"{}\"}}", "b".repeat(1024)),
+            "exactly 1024 code points ride whole: no cut, no marker"
+        );
+        assert!(
+            !rendered.contains("more code point"),
+            "the at-cap control must show no marker, got: {rendered}"
+        );
+
+        // 1024 code points of a genuinely 3-byte UTF-8 character plus
+        // one more: the cut keeps exactly 1024 whole characters
+        // (3072 bytes of the 3075-byte input) and names the single
+        // code point left over — in the house marker's fixed plural
+        // form (`clamp_code_points` always spells `code points`,
+        // never a singular for 1; pinned here deliberately, the
+        // marker is part of the format). `中` (U+4E2D) is 3 bytes in
+        // UTF-8, so a byte-based clamp at 1024 bytes would split a
+        // character mid-sequence and redden the expected form here
+        // (the D-622 multibyte-tail trick; the round-1 P3-T1 fix —
+        // the first spelling used `é`, which is only 2 bytes and
+        // lands its 1024-byte cut exactly on a boundary).
+        let multibyte: String = "中".repeat(1025);
+        let mut wide = BTreeMap::new();
+        wide.insert("value".to_owned(), multibyte);
+        let expected_inner: String = "中".repeat(1024);
+        assert_eq!(
+            bounded_params(&wide),
+            format!("{{\"value\": \"{expected_inner} (+1 more code points)\"}}")
+        );
+    }
+
+    #[test]
+    fn bounded_params_clamps_the_key_too() {
+        // Defense in depth (D-632 reading 3, the D-553 round-1 P1-1
+        // posture): the KEY rides the same clamp — no exemption list
+        // of schema words. A hostile or drifted producer inserting an
+        // over-cap key gets the bounded form, not the whole key.
+        let over_cap_key: String = "k".repeat(1100);
+        let mut params = BTreeMap::new();
+        params.insert(over_cap_key, "v".to_owned());
+        let kept: String = "k".repeat(1024);
+        assert_eq!(
+            bounded_params(&params),
+            format!("{{\"{kept} (+76 more code points)\": \"v\"}}")
+        );
     }
 
     #[test]

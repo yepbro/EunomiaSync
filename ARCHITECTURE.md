@@ -1490,7 +1490,12 @@ outside the sanctioned, reason-recorded list takes a free-text
 D-553: the sync edges take closed enums — the store's
 `VerdictMessage`/`AbortDetails` and the facade's
 `RetentionLine`/`JournalLine` — and the §10 codes travel as
-`ErrorCode`), and the facade's
+`ErrorCode`), the §10 failure lines' `params` field is a bounded view
+(T-661, D-632: the error envelope's interpolation map renders through
+`logging.rs`'s private `bounded_params`, every key and value clamped
+at D-553's 1024 code points with the cut named — byte-identical below
+the cap, bounded above it, whatever the constructors let in), and the
+facade's
 `file_event` primitive has no parameter that could carry instruction
 text or file content. The primitive is a tested, still-unused facet
 (`#[allow(dead_code)]`, the keep ruling D-163): the sync and backup
