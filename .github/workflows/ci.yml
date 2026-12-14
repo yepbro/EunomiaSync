@@ -95,6 +95,26 @@ jobs:
       # redden this step.
       - name: cargo clippy (release profile)
         run: cargo clippy --workspace --release -- -D warnings
+      # The rustdoc warnings gate (T-662, D-631): rustdoc's own lint
+      # classes (broken, private and redundant intra-doc links) never
+      # reach the clippy steps above, so a stale or over-explicit doc
+      # link merges invisibly without this step. The run is
+      # workspace-shaped with the three members whose public docs are
+      # not yet clean excluded (D-631: eunomia-fs 22, eunomia-store
+      # 15, eunomia-load 2 warnings measured at db11f42; eunomia-core
+      # cleaned by T-662, src-tauri measured clean) — each follow-up
+      # that cleans one member deletes its --exclude, and the end
+      # state is the plain `cargo doc --no-deps --workspace`. RUSTDOCFLAGS
+      # is inline and step-scoped: it neither enters the other steps'
+      # cargo environment nor any fingerprint but this step's own.
+      # --no-deps keeps the gate on our own public docs; dependencies
+      # are neither ours to gate nor stable to render. The lint job
+      # is single-leg, so no matrix fail-fast applies: the step fails
+      # the job exactly like the clippy steps beside it. Documenting
+      # src-tauri builds dependency metadata that reaches webkit2gtk —
+      # the system dependencies this job already installs cover it.
+      - name: cargo doc (rustdoc warnings gate)
+        run: RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace --exclude eunomia-fs --exclude eunomia-store --exclude eunomia-load
       - name: ESLint
         run: pnpm run lint
       - name: Prettier

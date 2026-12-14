@@ -67,11 +67,11 @@
 //! # Purity
 //!
 //! Pure functions over `&[LibraryItem]`, in the style the crate
-//! settled on for [`heading_range`] (D-070): the input is never
+//! settled on for [`heading_range`](crate::heading_range) (D-070): the input is never
 //! touched — [`move_range`] returns a NEW `Vec` holding the new
 //! order. Callers moving a heading's branch hand over the heading's
 //! index (or id); the ALG-060 range is computed inside via
-//! [`heading_range`], so a caller cannot pass a range that disagrees
+//! [`heading_range`](crate::heading_range), so a caller cannot pass a range that disagrees
 //! with the tree.
 //!
 //! # Examples
@@ -212,7 +212,7 @@ pub enum ReorderError {
     },
     /// The heading form could not resolve a branch: a bad index, an
     /// instruction index, or an unknown id — every error
-    /// [`heading_branch`](crate::heading_range::heading_branch) can
+    /// [`heading_branch`] can
     /// return.
     #[error(transparent)]
     Branch(#[from] HeadingBranchError),

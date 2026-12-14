@@ -57,7 +57,7 @@
 //!   column order (`extra_local` first, then `extra_project`), each as
 //!   its enabled flag (`"true"`/`"false"`, the §6.5 JSON spelling)
 //!   followed by its position (`"start"`/`"end"`). They arrive as one
-//!   [`ExtraFilePair`](crate::project::ExtraFilePair) — the byte order
+//!   [`ExtraFilePair`] — the byte order
 //!   is this function's own reading of the pair's fields (D-603), not
 //!   a positional call-site contract. They are included
 //!   under every scheme: the formula has no scheme qualifier, and

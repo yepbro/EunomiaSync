@@ -94,7 +94,7 @@
 //! - **No extra-file reading lines.** Those are scheme A only
 //!   (§7.5's ALG-030 "(A only)"; OUT-B names none): the by-scheme
 //!   builder for A/C (T-039) owns them. Scheme B's managed block is
-//!   the body alone, from [`body::build_body`] (T-035) — ALG-002 has
+//!   the body alone, from [`body::build_body`](crate::body::build_body) (T-035) — ALG-002 has
 //!   already normalized it to LF text with no trailing break, which
 //!   is why the conversion here starts from LF in practice.
 //! - **The marker line is an input**, verbatim: the sync pipeline
@@ -350,7 +350,7 @@ fn block_without_marker(managed: &str, style: Terminator) -> String {
 /// # Panics
 ///
 /// Slices `content` at `span`'s offsets the way [`splice`] does: a
-/// span from [`block_markers::parse`](crate::block_markers::parse) over this
+/// span from [`block_markers::parse`] over this
 /// same `content` is always safe, while a hand-built or mismatched
 /// span panics (or slices the wrong bytes) — [`splice`]'s own trust
 /// contract.

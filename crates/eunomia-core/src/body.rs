@@ -4,7 +4,7 @@
 //! headings that survive the ALG-020 inclusion rule and the normalized
 //! texts (ALG-002) of the assigned variants, in library order. This
 //! module is a direct transcription of the §9.2 pseudocode over the
-//! immutable [`BuildSnapshot`](crate::snapshot::BuildSnapshot) — a
+//! immutable [`BuildSnapshot`] — a
 //! pure function with no I/O, like the rest of this crate.
 //!
 //! Rules the body lives by (spec §9.2, ALG-020…023):
@@ -24,7 +24,7 @@
 //!   heading but contributes no block (spec D-13).
 //! - The instruction's own name never enters the file (ALG-022); only
 //!   the variant text does, after
-//!   [`normalize::variant_text`](crate::normalize::variant_text).
+//!   [`normalize::variant_text`].
 //! - An extend cell contributes the ALG-023 composition: the NON-EMPTY
 //!   halves of the normalized base-variant text and the normalized
 //!   supplement, joined by exactly one blank line. The base is read

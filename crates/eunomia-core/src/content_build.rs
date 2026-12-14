@@ -8,12 +8,12 @@
 //! project's own name and write settings carried forward (T-635/D-624),
 //! the §9.2 body (`build_body_from` over the project's own assignments),
 //! the ALG-030 managed text around it
-//! ([`managed_text`](crate::target_file::managed_text) — scheme A's
+//! ([`managed_text`] — scheme A's
 //! reading lines spliced in), the §9.4 phase-1-step-2 target path, and
 //! the DB-020 build hash of it all
-//! ([`build_hash`](crate::hash::build_hash)) — [`BuiltProject`]. The
+//! ([`build_hash`]) — [`BuiltProject`]. The
 //! dirty pass adds DB-021's comparison
-//! ([`is_dirty`](crate::dirty::is_dirty)) over the stored
+//! ([`is_dirty`]) over the stored
 //! `last_synced_hash` cells:
 //! [`AssignmentGroups::compute_dirty_verdicts`].
 //!

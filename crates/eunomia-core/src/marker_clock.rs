@@ -303,7 +303,7 @@ impl BackupTime {
 /// over a stamp. The same degradation — not a
 /// panic — applies when a `TZ` POSIX rule names an offset beyond the
 /// marker's own `±24:00` domain (the only environment that can; see
-/// [`capture_run_clock`]).
+/// `capture_run_clock`).
 ///
 /// # Examples
 ///

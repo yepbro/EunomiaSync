@@ -5,7 +5,7 @@
 //! file — one for `<STEM>.project.md`, one for `<STEM>.local.md` —
 //! each with an "Include" flag and a Start or End position (the two
 //! [`ExtraFile`](crate::project::ExtraFile) options, carried as one
-//! [`ExtraFilePair`](crate::project::ExtraFilePair)).
+//! [`ExtraFilePair`]).
 //! The app only ever writes these lines: it does not create, read, or
 //! change the extra files themselves (spec D-01, closing OUT-A-004).
 //!

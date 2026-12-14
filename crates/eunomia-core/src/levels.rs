@@ -27,7 +27,7 @@
 //! renumbers), no branch is rebuilt, no instructions move. The
 //! section geometry changes implicitly, the way it always does:
 //! ALG-060's ranges derive from the levels, so the next
-//! [`heading_branch`](crate::heading_range::heading_branch) call —
+//! [`heading_branch`] call —
 //! this sync, this render, this next operation — computes the new
 //! shape on demand (T-045's function, never re-implemented here).
 //! The dropped-level warning icon of LIB-032 is a UI marker on a
@@ -84,7 +84,7 @@
 //! touched — both operations return a NEW `Vec` holding the same
 //! items with new levels on the affected headings. The shift
 //! resolves the ALG-060 branch inside via
-//! [`heading_branch`](crate::heading_range::heading_branch), so a
+//! [`heading_branch`], so a
 //! caller cannot shift a set of headings that disagrees with the
 //! tree.
 //!
@@ -260,7 +260,7 @@ pub enum LevelError {
     },
     /// The shift could not resolve a branch: a bad index, an
     /// instruction index, or an unknown id — every error
-    /// [`heading_branch`](crate::heading_range::heading_branch) can
+    /// [`heading_branch`] can
     /// return. The two index forms of this module surface only
     /// `IndexOutOfBounds` and `NotAHeading` (via `heading_branch`).
     #[error(transparent)]
@@ -274,7 +274,7 @@ pub enum LevelError {
 /// id, title and place in the collection (nothing reorders,
 /// DB-005/D-042), instructions keep everything they have, and the
 /// section geometry is whatever the next
-/// [`heading_branch`](crate::heading_range::heading_branch) call
+/// [`heading_branch`] call
 /// computes from the new levels — core holds no cached shape to
 /// rebuild. Level skips are legal input (LIB-032: "Skipping a level
 /// … is allowed and marked with a warning icon" — the icon is the
@@ -395,7 +395,7 @@ pub(crate) fn apply_level_ops(
 /// operation.
 ///
 /// The branch is ALG-060's, resolved inside via
-/// [`heading_branch`](crate::heading_range::heading_branch) (the
+/// [`heading_branch`] (the
 /// heading itself, its items, every nested subsection — hidden
 /// instructions included as items, D-11): every heading in the range
 /// shifts one level; every instruction in the range is carried

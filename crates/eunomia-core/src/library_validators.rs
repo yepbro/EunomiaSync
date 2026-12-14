@@ -572,12 +572,12 @@ fn name_field_verdict(field: NameField, trimmed: &str) -> Result<String, Library
 /// agreement (the D-075 contract; see the module docs). A name that
 /// is empty after trimming fails with
 /// [`LibraryFieldError::InstructionTitleEmpty`]; one over 200
-/// characters with [`InstructionTitleTooLong`](Self::InstructionTitleTooLong);
+/// characters with [`InstructionTitleTooLong`](LibraryFieldError::InstructionTitleTooLong);
 /// an inner line break (`\n`, `\r\n`'s `\r`, or a lone `\r`) with
-/// [`InstructionTitleLineBreak`](Self::InstructionTitleLineBreak) —
+/// [`InstructionTitleLineBreak`](LibraryFieldError::InstructionTitleLineBreak) —
 /// edge breaks are trimmed away before the check, so "\nName\n"
 /// stores as "Name"; and a `NUL` (`U+0000`) anywhere with
-/// [`InstructionTitleNul`](Self::InstructionTitleNul) — the
+/// [`InstructionTitleNul`](LibraryFieldError::InstructionTitleNul) — the
 /// name-wide NUL rejection (D-126, closing D-076's open item;
 /// module docs).
 ///
@@ -673,15 +673,15 @@ pub fn validate_heading_title(title: &str) -> Result<String, LibraryFieldError> 
 /// message is deterministic:
 ///
 /// 1. length over 262,144 code points —
-///    [`VariantTextTooLong`](Self::VariantTextTooLong);
+///    [`VariantTextTooLong`](LibraryFieldError::VariantTextTooLong);
 /// 2. the first `NUL`, by code-point index —
-///    [`VariantTextNul`](Self::VariantTextNul);
+///    [`VariantTextNul`](LibraryFieldError::VariantTextNul);
 /// 3. a reserved marker line (DB-016), found by scanning the text as
 ///    the build writes it — one [`normalize::variant_text`] pass,
 ///    then [`classify_line`] over the result's lines — so a marker
 ///    hidden behind a leading BOM or exposed by a lone `\r` is
 ///    caught too; the failure is
-///    [`ReservedContent`](Self::ReservedContent) with the built
+///    [`ReservedContent`](LibraryFieldError::ReservedContent) with the built
 ///    form's 1-based line number and which D-19 literal.
 ///
 /// Empty is legal (an empty variant still counts as assigned, D-13),

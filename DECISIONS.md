@@ -101529,3 +101529,151 @@ the variant carries no OS fact, structurally like the present
 follow-up must still become a board card — the main session's
 to-do, not a defect of this commit. The review phase is complete
 after round 2 (no third round).
+
+### D-631 — T-662: the eunomia-core rustdoc warnings get cleaned (the D-542 follow-up inventory, 24 at this HEAD) and the class gets its CI gate — a workspace rustdoc step in the lint job with the three not-yet-clean members excluded — 2026-12-14
+
+**Problem.** T-613's review (D-542 P2-1) fixed its own 8 new
+warnings and recorded the crate's pre-existing rustdoc warnings as
+follow-up material; the class has no CI gate. Fresh inventory at
+this worktree's base db11f42, measured with
+`CARGO_BUILD_JOBS=2 RUSTDOCFLAGS='-D warnings' cargo doc --no-deps`
+per member (rule 2, all runs live): **eunomia-core 24** (9
+broken-intra-doc-links, 1 private-intra-doc-link, 14
+redundant-explicit-links), **eunomia-fs 22**, **eunomia-store 15**,
+**eunomia-load 2**, **eunomia-sync (src-tauri) 0** — 39 warnings
+outside the card's inventory. The plain workspace run under
+jobs=2 aborts the queued members at the first failing crate
+(eunomia-load reddened, the rest cancelled: "warning: build
+failed, waiting for other jobs to finish..."), so it is red today
+regardless of order. `.github/workflows/ci.yml` gates clippy
+(dev and release profiles, D-607) but never runs rustdoc — a
+broken or redundant intra-doc link can merge invisibly.
+
+**Readings** (rule 1, recorded before the workflow edit):
+
+1. **Gate shape: workspace-scoped with the three not-yet-clean
+   members excluded — not per-crate, not the plain workspace
+   command.** The plain `cargo doc --no-deps --workspace` is red
+   today by the 39 out-of-scope warnings above; making it green
+   would mean fixing fs/store/load in this task — exactly the
+   silent scope expansion the card forbids. Per-crate (`-p
+eunomia-core`) is green today too, but it holds nothing else:
+   src-tauri's clean status would stay ungated and a future
+   member would join ungated. The chosen form keeps the gate
+   workspace-shaped — everything that is already clean is held,
+   and the remaining debt is enumerated in the gate itself:
+   `cargo doc --no-deps --workspace --exclude eunomia-fs
+--exclude eunomia-store --exclude eunomia-load` with
+   `RUSTDOCFLAGS='-D warnings'` inline on the step. The ratchet
+   is mechanical: each follow-up that cleans one member deletes
+   its `--exclude` as part of its own diff, and the end state is
+   the plain workspace command. `--exclude` takes package names,
+   so a renamed member fails the step loudly instead of silently
+   unexcluding.
+
+2. **Placement: the lint job, directly under the release-clippy
+   step — the same leg reasoning as D-607 reading 1.** The lint
+   job runs on main pushes AND pull requests (ci.yml:3-6), so the
+   class gates before merge; the job has already paid the
+   toolchain install, the rust-cache restore and the Tauri system
+   dependencies — which this step needs, since documenting
+   src-tauri builds dependency metadata that reaches webkit2gtk.
+   The lint job is single-leg (no matrix), so the card's
+   fail-fast question does not arise here: the step fails the job
+   exactly like the clippy steps beside it; the test/build
+   matrices keep their own `fail-fast: false` untouched. Env
+   mechanics: `RUSTDOCFLAGS` inline on the step — rustdoc's own
+   flag channel, step-scoped, so it neither enters the other
+   steps' cargo environment nor any fingerprint but this step's
+   own; `-D warnings` is what the local oracle uses, so CI and
+   the worktree run the same predicate. `--no-deps` keeps the
+   run on our own public docs (dependencies' docs are neither
+   ours to gate nor stable to render).
+
+3. **The core fixes are the mechanical minimum per warning
+   class — link surgery only, no prose.** Four classes in the
+   fresh inventory: (a) _redundant explicit target_ (14) — drop
+   the `(path)` when the bracket label alone resolves to the same
+   destination, exactly rustdoc's own suggestion; (b) _broken
+   `Self::Variant` on free functions_ (6, library_validators) —
+   the author wrote the error variants as `Self::…` on functions
+   where `Self` is the function; the variants live on
+   `LibraryFieldError` (same module), so the explicit target
+   becomes `LibraryFieldError::X` while the label stays bare —
+   the same rendered text, the file's own dominant style one line
+   above (the `LibraryFieldError::InstructionTitleEmpty` link);
+   (c) _stale renamed-item label_ (2, reorder.rs `[heading_range]`)
+   — the D-070 item now lives as the `heading_range` module
+   (function `heading_branch`), so the explicit target becomes
+   `crate::heading_range` and the label keeps its historical
+   text; (d) _private-item link_ (1, marker_clock.rs
+   `capture_run_clock`) — the public doc may not link a private
+   item; de-linked to plain backticks. One broken link gains an
+   explicit target instead of a bare label it cannot resolve from
+   (`body::build_body` in assembly_b.rs → `crate::body::build_body`).
+   24 warnings, 24 sites, zero non-doc-comment bytes touched.
+
+4. **The 39 out-of-scope warnings are follow-ups, not fixes**
+   (card requirement 3): eunomia-fs 22 (atomic.rs, backup.rs,
+   perms.rs, scan.rs, temp_files.rs, watcher.rs, write_access.rs —
+   mostly private-intra-doc-links), eunomia-store 15 (action_log.rs,
+   settings.rs, storage.rs, sync_runs.rs, values.rs), eunomia-load
+   2 (lib.rs:87, :184 — `[compute_verdicts_parallel]`,
+   `[ONE_PROJECT_1000_ITEMS]`, neither name resolves in scope).
+   One follow-up card per member; each card's diff removes its
+   `--exclude` from the gate. src-tauri is already clean and is
+   held by the gate from this task on.
+
+**Oracles.** All exit-code gated, synchronous, CARGO_BUILD_JOBS=2.
+The gate predicate itself: the exact CI command locally, exit 0 on
+the final tree. Falsifiability (rule 4): reintroducing one removed
+redundant target must redden the exact gate command, then a
+byte-identical restore. The rest of the chain: fmt, clippy
+--workspace --all-targets -D warnings, nextest --no-fail-fast
+--test-threads=4, `cargo test --doc --workspace` (D-195), cargo
+deny, pnpm format:check, plus `pnpm run lint:workflows` (actionlint
+over the edited yml). Cost note: rustdoc builds dependency
+metadata with rustc, which the job's clippy artifacts do not fully
+serve (different fingerprints), so the first CI run pays one
+check-pass of the tree; afterwards it rides the lint job's
+rust-cache like the clippy steps beside it (the D-607 cost-note
+posture; revisit trigger: the first post-push step duration).
+
+Round-1 review (`opencode-go/deepseek-v4.1-flash`, 2026-12-14;
+report `.opencode/review/t-662-r1-report.md` — APPROVE, 0×P0–P3,
+the only round of this flash task): the reviewer re-verified from
+the tree — every changed line under `crates/` is a doc-comment
+line (zero non-comment diff lines); all 24 baseline sites appear
+in the diff with labels unchanged; the six retargets name real
+`LibraryFieldError` variants; the three `--exclude`s name real
+workspace packages (member map checked); the exact gate command
+re-run exit 0; the D-631 inventory recomputed from the run logs
+matches (core 24 = 9 unresolved + 1 private + 14 redundant; fs 22;
+store 15; load 2; sync 0); actionlint and prettier re-run green;
+the mutation chain judged falsifiable (the CI step is the same
+predicate, parallelism aside). Test audit: no test code added; the
+gate's falsifiability lives in the mutation evidence, judged
+sound. Nothing to fix — the commit was amended only to add this
+record.
+
+**Verification.** All run live on this worktree, exit-code gated.
+The per-crate core doc run after the 24 fixes: exit 0. The exact
+gate command (`RUSTDOCFLAGS='-D warnings' cargo doc --no-deps
+--workspace --exclude eunomia-fs --exclude eunomia-store --exclude
+eunomia-load`): exit 0, documenting exactly the two clean members
+(eunomia-core, eunomia-sync). Mutation (rule 4): reverting
+body.rs:7 to the removed
+`[BuildSnapshot](crate::snapshot::BuildSnapshot)` target reddens
+the exact gate command — exit 101,
+`error: redundant explicit link target` at body.rs:7:33; restored
+byte-identical (`git diff` clean on the file), gate re-run exit 0.
+The gate therefore fails on precisely the class it gates. Chain:
+`cargo fmt --all -- --check` 0; `cargo clippy --workspace
+--all-targets -- -D warnings` 0; `cargo nextest run --no-fail-fast
+--test-threads=4` 0 (2513 passed); `cargo test --doc --workspace`
+0 (93 core doc-tests among them); `cargo deny check` 0 (no new
+ignores); `pnpm run lint:workflows` (actionlint) 0; `pnpm run
+format:check` 0 (after prettier on DECISIONS.md). The gate's own
+CI greenness is verified by the next push (the orchestrator's CI
+control) — local runs cannot execute GitHub Actions, the D-607
+posture.
