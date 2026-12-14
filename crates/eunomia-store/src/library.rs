@@ -213,10 +213,7 @@ impl ItemKind {
         match member {
             "instruction" => Ok(ItemKind::Instruction),
             "heading" => Ok(ItemKind::Heading),
-            _ => Err(LibraryError::Member {
-                column: "kind",
-                found: member.to_owned(),
-            }),
+            _ => Err(LibraryError::Member { column: "kind" }),
         }
     }
 }
@@ -252,10 +249,7 @@ impl ItemState {
         match member {
             "active" => Ok(ItemState::Active),
             "hidden" => Ok(ItemState::Hidden),
-            _ => Err(LibraryError::Member {
-                column: "state",
-                found: member.to_owned(),
-            }),
+            _ => Err(LibraryError::Member { column: "state" }),
         }
     }
 }
@@ -289,10 +283,7 @@ impl VariantState {
         match member {
             "active" => Ok(VariantState::Active),
             "deleted" => Ok(VariantState::Deleted),
-            _ => Err(LibraryError::Member {
-                column: "state",
-                found: member.to_owned(),
-            }),
+            _ => Err(LibraryError::Member { column: "state" }),
         }
     }
 }
@@ -418,14 +409,12 @@ impl ItemRow {
 }
 
 /// The decoder's and the mapping's shared corrupt-cell refusal for the
-/// `heading_level` column — ONE construction of the class (the column
-/// name and the found-literal spelling live here), so the read path's
-/// two belts cannot drift apart (D-569). The found text is class-only:
-/// the literal `NULL` or the numeric level, never row content (rule 8).
-fn heading_level_member(cell: Option<i64>) -> LibraryError {
+/// `heading_level` column — ONE construction of the class, so the
+/// read path's two belts cannot drift apart (D-569). The cell value
+/// is not carried: the column names the class only (rule 8, T-660).
+fn heading_level_member() -> LibraryError {
     LibraryError::Member {
         column: "heading_level",
-        found: cell.map_or_else(|| String::from("NULL"), |level| level.to_string()),
     }
 }
 
@@ -436,11 +425,11 @@ fn heading_level_member(cell: Option<i64>) -> LibraryError {
 fn decode_heading_level(kind: ItemKind, cell: Option<i64>) -> Result<Option<u8>, LibraryError> {
     match (kind, cell) {
         (ItemKind::Instruction, None) => Ok(None),
-        (ItemKind::Instruction, Some(level)) => Err(heading_level_member(Some(level))),
+        (ItemKind::Instruction, Some(_)) => Err(heading_level_member()),
         (ItemKind::Heading, Some(level)) if (2..=6).contains(&level) => {
             Ok(Some(u8::try_from(level).expect("a level in 2..=6 fits u8")))
         }
-        (ItemKind::Heading, cell) => Err(heading_level_member(cell)),
+        (ItemKind::Heading, _) => Err(heading_level_member()),
     }
 }
 
@@ -456,8 +445,8 @@ fn decode_heading_level(kind: ItemKind, cell: Option<i64>) -> Result<Option<u8>,
 /// * [`CoreItemsError::Missing`] is the §6.2 matrix's NULL arm: a
 ///   heading row without its decoded level. It answers the decoder's
 ///   OWN corrupt-cell class for the same broken cell —
-///   [`LibraryError::Member`] with the literal `"NULL"` (class-only:
-///   no row content, no ids) — instead of a panic: the release profile
+///   [`LibraryError::Member`] for the `heading_level` column
+///   (class-only: no row content, no ids) — instead of a panic: the release profile
 ///   runs `panic = "abort"`, and a caller the decoder cannot see (a
 ///   hand-built row set, a future read path, a decoder drift) must
 ///   surface the broken cell, not abort from a pure mapping (the
@@ -527,7 +516,7 @@ pub fn core_items(rows: &[LibraryItem]) -> Result<Vec<CoreLibraryItem>, CoreItem
             ItemKind::Heading => {
                 let level = HeadingLevel::try_from(
                     row.heading_level
-                        .ok_or_else(|| CoreItemsError::Missing(heading_level_member(None)))?,
+                        .ok_or_else(|| CoreItemsError::Missing(heading_level_member()))?,
                 )
                 .map_err(CoreItemsError::Level)?;
                 Ok(CoreLibraryItem::Heading(CoreHeading {
@@ -921,10 +910,8 @@ pub enum LibraryError {
     /// surfaces it instead of guessing (the D-039 corrupt-cells
     /// policy).
     Member {
-        /// The column the value came from.
+        /// The column the value came from (a schema word).
         column: &'static str,
-        /// The offending value.
-        found: String,
     },
     /// The statement or query itself failed — a schema CHECK rejection
     /// (a §6.9 value that bypassed the validators; see the module
@@ -1018,11 +1005,7 @@ impl fmt::Display for LibraryError {
             LibraryError::VariantNotActive { id } => {
                 write!(f, "variant {id:?} is not active")
             }
-            LibraryError::Member { column, found } => MemberPayload {
-                column,
-                found: found.as_str(),
-            }
-            .fmt(f),
+            LibraryError::Member { column } => MemberPayload { column }.fmt(f),
             LibraryError::Sql(err) => write!(f, "database error: {err}"),
         }
     }
@@ -1104,7 +1087,6 @@ impl AssignmentRow {
             (None, None) => {
                 return Err(LibraryError::Member {
                     column: "assignment_target",
-                    found: "neither".to_owned(),
                 });
             }
         };
@@ -2925,9 +2907,8 @@ mod tests {
         assert!(matches!(
             core_items(&rows),
             Err(CoreItemsError::Missing(LibraryError::Member {
-                column: "heading_level",
-                found
-            })) if found == "NULL"
+                column: "heading_level"
+            }))
         ));
     }
 
@@ -2992,27 +2973,18 @@ mod tests {
             decode_heading_level(ItemKind::Heading, Some(6)).unwrap(),
             Some(6)
         );
-        for cell in [Some(0), Some(1), Some(7), Some(99)] {
+        for cell in [Some(0), Some(1), Some(7), Some(99), None] {
             assert!(matches!(
                 decode_heading_level(ItemKind::Heading, cell),
                 Err(LibraryError::Member {
-                    column: "heading_level",
-                    ..
+                    column: "heading_level"
                 })
             ));
         }
         assert!(matches!(
-            decode_heading_level(ItemKind::Heading, None),
-            Err(LibraryError::Member {
-                column: "heading_level",
-                ref found
-            }) if found == "NULL"
-        ));
-        assert!(matches!(
             decode_heading_level(ItemKind::Instruction, Some(3)),
             Err(LibraryError::Member {
-                column: "heading_level",
-                ..
+                column: "heading_level"
             })
         ));
     }
@@ -3133,12 +3105,8 @@ mod tests {
             "variant \"v\" is not active"
         );
         assert_eq!(
-            LibraryError::Member {
-                column: "kind",
-                found: String::from("bogus"),
-            }
-            .to_string(),
-            "\"bogus\" is not a valid kind value"
+            LibraryError::Member { column: "kind" }.to_string(),
+            "a stored kind cell is outside its vocabulary"
         );
     }
 }

@@ -1368,10 +1368,9 @@ pub(crate) fn sqlite_error_to_app_error(error: rusqlite::Error) -> AppError {
 pub(crate) fn sync_runs_to_app_error(error: SyncRunsError) -> AppError {
     match error {
         SyncRunsError::Sql(source) => sqlite_error_to_app_error(source),
-        SyncRunsError::Member { column, .. } => d037_fallback(
-            "SyncRunsCorrupt",
-            &format!("a stored {column} cell is outside its vocabulary"),
-        ),
+        error @ SyncRunsError::Member { .. } => {
+            d037_fallback("SyncRunsCorrupt", &error.to_string())
+        }
     }
 }
 
@@ -1385,10 +1384,9 @@ pub(crate) fn sync_runs_to_app_error(error: SyncRunsError) -> AppError {
 pub(crate) fn backup_records_to_app_error(error: BackupRecordsError) -> AppError {
     match error {
         BackupRecordsError::Sql(source) => sqlite_error_to_app_error(source),
-        BackupRecordsError::Member { column, .. } => d037_fallback(
-            "BackupRecordsCorrupt",
-            &format!("a stored {column} cell is outside its vocabulary"),
-        ),
+        error @ BackupRecordsError::Member { .. } => {
+            d037_fallback("BackupRecordsCorrupt", &error.to_string())
+        }
     }
 }
 
@@ -1410,9 +1408,9 @@ pub(crate) fn backup_records_to_app_error(error: BackupRecordsError) -> AppError
 /// from the suites, which read back only rows they wrote through
 /// the sanctioned repositories — so the arm is a cannot-happen
 /// guard: the panic names the arm and embeds the error's `Display`
-/// (the offending value included, deliberately — assertion-side
-/// wording that never reaches the wire; the wire's class-only rule
-/// stays in [`sync_runs_to_app_error`], SEC-008). The guard is
+/// (class-only since T-660/D-634 — assertion-side wording that never
+/// reaches the wire; the wire's class-only rule stays in
+/// [`sync_runs_to_app_error`], SEC-008). The guard is
 /// pinned by `db_tests`'s
 /// `the_assertion_side_helper_panics_on_the_unreachable_member_envelope`,
 /// the `Sql` delegation by

@@ -79,9 +79,9 @@ const LOG_MAX_ENTRIES_RANGE: (i64, i64) = (1000, 100000);
 const LOG_MAX_DAYS_RANGE: (i64, i64) = (7, 3650);
 
 /// The stated size bound of a §6.5 free-form string (D-531): at most
-/// 64 characters. Any well-formed language tag fits with wide margin,
-/// and the bound keeps every [`SettingsError::Member`] on a string
-/// key from carrying more than this much user text.
+/// 64 characters. Any well-formed language tag fits with wide margin;
+/// the bound is the key contract on every path (a longer stored cell
+/// is refused as a range error before the vocabulary check).
 const STR_MAX_CHARS: usize = 64;
 
 /// The stated bounds of a §6.5 string list (D-531): at most 1,000
@@ -406,20 +406,15 @@ impl SettingValue {
                 let member = expect_string(json)?;
                 Ok(SettingValue::Scheme(
                     // The single core parse (D-543); the store's
-                    // Member refusal keeps its own shape — the
-                    // rejected text, exactly as before.
-                    Scheme::try_from(member).map_err(|_| SettingsError::Member {
-                        found: member.to_owned(),
-                    })?,
+                    // Member refusal is class-only (T-660/D-634).
+                    Scheme::try_from(member).map_err(|_| SettingsError::Member)?,
                 ))
             }
             SettingKey::DefaultBaseName => {
                 let member = expect_string(json)?;
-                Ok(SettingValue::BaseName(BaseName::try_from(member).map_err(
-                    |_| SettingsError::Member {
-                        found: member.to_owned(),
-                    },
-                )?))
+                Ok(SettingValue::BaseName(
+                    BaseName::try_from(member).map_err(|_| SettingsError::Member)?,
+                ))
             }
             SettingKey::DefaultExtraLocal | SettingKey::DefaultExtraProject => {
                 Ok(SettingValue::ExtraFile(extra_file_from_json(json)?))
@@ -457,9 +452,7 @@ impl SettingValue {
                     return Err(size_out_of_bounds(text.chars().count(), STR_MAX_CHARS));
                 }
                 let Some(member) = UI_LANGUAGE_MEMBERS.iter().find(|kept| **kept == text) else {
-                    return Err(SettingsError::Member {
-                        found: text.to_owned(),
-                    });
+                    return Err(SettingsError::Member);
                 };
                 Ok(SettingValue::Str((*member).to_owned()))
             }
@@ -530,18 +523,18 @@ pub enum SettingsError {
         max: i64,
     },
     /// A string that is not one of the key's allowed members (scheme,
-    /// base name, extra-file position, `ui.language` locale).
-    Member {
-        /// The offending string. On `ui.language` this is bounded by
-        /// the key's size cap (at most 64 characters) because the cap
-        /// check runs first (D-531).
-        found: String,
-    },
+    /// base name, extra-file position, `ui.language` locale). The
+    /// rejected string is not carried: the class-only refusal is the
+    /// diagnostic (T-660/D-634).
+    Member,
     /// The extra-file object does not have exactly the fields
-    /// `enabled` and `position`: a field is missing or unknown.
+    /// `enabled` and `position`: a required field is missing or
+    /// unknown fields are present. The closed problem names only
+    /// schema words and a count, never caller field names
+    /// (T-660/D-634).
     Shape {
-        /// What is wrong, naming the field(s).
-        problem: String,
+        /// Which closed shape class the object violates.
+        problem: ShapeProblem,
     },
     /// The stored text is not valid JSON at all.
     Json(serde_json::Error),
@@ -556,9 +549,7 @@ impl fmt::Display for SettingsError {
             SettingsError::Range { value, min, max } => {
                 write!(f, "{value} is outside the range {min}..={max}")
             }
-            SettingsError::Member { found } => {
-                write!(f, "{found:?} is not an allowed value")
-            }
+            SettingsError::Member => write!(f, "the value is outside the allowed set"),
             SettingsError::Shape { problem } => write!(f, "malformed object: {problem}"),
             SettingsError::Json(err) => write!(f, "invalid JSON: {err}"),
         }
@@ -570,6 +561,35 @@ impl std::error::Error for SettingsError {
         match self {
             SettingsError::Json(err) => Some(err),
             _ => None,
+        }
+    }
+}
+
+/// The closed class of an extra-file object shape refusal
+/// ([`SettingsError::Shape`]): the names it renders are the two
+/// schema words the pair requires, and an unknown-field refusal
+/// carries only the count — never the caller's field names (rule 8,
+/// T-660/D-634). The Display is byte-identical to the frontend
+/// `mappers.ts` class-only vocabulary (T-515/D-452).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeProblem {
+    /// The required `enabled` field is absent.
+    MissingEnabled,
+    /// The required `position` field is absent.
+    MissingPosition,
+    /// One or more fields other than `enabled`/`position` are present.
+    UnknownFields {
+        /// How many unknown fields the object carries.
+        count: usize,
+    },
+}
+
+impl fmt::Display for ShapeProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ShapeProblem::MissingEnabled => write!(f, "missing field \"enabled\""),
+            ShapeProblem::MissingPosition => write!(f, "missing field \"position\""),
+            ShapeProblem::UnknownFields { count } => write!(f, "{count} unknown field(s)"),
         }
     }
 }
@@ -673,39 +693,32 @@ fn extra_file_from_json(json: &serde_json::Value) -> Result<ExtraFile, SettingsE
         Some(other) => return Err(type_error("boolean", other)),
         None => {
             return Err(SettingsError::Shape {
-                problem: "missing field \"enabled\"".to_owned(),
+                problem: ShapeProblem::MissingEnabled,
             });
         }
     };
     let position = match fields.get("position") {
         Some(serde_json::Value::String(member)) => {
-            // The single core parse (D-543), wrapped into this
-            // module's Member refusal as before.
-            Position::try_from(member.as_str()).map_err(|_| SettingsError::Member {
-                found: member.clone(),
-            })?
+            // The single core parse (D-543); the store's Member
+            // refusal is class-only (T-660/D-634).
+            Position::try_from(member.as_str()).map_err(|_| SettingsError::Member)?
         }
         Some(other) => return Err(type_error("string (\"start\" or \"end\")", other)),
         None => {
             return Err(SettingsError::Shape {
-                problem: "missing field \"position\"".to_owned(),
+                problem: ShapeProblem::MissingPosition,
             });
         }
     };
-    let unknown: Vec<&str> = fields
+    let unknown_count = fields
         .keys()
         .filter(|name| *name != "enabled" && *name != "position")
-        .map(|name| name.as_str())
-        .collect();
-    if !unknown.is_empty() {
-        let listed = unknown
-            .iter()
-            .map(|name| format!("{name:?}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let plural = if unknown.len() == 1 { "" } else { "s" };
+        .count();
+    if unknown_count > 0 {
         return Err(SettingsError::Shape {
-            problem: format!("unknown field{plural} {listed}"),
+            problem: ShapeProblem::UnknownFields {
+                count: unknown_count,
+            },
         });
     }
     Ok(ExtraFile { enabled, position })
@@ -1388,23 +1401,20 @@ mod tests {
         // other string is dead text the UI can never apply. The size
         // cap runs FIRST, so both checks stay observable: a
         // 65-character string reports the cap (Range), a short
-        // non-member reports the vocabulary (Member) — and no Member
-        // error on this key can carry more than 64 characters of
-        // user text.
+        // non-member reports the vocabulary (Member) — the Member
+        // refusal is class-only (no user text carried).
         assert_eq!(
             parsed(SettingKey::UiLanguage, &serde_json::json!("en")),
             SettingValue::Str("en".to_owned())
         );
         for rejected in ["ru", "cs", "", "EN"] {
             match SettingValue::from_json(SettingKey::UiLanguage, &serde_json::json!(rejected)) {
-                Err(SettingsError::Member { found }) => {
-                    assert_eq!(found, rejected, "the member error names the rejected text");
-                }
+                Err(SettingsError::Member) => {}
                 other => panic!("{rejected:?} must be a member error, got {other:?}"),
             }
         }
         match SettingValue::from_json(SettingKey::UiLanguage, &serde_json::json!("x".repeat(64))) {
-            Err(SettingsError::Member { .. }) => {}
+            Err(SettingsError::Member) => {}
             other => panic!(
                 "a 64-character string is inside the cap, so it must reach \
                             the member check, got {other:?}"
@@ -1423,7 +1433,7 @@ mod tests {
         // 65-character over-limit string, and both wrong answers
         // redden here.
         match SettingValue::from_json(SettingKey::UiLanguage, &serde_json::json!("я".repeat(64))) {
-            Err(SettingsError::Member { .. }) => {}
+            Err(SettingsError::Member) => {}
             other => panic!(
                 "a 64-character two-byte string is inside the cap, so it \
                  must reach the member check, got {other:?}"
@@ -1448,31 +1458,45 @@ mod tests {
             (SettingKey::DefaultBaseName, serde_json::json!("README.md")),
         ] {
             match SettingValue::from_json(key, &json) {
-                Err(SettingsError::Member { found }) => {
-                    assert_eq!(found, json.as_str().unwrap());
-                }
+                Err(SettingsError::Member) => {}
                 other => panic!("{key:?} {json}: expected a member error, got {other:?}"),
             }
         }
+        assert_eq!(
+            SettingsError::Member.to_string(),
+            "the value is outside the allowed set"
+        );
     }
 
     #[test]
     fn extra_file_objects_need_exactly_enabled_and_position() {
         let key = SettingKey::DefaultExtraLocal;
-        let malformed: [(serde_json::Value, &str); 3] = [
-            (serde_json::json!({}), "missing field"),
-            (serde_json::json!({"enabled": true}), "missing field"),
+        let malformed: [(serde_json::Value, ShapeProblem, &str); 3] = [
             (
-                serde_json::json!({"enabled": true, "position": "end", "note": 1}),
-                "unknown field",
+                serde_json::json!({}),
+                ShapeProblem::MissingEnabled,
+                "malformed object: missing field \"enabled\"",
+            ),
+            (
+                serde_json::json!({"enabled": true}),
+                ShapeProblem::MissingPosition,
+                "malformed object: missing field \"position\"",
+            ),
+            (
+                serde_json::json!({"enabled": true, "position": "end", "note": 1, "x": 2}),
+                ShapeProblem::UnknownFields { count: 2 },
+                "malformed object: 2 unknown field(s)",
             ),
         ];
-        for (json, needle) in malformed {
+        for (json, expected_problem, expected_line) in malformed {
             match SettingValue::from_json(key, &json) {
                 Err(SettingsError::Shape { problem }) => {
+                    assert_eq!(problem, expected_problem);
+                    let err = SettingsError::Shape { problem };
+                    assert_eq!(err.to_string(), expected_line);
                     assert!(
-                        problem.contains(needle),
-                        "problem {problem:?} should mention {needle:?}"
+                        !err.to_string().contains("note") && !err.to_string().contains("\"x\""),
+                        "caller field names must not be interpolated"
                     );
                 }
                 other => panic!("{json}: expected a shape error, got {other:?}"),
@@ -1504,7 +1528,7 @@ mod tests {
             key,
             &serde_json::json!({"enabled": true, "position": "End"}),
         ) {
-            Err(SettingsError::Member { found }) => assert_eq!(found, "End"),
+            Err(SettingsError::Member) => {}
             other => panic!("expected a member error, got {other:?}"),
         }
     }

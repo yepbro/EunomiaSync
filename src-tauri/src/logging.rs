@@ -5630,10 +5630,7 @@ mod tests {
         });
         let corrupt_cell = crate::store_errors::build_snapshot_to_app_error(
             eunomia_store::build_snapshot::BuildSnapshotError::Library(
-                eunomia_store::library::LibraryError::Member {
-                    column: "state",
-                    found: "half-hidden".to_owned(),
-                },
+                eunomia_store::library::LibraryError::Member { column: "state" },
             ),
         );
 

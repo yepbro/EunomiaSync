@@ -672,12 +672,9 @@ fn a_corrupt_vocabulary_cell_surfaces_through_the_projects_error() {
     assert!(
         matches!(
             &err,
-            BuildSnapshotError::Projects(ProjectsError::Member {
-                column: "scheme",
-                found
-            }) if found == "D"
+            BuildSnapshotError::Projects(ProjectsError::Member { column: "scheme" })
         ),
-        "expected Projects(Member) with scheme/D, got {err:?}"
+        "expected Projects(Member) with scheme, got {err:?}"
     );
 }
 

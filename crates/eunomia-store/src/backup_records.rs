@@ -174,10 +174,7 @@ impl BackupRecordStatus {
             "pruned" => Ok(BackupRecordStatus::Pruned),
             "missing" => Ok(BackupRecordStatus::Missing),
             "discarded" => Ok(BackupRecordStatus::Discarded),
-            _ => Err(BackupRecordsError::Member {
-                column: "status",
-                found: member.to_owned(),
-            }),
+            _ => Err(BackupRecordsError::Member { column: "status" }),
         }
     }
 }
@@ -198,10 +195,8 @@ pub enum BackupRecordsError {
     /// newer app version; the read surfaces it instead of guessing
     /// (the D-039 corrupt-cells policy).
     Member {
-        /// The column the value came from.
+        /// The column the value came from (a schema word).
         column: &'static str,
-        /// The offending value.
-        found: String,
     },
     /// The statement or query itself failed — the schema's own CHECK
     /// and foreign-key rejections (a `project_id` no `projects` row
@@ -213,11 +208,7 @@ pub enum BackupRecordsError {
 impl fmt::Display for BackupRecordsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            BackupRecordsError::Member { column, found } => MemberPayload {
-                column,
-                found: found.as_str(),
-            }
-            .fmt(f),
+            BackupRecordsError::Member { column } => MemberPayload { column }.fmt(f),
             BackupRecordsError::Sql(err) => write!(f, "database error: {err}"),
         }
     }
@@ -625,28 +616,28 @@ mod tests {
     }
 
     /// A literal outside the CHECK is the typed corrupt-cell refusal,
-    /// never a guess — with the column named and the value carried.
+    /// never a guess — with the column named and the value dropped.
     #[test]
     fn a_foreign_literal_is_refused_with_the_column_named() {
         assert_eq!(
             BackupRecordStatus::from_member("OK"),
-            Err(BackupRecordsError::Member {
-                column: "status",
-                found: "OK".to_owned(),
-            })
+            Err(BackupRecordsError::Member { column: "status" })
         );
     }
 
-    /// The error Display shapes callers log at the edges.
+    /// The error Display shapes callers log at the edges — class-only:
+    /// the hostile literal never reaches the line.
     #[test]
     fn error_display_shapes() {
+        let refused = BackupRecordStatus::from_member("LEAK-MARKER-pending")
+            .expect_err("a foreign literal is refused");
         assert_eq!(
-            BackupRecordsError::Member {
-                column: "status",
-                found: "pending".to_owned(),
-            }
-            .to_string(),
-            "\"pending\" is not a valid status value"
+            refused.to_string(),
+            "a stored status cell is outside its vocabulary"
+        );
+        assert!(
+            !refused.to_string().contains("LEAK-MARKER"),
+            "the offending value must not be interpolated"
         );
         let sql = BackupRecordsError::Sql(rusqlite::Error::InvalidParameterCount(2, 1));
         assert_eq!(

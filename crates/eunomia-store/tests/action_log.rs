@@ -565,25 +565,37 @@ fn tampered_cells_fail_the_read_explicitly() {
     .expect("tampering should succeed");
     match recent(&conn, 10) {
         Err(StorageError::ActionLog {
-            source: ActionLogError::Member { column, found },
+            source: ActionLogError::Member { column },
         }) => {
             assert_eq!(column, "action");
-            assert_eq!(found, "project.exploded");
         }
         other => panic!("an unknown action must fail the read, got {other:?}"),
     }
 
-    // An entity half without its pair.
+    // An entity half without its pair: entity_id without entity_type,
+    // then the mirror direction (entity_type without entity_id) —
+    // both columns name their own arm (D-634 round-1 P3-2).
     conn.execute(
-        "UPDATE action_log SET action = 'project.added', entity_id = 'x' WHERE entity_type IS NULL",
+        "UPDATE action_log SET action = 'project.added', entity_id = 'x', entity_type = NULL",
         [],
     )
     .expect("tampering should succeed");
     match recent(&conn, 10) {
         Err(StorageError::ActionLog {
-            source: ActionLogError::Member { column, .. },
+            source: ActionLogError::Member { column },
         }) => assert_eq!(column, "entity_type"),
         other => panic!("an entity_id without entity_type must fail the read, got {other:?}"),
+    }
+    conn.execute(
+        "UPDATE action_log SET entity_type = 'project', entity_id = NULL",
+        [],
+    )
+    .expect("tampering should succeed");
+    match recent(&conn, 10) {
+        Err(StorageError::ActionLog {
+            source: ActionLogError::Member { column },
+        }) => assert_eq!(column, "entity_id"),
+        other => panic!("an entity_type without entity_id must fail the read, got {other:?}"),
     }
     teardown(conn, dir);
 }

@@ -690,13 +690,10 @@ fn sync_runs_failures_map_to_the_wire_through_the_one_mapper() {
     let fallback = sync_runs_to_app_error(SyncRunsError::Sql(rusqlite::Error::InvalidQuery));
     assert_eq!(fallback.code, ErrorCode::DbLocked);
 
-    // The `Member` arm: the full class-only envelope, and the stored
-    // value appears nowhere in the serialized wire — the hostile
-    // `found` text proves the exclusion, not just the message shape.
-    let member = sync_runs_to_app_error(SyncRunsError::Member {
-        column: "status",
-        found: "paused<script>".to_owned(),
-    });
+    // The `Member` arm: the full class-only envelope; the store error
+    // carries no cell value (T-660/D-634), and the wire names only the
+    // column and class.
+    let member = sync_runs_to_app_error(SyncRunsError::Member { column: "status" });
     let wire = serde_json::to_value(&member).expect("the corrupt-cell error must serialize");
     assert_eq!(wire["code"], serde_json::json!("E_DB_LOCKED"));
     assert_eq!(wire["message_key"], serde_json::json!("errors.db_locked"));
@@ -707,21 +704,13 @@ fn sync_runs_failures_map_to_the_wire_through_the_one_mapper() {
     assert_eq!(
         wire["details"]["os_message"],
         serde_json::json!("a stored status cell is outside its vocabulary"),
-        "the stored value must not enter the class-only diagnostic"
-    );
-    let wire_text = wire.to_string();
-    assert!(
-        !wire_text.contains("paused<script>"),
-        "the offending stored value must not appear anywhere in the wire, got: {wire_text}"
+        "the diagnostic names the column and class only"
     );
 
     // The backups-table sibling keeps its own distinct label — the
     // two corrupt-cell kinds name different tables, a deliberate
     // difference the consolidation preserves (T-264).
-    let record = backup_records_to_app_error(BackupRecordsError::Member {
-        column: "status",
-        found: "ok<script>".to_owned(),
-    });
+    let record = backup_records_to_app_error(BackupRecordsError::Member { column: "status" });
     let record_wire =
         serde_json::to_value(&record).expect("the corrupt-record error must serialize");
     assert_eq!(
@@ -791,7 +780,6 @@ fn the_assertion_side_helper_panics_on_the_unreachable_member_envelope() {
     // has nothing left to guard.
     let _ = sync_runs_app_error_for_tests(eunomia_store::sync_runs::SyncRunsError::Member {
         column: "status",
-        found: "paused".to_owned(),
     });
 }
 #[test]

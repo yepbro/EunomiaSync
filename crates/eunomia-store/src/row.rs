@@ -22,8 +22,9 @@
 //!   hand-rolled `QueryReturnedNoRows → Ok(None)` match blocks
 //!   spelled per module);
 //! * [`MemberPayload`] is the same consolidation on the error side:
-//!   the byte-identical `Member` Display line six repository error
-//!   enums render, in one place.
+//!   the byte-identical class-only `Member` Display line the six
+//!   shared repository error enums render, in one place (reshaped
+//!   class-only by T-660/D-634).
 
 use std::fmt;
 
@@ -86,33 +87,32 @@ pub(crate) fn optional_row<T: FromRow>(
 }
 
 /// The shared payload of a closed-vocabulary `Member` refusal — the
-/// column the offending cell came from, and the cell's text — as
-/// every repository error enum's `Member` arm renders it.
+/// column the offending cell came from — as every repository error
+/// enum's `Member` arm renders it.
 ///
 /// Six enums (`ActionLogError`, `BackupRecordsError`,
 /// `LibraryError`, `RevisionError`, `ProjectsError`,
-/// `SyncRunsError`) carry the same arm with the same fields and
-/// spelled the same Display line byte-identically; the line lives
-/// HERE now, once (D-616). The enums keep their public
-/// `Member { column, found }` variant shapes — the shell constructs
-/// and destructures them — and their `Display` arms render through
-/// this payload (a borrowing view: rendering an error allocates
-/// nothing).
+/// `SyncRunsError`) carry the same arm and spell the same class-only
+/// Display line byte-identically; the line lives HERE once (D-616,
+/// T-660/D-634). The enums keep the public `Member { column }`
+/// variant shape and their `Display` arms render through this
+/// payload (a borrowing view: rendering an error allocates nothing).
 ///
-/// This is the seam the rule-8 task (T-601, D-358's reading) edits:
-/// when `found` leaves the Display line it leaves here, in one
-/// place, while staying in the payload — and in the variants — for
-/// tests and matching.
+/// The line is byte-identical to the class-only sentence the shell's
+/// wire mappers emit for a corrupt cell (`store_errors.rs`, `db.rs`,
+/// `app_support.rs`), and those mappers pass this Display through
+/// (D-634). `column` is a `&'static str` schema word fixed at every
+/// construction site, never stored text; the offending cell value
+/// left the variant entirely, so no arbitrary text can reach this
+/// line.
 pub(crate) struct MemberPayload<'a> {
-    /// The column the value came from.
+    /// The column the value came from (a schema word).
     pub(crate) column: &'a str,
-    /// The offending value.
-    pub(crate) found: &'a str,
 }
 
 impl fmt::Display for MemberPayload<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} is not a valid {} value", self.found, self.column)
+        write!(f, "a stored {} cell is outside its vocabulary", self.column)
     }
 }
 
@@ -120,17 +120,17 @@ impl fmt::Display for MemberPayload<'_> {
 mod tests {
     use super::*;
 
-    /// The line the six repository error enums render
-    /// byte-identically, pinned at the payload itself — each enum's
-    /// own Display test covers its delegation, this one pins the one
-    /// place the line is spelled. An oracle literal, not output
-    /// re-derived from the code under test.
+    /// The class-only line the six shared repository error enums
+    /// render byte-identically, pinned at the payload itself — each
+    /// enum's own Display test covers its delegation, this one pins
+    /// the one place the line is spelled. An oracle literal, not
+    /// output re-derived from the code under test.
     #[test]
-    fn the_member_line_renders_column_and_found() {
-        let payload = MemberPayload {
-            column: "state",
-            found: "paused",
-        };
-        assert_eq!(payload.to_string(), "\"paused\" is not a valid state value");
+    fn the_member_line_names_the_column_class_only() {
+        let payload = MemberPayload { column: "state" };
+        assert_eq!(
+            payload.to_string(),
+            "a stored state cell is outside its vocabulary"
+        );
     }
 }

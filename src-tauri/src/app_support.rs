@@ -448,10 +448,9 @@ pub(crate) fn projects_store_to_app_error(error: ProjectsError) -> AppError {
         // arbitrary database text, and `params`/`os_message` are
         // exactly the surfaces the log line and the localized message
         // read).
-        ProjectsError::Member { column, .. } => d037_fallback(
-            "ProjectsCorrupt",
-            &format!("a stored {column} cell is outside its vocabulary"),
-        ),
+        error @ ProjectsError::Member { .. } => {
+            d037_fallback("ProjectsCorrupt", &error.to_string())
+        }
         // The write-path outcomes a command consuming this mapper does
         // not map itself (`exclusion_remove` pre-empts its one by-id
         // outcome — NotFound — with the typed refusal before the
@@ -498,10 +497,7 @@ mod tests {
         // vocabulary member outside the CHECK vocabulary (the D-039
         // policy; only corruption or a newer app version can produce
         // it, the CHECKs make the API path unreachable).
-        let stored = ProjectsError::Member {
-            column: "state",
-            found: "vanished".to_owned(),
-        };
+        let stored = ProjectsError::Member { column: "state" };
 
         // Act
         let app_error = projects_store_to_app_error(stored);

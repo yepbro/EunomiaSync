@@ -1060,10 +1060,7 @@ fn list_for_project_refuses_a_corrupt_status_cell() {
 
     assert_eq!(
         list_for_project(&conn, &project, u32::MAX, 0),
-        Err(BackupRecordsError::Member {
-            column: "status",
-            found: "pending".to_owned(),
-        })
+        Err(BackupRecordsError::Member { column: "status" })
     );
 }
 
@@ -1258,10 +1255,7 @@ fn get_refuses_a_corrupt_status_cell() {
 
     assert_eq!(
         get(&conn, &id),
-        Err(BackupRecordsError::Member {
-            column: "status",
-            found: "pending".to_owned(),
-        })
+        Err(BackupRecordsError::Member { column: "status" })
     );
 }
 

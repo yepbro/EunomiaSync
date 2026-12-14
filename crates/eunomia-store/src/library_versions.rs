@@ -272,10 +272,8 @@ pub enum RevisionError {
     /// version (the D-039 policy, surfaced at this module's own
     /// probe rather than guessed at).
     Member {
-        /// The column the value came from.
+        /// The column the value came from (a schema word).
         column: &'static str,
-        /// The offending value.
-        found: String,
     },
     /// The statement or query itself failed — a closed connection, a
     /// tampered schema. Everything SQLite reports that is not one of
@@ -292,11 +290,7 @@ impl fmt::Display for RevisionError {
             RevisionError::NotAnInstruction { id } => {
                 write!(f, "library item {id:?} is not an instruction")
             }
-            RevisionError::Member { column, found } => MemberPayload {
-                column,
-                found: found.as_str(),
-            }
-            .fmt(f),
+            RevisionError::Member { column } => MemberPayload { column }.fmt(f),
             RevisionError::Sql(err) => write!(f, "database error: {err}"),
         }
     }
@@ -335,10 +329,7 @@ fn ensure_instruction(conn: &Connection, id: &str) -> Result<(), RevisionError> 
     match kind.as_deref() {
         Some("instruction") => Ok(()),
         Some("heading") => Err(RevisionError::NotAnInstruction { id: id.to_owned() }),
-        Some(other) => Err(RevisionError::Member {
-            column: "kind",
-            found: other.to_owned(),
-        }),
+        Some(_) => Err(RevisionError::Member { column: "kind" }),
         None => Err(RevisionError::NotFound { id: id.to_owned() }),
     }
 }
@@ -624,7 +615,6 @@ impl RevisionEntityType {
             "variant" => Ok(Self::Variant),
             _ => Err(RevisionError::Member {
                 column: "entity_type",
-                found: value.to_owned(),
             }),
         }
     }
@@ -670,10 +660,7 @@ impl RevisionOp {
             "restore" => Ok(Self::Restore),
             "delete" => Ok(Self::Delete),
             "revert" => Ok(Self::Revert),
-            _ => Err(RevisionError::Member {
-                column: "op",
-                found: value.to_owned(),
-            }),
+            _ => Err(RevisionError::Member { column: "op" }),
         }
     }
 }
@@ -1002,12 +989,8 @@ mod tests {
             "library item \"h\" is not an instruction"
         );
         assert_eq!(
-            RevisionError::Member {
-                column: "kind",
-                found: String::from("bogus"),
-            }
-            .to_string(),
-            "\"bogus\" is not a valid kind value"
+            RevisionError::Member { column: "kind" }.to_string(),
+            "a stored kind cell is outside its vocabulary"
         );
     }
 }

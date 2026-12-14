@@ -7,8 +7,9 @@
 //! revision recorder and lookup arms, the settings/activity-log
 //! arms, the retention builder, the snapshot belt arms) were deleted
 //! with their per-module mappers; every oracle here is a literal
-//! (never computed from the implementation), the hostile values are
-//! carried along to prove they never reach a wire surface, and each
+//! (never computed from the implementation), stored ids still carried
+//! by the outcome variants prove they never reach a wire surface (the
+//! `Member` arms carry no value at all since T-660/D-634), and each
 //! test names the arms it migrated.
 
 use eunomia_store::action_log::ActionLogError;
@@ -24,14 +25,10 @@ use crate::store_errors::{
     library_to_app_error, revision_to_app_error, storage_to_app_error,
 };
 
-/// A stored cell's hostile value, carried along by every corrupt-cell
-/// pin: the pin asserts the envelope names the column and class only
-/// and this value never travels (the T-027 round-2 rule — a tampered
-/// cell is arbitrary database text on the SEC-008 surfaces).
-const HOSTILE_CELL: &str = "half-hidden<script>";
 /// A stored id, carried by every fallback pin: the family fallback is
 /// class-only, so neither this nor any identifier reaches `params` or
-/// `os_message`.
+/// `os_message` (the T-027 round-2 rule — a tampered cell is
+/// arbitrary database text on the SEC-008 surfaces).
 const STORED_ID: &str = "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f";
 
 // ---------------------------------------------------------------------------
@@ -148,10 +145,7 @@ fn every_library_family_maps_the_corrupt_cell_to_the_same_class_only_envelope() 
     // `params`. One table over all five families replaces the five
     // byte-identical per-module pins the consolidation deleted
     // (variants, headings, assignments, commands, dirty_recalc).
-    let stored = || LibraryError::Member {
-        column: "state",
-        found: HOSTILE_CELL.to_owned(),
-    };
+    let stored = || LibraryError::Member { column: "state" };
     for family in [
         LibraryFamily::Variants,
         LibraryFamily::Headings,
@@ -171,13 +165,6 @@ fn every_library_family_maps_the_corrupt_cell_to_the_same_class_only_envelope() 
             details.os_message.as_deref(),
             Some("a stored state cell is outside its vocabulary"),
             "the diagnostic names the column and class only"
-        );
-        assert!(
-            !details
-                .os_message
-                .as_deref()
-                .is_some_and(|message| message.contains(HOSTILE_CELL)),
-            "the stored value never travels"
         );
     }
 }
@@ -493,10 +480,7 @@ fn the_revision_corrupt_cell_maps_to_the_revision_corrupt_fallback_class_only() 
     // pins): `RevisionCorrupt` + the column-only diagnostic — the
     // `variants.rs` copy's "RevisionError/the version recorder
     // refused the entity" label named no column and is gone.
-    let corrupt = || RevisionError::Member {
-        column: "kind",
-        found: "subsection".to_owned(),
-    };
+    let corrupt = || RevisionError::Member { column: "kind" };
 
     for family in [
         RevisionFamily::LookupByInstruction,
@@ -512,13 +496,6 @@ fn the_revision_corrupt_cell_maps_to_the_revision_corrupt_fallback_class_only() 
         assert_eq!(
             details.os_message.as_deref(),
             Some("a stored kind cell is outside its vocabulary")
-        );
-        assert!(
-            !details
-                .os_message
-                .as_deref()
-                .is_some_and(|message| message.contains("subsection")),
-            "the stored value never travels"
         );
     }
 }
@@ -656,18 +633,13 @@ fn corrupt_journal_cells_map_to_the_action_log_corrupt_fallback() {
     let cases = [
         (
             StorageError::ActionLog {
-                source: ActionLogError::Member {
-                    column: "action",
-                    found: "project.exploded".to_owned(),
-                },
+                source: ActionLogError::Member { column: "action" },
             },
             "a stored action cell is outside its vocabulary",
         ),
         (
             StorageError::ActionLog {
-                source: ActionLogError::TsCell {
-                    found: "2026-11-10T00:00:00Z".to_owned(),
-                },
+                source: ActionLogError::TsCell,
             },
             "a stored ts cell is not the DB-002 timestamp shape",
         ),
@@ -743,6 +715,47 @@ fn a_settings_write_rejection_maps_to_validation_naming_the_key() {
 }
 
 #[test]
+fn settings_write_refusals_carry_the_class_only_store_display_through() {
+    // The defense-in-depth twin of the command's own boundary
+    // (`cmd::rejected_setting`): the SettingsWrites arm hands the
+    // store Display through verbatim; the hardcoded literals are the
+    // independent oracle (T-660/D-634).
+    use eunomia_store::settings::ShapeProblem;
+    let cases: [(SettingsError, &str); 3] = [
+        (
+            SettingsError::Member,
+            "the value is outside the allowed set",
+        ),
+        (
+            SettingsError::Shape {
+                problem: ShapeProblem::MissingEnabled,
+            },
+            "malformed object: missing field \"enabled\"",
+        ),
+        (
+            SettingsError::Shape {
+                problem: ShapeProblem::UnknownFields { count: 2 },
+            },
+            "malformed object: 2 unknown field(s)",
+        ),
+    ];
+    for (source, expected_reason) in cases {
+        let app_error = storage_to_app_error(
+            StorageError::Settings {
+                key: "default.extra_local".to_owned(),
+                source,
+            },
+            StorageFamily::SettingsWrites,
+        );
+        assert_eq!(app_error.code, ErrorCode::Validation);
+        assert_eq!(
+            app_error.params.get("reason").map(String::as_str),
+            Some(expected_reason)
+        );
+    }
+}
+
+#[test]
 fn corrupt_settings_cells_map_to_class_only_diagnostics() {
     // Migrated from commands.rs: every SettingsError class a stored
     // cell can fail with — the D-037 fallback with the
@@ -770,14 +783,12 @@ fn corrupt_settings_cells_map_to_class_only_diagnostics() {
             "a stored settings value cell is outside its key's range",
         ),
         (
-            SettingsError::Member {
-                found: "Q".to_owned(),
-            },
+            SettingsError::Member,
             "a stored settings value cell is outside its key's vocabulary",
         ),
         (
             SettingsError::Shape {
-                problem: "unknown field \"payload\"".to_owned(),
+                problem: eunomia_store::settings::ShapeProblem::UnknownFields { count: 1 },
             },
             "a stored settings value cell has the wrong object shape",
         ),
@@ -866,10 +877,7 @@ fn the_retention_pass_family_keeps_its_class_only_degrade_shapes() {
 
     let action_log = storage_to_app_error(
         StorageError::ActionLog {
-            source: ActionLogError::Member {
-                column: "action",
-                found: "project.exploded".to_owned(),
-            },
+            source: ActionLogError::Member { column: "action" },
         },
         StorageFamily::RetentionPass,
     );
@@ -909,7 +917,6 @@ fn the_snapshot_mapper_pins_its_four_arms() {
     // graph-validation arm.
     let corrupt = build_snapshot_to_app_error(BuildSnapshotError::Library(LibraryError::Member {
         column: "state",
-        found: HOSTILE_CELL.to_owned(),
     }));
     assert_eq!(corrupt.code, ErrorCode::DbLocked);
     assert_eq!(corrupt.message_key, "errors.db_locked");

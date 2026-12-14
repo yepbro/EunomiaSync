@@ -102479,6 +102479,289 @@ parallel-window constraint verified clean):
 
 The review phase is complete after this round (the two-round rule).
 
+### D-634 — T-660: the store's Member-family diagnostics go class-only — `found` leaves every `Member` arm and the four raw-value neighbor arms, the shared `Member` line and the `ts`/settings shapes align with the wire's class-only texts, and the wire mappers pass the store Display through — the readings taken before the code — 2026-12-14
+
+Problem: the follow-up of T-601 (D-553's inventory, commit
+`8c6ac67`; part-3 P2's latent half; the sequential dependency on
+T-625/D-616 is merged). The store's closed-vocabulary refusals still
+carry and Display-interpolate raw cell/input values; today they are
+latent (production mappers re-spell class-only wire texts) except
+the settings write path's `SettingsError` Display, which reaches the
+wire `reason` under T-601's 1024-code-point clamp. Re-verified at
+HEAD `950b9a5` (line numbers drifted; the inventory is re-derived in
+place):
+
+- **Six shared `Member { column: &'static str, found: String }` arms**
+  rendering through `row::MemberPayload`'s single
+  `"{found:?} is not a valid {column} value"` line:
+  `ActionLogError` (`action_log.rs`: level, visibility, result,
+  action, entity_type, plus the two entity-pair synthetic rows at
+  `LogRow::try_from_row` — one of them embeds the stored `entity_id`
+  in `found`), `BackupRecordsError` (`backup_records.rs`: status),
+  `LibraryError` (`library.rs`: kind, state twice, `heading_level`
+  via `heading_level_member` — found is the literal `"NULL"` or a
+  numeric level — and `assignment_target` — found `"neither"`),
+  `RevisionError` (`library_versions.rs`: kind, entity_type, op),
+  `ProjectsError` (`projects.rs`: state, added_via, reason, scheme,
+  base_name, extra_local_position, extra_project_position),
+  `SyncRunsError` (`sync_runs.rs`: status on both tables). `found`
+  is the stored cell (or a formatted stored/derived fact); `column`
+  is a `&'static str` schema word fixed at every construction site.
+- **The seventh enum is not a twin.** `SettingsError::Member` has no
+  `column` and a different line (`"{found:?} is not an allowed
+value"`): caller-input validation from `SettingValue::from_json`
+  (the read path reuses it for a corrupt member cell, but the wire
+  read path never renders this Display — `settings_corrupt_diagnostic`
+  re-spells class-only). D-616 reading 1 recorded this divergence.
+- **Raw-value neighbor arms.** `ActionLogError::FailureCode { found }`
+  (`"{found:?} is not a §10 registry code (E_UPPERCASE_DIGITS)"`) and
+  `ActionLogError::TsCell { found }` (`"a stored ts cell {found:?} is
+not a DB-002 timestamp (YYYY-MM-DDTHH:MM:SS.sssZ)"`) carry stored or
+  caller strings. `SettingsError::Shape { problem: String }`
+  (`"malformed object: {problem}"`) carries `missing field
+"enabled"`/`"position"` or the caller JSON's unknown field names —
+  the ONE live interpolation on the settings write wire (clamped by
+  D-553/T-601). `ActionLogError::Timestamp { field, found }` is the
+  caller-bound twin consumed by the wire as `E_VALIDATION`
+  `params["value"]` (clamped in `store_errors.rs`); `Range { from,
+to }` carries two shape-gated DB-002 literals the wire reason
+  names; `SettingsError::Type { expected, found }` carries two
+  `&'static str` JSON-kind class words (numbers/classes, rule-8
+  legal); `SettingsError::Range` carries numbers only.
+- **Non-Member outcome variants** (`LibraryError`/`RevisionError`/
+  `ProjectsError`'s NotFound/NotAnInstruction/duplicate-order arms)
+  are outside this vocabulary family (the shell re-spells them
+  class-only; D-553's follow-up names the `Member` family and the
+  `FailureCode`/`TsCell`/`Shape` neighbors).
+
+Readings recorded before code (rule 1):
+
+- _Delete the values, keep the schema word (D-358 posture)._ Every
+  `Member` arm loses `found: String`; the six shared arms keep
+  `column: &'static str` because it is a schema word (not stored
+  text; the shell's wire diagnostics name it today), and
+  `SettingsError::Member` becomes a unit variant. `FailureCode` and
+  `TsCell` become unit variants; `Shape` drops its free string.
+  Nothing is truncated: the T-601 clamp stays as the builder-level
+  defense for every remaining caller-input echo (`value`/`reason`/
+  `key` in `rejected_field`/`rejected_setting` and the settings-write
+  `reason` in `store_errors.rs`). `ActionLogError::Timestamp` keeps
+  its `found` field because the wire's `E_VALIDATION` `value` echo
+  (D-132, clamped) reads it, but its Display drops the value (the
+  Display is not that wire path); `Range` keeps its two DB-002-shaped
+  bounds (shape-gated at 24 chars, the wire reason names them);
+  `SettingsError::Type`'s `found` is a `&'static str` kind word.
+- _The shared `Member` Display becomes the wire literal._ The six
+  shared enums' Display starts rendering `a stored {column} cell is
+outside its vocabulary` — byte-identical to the class-only text
+  the shell mappers (`store_errors.rs`, `db.rs`, `app_support.rs`)
+  already spell on the wire. The shell mappers then consume the
+  store Display (`error.to_string()`) instead of re-spelling, so the
+  two layers share one spelling (D-457's pass-through posture) and
+  the existing wire oracle tests keep their literals. The `column`
+  interpolation in `MemberPayload` stays as the one documented
+  exception to the "no found/column interpolation in store Display"
+  grep: it is a `&'static str` schema word, never a value.
+- _`TsCell` aligns with its wire literal._ `TsCell` becomes unit and
+  renders `a stored ts cell is not the DB-002 timestamp shape`, the
+  exact sentence `store_errors.rs`/`ipc_tests.rs` pin on the wire;
+  `corrupt_cell_diagnostic` passes the store Display through for the
+  `Member`/`TsCell` arms. `FailureCode` becomes unit and renders a
+  class-only `a code is outside the §10 registry shape
+(E_UPPERCASE_DIGITS)`; its shell diagnostic is a distinct,
+  unreachable-for-stored-cells sentence (no shared pair to pin).
+- _`SettingsError::Shape`: remove the interpolation, keep the clamp._
+  The field names are caller JSON text on the write path (the
+  mappers' own rule-8 classification, T-515/D-452, already called
+  them user-shaped); the clamp bounded them but D-358 deletes rather
+  than truncates. `Shape { problem: ShapeProblem }` carries a closed
+  `ShapeProblem` (`MissingEnabled`, `MissingPosition`,
+  `UnknownFields { count: usize }`) whose Display spells only fixed
+  schema words and the unknown-field COUNT — `malformed object:
+missing field "enabled"`, `... "position"`, `malformed object: 1
+unknown field(s)` — matching the frontend `mappers.ts` class-only
+  vocabulary (T-515's reading 2) instead of listing names.
+  `SettingsError::Member` becomes unit and renders `the value is
+outside the allowed set` (the same class head the frontend
+  mapper's member refusal carries). The T-601 clamp stays: after
+  this change the write path's Shape/Member reasons are fixed
+  lengths, but the clamp still bounds `key`/`value` and any future
+  caller-text reason.
+- _Cross-layer pins in non-frozen files._ The wire⇔Display pairs are
+  pinned where the layers meet: store-side Display literals for
+  every changed arm (with hostile-cell reads proving the value never
+  appears), and the real-command wire pins in `store_errors_tests.rs`/
+  `db_tests.rs`/`app_support.rs`/`ipc_tests.rs` (the settings write
+  path's `reason` for Member/Shape, and the Member/TsCell corrupt
+  fallbacks) assert the exact literals — matching the command's own
+  class-only text, never a computed mirror. `src/**` (including the
+  frontend mock's old Member/Shape twins and their specs) is frozen
+  by T-711 this window: the mock's `memberOf`/`extraHintValue`
+  sentences still interpolate the old texts and are reported as a
+  board follow-up; no red-by-design pin is added for them here.
+- _Out of scope._ The shell E_VALIDATION builders (T-601 closed the
+  rule-8 family; this task only keeps their clamp), the core enums
+  (D-358 closed), and the non-Member outcome variants.
+
+Solution: the six shared `Member` arms (`ActionLogError`,
+`BackupRecordsError`, `LibraryError`, `RevisionError`,
+`ProjectsError`, `SyncRunsError`) become `Member { column:
+&'static str }`; `row::MemberPayload` loses `found` and renders `a
+stored {column} cell is outside its vocabulary`. Every constructor
+drops the value — including the four synthetic spellings
+(`ActionLogError`'s entity-pair rows, `LibraryError`'s
+`heading_level`/`assignment_target` arms). `ActionLogError::FailureCode`
+and `TsCell` become unit variants (class-only Display; `TsCell`'s is
+the wire's existing sentence). `ActionLogError::Timestamp` keeps
+`found` for the shell's `E_VALIDATION` `value` echo but its Display
+is class-only (`field` only). `SettingsError::Member` becomes unit
+(`the value is outside the allowed set`); `SettingsError::Shape`
+carries a new closed `ShapeProblem` (`MissingEnabled`,
+`MissingPosition`, `UnknownFields { count }`) rendering `malformed
+object: missing field "enabled"/"position"` and `malformed object: N
+unknown field(s)` — the last matches the frontend `mappers.ts`
+class-only wording and removes the caller field-name listing. The
+T-601 clamp stays in the two builders and the settings-write reason
+site (defense in depth; no longer needed for the fixed-size Shape or
+Member reasons). The shell wire mappers (`store_errors.rs`'s
+library/revision/corrupt-journal arms, `db.rs`'s sync-runs/backups
+arms, `app_support.rs`'s projects arm) now pass the store Display
+through (`error.to_string()`) instead of re-spelling the sentence;
+all existing wire literal tests stay green unchanged, now acting as
+the pass-through pins. Stale comments/doc claims were updated in the
+same change (row.rs, store_errors.rs, db.rs, dirty_recalc.rs,
+store_errors_tests.rs); `store_errors.rs`'s test module docs and the
+touched repository doc comments reflect the class-only variants
+(`lib.rs`'s existing shared-Display-line reference stays accurate
+unchanged).
+
+Tests (rule 4): the six shared arms' own Display tests
+(`backup_records`, `library`, `projects`, `library_versions`, the new
+`action_log::tests::the_error_display_lines_are_class_only`, and the
+`sync_runs` one; `row::tests::the_member_line_names_the_column_class_only`
+pins the shared payload) assert the class-only literal with an
+independent string; hostile-cell read pins in the store suites
+(`backup_records::list_for_project_refuses_a_corrupt_status_cell`,
+`action_log_query`'s `ts`-cell read, `library_versions`'s corrupt
+`kind`/`entity_type`/`op` pins, `projects.rs`'s corrupt-cell reads,
+`settings::tests::extra_file_objects_need_exactly_enabled_and_position`
+with `"note"`/`"x"` markers) drive planted cells and assert the error
+shape/class, not the value; the settings tests pin
+`SettingsError::Member`'s sentence and the three `ShapeProblem` lines
+(count included). New shell pass-through pins:
+`store_errors_tests::settings_write_refusals_carry_the_class_only_store_display_through`
+and `ipc_tests::settings_set_refusals_carry_the_store_class_only_display_text`
+drive the SettingsWrites mapper / real `settings_set` and assert the
+hardcoded class-only `reason` literals (Member, both missing-field
+shapes, unknown-field count, the member inside the extra object, and
+the unchanged Type sentence) with the hostile marker excluded. The
+pre-existing wire literal pins for the corrupt fallbacks
+(`every_library_family_maps_the_corrupt_cell_to_the_same_class_only_envelope`,
+`the_revision_corrupt_cell_maps_to_the_revision_corrupt_fallback_class_only`,
+`corrupt_journal_cells_map_to_the_action_log_corrupt_fallback`,
+`db_tests`' sync-runs/backups pins, `app_support.rs`'s projects pin,
+`ipc_tests`' tampered-`ts` pin) stay byte-identical; because the
+mappers now pass the Display through, a Display wording change
+reddens them too.
+
+Mutation evidence (each mutation temp-applied, red run observed,
+byte-identical restore, tree clean of the mutation):
+
+- M1 (shared `MemberPayload` sentence `outside its vocabulary` →
+  `is not a valid value`): `row::tests::the_member_line_names_the_column_class_only`
+  red (nextest exit 100) and the shell pass-through pin
+  `store_errors_tests::every_library_family_maps_the_corrupt_cell_to_the_same_class_only_envelope`
+  red (nextest exit 100).
+- M2 (`ActionLogError::TsCell` sentence drops `the ... shape`):
+  `action_log::tests::the_error_display_lines_are_class_only` red
+  (nextest exit 100) and
+  `store_errors_tests::corrupt_journal_cells_map_to_the_action_log_corrupt_fallback`
+  red (nextest exit 100).
+- M3 (`SettingsError::Member` sentence reworded): store
+  `settings::tests::enum_members_are_case_sensitive_and_closed` red,
+  `store_errors_tests::settings_write_refusals_carry_the_class_only_store_display_through`
+  red, and `ipc_tests::settings_set_refusals_carry_the_store_class_only_display_text`
+  red (all exit 100).
+- M4 (`ShapeProblem::UnknownFields` wording `field(s)` → `fields`):
+  store `settings::tests::extra_file_objects_need_exactly_enabled_and_position`
+  red and the real-command `settings_set` pass-through pin red (exit
+  100 each).
+- M5 (`UnknownFields { count: unknown_count }` → `count: 0`): the
+  same store Shape test and the real-command pass-through pin red
+  (exit 100 each) — the count is pinned, not just the wording.
+- M6 (`ActionLogError::FailureCode` sentence reworded):
+  `action_log::tests::the_error_display_lines_are_class_only` red
+  (exit 100).
+- M7 (`ActionLogError::Timestamp` Display re-interpolates `found`):
+  the same display test red (exit 100).
+- The raw-value removals are structural (no `found` field exists to
+  interpolate); the grep oracle over the store's `src/*.rs` for
+  `{found`, `{column`, `self.found` and `self.column` now returns
+  exactly two documented exceptions: `row.rs`'s `self.column`
+  (schema word) and `settings.rs`'s `{found}` in `SettingsError::Type`
+  (`&'static str` JSON-kind word).
+
+Checks (exit 0 on the pre-review tree): `CARGO_BUILD_JOBS=2 cargo fmt
+--all --check`; `CARGO_BUILD_JOBS=2 cargo clippy --workspace
+--all-targets -- -D warnings`; `CARGO_BUILD_JOBS=2 cargo nextest run
+--no-fail-fast --test-threads=4` (2530 passed); `CARGO_BUILD_JOBS=2
+cargo test --doc --workspace`; `cargo deny check`; `pnpm run
+format:check`.
+
+Follow-up (board; orchestrator cards it): the frontend mock
+`src/ipc/mock/commands.ts` (`memberOf`/`extraHintValue`) still spells
+the old interpolating Member/Shape sentences and
+`src/ipc/mock/commands.spec.ts` pins them; `src/**` is frozen by
+T-711 this window, so the mock/text parity update is deferred to a
+follow-up card (D-460's mirror-the-wire ruling then moves the mock
+to the new class-only sentences). No other layer copies the changed
+Display lines: the mappers' own frontend diagnostics already use the
+same class-only Shape/Member class heads.
+
+Round-1 review (`zai-coding-plan/glm-5.3#max`, ACCEPT — 0×P0, 0×P1,
+0×P2, 2×P3; report `/tmp/opencode/t-660/review-r1-report.md`). The
+reviewer independently re-ran the full check chain (2530 nextest
+passed), re-derived the grep oracle (exactly the two documented
+exceptions), walked the D-553/D-616 inventory against HEAD, verified
+the pass-through mappers and literal-oracle pins, reproduced M1/M5/M7
+in a throwaway copy (all red, exit 100), checked the frozen zones and
+the append-only D entry, and audited the added/modified tests (all
+four AGENTS.local.md checks PASS). Dispositions, folded into the
+amend of the same commit:
+
+- P3-1 (declined, out of scope): `Json(serde_json::Error)` Displays
+  still interpolate the serde message — pre-existing, outside the
+  D-553 Member/`FailureCode`/`TsCell`/`Shape` family; every reachable
+  wire path renders class-only fixed texts or clamps the serde detail
+  (`rejected_setting`), and serde syntax errors carry positions and
+  token classes, not input bytes. A candidate for a future vocabulary
+  pass, not this commit.
+- P3-2 (taken): the `(Some(kind), None)` entity-pair `Member` arm
+  (`entity_type` present, `entity_id` NULL → column `entity_id`) had
+  no direct read test; only the mirror `(None, Some)` direction was
+  driven. Added the mirror tamper case to
+  `tests/action_log.rs::tampered_cells_fail_the_read_explicitly`
+  (asserts column `entity_id`). Mutation evidence M8: swapping the
+  arm's column literal to `"entity_type"` reddens that test (nextest
+  exit 100); restored green.
+
+Round-2 review (`opencode-go/hy4-flash`, ACCEPT — 0×P0, 0×P1, 0×P2,
+0×P3; report `/tmp/opencode/t-660/review-r2-report.md`). The reviewer
+confirmed the round-1 amend landed (the mirror entity-pair tamper
+case in `tests/action_log.rs` and the round-1 record inside D-634),
+re-ran the full check chain (2530 nextest passed), re-derived the
+grep oracle (the same two documented exceptions), traced every
+shell mapper to the store Display pass-through and the literal-oracle
+pins, verified the frozen zones untouched, the DECISIONS diff
+append-only and the commit message English/one-commit, and audited
+the tests (all four checks PASS). No findings. One record-accuracy
+nit was observed but not counted: the Solution text above listed
+`lib.rs` among the artifacts reflecting the class-only variants
+although it is unchanged; the sentence now states the existing
+reference stays accurate unchanged. The review phase ends here (two
+rounds, no third); the commit stands amended once more for that
+D-634 wording.
+
 ### D-636 — T-711: the 500-row Activity install's measured cost is happy-dom DOM construction, not per-row Intl; the per-row catalog lookups (6/row) are deduped into rowViews and a deterministic lookup-count drift pin replaces a wall budget — 2026-12-14
 
 **Problem (D-577 addendum's follow-up).** D-577 measured one

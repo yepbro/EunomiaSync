@@ -164,10 +164,7 @@ impl SyncRunStatus {
             "aborted" => Ok(SyncRunStatus::Aborted),
             "failed" => Ok(SyncRunStatus::Failed),
             "interrupted" => Ok(SyncRunStatus::Interrupted),
-            _ => Err(SyncRunsError::Member {
-                column: "status",
-                found: member.to_owned(),
-            }),
+            _ => Err(SyncRunsError::Member { column: "status" }),
         }
     }
 }
@@ -231,10 +228,7 @@ impl SyncRunProjectStatus {
             "skipped" => Ok(SyncRunProjectStatus::Skipped),
             "failed" => Ok(SyncRunProjectStatus::Failed),
             "not_started" => Ok(SyncRunProjectStatus::NotStarted),
-            _ => Err(SyncRunsError::Member {
-                column: "status",
-                found: member.to_owned(),
-            }),
+            _ => Err(SyncRunsError::Member { column: "status" }),
         }
     }
 }
@@ -261,10 +255,8 @@ pub enum SyncRunsError {
     /// a row written by a newer app version; the read surfaces it
     /// instead of guessing (the D-039 corrupt-cells policy).
     Member {
-        /// The column the value came from.
+        /// The column the value came from (a schema word).
         column: &'static str,
-        /// The offending value.
-        found: String,
     },
     /// The statement or query itself failed — the schema's own CHECK
     /// rejections (a per-project row the `projects` foreign key
@@ -276,11 +268,7 @@ pub enum SyncRunsError {
 impl fmt::Display for SyncRunsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SyncRunsError::Member { column, found } => MemberPayload {
-                column,
-                found: found.as_str(),
-            }
-            .fmt(f),
+            SyncRunsError::Member { column } => MemberPayload { column }.fmt(f),
             SyncRunsError::Sql(err) => write!(f, "database error: {err}"),
         }
     }
@@ -1876,37 +1864,33 @@ mod tests {
     }
 
     /// A literal outside the CHECK is the typed corrupt-cell refusal,
-    /// never a guess — with the column named and the value carried
-    /// (the store layer may log it; the IPC boundary strips it,
-    /// SEC-008).
+    /// never a guess — with the column named and the value dropped
+    /// (rule 8: the cell never reaches the Display).
     #[test]
     fn a_foreign_literal_is_refused_with_the_column_named() {
         assert_eq!(
             SyncRunStatus::from_member("Running"),
-            Err(SyncRunsError::Member {
-                column: "status",
-                found: "Running".to_owned(),
-            })
+            Err(SyncRunsError::Member { column: "status" })
         );
         assert_eq!(
             SyncRunProjectStatus::from_member("in_progress"),
-            Err(SyncRunsError::Member {
-                column: "status",
-                found: "in_progress".to_owned(),
-            })
+            Err(SyncRunsError::Member { column: "status" })
         );
     }
 
-    /// The error Display shapes callers log at the run's edges.
+    /// The error Display shapes callers log at the run's edges —
+    /// class-only: the hostile literal never reaches the line.
     #[test]
     fn error_display_shapes() {
+        let refused = SyncRunStatus::from_member("LEAK-MARKER-paused")
+            .expect_err("a foreign literal is refused");
         assert_eq!(
-            SyncRunsError::Member {
-                column: "status",
-                found: "paused".to_owned(),
-            }
-            .to_string(),
-            "\"paused\" is not a valid status value"
+            refused.to_string(),
+            "a stored status cell is outside its vocabulary"
+        );
+        assert!(
+            !refused.to_string().contains("LEAK-MARKER"),
+            "the offending value must not be interpolated"
         );
         let sql = SyncRunsError::Sql(rusqlite::Error::InvalidParameterCount(2, 1));
         assert_eq!(

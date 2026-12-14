@@ -115,10 +115,7 @@ impl Level {
             "info" => Ok(Level::Info),
             "warn" => Ok(Level::Warn),
             "error" => Ok(Level::Error),
-            _ => Err(ActionLogError::Member {
-                column: "level",
-                found: member.to_owned(),
-            }),
+            _ => Err(ActionLogError::Member { column: "level" }),
         }
     }
 }
@@ -154,7 +151,6 @@ impl Visibility {
             "diagnostic" => Ok(Visibility::Diagnostic),
             _ => Err(ActionLogError::Member {
                 column: "visibility",
-                found: member.to_owned(),
             }),
         }
     }
@@ -198,10 +194,7 @@ impl Outcome {
             "ok" => Ok(Outcome::Ok),
             "error" => Ok(Outcome::Error),
             "skipped" => Ok(Outcome::Skipped),
-            _ => Err(ActionLogError::Member {
-                column: "result",
-                found: member.to_owned(),
-            }),
+            _ => Err(ActionLogError::Member { column: "result" }),
         }
     }
 }
@@ -277,7 +270,6 @@ impl EntityType {
             "setting" => Ok(EntityType::Setting),
             _ => Err(ActionLogError::Member {
                 column: "entity_type",
-                found: member.to_owned(),
             }),
         }
     }
@@ -506,10 +498,7 @@ impl Action {
             "backup.created" => Ok(Action::BackupCreated),
             "error.reported" => Ok(Action::ErrorReported),
             "exclusion.removed" => Ok(Action::ExclusionRemoved),
-            _ => Err(ActionLogError::Member {
-                column: "action",
-                found: member.to_owned(),
-            }),
+            _ => Err(ActionLogError::Member { column: "action" }),
         }
     }
 }
@@ -542,9 +531,7 @@ impl FailureCode {
         if is_registry_shape(code) {
             Ok(FailureCode(code.to_owned()))
         } else {
-            Err(ActionLogError::FailureCode {
-                found: code.to_owned(),
-            })
+            Err(ActionLogError::FailureCode)
         }
     }
 
@@ -782,20 +769,16 @@ pub enum ActionLogError {
     /// written by a newer app version; the read surfaces it instead
     /// of guessing (the D-039 corrupt-cells policy).
     Member {
-        /// The column the value came from.
+        /// The column the value came from (a schema word).
         column: &'static str,
-        /// The offending value.
-        found: String,
     },
     /// A `details` cell does not hold valid JSON.
     Json(serde_json::Error),
     /// A [`FailureCode`] was built from a string outside the §10
     /// registry shape (SEC-008: the shape check is what keeps
-    /// instruction-shaped text out of the code field).
-    FailureCode {
-        /// The rejected string.
-        found: String,
-    },
+    /// instruction-shaped text out of the code field). The rejected
+    /// string is not carried: the class-only refusal is the diagnostic.
+    FailureCode,
     /// An [`ActivityQuery`] date **bound** is not the exact DB-002 TEXT
     /// shape. String range comparison over `ts` is only equivalent to
     /// chronological comparison when both bounds have the fixed
@@ -805,10 +788,12 @@ pub enum ActionLogError {
     /// (the read-side twin): this variant is the **caller's input**
     /// and maps to `E_VALIDATION` at the command boundary; the cell
     /// variant is stored data and takes the corrupt-cells policy.
+    /// `found` is kept for that wire `value` echo (D-132, clamped by
+    /// the shell mapper); the Display itself is class-only.
     Timestamp {
         /// Which bound was invalid (`"from_ts"`/`"to_ts"`).
         field: &'static str,
-        /// The rejected value.
+        /// The rejected value (for the command-boundary wire echo).
         found: String,
     },
     /// A **stored** `ts` cell is not the exact DB-002 shape — the
@@ -817,11 +802,9 @@ pub enum ActionLogError {
     /// stand on): a machine-written row always carries
     /// [`values::now_utc`]'s shape, so a shapeless cell means
     /// corruption or version skew, and reading it must surface that
-    /// instead of sorting it textually.
-    TsCell {
-        /// The offending stored value.
-        found: String,
-    },
+    /// instead of sorting it textually. The offending cell is not
+    /// carried: the class-only refusal is the diagnostic.
+    TsCell,
     /// An [`ActivityQuery`] date range is inverted: `from_ts` is
     /// strictly later than `to_ts`. An inverted range matches nothing
     /// by accident of the comparison operators; rejecting it keeps
@@ -838,31 +821,22 @@ pub enum ActionLogError {
 impl fmt::Display for ActionLogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ActionLogError::Member { column, found } => MemberPayload {
-                column,
-                found: found.as_str(),
-            }
-            .fmt(f),
+            ActionLogError::Member { column } => MemberPayload { column }.fmt(f),
             ActionLogError::Json(err) => write!(f, "invalid details JSON: {err}"),
-            ActionLogError::FailureCode { found } => {
+            ActionLogError::FailureCode => {
                 write!(
                     f,
-                    "{found:?} is not a §10 registry code (E_UPPERCASE_DIGITS)"
+                    "a code is outside the §10 registry shape (E_UPPERCASE_DIGITS)"
                 )
             }
-            ActionLogError::Timestamp { field, found } => {
+            ActionLogError::Timestamp { field, .. } => {
                 write!(
                     f,
-                    "{found:?} is not a DB-002 timestamp (YYYY-MM-DDTHH:MM:SS.sssZ) \
-                     for {field}"
+                    "a {field} bound is not a DB-002 timestamp (YYYY-MM-DDTHH:MM:SS.sssZ)"
                 )
             }
-            ActionLogError::TsCell { found } => {
-                write!(
-                    f,
-                    "a stored ts cell {found:?} is not a DB-002 timestamp \
-                     (YYYY-MM-DDTHH:MM:SS.sssZ)"
-                )
+            ActionLogError::TsCell => {
+                write!(f, "a stored ts cell is not the DB-002 timestamp shape")
             }
             ActionLogError::Range { from, to } => {
                 write!(f, "inverted date range: from {from} is later than to {to}")
@@ -1398,7 +1372,7 @@ impl LogRow {
     /// policy, extended to `ts` by the T-027 round-1 review).
     fn try_from_row(self) -> Result<LogRecord, StorageError> {
         if !crate::values::is_db002_shape(&self.ts) {
-            return Err(invalid(ActionLogError::TsCell { found: self.ts }));
+            return Err(invalid(ActionLogError::TsCell));
         }
         let entity = match (self.entity_type, self.entity_id) {
             (Some(kind), Some(id)) => Some((EntityType::from_member(&kind).map_err(invalid)?, id)),
@@ -1406,16 +1380,14 @@ impl LogRow {
             // exactly one half is corruption, and reading it as "no
             // entity" would silently drop the half that exists.
             (None, None) => None,
-            (Some(kind), None) => {
+            (Some(_), None) => {
                 return Err(invalid(ActionLogError::Member {
                     column: "entity_id",
-                    found: format!("{kind:?} entry without entity_id"),
                 }));
             }
-            (None, Some(id)) => {
+            (None, Some(_)) => {
                 return Err(invalid(ActionLogError::Member {
                     column: "entity_type",
-                    found: format!("entity_id {id:?} without entity_type"),
                 }));
             }
         };
@@ -1656,19 +1628,13 @@ mod tests {
         // Near misses stay outside the vocabulary.
         for rejected in ["exclusion.added", "exclusion.remove", "exclusions.removed"] {
             match Action::from_member(rejected) {
-                Err(ActionLogError::Member { column, found }) => {
-                    assert_eq!(column, "action");
-                    assert_eq!(found, rejected);
-                }
+                Err(ActionLogError::Member { column }) => assert_eq!(column, "action"),
                 other => panic!("{rejected:?} must be rejected, got {other:?}"),
             }
         }
         for rejected in ["exclusions", "exclusion_row", "project_exclusion"] {
             match EntityType::from_member(rejected) {
-                Err(ActionLogError::Member { column, found }) => {
-                    assert_eq!(column, "entity_type");
-                    assert_eq!(found, rejected);
-                }
+                Err(ActionLogError::Member { column }) => assert_eq!(column, "entity_type"),
                 other => panic!("{rejected:?} must be rejected, got {other:?}"),
             }
         }
@@ -1722,10 +1688,7 @@ mod tests {
             "sync.run_interupted",
         ] {
             match Action::from_member(rejected) {
-                Err(ActionLogError::Member { column, found }) => {
-                    assert_eq!(column, "action");
-                    assert_eq!(found, rejected);
-                }
+                Err(ActionLogError::Member { column }) => assert_eq!(column, "action"),
                 other => panic!("{rejected:?} must be rejected, got {other:?}"),
             }
         }
@@ -1796,10 +1759,38 @@ mod tests {
             "E-DB-LOCKED",
         ] {
             match FailureCode::new(rejected) {
-                Err(ActionLogError::FailureCode { found }) => assert_eq!(found, rejected),
+                Err(ActionLogError::FailureCode) => {}
                 other => panic!("{rejected:?} must be rejected, got {other:?}"),
             }
         }
+    }
+
+    /// Every `ActionLogError` Display line is class-only: the stored
+    /// value or caller string never reaches the rendering (T-660,
+    /// D-634). An oracle literal per changed arm; the old spellings
+    /// interpolated the rejected value.
+    #[test]
+    fn the_error_display_lines_are_class_only() {
+        assert_eq!(
+            ActionLogError::Member { column: "action" }.to_string(),
+            "a stored action cell is outside its vocabulary"
+        );
+        assert_eq!(
+            ActionLogError::FailureCode.to_string(),
+            "a code is outside the §10 registry shape (E_UPPERCASE_DIGITS)"
+        );
+        assert_eq!(
+            ActionLogError::Timestamp {
+                field: "from_ts",
+                found: "LEAK-MARKER".to_owned(),
+            }
+            .to_string(),
+            "a from_ts bound is not a DB-002 timestamp (YYYY-MM-DDTHH:MM:SS.sssZ)"
+        );
+        assert_eq!(
+            ActionLogError::TsCell.to_string(),
+            "a stored ts cell is not the DB-002 timestamp shape"
+        );
     }
 
     /// The canonical JSON forms of the details variants — the shapes

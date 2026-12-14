@@ -123,10 +123,7 @@ impl ProjectState {
         match member {
             "active" => Ok(ProjectState::Active),
             "archived" => Ok(ProjectState::Archived),
-            _ => Err(ProjectsError::Member {
-                column: "state",
-                found: member.to_owned(),
-            }),
+            _ => Err(ProjectsError::Member { column: "state" }),
         }
     }
 }
@@ -156,7 +153,6 @@ impl AddedVia {
             "scan" => Ok(AddedVia::Scan),
             _ => Err(ProjectsError::Member {
                 column: "added_via",
-                found: member.to_owned(),
             }),
         }
     }
@@ -187,10 +183,7 @@ impl ExclusionReason {
         match member {
             "removed_scanned" => Ok(ExclusionReason::RemovedScanned),
             "manual" => Ok(ExclusionReason::Manual),
-            _ => Err(ProjectsError::Member {
-                column: "reason",
-                found: member.to_owned(),
-            }),
+            _ => Err(ProjectsError::Member { column: "reason" }),
         }
     }
 }
@@ -361,21 +354,17 @@ impl ProjectRow {
         // parse (D-543); each refusal is this module's own Member
         // error naming its column, exactly as the deleted adapters
         // produced.
-        let scheme = Scheme::try_from(self.scheme.as_str()).map_err(|_| ProjectsError::Member {
-            column: "scheme",
-            found: self.scheme,
-        })?;
+        let scheme = Scheme::try_from(self.scheme.as_str())
+            .map_err(|_| ProjectsError::Member { column: "scheme" })?;
         let base_name =
             BaseName::try_from(self.base_name.as_str()).map_err(|_| ProjectsError::Member {
                 column: "base_name",
-                found: self.base_name,
             })?;
         let extra_local = ExtraFile {
             enabled: self.extra_local_enabled,
             position: Position::try_from(self.extra_local_position.as_str()).map_err(|_| {
                 ProjectsError::Member {
                     column: "extra_local_position",
-                    found: self.extra_local_position,
                 }
             })?,
         };
@@ -384,7 +373,6 @@ impl ProjectRow {
             position: Position::try_from(self.extra_project_position.as_str()).map_err(|_| {
                 ProjectsError::Member {
                     column: "extra_project_position",
-                    found: self.extra_project_position,
                 }
             })?,
         };
@@ -460,10 +448,8 @@ pub enum ProjectsError {
     /// the read surfaces it instead of guessing (the D-039
     /// corrupt-cells policy).
     Member {
-        /// The column the value came from.
+        /// The column the value came from (a schema word).
         column: &'static str,
-        /// The offending value.
-        found: String,
     },
     /// The statement or query itself failed — a schema CHECK rejection
     /// (a §6.9 value that bypassed the `eunomia_core` validators; see
@@ -489,11 +475,7 @@ impl fmt::Display for ProjectsError {
                 "the id set does not match the table: {unknown:?} unknown, \
                  {missing} missing, {duplicates} duplicated"
             ),
-            ProjectsError::Member { column, found } => MemberPayload {
-                column,
-                found: found.as_str(),
-            }
-            .fmt(f),
+            ProjectsError::Member { column } => MemberPayload { column }.fmt(f),
             ProjectsError::Sql(err) => write!(f, "database error: {err}"),
         }
     }
@@ -1393,10 +1375,10 @@ mod tests {
             reorder.to_string(),
             "the id set does not match the table: [\"u\"] unknown, 2 missing, 1 duplicated"
         );
-        let member = ProjectsError::Member {
-            column: "state",
-            found: String::from("bogus"),
-        };
-        assert_eq!(member.to_string(), "\"bogus\" is not a valid state value");
+        let member = ProjectsError::Member { column: "state" };
+        assert_eq!(
+            member.to_string(),
+            "a stored state cell is outside its vocabulary"
+        );
     }
 }

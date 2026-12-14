@@ -805,10 +805,9 @@ fn corrupt_cells_fail_the_list_read_explicitly() {
         .expect("tampering should succeed");
     match list(&conn, &page_query(10)) {
         Err(StorageError::ActionLog {
-            source: ActionLogError::Member { column, found },
+            source: ActionLogError::Member { column },
         }) => {
             assert_eq!(column, "action");
-            assert_eq!(found, "project.exploded");
         }
         other => panic!("an unknown action must fail the read, got {other:?}"),
     }
@@ -843,10 +842,8 @@ fn corrupt_cells_fail_the_list_read_explicitly() {
     .expect("tampering should succeed");
     match list(&conn, &page_query(10)) {
         Err(StorageError::ActionLog {
-            source: ActionLogError::TsCell { found },
-        }) => {
-            assert_eq!(found, "2026-11-10T00:00:00Z");
-        }
+            source: ActionLogError::TsCell,
+        }) => {}
         other => panic!("a shapeless ts cell must fail the read, got {other:?}"),
     }
     drop(_tx);

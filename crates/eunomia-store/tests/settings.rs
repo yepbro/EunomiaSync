@@ -551,7 +551,7 @@ fn a_stored_value_outside_the_contract_fails_the_read_explicitly() {
             |source| matches!(source, SettingsError::Range { .. }),
         ),
         ("ui.language".to_owned(), "\"ru\"".to_owned(), |source| {
-            matches!(source, SettingsError::Member { .. })
+            matches!(source, SettingsError::Member)
         }),
     ];
     cases.push(("backup.retention".to_owned(), "500".to_owned(), |source| {

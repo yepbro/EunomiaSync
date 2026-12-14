@@ -778,9 +778,10 @@ use eunomia_store::build_snapshot::BuildSnapshotError;
 /// test's database — the process-unique counter titles of the phase
 /// 1–4/ipc fixtures, distinct fixture titles per call site
 /// elsewhere). The panic names the arm and embeds the error's
-/// `Display` (deliberately value-embedding — assertion-side wording
-/// that never reaches the wire; the wire's class-only rule stays in
-/// the production mapping, SEC-008). The guards are pinned by
+/// `Display` (the `Member` arm is class-only since T-660/D-634; the
+/// other arms embed their stored ids — assertion-side wording that
+/// never reaches the wire; the wire's class-only rule stays in the
+/// production mapping, SEC-008). The guards are pinned by
 /// `dirty_recalc_tests`'s
 /// `the_library_seed_helper_panics_on_the_unreachable_member_envelope`
 /// and

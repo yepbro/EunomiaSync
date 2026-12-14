@@ -2685,14 +2685,14 @@ fn a_corrupt_vocabulary_cell_fails_the_reads_as_typed_member() {
         .map(|_| ())
         .expect_err("a corrupt kind cell must fail the read");
     assert!(
-        matches!(err, LibraryError::Member { column: "kind", .. }),
+        matches!(err, LibraryError::Member { column: "kind" }),
         "expected Member(kind), got {err:?}"
     );
     let list_err = list_items(&conn, ItemScope::All)
         .map(|_| ())
         .expect_err("list_items must fail on the corrupt cell too");
     assert!(
-        matches!(list_err, LibraryError::Member { column: "kind", .. }),
+        matches!(list_err, LibraryError::Member { column: "kind" }),
         "every read path rejects the corrupt cell"
     );
 
@@ -2801,11 +2801,10 @@ fn a_heading_row_without_its_level_fails_the_reads_as_typed_member() {
         matches!(
             &by_id,
             LibraryError::Member {
-                column: "heading_level",
-                found,
-            } if *found == "NULL"
+                column: "heading_level"
+            }
         ),
-        "expected Member(heading_level, NULL), got {by_id:?}"
+        "expected Member(heading_level), got {by_id:?}"
     );
     let listed = list_items(&conn, ItemScope::All)
         .expect_err("list_items must fail on the level-less heading too");
@@ -2813,9 +2812,8 @@ fn a_heading_row_without_its_level_fails_the_reads_as_typed_member() {
         matches!(
             &listed,
             LibraryError::Member {
-                column: "heading_level",
-                found,
-            } if *found == "NULL"
+                column: "heading_level"
+            }
         ),
         "every read path rejects the level-less heading, got {listed:?}"
     );
@@ -3143,7 +3141,9 @@ fn assignment_decode_surfaces_the_bypassed_neither_target_without_echoing_text()
         .expect("CHECK bypass disables");
     assert!(matches!(
         get_assignment(&conn, &project.id, &item.id),
-        Err(LibraryError::Member { column: "assignment_target", found }) if found == "neither"
+        Err(LibraryError::Member {
+            column: "assignment_target"
+        })
     ));
 }
 
@@ -3767,7 +3767,9 @@ fn assignment_rows_decode_through_the_three_v4_check_arms() {
         .expect("CHECK bypass disables");
     assert!(matches!(
         get_assignment(&conn, &orphan.id, &item.id),
-        Err(LibraryError::Member { column, .. }) if column == "assignment_target"
+        Err(LibraryError::Member {
+            column: "assignment_target"
+        })
     ));
 }
 

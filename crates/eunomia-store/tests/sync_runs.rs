@@ -1038,10 +1038,7 @@ fn a_tampered_status_cell_is_the_typed_member_refusal() {
     .expect("tampering with the status cell should work");
     assert_eq!(
         get(&conn, &run.id),
-        Err(SyncRunsError::Member {
-            column: "status",
-            found: "paused".to_owned(),
-        })
+        Err(SyncRunsError::Member { column: "status" })
     );
 
     conn.execute(
@@ -1058,10 +1055,7 @@ fn a_tampered_status_cell_is_the_typed_member_refusal() {
         .expect("restoring the CHECK should work");
     assert_eq!(
         list_projects(&conn, &run.id),
-        Err(SyncRunsError::Member {
-            column: "status",
-            found: "queued".to_owned(),
-        })
+        Err(SyncRunsError::Member { column: "status" })
     );
 }
 

@@ -141,11 +141,10 @@ pub(crate) fn library_to_app_error(error: LibraryError, family: LibraryFamily) -
     match error {
         LibraryError::Sql(source) => db::sqlite_error_to_app_error(source),
         // Family-independent: every consumer of the library repository
-        // shares the corrupt-cell posture (D-039/D-274).
-        LibraryError::Member { column, .. } => d037_fallback(
-            "LibraryCorrupt",
-            &format!("a stored {column} cell is outside its vocabulary"),
-        ),
+        // shares the corrupt-cell posture (D-039/D-274). The store's
+        // class-only Display is the one spelling of the sentence
+        // (T-660/D-634).
+        error @ LibraryError::Member { .. } => d037_fallback("LibraryCorrupt", &error.to_string()),
         // By-id writers: an id that matches no row is the caller's
         // stale screen, not a database fault. The variants family
         // echoes the id (D-189 reading 7); the structure families
@@ -395,10 +394,9 @@ pub(crate) enum RevisionFamily {
 pub(crate) fn revision_to_app_error(error: RevisionError, family: RevisionFamily) -> AppError {
     match error {
         RevisionError::Sql(source) => db::sqlite_error_to_app_error(source),
-        RevisionError::Member { column, .. } => d037_fallback(
-            "RevisionCorrupt",
-            &format!("a stored {column} cell is outside its vocabulary"),
-        ),
+        error @ RevisionError::Member { .. } => {
+            d037_fallback("RevisionCorrupt", &error.to_string())
+        }
         RevisionError::NotFound { .. } => match family {
             RevisionFamily::LookupByInstruction => {
                 field_refusal("instruction_id", "no instruction has this id")
@@ -474,10 +472,11 @@ pub(crate) fn storage_to_app_error(error: StorageError, family: StorageFamily) -
             StorageFamily::SettingsWrites => {
                 let mut app_error = AppError::new(ErrorCode::Validation);
                 app_error.params.insert("key".to_owned(), key);
-                // Clamped (D-553): the store's `Display` embeds the
-                // rejected member (bounded by D-531's caps) and the
-                // Shape arm's unknown-field listing (the caller's own
-                // JSON field names, unbounded).
+                // The store's Display is class-only since T-660/D-634
+                // (Member and Shape carry no caller text; the sentence
+                // is fixed or names only schema words/counts). The
+                // clamp stays as defense in depth on the reason param
+                // (D-553).
                 app_error
                     .params
                     .insert("reason".to_owned(), bounded_param(&source.to_string()));
@@ -531,8 +530,8 @@ pub(crate) fn storage_to_app_error(error: StorageError, family: StorageFamily) -
                 // label; the raw cell deliberately does not travel.
                 corrupt @ (ActionLogError::Member { .. }
                 | ActionLogError::Json(_)
-                | ActionLogError::TsCell { .. }
-                | ActionLogError::FailureCode { .. }) => {
+                | ActionLogError::TsCell
+                | ActionLogError::FailureCode) => {
                     d037_fallback("ActionLogCorrupt", &corrupt_cell_diagnostic(&corrupt))
                 }
             },
@@ -614,27 +613,27 @@ pub(crate) fn storage_to_app_error(error: StorageError, family: StorageFamily) -
 
 /// The fixed-text diagnostic of a corrupt journal cell for the
 /// [`StorageFamily::ActivityLogReads`] corrupt arms: the failing
-/// column and the failure class, **never the stored value** — the
-/// variant's own `Display` embeds the raw cell, and a tampered cell
-/// is arbitrary database text that must not reach the log line or the
-/// wire (SEC-008; the round-2 review finding). Total over the enum on
-/// purpose: the caller's bound arms are matched before the corrupt
-/// arm, and a future call-site regression degrades to a class-only
-/// label, never to a leak.
+/// column and the failure class, **never the stored value** — a
+/// tampered cell is arbitrary database text that must not reach the
+/// log line or the wire (SEC-008; the round-2 review finding). The
+/// `Member`/`TsCell` arms pass the store's class-only Display
+/// through (T-660/D-634); the remaining arms carry no raw cell and
+/// keep their fixed sentences. Total over the enum on purpose: the
+/// caller's bound arms are matched before the corrupt arm, and a
+/// future call-site regression degrades to a class-only label, never
+/// to a leak.
 fn corrupt_cell_diagnostic(corrupt: &ActionLogError) -> String {
     match corrupt {
-        ActionLogError::Member { column, .. } => {
-            format!("a stored {column} cell is outside its vocabulary")
-        }
+        // The store's class-only Display is the one spelling of the
+        // member/ts-cell corrupt sentences (T-660/D-634); the other
+        // arms keep their fixed class-only texts.
+        ActionLogError::Member { .. } | ActionLogError::TsCell => corrupt.to_string(),
         ActionLogError::Json(_) => "a stored details cell is not valid JSON".to_owned(),
-        ActionLogError::FailureCode { .. } => {
+        ActionLogError::FailureCode => {
             "a stored code cell failed the §10 registry shape check".to_owned()
         }
         ActionLogError::Timestamp { .. } => {
             "a query bound was not the DB-002 timestamp shape".to_owned()
-        }
-        ActionLogError::TsCell { .. } => {
-            "a stored ts cell is not the DB-002 timestamp shape".to_owned()
         }
         ActionLogError::Range { .. } => "an inverted query range".to_owned(),
     }
@@ -642,11 +641,12 @@ fn corrupt_cell_diagnostic(corrupt: &ActionLogError) -> String {
 
 /// The fixed-text diagnostic of a corrupt settings cell for the
 /// [`StorageFamily::SettingsReads`] arm: the failure class only,
-/// **never the stored value or key** — `SettingsError`'s own `Display`
-/// embeds both (the rejected number, the offending member, the
-/// problem string), and a tampered cell is arbitrary database text
-/// (the [`corrupt_cell_diagnostic`] rule, applied to the settings
-/// table).
+/// **never the stored value or key** — a tampered cell is arbitrary
+/// database text (the [`corrupt_cell_diagnostic`] rule, applied to
+/// the settings table). `SettingsError`'s own Display is class-only
+/// since T-660/D-634 (the write path's wire reasons); the read path
+/// keeps its per-class fixed sentences and never names the key or
+/// cell.
 fn settings_corrupt_diagnostic(source: &SettingsError) -> String {
     match source {
         SettingsError::Json(_) => "a stored settings value cell is not valid JSON".to_owned(),
@@ -656,7 +656,7 @@ fn settings_corrupt_diagnostic(source: &SettingsError) -> String {
         SettingsError::Range { .. } => {
             "a stored settings value cell is outside its key's range".to_owned()
         }
-        SettingsError::Member { .. } => {
+        SettingsError::Member => {
             "a stored settings value cell is outside its key's vocabulary".to_owned()
         }
         SettingsError::Shape { .. } => {

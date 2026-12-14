@@ -2965,6 +2965,82 @@ fn settings_set_rejects_invalid_changes_with_the_spec_ten_error_envelope() {
 }
 
 #[test]
+fn settings_set_refusals_carry_the_store_class_only_display_text() {
+    // The T-660/D-634 pass-through pin: the write arm hands the
+    // store's `SettingsError` Display to `rejected_setting`'s
+    // `reason` verbatim. The oracle is the hardcoded literal (an
+    // independent spec of the class-only sentence), never a copy
+    // re-derived from the store; a store-wording change or a
+    // command-side re-spelling reddens this pin, and the hostile
+    // member/field text never appears in the reason.
+    let (temp, app) = settings_app();
+    let webview = main_webview(&app);
+    let cases = [
+        (
+            "default.scheme",
+            "\"D\"",
+            "the value is outside the allowed set",
+            "D",
+        ),
+        (
+            "default.extra_local",
+            "{\"position\":\"end\"}",
+            "malformed object: missing field \"enabled\"",
+            "",
+        ),
+        (
+            "default.extra_local",
+            "{\"enabled\":true}",
+            "malformed object: missing field \"position\"",
+            "",
+        ),
+        (
+            "default.extra_local",
+            "{\"enabled\":true,\"position\":\"start\",\"typo\":1}",
+            "malformed object: 1 unknown field(s)",
+            "typo",
+        ),
+        (
+            "default.extra_local",
+            "{\"enabled\":true,\"position\":\"End\"}",
+            "the value is outside the allowed set",
+            "End",
+        ),
+        (
+            "sync.skip_identical",
+            "\"yes\"",
+            "expected boolean, found string",
+            "",
+        ),
+    ];
+    for (key, value, expected, marker) in cases {
+        let error = invoke_settings_set(
+            &webview,
+            serde_json::json!([{ "key": key, "value": value }]),
+        )
+        .expect_err("the invalid setting value must be rejected");
+        assert_eq!(error["code"], serde_json::json!("E_VALIDATION"));
+        assert_eq!(
+            error["params"]["reason"],
+            serde_json::json!(expected),
+            "{key}: the reason is the store Display verbatim"
+        );
+        if !marker.is_empty() {
+            let reason = error["params"]["reason"]
+                .as_str()
+                .expect("the reason is a string");
+            assert!(
+                !reason.contains(marker),
+                "{key}: the rejected text must not be interpolated, got {reason:?}"
+            );
+        }
+    }
+    // Windows teardown rule: the app's managed `Db` closes first.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
 fn a_rejected_settings_set_writes_nothing() {
     // The all-or-nothing half of §6.9 at the IPC boundary: a list with
     // any invalid entry writes nothing at all — not the valid entries'

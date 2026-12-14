@@ -1218,10 +1218,7 @@ fn a_corrupt_kind_cell_surfaces_as_member() {
         INSTRUCTION_ACTIVE.1,
         200,
     ) {
-        Err(RevisionError::Member {
-            column: "kind",
-            found,
-        }) => assert_eq!(found, "chapter"),
+        Err(RevisionError::Member { column: "kind" }) => {}
         other => panic!("expected Member, got {other:?}"),
     }
 }
@@ -1413,7 +1410,9 @@ fn history_reads_refuse_unknown_or_heading_instructions_and_surface_corrupt_rows
         .expect("CHECK bypass disables");
     assert!(matches!(
         get_revision(&conn, &revision.id),
-        Err(RevisionError::Member { column: "entity_type", found }) if found == "chapter"
+        Err(RevisionError::Member {
+            column: "entity_type"
+        })
     ));
 
     conn.execute_batch("PRAGMA ignore_check_constraints = 1;")
@@ -1427,7 +1426,7 @@ fn history_reads_refuse_unknown_or_heading_instructions_and_surface_corrupt_rows
         .expect("CHECK bypass disables");
     assert!(matches!(
         get_revision(&conn, &revision.id),
-        Err(RevisionError::Member { column: "op", found }) if found == "chapter"
+        Err(RevisionError::Member { column: "op" })
     ));
 }
 

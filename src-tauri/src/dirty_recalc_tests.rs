@@ -361,7 +361,6 @@ fn the_library_seed_helper_panics_on_the_unreachable_member_envelope() {
     // this red. T-304/D-162.
     let _ = library_seed_error_for_tests(eunomia_store::library::LibraryError::Member {
         column: "kind",
-        found: "paused".to_owned(),
     });
 }
 
