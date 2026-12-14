@@ -89,8 +89,12 @@ pub(crate) fn listen_availability<R: Runtime>(app: &AppHandle<R>) {
 /// drivable without notify's event thread: one debounced
 /// [`WatchEvent`] becomes the command the service task consumes on
 /// the bus. A `Changed`/`Removed` delivery names exactly its own
-/// file — the partial re-read's input, SYS-008's noise filter. The
-/// backend's LOST-EVENTS signal ([`WatchEvent::Backend`], SYS-010: an
+/// file — the partial re-read's input, SYS-008's noise filter. A
+/// `DirRemoved` delivery (T-695: the watched directory's own removal,
+/// carrying the watched-name paths it served) becomes the dedicated
+/// `DirRemoved` command, whose arm re-arms through a full pass — a
+/// partial pass could not heal the dead watch (D-581's boundary).
+/// The backend's LOST-EVENTS signal ([`WatchEvent::Backend`], SYS-010: an
 /// event-queue overflow — delivered by inotify as a rescan flag
 /// riding an ordinary batch — or a stream-error batch alike, D-139)
 /// is the one full re-check of everything, FIRE-AND-FORGET:
@@ -111,6 +115,7 @@ pub(crate) fn listen_availability<R: Runtime>(app: &AppHandle<R>) {
 fn pump_event(event: WatchEvent, trigger: &tauri::async_runtime::Sender<Command>) {
     let command = match event {
         WatchEvent::Changed(path) | WatchEvent::Removed(path) => Command::FilesChanged(vec![path]),
+        WatchEvent::DirRemoved(paths) => Command::DirRemoved(paths),
         // SYS-010's degrade: one full re-check of everything.
         WatchEvent::Backend => Command::Refresh { done: None },
     };
@@ -288,6 +293,54 @@ pub(crate) fn spawn_service<R: Runtime>(
                     // (D-581's coalescing flag).
                     rearm_follow_up_outstanding = false;
                 }
+                Command::DirRemoved(paths) => {
+                    // T-695: the watched directory itself was removed
+                    // (kernel DELETE_SELF / directory-level Remove) —
+                    // its watch is dead, and only a full pass's
+                    // `set_files` re-arms it (a partial pass cannot:
+                    // D-581's boundary). Route the signal's
+                    // watched-name paths through the current `by_path`
+                    // table to the affected ids first — the consumer
+                    // shape D-581's scheduler expects — and keep them
+                    // for the follow-up decision after the rebuild.
+                    // Deliberate asymmetry with the `FilesChanged` drain:
+                    // this arm already runs a FULL pass, so a batch or a
+                    // `Refresh` queued behind it converges on its own
+                    // pass when the FIFO serves it next (the Refresh
+                    // redundant but idempotent) — draining here would
+                    // only duplicate the pass.
+                    let affected: HashSet<String> = paths
+                        .iter()
+                        .filter_map(|path| by_path.get(path).cloned())
+                        .collect();
+                    logging::file_watch_dir_removed(paths.len());
+                    let result = refresh_pass(&app, &service_watcher, &mut by_path, None).await;
+                    // Fire-and-forget like every watch-driven pass:
+                    // the §10 every-error line is this arm's own
+                    // durable half (D-155).
+                    if let Err(error) = &result {
+                        logging::file_watch_pass_failed(error);
+                    }
+                    app.state::<FileWatchState>().note_pass();
+                    // A completed full pass pays the re-arm debt
+                    // (D-581's coalescing flag); the schedule below is
+                    // therefore the ONE outstanding follow-up again.
+                    rearm_follow_up_outstanding = false;
+                    // An affected id absent from the rebuilt table
+                    // had its root unavailable at pass time (the
+                    // full pass excludes unavailable projects by
+                    // SYS-007): arm ONE delayed full pass so a clone
+                    // that lands shortly after the deletion still
+                    // heals; a root already back (fast clone) is in
+                    // the table and schedules nothing.
+                    let covered: HashSet<&str> = by_path.values().map(String::as_str).collect();
+                    let skipped = affected.iter().any(|id| !covered.contains(id.as_str()));
+                    if skipped {
+                        rearm_follow_up_outstanding = true;
+                        let state = app.state::<FileWatchState>();
+                        schedule_rearm_follow_up(state.trigger.clone(), state.rearm_delay);
+                    }
+                }
                 Command::FilesChanged(paths) => {
                     // Coalesce: batches queued behind this one collapse
                     // into a single re-read; a Refresh queued behind
@@ -302,11 +355,19 @@ pub(crate) fn spawn_service<R: Runtime>(
                     // and the SYS-010 lost-events re-checks into a
                     // partial pass (the round-1 review's P1-2).
                     let mut all_paths = paths;
+                    let mut dir_removed_paths: Vec<PathBuf> = Vec::new();
                     let mut refresh_seen = false;
                     let mut refresh_done = None;
                     while let Ok(next) = commands.try_recv() {
                         match next {
                             Command::FilesChanged(mut more) => all_paths.append(&mut more),
+                            Command::DirRemoved(mut more) => {
+                                // A watch-loss signal subsumes the
+                                // partial batch too: its arm is the
+                                // same full pass (T-695), with its
+                                // own WARN and follow-up decision.
+                                dir_removed_paths.append(&mut more);
+                            }
                             Command::Refresh { done } => {
                                 refresh_seen = true;
                                 refresh_done = done;
@@ -335,7 +396,14 @@ pub(crate) fn spawn_service<R: Runtime>(
                             }
                         }
                     }
-                    if refresh_seen {
+                    let affected_by_dir_removal: HashSet<String> = dir_removed_paths
+                        .iter()
+                        .filter_map(|path| by_path.get(path).cloned())
+                        .collect();
+                    if refresh_seen || !dir_removed_paths.is_empty() {
+                        if !dir_removed_paths.is_empty() {
+                            logging::file_watch_dir_removed(dir_removed_paths.len());
+                        }
                         let result = refresh_pass(&app, &service_watcher, &mut by_path, None).await;
                         // Same every-error-once rule as the Refresh
                         // arm: warn here only when no caller awaits
@@ -345,8 +413,21 @@ pub(crate) fn spawn_service<R: Runtime>(
                         }
                         app.state::<FileWatchState>().note_pass();
                         // A completed full pass pays the re-arm debt
-                        // (D-581's coalescing flag).
+                        // (D-581's coalescing flag); the schedule below
+                        // is therefore the ONE outstanding follow-up.
                         rearm_follow_up_outstanding = false;
+                        if !dir_removed_paths.is_empty() {
+                            let covered: HashSet<&str> =
+                                by_path.values().map(String::as_str).collect();
+                            let skipped = affected_by_dir_removal
+                                .iter()
+                                .any(|id| !covered.contains(id.as_str()));
+                            if skipped {
+                                rearm_follow_up_outstanding = true;
+                                let state = app.state::<FileWatchState>();
+                                schedule_rearm_follow_up(state.trigger.clone(), state.rearm_delay);
+                            }
+                        }
                         if let Some(done) = refresh_done {
                             // The ack carries the DIFF alone — the
                             // same contract note as the Refresh arm.
@@ -476,10 +557,44 @@ mod tests {
                     "the batch names its own file"
                 );
             }
-            Command::Refresh { .. } | Command::AvailabilityRefresh | Command::Shutdown { .. } => {
+            Command::Refresh { .. }
+            | Command::AvailabilityRefresh
+            | Command::DirRemoved(_)
+            | Command::Shutdown { .. } => {
                 panic!("a file delivery must become a FilesChanged batch, not a Refresh");
             }
         }
+    }
+
+    #[test]
+    fn a_dir_removed_event_becomes_a_dir_removed_command_with_its_watched_names() {
+        // T-695's pump mapping: the directory-level removal signal
+        // (carrying the watched-name file paths the dead directory
+        // served) must land as the dedicated DirRemoved command —
+        // routing it into FilesChanged would run only a partial pass
+        // and leave the watch dead; folding it into Backend would
+        // lose the by_path-routable paths and the WARN diagnostic.
+        let watched = vec![
+            PathBuf::from("/repo/AGENTS.md"),
+            PathBuf::from("/repo/CLAUDE.md"),
+        ];
+        let (command, mut commands) = pumped(WatchEvent::DirRemoved(watched.clone()));
+        match command {
+            Command::DirRemoved(paths) => assert_eq!(
+                paths, watched,
+                "the signal's watched-name paths ride through unchanged"
+            ),
+            Command::Refresh { .. }
+            | Command::AvailabilityRefresh
+            | Command::FilesChanged(_)
+            | Command::Shutdown { .. } => {
+                panic!("a directory removal must become a DirRemoved command");
+            }
+        }
+        assert!(
+            commands.try_recv().is_err(),
+            "one event forwards exactly one command"
+        );
     }
 
     #[test]
@@ -525,7 +640,7 @@ mod tests {
             Command::AvailabilityRefresh => {
                 panic!("the lost-events signal must become a plain Refresh, not the slot's permit");
             }
-            Command::FilesChanged(_) | Command::Shutdown { .. } => {
+            Command::FilesChanged(_) | Command::DirRemoved(_) | Command::Shutdown { .. } => {
                 panic!("the lost-events signal must become a full Refresh, not a batch");
             }
         }
@@ -582,6 +697,10 @@ mod tests {
             &trigger,
         );
         pump_event(WatchEvent::Backend, &trigger);
+        pump_event(
+            WatchEvent::DirRemoved(vec![PathBuf::from("/repo/AGENTS.md")]),
+            &trigger,
+        );
     }
 
     #[test]
@@ -636,7 +755,7 @@ mod tests {
             Command::AvailabilityRefresh => {
                 panic!("the follow-up is a plain Refresh, never the availability permit")
             }
-            Command::FilesChanged(_) | Command::Shutdown { .. } => {
+            Command::FilesChanged(_) | Command::DirRemoved(_) | Command::Shutdown { .. } => {
                 panic!("the follow-up asks for one full pass, not a batch")
             }
         }
@@ -782,7 +901,10 @@ mod tests {
             Command::AvailabilityRefresh => {
                 state.release_availability_refresh();
             }
-            Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {
+            Command::Refresh { .. }
+            | Command::DirRemoved(_)
+            | Command::FilesChanged(_)
+            | Command::Shutdown { .. } => {
                 panic!("a wave queues the AvailabilityRefresh permit, not anything else");
             }
         }
@@ -803,7 +925,10 @@ mod tests {
             Command::AvailabilityRefresh => {
                 state.release_availability_refresh();
             }
-            Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {
+            Command::Refresh { .. }
+            | Command::DirRemoved(_)
+            | Command::FilesChanged(_)
+            | Command::Shutdown { .. } => {
                 panic!("the re-triggered wave queues the AvailabilityRefresh permit");
             }
         }
@@ -828,7 +953,10 @@ mod tests {
                     "the queued command is the pump's fire-and-forget Refresh"
                 );
             }
-            Command::AvailabilityRefresh | Command::FilesChanged(_) | Command::Shutdown { .. } => {
+            Command::AvailabilityRefresh
+            | Command::DirRemoved(_)
+            | Command::FilesChanged(_)
+            | Command::Shutdown { .. } => {
                 panic!("the plain Refresh is what was queued first");
             }
         }
@@ -840,7 +968,10 @@ mod tests {
                     state.release_availability_refresh();
                     permits += 1;
                 }
-                Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {}
+                Command::Refresh { .. }
+                | Command::DirRemoved(_)
+                | Command::FilesChanged(_)
+                | Command::Shutdown { .. } => {}
             }
         }
         assert_eq!(
@@ -865,9 +996,10 @@ mod tests {
                 Command::AvailabilityRefresh => {
                     panic!("the failed push did not queue a permit");
                 }
-                Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {
-                    noise += 1
-                }
+                Command::Refresh { .. }
+                | Command::DirRemoved(_)
+                | Command::FilesChanged(_)
+                | Command::Shutdown { .. } => noise += 1,
             }
         }
         assert_eq!(
@@ -881,7 +1013,10 @@ mod tests {
             .expect("the released slot let the next wave retry")
         {
             Command::AvailabilityRefresh => {}
-            Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {
+            Command::Refresh { .. }
+            | Command::DirRemoved(_)
+            | Command::FilesChanged(_)
+            | Command::Shutdown { .. } => {
                 panic!("the retried wave queues the AvailabilityRefresh permit");
             }
         }
@@ -911,7 +1046,10 @@ mod tests {
         let permit = commands.try_recv().expect("the burst queued one permit");
         match &permit {
             Command::AvailabilityRefresh => {}
-            Command::Refresh { .. } | Command::FilesChanged(_) | Command::Shutdown { .. } => {
+            Command::Refresh { .. }
+            | Command::DirRemoved(_)
+            | Command::FilesChanged(_)
+            | Command::Shutdown { .. } => {
                 panic!("a wave queues the AvailabilityRefresh permit, not anything else");
             }
         }
@@ -1487,6 +1625,288 @@ mod tests {
         drop(temp);
     }
 
+    /// T-695's acceptance proof over the real service and real inotify
+    /// (Linux-gated): `rm -rf <repo> && git clone` — the watched
+    /// directory is removed and a fresh one (new inode) takes its
+    /// place before the debounced signal's pass runs. The kernel ends
+    /// the old watch with `DELETE_SELF`; the watcher's new
+    /// `DirRemoved` signal names the watched file path; the service's
+    /// `DirRemoved` arm logs the WARN, runs ONE full pass whose
+    /// `set_files` re-arms the new directory (the D-371 disarm-then-
+    /// arm), and re-reads the verdict — the clone's target file is
+    /// reported externally modified. The re-arm is proven in the
+    /// direction that can fail: a later external edit must deliver a
+    /// fresh partial pass through the NEW watch (the old inode's
+    /// watch was dead; before the fix the signal delivered nothing at
+    /// all and both waits time out).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_fast_cloned_root_rearms_and_reclassifies_from_the_dir_removed_signal() {
+        let (temp, app, commands) = watched_app_with_rearm_delay(TEST_REARM_DELAY);
+        let state = app.state::<FileWatchState>();
+        let database = app.state::<crate::db::Db>().inner().clone();
+        let repo = temp.path().join("repos").join("D");
+        std::fs::create_dir_all(repo.join(".git"))
+            .expect("creating the repository folder and its .git entry must work");
+        let target = repo.join(target_file_name(Scheme::A, BaseName::AgentsMd));
+        let project_id = seed_project(&database, &repo, "D");
+
+        let (event_tx, event_rx) = std::sync::mpsc::channel::<FileChangedEvent>();
+        <FileChangedEvent as Event>::listen(&app, move |event| {
+            let _ = event_tx.send(event.payload);
+        });
+
+        crate::file_watch::spawn_service(
+            app.handle().clone(),
+            commands,
+            crate::ipc_tests::WATCH_DEBOUNCE,
+        )
+        .expect("the watcher must start");
+
+        // Pass 1 — the startup full pass (clean, silent).
+        crate::ipc_tests::wait_for_watch_passes(&app, 1);
+        assert_eq!(state.pass_count(), 1, "the startup pass ran");
+        assert!(
+            event_rx.try_recv().is_err(),
+            "a healthy never-synced startup is silent"
+        );
+
+        // The fast clone: the watched directory dies and a new inode
+        // takes its place at the same path before the debounced signal
+        // flushes. The old watch is dead (DELETE_SELF), so only the
+        // DirRemoved signal can bring the service back to this root.
+        std::fs::remove_dir_all(&repo).expect("removing the watched directory must work");
+        std::fs::create_dir_all(repo.join(".git"))
+            .expect("recreating the repository folder and its .git entry must work");
+        std::fs::write(&target, "A re-cloned tree's target file.\n")
+            .expect("writing the re-cloned target must work");
+
+        // Pass 2 — the DirRemoved signal's full pass: the recreated
+        // root probes available, `set_files` re-arms the new inode,
+        // and the re-read reports the clone's differing file.
+        crate::ipc_tests::wait_for_watch_passes(&app, 2);
+        assert_eq!(
+            state.pass_count(),
+            2,
+            "the dir-removed full pass ran (and no follow-up was armed)"
+        );
+        assert_eq!(
+            next_event_changes(&event_rx),
+            vec![change(&project_id, modified())],
+            "the dir-removed full pass re-read the re-cloned tree and \
+             reported its externally-modified target"
+        );
+
+        // The re-armed watch is alive: an edit after the pass reaches
+        // the debounced partial path. Before the fix the watch stayed
+        // dead on the old inode and this pass never ran.
+        std::fs::write(&target, "An edit through the re-armed watch.\n")
+            .expect("the post-rearm external edit must work");
+        crate::ipc_tests::wait_for_watch_passes(&app, 3);
+        assert_eq!(
+            state.pass_count(),
+            3,
+            "the re-armed watch delivered the post-clone edit"
+        );
+
+        tauri::async_runtime::block_on(state.shutdown());
+        drop(app);
+        drop(temp);
+    }
+
+    /// T-695's delayed half: the `DirRemoved` signal's full pass runs
+    /// while the root is still GONE (the deletion landed alone), so
+    /// the project is unavailable and excluded from the rebuilt table;
+    /// the arm must schedule D-581's ONE delayed full pass under the
+    /// shared coalescing flag. A clone that lands before the follow-up
+    /// fires is then armed and classified without any anchor. Deleting
+    /// the scheduling reddens the pass-3 wait (the dead watch and the
+    /// unavailable root deliver nothing on their own).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_dir_removed_signal_while_the_root_is_gone_schedules_the_delayed_rearm_follow_up() {
+        let (temp, app, commands) = watched_app_with_rearm_delay(TEST_REARM_DELAY);
+        let state = app.state::<FileWatchState>();
+        let database = app.state::<crate::db::Db>().inner().clone();
+        let repo = temp.path().join("repos").join("D");
+        std::fs::create_dir_all(repo.join(".git"))
+            .expect("creating the repository folder and its .git entry must work");
+        let target = repo.join(target_file_name(Scheme::A, BaseName::AgentsMd));
+        let project_id = seed_project(&database, &repo, "D");
+
+        let (event_tx, event_rx) = std::sync::mpsc::channel::<FileChangedEvent>();
+        <FileChangedEvent as Event>::listen(&app, move |event| {
+            let _ = event_tx.send(event.payload);
+        });
+
+        crate::file_watch::spawn_service(
+            app.handle().clone(),
+            commands,
+            crate::ipc_tests::WATCH_DEBOUNCE,
+        )
+        .expect("the watcher must start");
+
+        // Pass 1 — the startup full pass (clean, silent).
+        crate::ipc_tests::wait_for_watch_passes(&app, 1);
+        assert_eq!(state.pass_count(), 1, "the startup pass ran");
+
+        // The directory goes and stays gone at the signal's pass.
+        std::fs::remove_dir_all(&repo).expect("removing the watched directory must work");
+        crate::ipc_tests::wait_for_watch_passes(&app, 2);
+        assert_eq!(
+            state.pass_count(),
+            2,
+            "the dir-removed full pass ran while the root was gone"
+        );
+        assert!(
+            event_rx.try_recv().is_err(),
+            "an unavailable root contributes no verdict and no event"
+        );
+
+        // The clone lands before the one-shot follow-up fires.
+        std::fs::create_dir_all(repo.join(".git"))
+            .expect("recreating the repository folder and its .git entry must work");
+        std::fs::write(&target, "A clone that landed after the signal.\n")
+            .expect("writing the re-cloned target must work");
+
+        // Pass 3 — the delayed follow-up's full pass re-arms the root
+        // and classifies the target.
+        crate::ipc_tests::wait_for_watch_passes(&app, 3);
+        assert_eq!(
+            state.pass_count(),
+            3,
+            "the delayed rearm follow-up pass ran"
+        );
+        assert_eq!(
+            next_event_changes(&event_rx),
+            vec![change(&project_id, modified())],
+            "the follow-up full pass re-read the re-cloned tree"
+        );
+
+        // The follow-up's full pass re-armed the watch too.
+        std::fs::write(&target, "An edit through the follow-up-rearmed watch.\n")
+            .expect("the post-rearm external edit must work");
+        crate::ipc_tests::wait_for_watch_passes(&app, 4);
+        assert_eq!(
+            state.pass_count(),
+            4,
+            "the follow-up's re-armed watch delivered the later edit"
+        );
+
+        tauri::async_runtime::block_on(state.shutdown());
+        drop(app);
+        drop(temp);
+    }
+
+    /// Review round 1 TA-P2: the `FilesChanged` drain's `DirRemoved`
+    /// half. The service is provably blocked INSIDE pass 1 (the
+    /// `FileChangedEvent` listener handshake), so a noise
+    /// `FilesChanged` batch followed by a synthetic `DirRemoved` for
+    /// the watched target are queued in that exact order before pass 1
+    /// finishes (the root is unprobed by removing `.git`, which the
+    /// watcher does not report — no real signal can race the branch):
+    /// the next command is the noise batch, whose drain must
+    /// accumulate the `DirRemoved` (not drop it into the stop-only
+    /// wildcard), force the full pass (pass 2), see the unprobing root,
+    /// and arm the D-581 delayed follow-up (pass 3 after `.git`
+    /// returns). Deleting either the drain's accumulation arm or its
+    /// follow-up decision reddens the pass-2 / pass-3 wait — the noise
+    /// batch alone routes to no affected id and runs no pass at all.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_dir_removed_queued_behind_a_file_batch_is_drained_and_arms_the_follow_up() {
+        let (temp, app, commands) = watched_app_with_rearm_delay(TEST_REARM_DELAY);
+        let state = app.state::<FileWatchState>();
+        let database = app.state::<crate::db::Db>().inner().clone();
+        let repo = temp.path().join("repos").join("D");
+        std::fs::create_dir_all(repo.join(".git"))
+            .expect("creating the repository folder and its .git entry must work");
+        let target = repo.join(target_file_name(Scheme::A, BaseName::AgentsMd));
+        std::fs::write(&target, "A pre-existing file an editor left.\n")
+            .expect("the pre-existing target must be writable");
+        let project_id = seed_project(&database, &repo, "D");
+
+        let (turn_tx, turn_rx) = std::sync::mpsc::channel::<()>();
+        let (proceed_tx, proceed_rx) = std::sync::mpsc::channel::<()>();
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener_counter = Arc::clone(&counter);
+        let recorded = Arc::new(Mutex::new(Vec::<FileChangedEvent>::new()));
+        let recorded_sink = Arc::clone(&recorded);
+        <FileChangedEvent as Event>::listen(&app, move |event| {
+            recorded_sink
+                .lock()
+                .expect("the recorder lock is never poisoned in this test")
+                .push(event.payload.clone());
+            // Only pass 1's first observation blocks; later emissions
+            // (the follow-up's diff) return at once.
+            if listener_counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                let _ = turn_tx.send(());
+                let _ = proceed_rx.recv();
+            }
+        });
+
+        crate::file_watch::spawn_service(
+            app.handle().clone(),
+            commands,
+            crate::ipc_tests::WATCH_DEBOUNCE,
+        )
+        .expect("the watcher must start");
+
+        // The listener blocks INSIDE pass 1's emit (the blocking half,
+        // by_path included, is already done): make the root unavailable
+        // WITHOUT touching the watched directory (removing `.git` is
+        // invisible to the watcher, so no real `DirRemoved` signal can
+        // race this test), queue the noise batch then the synthetic
+        // DirRemoved behind the live pass, and let pass 1 finish.
+        assert_eq!(
+            turn_rx.recv_timeout(TURN_DEADLINE),
+            Ok(()),
+            "pass 1's modified first observation emitted"
+        );
+        std::fs::remove_dir_all(repo.join(".git")).expect("removing the .git entry must work");
+        state.trigger(Command::FilesChanged(vec![PathBuf::from(
+            "/unroutable/noise",
+        )]));
+        state.trigger(Command::DirRemoved(vec![target.clone()]));
+        proceed_tx
+            .send(())
+            .expect("the service must still be blocked in pass 1");
+
+        // Pass 2 — the noise batch's drain found the DirRemoved behind
+        // it and ran the full pass the pair forces (the noise alone
+        // routes to no project and would run nothing; the watcher
+        // itself is quiet because `.git` is not a watched name).
+        crate::ipc_tests::wait_for_watch_passes(&app, 2);
+        assert_eq!(
+            state.pass_count(),
+            2,
+            "the drain's full pass ran for the queued DirRemoved"
+        );
+
+        // The root returns inside the shrunk follow-up window without
+        // any watched-name write (only `.git` is restored): the drain's
+        // follow-up decision must arm pass 3, whose full pass re-arms
+        // and re-reads the pre-existing modified target.
+        std::fs::create_dir_all(repo.join(".git")).expect("restoring the .git entry must work");
+        crate::ipc_tests::wait_for_watch_passes(&app, 3);
+        assert_eq!(
+            state.pass_count(),
+            3,
+            "the drain's follow-up pass ran and re-read the restored root"
+        );
+        let events = recorded.lock().expect("the recorder lock").clone();
+        assert!(
+            events
+                .iter()
+                .any(|event| event.changes.contains(&change(&project_id, modified()))),
+            "the follow-up pass reported the modified target again: {events:?}"
+        );
+
+        tauri::async_runtime::block_on(state.shutdown());
+        drop(app);
+        drop(temp);
+    }
+
     #[test]
     fn the_production_loop_carries_no_test_shutdown_arm() {
         // D-626's pin: this file's production region (everything above
@@ -1543,6 +1963,7 @@ mod tests {
         for arm in [
             "Command::Refresh { done }",
             "Command::AvailabilityRefresh",
+            "Command::DirRemoved(paths)",
             "Command::FilesChanged(paths)",
         ] {
             assert!(

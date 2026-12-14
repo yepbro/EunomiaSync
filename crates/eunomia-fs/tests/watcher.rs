@@ -454,6 +454,34 @@ fn set_of(paths: &[PathBuf]) -> BTreeSet<PathBuf> {
     paths.iter().cloned().collect()
 }
 
+#[test]
+#[cfg(not(target_os = "macos"))] // FSEvents latency on virtualized CI runners: events observed never arriving (CI 45006557685); the fake-backend seam tests below still run everywhere, and local macOS runs can lift the gate
+fn removing_the_watched_directory_delivers_dir_removed_with_its_watched_file() {
+    // D-581's probe, closed by T-695: removing the watched directory
+    // itself (`IN_DELETE_SELF` on Linux) used to deliver ZERO events —
+    // the debouncer dropped the child queues and the directory's own
+    // `Remove` was dropped by the name filter. The watcher now
+    // surfaces it as `WatchEvent::DirRemoved` carrying the watched
+    // names that directory served, collected over D-581's two-second
+    // window. Silence here (the pre-fix world) reddens the test.
+    let temp = tempfile::tempdir().expect("creating a temp directory must work");
+    let dir = temp.path().join("root");
+    let target = dir.join("AGENTS.md");
+    write(&target, "one");
+    let (mut watcher, receiver) = watcher();
+    let _ = watcher.set_files(&one_file(&target));
+    assert_eq!(watcher.watched_files(), set_of(&one_file(&target)));
+
+    std::fs::remove_dir_all(&dir).expect("removing the directory must work");
+    let events = events_within(&receiver, Duration::from_secs(2));
+    assert_eq!(
+        events,
+        vec![WatchEvent::DirRemoved(vec![target.clone()])],
+        "the deleted watched directory must deliver one DirRemoved naming \
+         the watched file it served"
+    );
+}
+
 // ---- the SYS-010 seam and the re-arm ------------------------------------
 
 #[test]
@@ -661,10 +689,13 @@ fn the_hardened_re_arm_is_silent_at_the_seam() {
     // its parent not being a watched name); the quiet drain below
     // is the belt for the residual tick-boundary race where the
     // child's remove expires in the microseconds before the
-    // directory's arrives. The recreate write happens while no
+    // directory's arrives. (Since T-695 the deletion does deliver one
+    // `DirRemoved` signal — the directory-level loss — drained here so
+    // the post-re-arm quiet check still measures the disarm/arm pair
+    // alone.) The recreate write happens while no
     // kernel watch is live (the deletion ended it), so it
-    // contributes nothing either — silence here is the disarm/arm
-    // pair alone.
+    // contributes nothing either — silence after the drain is the
+    // disarm/arm pair alone.
     let temp = tempfile::tempdir().expect("creating a temp directory must work");
     let dir = temp.path().join("root");
     let target = dir.join("AGENTS.md");

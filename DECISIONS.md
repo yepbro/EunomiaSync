@@ -102762,6 +102762,226 @@ reference stays accurate unchanged. The review phase ends here (two
 rounds, no third); the commit stands amended once more for that
 D-634 wording.
 
+### D-635 — T-695 reading: the whole-directory deletion signal — a `WatchEvent::DirRemoved` carrying the watched-name paths, answered by a full `Refresh` whose `set_files` re-arms and a coalesced D-581 follow-up when an affected root was absent — 2026-12-14
+
+Problem: the follow-up T-607/D-581 left — fast-clone (`rm -rf
+<repo> && git clone` of a watched folder) leaves the watch on the
+old inode dead (kernel `DELETE_SELF`) while the recreated root is
+back before any partial pass runs. Verified at HEAD `950b9a5`
+(rule 2, installed sources): the kernel ends the directory watch
+with `IN_DELETE_SELF`; notify 8.2.2's inotify backend maps it to
+`EventKind::Remove(RemoveKind::Folder)` with the watched directory
+as the path (`notify-8.2.2 src/inotify.rs:305-316`, path resolved
+from the watch map) and removes the watch entry; the debouncer 0.7
+answers `push_remove_event` by dropping the child queues
+(`notify-debouncer-full-0.7.0 src/lib.rs:492-511`) and flushing
+the directory's own `Remove`; the watcher's name filter
+(`crates/eunomia-fs/src/watcher.rs:1046-1053`) drops that event
+because the directory is not a watched file name. The app layer
+therefore sees nothing (the D-581 probe's zero deliveries), the
+verdict stays frozen, no WARN is logged, and the watch stays dead
+for the session. The T-641 split (`file_watch/{verdict,pass,
+service,seam}.rs`, D-626) is on HEAD; the D-581 scheduler
+(`service::schedule_rearm_follow_up`) is the existing consumer
+machinery; T-545's notify 9 upgrade is still INBOX — its
+DELETE_SELF mapping is the same `EventKind::Remove(Folder)`
+(`notify-9.0.0 src/inotify.rs:768-778`), so the dispatch point is
+version-stable when T-545 lands. (The name-filter lines at HEAD
+before the change were 1005-1012; the dispatch block added below
+shifts them to 1046-1053.)
+
+Readings, fixed before any code (rule 1):
+
+1. **Signal form (a): a distinct `WatchEvent::DirRemoved(Vec<PathBuf>)`
+   carrying the watched-name file paths.** When a debounced
+   `Remove` event's path is a watched directory key of the shared
+   `dirs` map, `dispatch` emits one `DirRemoved` whose payload is
+   that directory's watched names joined back to paths (the map's
+   `BTreeSet<OsString>`, deterministic order). That is the same
+   watched-name path vocabulary `by_path` keys on, so the app layer
+   can route the payload through `by_path` to affected project ids.
+   Rejected: (i) re-emitting one ordinary `WatchEvent::Removed(file)`
+   per watched name — indistinguishable from an ordinary file
+   removal, so it routes into a partial pass, and a partial pass
+   runs no `set_files`: the fast-clone root is back, the affected id
+   is covered, no follow-up fires, verdict refreshes once and the
+   watch stays dead; (ii) reusing `WatchEvent::Backend` — conflates
+   watch loss with SYS-010's lost-events signal and loses the
+   watched-name payload.
+2. **Re-arm site (b): `set_files` on a signal-triggered full pass,
+   not a targeted watch re-add.** The app pump maps `DirRemoved`
+   to a new `Command::DirRemoved(paths)`; the service arm routes
+   the paths through the existing `by_path` table to affected ids
+   (the by_path consumer shape), logs the class-only WARN diagnostic,
+   and runs one FULL `refresh_pass(..., None)`: `set_files` arms
+   every wanted directory unconditionally (the D-371 disarm-then-arm
+   re-arm), records any refusal class through the existing SYS-010
+   seam, and re-reads the verdicts so the fast-clone content is
+   classified immediately. A targeted per-directory re-add API was
+   rejected: it would duplicate `set_files`'s liveness/refusal
+   bookkeeping and still need a verdict re-read. When an affected id
+   is absent from the rebuilt `by_path` after that pass (its root
+   was gone at pass time), the arm arms ONE D-581 delayed
+   fire-and-forget full `Refresh` under the same coalescing flag —
+   one shot, so a clone that lands shortly after the deletion still
+   heals, and a root still gone waits for the anchors; when the root
+   is already back (fast clone) the follow-up is not scheduled and
+   the full pass healed on the spot.
+3. **Diagnostic: one WARN line per `DirRemoved` signal.** New
+   facade helper `logging::file_watch_dir_removed(files: usize)` at
+   `eunomia::file_watch`, `warn`, class-only count of the watched
+   names the dead directory served (no paths, no free-text param —
+   the `file_watch_refused` posture, SEC-008/rule 8). The existing
+   refused-watch WARN still covers a refused re-arm. No silent loss.
+4. **Out of scope confirmed.** No availability-anchor change, no
+   spec edit (SYS-007 / D-139 already promise healing), no new
+   dependency, no `notify` upgrade (T-545 stays INBOX). The frozen
+   `ARCHITECTURE.md` paragraph that still names the signal as an
+   INBOX follow-up is owned by T-638 this window and is reported,
+   not edited (rule 10).
+
+Solution (landed):
+
+- `crates/eunomia-fs/src/watcher.rs`: `WatchEvent::DirRemoved(Vec<PathBuf>)`
+  added; `dispatch` matches an `Ok` batch event whose kind is
+  `EventKind::Remove(_)` and whose single path is a watched directory
+  key in the shared `dirs` map before `classify_event`, sending one
+  `DirRemoved` with `dir.join(name)` for each watched name in the
+  map's deterministic `BTreeSet` order (the name filter would drop
+  the directory event). The classify filter lists the new variant as
+  never emitted by `classify_event`. Module docs' Events section and
+  `dispatch` docs state the passthrough.
+- `src-tauri/src/file_watch/mod.rs`: `Command::DirRemoved(Vec<PathBuf>)`
+  added (docs carry the arm's contract); module docs replace the
+  D-581 "no dir-removal signal" boundary with the T-695 flow; the
+  WARN facade line is listed in the diagnostics section;
+  `REARM_FOLLOW_UP_DELAY` docs name both triggers.
+- `src-tauri/src/file_watch/service.rs`: `pump_event` maps
+  `WatchEvent::DirRemoved(paths)` to `Command::DirRemoved(paths)`
+  unchanged. The top-level service arm routes the watched-name paths
+  through the current `by_path` (`affected` ids), logs
+  `logging::file_watch_dir_removed(paths.len())`, runs ONE full
+  `refresh_pass(..., None)` (fire-and-forget error line and pass
+  count as the other watch-driven arms), clears the re-arm
+  outstanding flag, and when an affected id is absent from the
+  rebuilt table arms the D-581 delayed follow-up under the shared
+  coalescing flag. The `FilesChanged` drain mirrors the same rules
+  for a `DirRemoved` queued behind a file batch: it accumulates the
+  paths, forces the full pass, logs the WARN once with the combined
+  count and makes the same follow-up decision — a queue shape that
+  would otherwise fall into the stop-only wildcard and drop the
+  signal. The loop's explicit-arm pin gains
+  `Command::DirRemoved(paths)`.
+- `src-tauri/src/logging.rs`: `file_watch_dir_removed(files: usize)`
+  at `eunomia::file_watch`, WARN, class-only `files` count; the
+  existing `file_watch_lines_carry_levels_codes_and_class_counts`
+  oracle drives it and asserts `files=3` and the message.
+- Docs: `crates/eunomia-fs/src/watcher.rs` and
+  `src-tauri/src/file_watch/mod.rs` module docs; `docs/manual-smoke.md`
+  entry 21 gains the fast-clone arm and replaces the old "NOT healed"
+  boundary. `ARCHITECTURE.md`'s matching paragraph is frozen under
+  T-638 and reported for a follow-up (rule 10), not edited.
+
+Tests added (all falsifiable):
+
+- `crates/eunomia-fs/src/watcher.rs` unit
+  `a_watched_directory_removal_surfaces_as_dir_removed_with_its_watched_names`:
+  drives the extracted `dispatch` with `Remove(Folder)` at the
+  watched directory path and asserts one `DirRemoved` with the
+  directory's watched names in order, nothing else.
+- `crates/eunomia-fs/tests/watcher.rs` integration
+  `removing_the_watched_directory_delivers_dir_removed_with_its_watched_file`:
+  real `TargetWatcher`/inotify over a fixture, `remove_dir_all` of the
+  watched directory, D-581's 2 s collection window; asserts the
+  exact `[DirRemoved([target])]` delivery (silence before the fix).
+- `src-tauri/src/file_watch/service.rs` unit
+  `a_dir_removed_event_becomes_a_dir_removed_command_with_its_watched_names`:
+  the pump mapping carries the watched-name paths unchanged to the
+  dedicated command; the dead-bus survival pin also sends the
+  variant.
+- `src-tauri/src/file_watch/service.rs` Linux-gated acceptance
+  `a_fast_cloned_root_rearms_and_reclassifies_from_the_dir_removed_signal`:
+  real service/inotify, `remove_dir_all` + immediately recreate
+  `.git` and the target file (the fast clone); asserts pass 2's diff
+  reports the target externally modified and a later edit delivers
+  pass 3 through the re-armed watch.
+- `src-tauri/src/file_watch/service.rs` Linux-gated acceptance
+  `a_dir_removed_signal_while_the_root_is_gone_schedules_the_delayed_rearm_follow_up`:
+  deletion alone at the signal's pass (pass 2, no event); the clone
+  lands inside the shrunk follow-up delay; pass 3 re-reads it as
+  modified and a later edit delivers pass 4 through the re-armed
+  watch.
+
+Mutation evidence (rule 4): (1) stubbing the watcher's passthrough
+condition `if false && matches!(...)` reddens the watcher integration
+test (`left: []`, `right: [DirRemoved([...])]`) and the fast-clone
+acceptance (`the watch service ran only 1 passes, waiting for 2` —
+the pre-fix silence); restored and green. (2) Disabling the
+`DirRemoved` arm's follow-up scheduling (`if false && skipped ...`)
+reddens the delayed acceptance (`the watch service ran only 2
+passes, waiting for 3`); restored and green.
+
+Honest boundaries and follow-ups (recorded): (a) **Windows**:
+notify 8.2.2's ReadDirectoryChangesW backend never emits an event
+for the watched directory's own removal — `src/windows.rs:367-374`
+handles `ERROR_ACCESS_DENIED` on a vanished dir by `unwatch()` and
+return (no event, not even an `Err` batch) — so on Windows
+`DirRemoved` does not fire; a `rm -rf && git clone` there falls
+back to the D-581 partial-skip follow-up when the root is gone at
+pass time, else to the anchors, and logs no `file_watch_dir_removed`
+WARN line. The `file_watch` module docs, the `WatchEvent::DirRemoved`
+doc and manual-smoke entry 21 carry the boundary; a follow-up card
+for a Windows directory-removal signal is reported to the
+orchestrator. (b) **Narrow map race**: the passthrough reads the
+shared `dirs` map at debouncer flush time; a full pass landing in
+the debounce window after the kernel `DELETE_SELF` and removing the
+now-gone directory from the map makes `dirs.get(dir)` answer `None`
+and the pending `Remove` is dropped (the directory is already
+unwatched and the root-unavailable path owns that world — anchors
+heal). Not reproduced; recorded as a boundary in the watcher's
+`dispatch` docs.
+
+Review round 1 (zai-coding-plan/glm-5.3#max): APPROVE WITH
+FIXES — no P0/P1; P2 docs Windows overbreadth, P3s on the arm's
+drain asymmetry / map race / flag-gate comment, TA-P2 missing
+drain test). Taken: P2 — the Windows boundary is now stated in
+`file_watch/mod.rs`, the `WatchEvent::DirRemoved` doc and
+manual-smoke entry 21 (the fast-clone arm is scoped to macOS, Linux
+automated); P3-1 — the `DirRemoved` arm carries the deliberate
+no-drain comment; P3-2 — the map race is recorded here and in the
+watcher's `dispatch` docs; P3-3 — both new schedule sites comment
+that the arm's own full pass cleared the coalescing flag, so the
+schedule below is the one outstanding follow-up. TA-P2 — new
+deterministic Linux-gated test
+`a_dir_removed_queued_behind_a_file_batch_is_drained_and_arms_the_follow_up`
+holds the service inside pass 1 via the FileChangedEvent listener
+handshake, queues a noise `FilesChanged` ahead of a synthetic
+`DirRemoved` (root unprobed by removing `.git`, invisible to the
+watcher so no real signal races the branch), and asserts the drain's
+forced full pass (pass 2) and its follow-up (pass 3 after `.git`
+returns, target re-reported modified). TA-P3 (integration test
+not-macOS-gated) is the file's existing precedent; noted, not
+changed. Mutation-verified for the new drain test: dropping the
+drain's `DirRemoved` accumulation (`Command::DirRemoved(_) => {}`)
+reddens it at "ran only 1 passes, waiting for 2"; disabling the
+drain's follow-up decision (`if false && skipped`) reddens it at
+"ran only 2 passes, waiting for 3"; restored and green. The docs-only
+P2 fix has no code pin; its fact is source-verified against
+notify-8.2.2 `src/windows.rs:367-374`.
+
+Review round 2 (opencode-go/hy4-flash): APPROVE — no P0–P3 and no
+test-audit findings. The reviewer independently verified the signal
+path and re-arm (`dispatch`, `pump_event`, the by_path timing, the
+full pass's `set_files` re-arm, the drain and coalescing, the two
+new schedule comments), the round-1 fixes (Windows boundary doc,
+no-drain asymmetry comment, map-race boundary, drain test and its
+two mutation paths), the source citations against notify 8.2.2 /
+notify 9.0.0 / notify-debouncer-full 0.7, frozen zones (none
+touched), rule/format compliance, and the test audit (real coverage,
+task match, falsifiability, no evasion). The Windows
+directory-removal-signal follow-up card stands for the orchestrator
+(recorded above; no third review round).
+
 ### D-636 — T-711: the 500-row Activity install's measured cost is happy-dom DOM construction, not per-row Intl; the per-row catalog lookups (6/row) are deduped into rowViews and a deterministic lookup-count drift pin replaces a wall budget — 2026-12-14
 
 **Problem (D-577 addendum's follow-up).** D-577 measured one

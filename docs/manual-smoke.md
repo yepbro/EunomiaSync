@@ -1320,24 +1320,32 @@ the File-preview modal.
 
 **Restore.** Nothing persists — the click leaves no state.
 
-## 21. A verdict frozen by an unavailable root heals itself (macOS and Windows)
+## 21. A verdict frozen by an unavailable root heals itself, and a removed root re-arms (macOS; Windows boundary below)
 
 Source: D-581 (T-607, the 2026-12-10 backend audit part 5's P2
-`P2-partial-passes-never-re-arm-a-recreated-project-folder`). The
-Linux leg is automated (`file_watch/service.rs`: the acceptance proof
-drives the real service over real inotify — a partial pass whose
-affected root probes unavailable schedules the delayed follow-up,
-and the marking appears with no availability event, no sync, no
-focus). This entry covers the platforms whose legs are not
-automated. What is checked here is the OBSERVABLE this change
+`P2-partial-passes-never-re-arm-a-recreated-project-folder`) and
+D-635 (T-695, the whole-directory removal signal and fast-clone
+re-arm). The Linux legs are automated (`file_watch/service.rs`: the
+acceptance proofs drive the real service over real inotify — a
+partial pass whose affected root probes unavailable schedules the
+delayed follow-up, and the marking appears with no availability
+event, no sync, no focus; the `rm -rf`-and-recreate fast clone is
+re-armed and reclassified by the `DirRemoved` signal's full pass,
+with the delayed follow-up when the root is still gone at pass
+time). This entry covers the platforms whose legs are not
+automated. What is checked here are the OBSERVABLES those changes
 healed: an external edit made while the root stopped probing as a
 repository is reported by a delayed follow-up pass once the root
-is back — no focus, no sync, no restart. (The audit's own
-whole-folder `rm -rf && git clone` scenario is NOT healed by this
-change: the directory-level deletion delivers no event the app
-layer can see — the probe is recorded in D-581 — and needs the
-watcher crate's dir-removal signal, a follow-up card in the
-board's INBOX.)
+is back, and a removed-and-recreated repository folder (the
+whole-folder `rm -rf && git clone` shape) is watched and reported
+again — no focus, no sync, no restart in either case. Windows
+boundary (notify 8.2.2 `src/windows.rs:367-374`): the backend
+unwatches a deleted directory without emitting an event, so the
+fast-clone arm below does not apply there — the `.git` arm still
+does, and the fast-clone shape waits for the D-581 partial-skip
+follow-up when the root is gone at pass time, else an anchor; no
+`file_watch_dir_removed` WARN line appears on Windows (follow-up
+card reported).
 
 **Prepare.** One throwaway scheme-A repo (the scenario section's
 common preparation: `git init` plus one commit — never a live
@@ -1375,6 +1383,25 @@ about 2 s after the skipping pass, so the restore must beat it).
 - No dialog, merge view or conflict prompt appears anywhere, and
   the app never writes the file because of a watch event (OUT-014);
   a later sync still overwrites the file as it always would.
+
+**Fast-clone arm (T-695, macOS — Linux automated; Windows does not
+emit the signal).** Prepare the same clean synced project. In the
+terminal: remove the folder and clone it back in one step
+(`rm -rf <repo> && git clone <source> <repo>` — the new folder and
+inode land before any refresh). Do NOT focus the window, run sync,
+or touch `AGENTS.md`; wait a few seconds, then edit `<repo>/AGENTS.md`
+once more in the external editor.
+
+**Pass when.** The column reflects the re-cloned target by itself
+(externally modified if it differs from the build, clean if it
+matches), with no focus, sync, or restart; the later edit reports
+itself through the re-armed watch; the log carries one WARN line
+`a watched directory was removed; re-arming the watch and
+re-reading its files` with its `files=` count; and no dialog, merge
+view, or conflict prompt appears, the app never writes the file
+because of a watch event (OUT-014). (If the folder is still gone at
+the signal's pass, the one delayed follow-up runs about 2 s later —
+the same one-shot boundary as the `.git` arm above.)
 
 **Restore.** The scratch project goes with the scenario section's
 common-preparation cleanup.

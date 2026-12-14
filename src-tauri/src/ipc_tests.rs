@@ -11939,6 +11939,7 @@ fn the_refresh_seams_answer_honestly_without_a_database() {
         // The enum carries no Debug by design (the pump battery's
         // note): name the arm, never the value.
         Ok(crate::file_watch::Command::AvailabilityRefresh)
+        | Ok(crate::file_watch::Command::DirRemoved(_))
         | Ok(crate::file_watch::Command::FilesChanged(_))
         | Ok(crate::file_watch::Command::Shutdown { .. }) => {
             panic!("the after-sync seam must push a plain Refresh");
@@ -13517,6 +13518,7 @@ fn a_sync_run_answer_never_waits_on_the_watch_service() {
             "the after-sync permit is fire-and-forget: done must be None"
         ),
         Ok(crate::file_watch::Command::AvailabilityRefresh)
+        | Ok(crate::file_watch::Command::DirRemoved(_))
         | Ok(crate::file_watch::Command::FilesChanged(_))
         | Ok(crate::file_watch::Command::Shutdown { .. }) => {
             panic!("the run's after-sync trigger must push a plain Refresh");

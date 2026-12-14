@@ -70,7 +70,14 @@
 //! caller's [`std::sync::mpsc::Sender`] as [`WatchEvent`]s — one per
 //! affected watched file: [`WatchEvent::Changed`] for anything that
 //! created, modified or renamed onto the name, [`WatchEvent::Removed`]
-//! for a removal or a rename-away of it. `notify` access-only noise
+//! for a removal or a rename-away of it. A removal of the watched
+//! DIRECTORY itself — the kernel's `IN_DELETE_SELF`, which inotify
+//! reports as a directory-level `Remove` whose path is the watched
+//! directory — arrives as [`WatchEvent::DirRemoved`] carrying the
+//! watched file paths that directory served: the kernel ended the
+//! watch, and the event is what tells the caller to converge the
+//! watch set again (D-581's probe: without this passthrough a whole-
+//! directory deletion delivered nothing at all). `notify` access-only noise
 //! (reads) is dropped. The backend's LOST-EVENTS signals arrive as
 //! [`WatchEvent::Backend`] — one event per debouncer batch: the
 //! event-queue overflow (SYS-010's case, which inotify delivers as
@@ -152,9 +159,10 @@ use notify_debouncer_full::notify::RecursiveMode;
 use notify_debouncer_full::notify::event::{EventKind, ModifyKind, RenameMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 
-/// One debounced fact about one watched file (spec 5.7): the name was
+/// One debounced fact about the watched set (spec 5.7): one file was
 /// changed (created, written, renamed over) or removed (deleted,
-/// renamed away) — or the backend itself reported trouble.
+/// renamed away), the watched directory itself was removed, or the
+/// backend reported trouble.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchEvent {
     /// The file name now holds different (or new) bytes. The event is
@@ -163,6 +171,22 @@ pub enum WatchEvent {
     /// The file name no longer exists on disk (a removal or a
     /// rename-away).
     Removed(PathBuf),
+    /// The watched DIRECTORY itself was removed (Linux inotify's
+    /// `IN_DELETE_SELF` / a directory-level `Remove`): the kernel
+    /// ended the directory's watch, so every watched name the
+    /// directory served is no longer observed (D-581's probe: the
+    /// debouncer flushes the directory's own `Remove`, and the
+    /// name-filter would otherwise drop it because the directory is
+    /// not a watched file name). Backend boundary: notify 8.2.2's
+    /// Windows backend unwatches a deleted directory without
+    /// emitting an event (`src/windows.rs:367-374`), so this variant
+    /// does not fire there (D-635). Carries those watched file paths —
+    /// the same watched-name path vocabulary as `Changed`/`Removed`,
+    /// deterministic order — so the caller can route them to the
+    /// projects they name. The caller's response is ONE full refresh
+    /// (its `set_files` re-arms the directory if it is back); a
+    /// partial file-check cannot heal the dead watch.
+    DirRemoved(Vec<PathBuf>),
     /// The watcher backend lost or cannot trust its event stream
     /// (SYS-010's event-queue overflow — delivered by inotify as a
     /// rescan flag riding an ordinary batch — or a stream error
@@ -931,7 +955,15 @@ impl<B: WatchBackend> TargetWatcher<B> {
 /// drivable without notify's own event thread (D-137's P3-7: the
 /// fault-injection feature cannot reach notify's stream, but the
 /// mapping is the contract and it runs here unchanged). An `Ok`
-/// batch delivers the name-filtered [`classify_event`] results; a
+/// batch delivers the name-filtered [`classify_event`] results, plus
+/// one [`WatchEvent::DirRemoved`] per event whose path is a watched
+/// directory key itself (the watched directory's own removal, D-581's
+/// probe — the name filter would drop it, so it is matched before
+/// [`classify_event`]). The lookup is against the map's state at
+/// flush time: a full pass that converged the directory out of the
+/// map inside the debounce window drops the pending `Remove` (the
+/// directory is already unwatched — the root-unavailable anchors own
+/// that world; D-635 records the boundary). A
 /// batch that carries the backend's LOST-EVENTS signal delivers ONE
 /// extra [`WatchEvent::Backend`] for the whole batch (the
 /// sanctioned response is one full re-check, not one per signal);
@@ -964,14 +996,30 @@ fn dispatch(result: DebounceEventResult, dirs: &WatchedDirs, sink: &Sender<Watch
                     rescan = true;
                     continue;
                 }
+                // The watched directory's own removal (inotify
+                // DELETE_SELF or a platform directory `Remove`):
+                // the path equals a watched directory key, not a
+                // watched file name, so the name filter below would
+                // drop it (D-581's probe). Surface it as
+                // `DirRemoved` with that directory's watched-name
+                // file paths — the caller's routing vocabulary —
+                // before classifying the batch event.
+                if matches!(&event.event.kind, EventKind::Remove(_))
+                    && let [dir] = event.event.paths.as_slice()
+                    && let Some(names) = dirs.get(dir)
+                {
+                    let files: Vec<PathBuf> = names.iter().map(|name| dir.join(name)).collect();
+                    let _ = sink.send(WatchEvent::DirRemoved(files));
+                    continue;
+                }
                 for watch_event in classify_event(&event.event.kind, &event.event.paths)
                     .into_iter()
                     .filter(|watch_event| match watch_event {
                         WatchEvent::Changed(path) | WatchEvent::Removed(path) => {
                             is_watched_name(&dirs, path)
                         }
-                        // classify_event never emits it.
-                        WatchEvent::Backend => false,
+                        // classify_event never emits these.
+                        WatchEvent::DirRemoved(_) | WatchEvent::Backend => false,
                     })
                 {
                     // A closed channel (the consumer was dropped)
@@ -1345,6 +1393,47 @@ mod tests {
             receiver.try_recv(),
             Err(mpsc::TryRecvError::Empty),
             "the mixed batch delivers its Changed event and one Backend, nothing else"
+        );
+    }
+
+    #[test]
+    fn a_watched_directory_removal_surfaces_as_dir_removed_with_its_watched_names() {
+        // D-581's empirical finding: the debouncer flushes the watched
+        // directory's own `Remove` (DELETE_SELF), and the name filter
+        // dropped it because a directory is not a watched file name.
+        // The new passthrough (T-695) matches the directory key BEFORE
+        // classification and delivers the watched-name file paths that
+        // directory served, in the map's deterministic order — the
+        // shape the app's `by_path` routing keys on. Deleting the
+        // passthrough block reddens this test (no event reaches the
+        // receiver).
+        let (sender, receiver) = mpsc::channel();
+        let dir = PathBuf::from("/repo");
+        let mut names: HashMap<PathBuf, BTreeSet<OsString>> = HashMap::new();
+        names.insert(
+            dir.clone(),
+            BTreeSet::from([OsString::from("AGENTS.md"), OsString::from("CLAUDE.md")]),
+        );
+        let dirs: WatchedDirs = Arc::new(Mutex::new(names));
+        let removal = DebouncedEvent::new(
+            Event::new(EventKind::Remove(
+                notify_debouncer_full::notify::event::RemoveKind::Folder,
+            ))
+            .add_path(dir),
+            Instant::now(),
+        );
+        dispatch(Ok(vec![removal]), &dirs, &sender);
+        assert_eq!(
+            receiver.try_recv(),
+            Ok(WatchEvent::DirRemoved(vec![
+                PathBuf::from("/repo/AGENTS.md"),
+                PathBuf::from("/repo/CLAUDE.md"),
+            ]))
+        );
+        assert_eq!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty),
+            "one removal event delivers one DirRemoved"
         );
     }
 

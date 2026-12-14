@@ -2144,6 +2144,24 @@ pub(crate) fn file_watch_refused(gone: usize, limit: usize, other: usize) {
     );
 }
 
+/// The watcher's directory-level removal signal (T-695): a watched
+/// directory itself was deleted (fast-clone's `rm -rf`), which ends
+/// the directory's watch on the kernel side. The service answers
+/// with a full pass whose `set_files` re-arms the directory when it
+/// is back (and schedules the one D-581 delayed follow-up when the
+/// root was gone at pass time). ONE class-only line per signal, at
+/// `warn` like [`file_watch_refused`] — the signal must not be
+/// silent; the payload is the count of watched names the dead
+/// directory served (no paths, no free-text parameter: SEC-008/rule
+/// 8).
+pub(crate) fn file_watch_dir_removed(files: usize) {
+    tracing::warn!(
+        target: "eunomia::file_watch",
+        files,
+        "a watched directory was removed; re-arming the watch and re-reading its files"
+    );
+}
+
 /// A pass's gated watch read froze a target's flags because the file
 /// is over the read cap (T-674; the D-532 posture unchanged — the
 /// freeze-until-shrinks semantics are not this line's subject): the
@@ -3474,6 +3492,7 @@ mod tests {
             file_watch_pass_failed(&error);
             file_watch_emit_failed(&tauri::Error::WindowLabelAlreadyExists("main".to_owned()));
             file_watch_refused(1, 2, 0);
+            file_watch_dir_removed(3);
         });
         drop(guard);
 
@@ -3512,6 +3531,13 @@ mod tests {
                 && log.contains("other=0")
                 && log.contains("invisible until the backend arms them again"),
             "the refused-watch warn must carry the per-class counts, got: {log}"
+        );
+        assert!(
+            log.contains(" WARN ")
+                && log.contains("files=3")
+                && log.contains("a watched directory was removed")
+                && log.contains("re-arming the watch and re-reading its files"),
+            "the directory-removal warn must be a class-count WARN, got: {log}"
         );
     }
 

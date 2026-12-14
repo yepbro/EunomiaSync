@@ -73,22 +73,30 @@
 //!   at pass time would probe the same dead world — the delay is
 //!   what lets the trigger and the heal coexist. One shot: a root
 //!   still gone at the follow-up pass waits for the next anchor,
-//!   never a loop. Honest boundary (D-581's probe, pinned
-//!   empirically): the whole-DIRECTORY deletion delivers no event
-//!   at this layer at all — the debouncer drops every child queue
-//!   when the directory's own removal arrives
-//!   (`push_remove_event`'s retain, notify-debouncer-full 0.7
-//!   `src/lib.rs:492-503`), and the surviving directory-level
-//!   `Remove` is dropped by the watcher's name filter (the
-//!   directory is not a watched name) — so the folder-died-and-
-//!   returned-while-unfocused shape needs the watcher crate's own
-//!   dir-removal signal (a follow-up card in the board's INBOX);
-//!   this module's trigger fires wherever a watched-name event
-//!   meets an unprobing root (a missing `.git`, a folder replaced
-//!   by a file, a lost permission); the follow-up machinery here
-//!   is the consumer such a signal would feed — its routing keys
-//!   on watched-name file paths, so the card that lands the
-//!   signal owns arriving in that shape.
+//!   never a loop. The whole-DIRECTORY deletion — including the
+//!   fast-clone shape (`rm -rf <repo> && git clone`, the root back
+//!   before any pass runs) — reaches this layer as
+//!   [`eunomia_fs::watcher::WatchEvent::DirRemoved`] (T-695): the
+//!   watcher carries the watched-name file paths the dead directory
+//!   served, the pump maps them to [`Command::DirRemoved`], and the
+//!   service routes them through `by_path`, logs the class-only WARN
+//!   line, and runs ONE full `Refresh` — its unconditional
+//!   `set_files` re-arms the recreated directory and re-reads the
+//!   verdicts. When an affected id is absent from the rebuilt table
+//!   (the root was gone at pass time), the same arm schedules the
+//!   one delayed follow-up above, coalesced by the same flag, so a
+//!   clone that lands shortly after the deletion still heals; a root
+//!   back before the pass heals immediately and schedules nothing.
+//!   The watched-name event trigger above still fires wherever a
+//!   watched-name event meets an unprobing root (a missing `.git`,
+//!   a folder replaced by a file, a lost permission). Platform
+//!   boundary: the directory-level signal exists where the backend
+//!   reports the watched directory's own removal (Linux inotify's
+//!   `DELETE_SELF`, and the FSEvents backend); notify 8.2.2's
+//!   Windows backend unwatches a deleted directory without emitting
+//!   an event (`src/windows.rs:367-374`), so on Windows the
+//!   fast-clone shape stays on the D-581 partial-skip/anchor path
+//!   (D-635 records the boundary and the follow-up card).
 //! - **Project mutations** — SYS-007's own set points: a project
 //!   ADDED joins the watched set (`project_add_manual`'s committed
 //!   arm awaits the bounded mutation seam
@@ -219,10 +227,12 @@
 //! budget outlives answers the timeout at the caller and is logged
 //! nowhere else),
 //! the emit warn (`file_watch_emit_failed`, a missed UI update —
-//! the at-least-once retry contract) and the refused-watch warn
+//! the at-least-once retry contract), the refused-watch warn
 //! (`file_watch_refused`, once per degradation episode over the
 //! recorded refusal classes — a converged pass logs nothing, the
-//! D-046/D-054 no-line policy). The lines fire from the service
+//! D-046/D-054 no-line policy), and the directory-removal warn
+//! (`file_watch_dir_removed`, one class-only line per
+//! [`WatchEvent::DirRemoved`] signal, T-695). The lines fire from the service
 //! task, where the tests' thread-local subscriber does not exist
 //! (the D-032/D-143 worker-thread boundary): the lines are tested
 //! in `logging.rs`, the gate (`pass::refused_warn_counts`) and the
@@ -276,10 +286,11 @@ pub(crate) const DEBOUNCE: Duration = Duration::from_millis(300);
 pub(crate) const MUTATION_REFRESH_BUDGET: Duration = Duration::from_secs(10);
 
 /// The re-arm follow-up's delay (T-607/D-581): how long the service
-/// waits between a partial pass that skipped an affected root (the
-/// root was unavailable AT pass time — its watch died with the
-/// directory's inode, and `set_files` runs only on full passes) and
-/// the ONE fire-and-forget full pass that asks for the re-arm. A
+/// waits between a trigger that left an affected root healing to the
+/// next full pass (a partial pass that skipped an affected root, or a
+/// [`Command::DirRemoved`] full pass whose affected root was
+/// unavailable at pass time — T-695) and the ONE fire-and-forget full
+/// pass that asks for the re-arm. A
 /// heuristic window, not a spec bound: it must cover a quick
 /// remove-and-recreate-and-settle (the recreated folder's new inode
 /// is armed only if the root is back when the follow-up runs) while
@@ -385,6 +396,14 @@ pub(crate) enum Command {
     /// re-arm follow-up — see the module docs and
     /// `service::schedule_rearm_follow_up` (D-581).
     FilesChanged(Vec<PathBuf>),
+    /// One watched directory's own removal ([`WatchEvent::DirRemoved`],
+    /// T-695): the watched-name file paths that directory served, the
+    /// kernel watch ended with it. The service routes them through
+    /// `by_path`, logs the class-only WARN, runs ONE full pass (whose
+    /// `set_files` re-arms the directory if it is back), and schedules
+    /// the D-581 delayed follow-up when an affected id's root was
+    /// unavailable at pass time.
+    DirRemoved(Vec<PathBuf>),
     /// Stop the service task (the tests' deterministic teardown seam,
     /// T-342): the loop releases the `AppHandle` clone and the rest of
     /// its state, then answers `done` and returns — without this the
