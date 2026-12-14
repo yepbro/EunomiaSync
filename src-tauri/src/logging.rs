@@ -1223,7 +1223,7 @@ pub(crate) fn project_update_failed(error: &AppError) {
 /// for a corrupt vocabulary cell, class-only text, SEC-008's rule:
 /// stored library text never reaches the log line) and of the
 /// answer's target-path TEXT spelling — the `TargetPathNotUtf8`
-/// broken-invariant arm of [`crate::sync::phase0::target_path_text`]
+/// broken-invariant arm of [`crate::app_support::path_text_or_fallback`]
 /// (the §9.4 phase-1-step-2 join the answer carries, spelled by the
 /// same single TEXT seam the sync's run rows record). A successful
 /// read is never journaled and logs nothing (reading is not an event
@@ -1250,7 +1250,7 @@ pub(crate) fn project_build_preview_failed(error: &AppError) {
 /// class-only text, SEC-008's rule: stored library text never reaches
 /// the log line) and of the join's TEXT spelling — the
 /// `TargetPathNotUtf8` broken-invariant arm of
-/// [`crate::sync::phase0::target_path_text`]. A successful read is
+/// [`crate::app_support::path_text_or_fallback`]. A successful read is
 /// never journaled and logs nothing (reading is not an event — the
 /// `activity_list` rationale).
 pub(crate) fn project_target_path_failed(error: &AppError) {

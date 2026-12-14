@@ -11,8 +11,9 @@
 //! same `target_path` string the preview's answer carries — ONE join
 //! spelling (the D-149 one-spelling law): the stored (canonical) root
 //! joined with [`eunomia_core::project::target_file_name`]'s
-//! scheme file name, as TEXT through phase 0's single spelling
-//! ([`crate::sync::phase0::target_path_text`]). No second copy of the
+//! scheme file name, as TEXT through the single class-only spelling
+//! ([`crate::app_support::path_text_or_fallback`] over
+//! [`eunomia_fs::paths::path_text`]). No second copy of the
 //! join exists anywhere on this path.
 //!
 //! # Resource posture
@@ -53,10 +54,11 @@ use tauri::{AppHandle, Runtime};
 use eunomia_core::project::target_file_name;
 use eunomia_store::projects::ProjectState;
 
-use crate::app_support::{bounded_echo, managed_db, projects_store_to_app_error, rejected_field};
+use crate::app_support::{
+    bounded_echo, managed_db, path_text_or_fallback, projects_store_to_app_error, rejected_field,
+};
 use crate::errors::AppError;
 use crate::logging;
-use crate::sync::phase0::target_path_text;
 
 /// The `project_target_path` answer (§7.10): where the project's
 /// target file lives — the same string
@@ -142,7 +144,7 @@ async fn project_target_path_impl<R: Runtime>(
             let target =
                 Path::new(&project.path).join(target_file_name(project.scheme, project.base_name));
             Ok(TargetPath {
-                target_path: target_path_text(&target)?,
+                target_path: path_text_or_fallback(&target)?,
             })
         })
         .await

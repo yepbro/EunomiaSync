@@ -205,12 +205,14 @@ pub(crate) async fn validate_ui_path<R: Runtime>(
         return Ok(canonical);
     }
     // The registered-project half: the repository's own identity
-    // lookup, keyed the way the add flow keys it (DB-030). The
-    // key cannot refuse here — canonicalize's UTF-8 gate produced
-    // `canonical` — but the guarantee is enforced, not assumed (the
-    // shared encoding envelope answers if it ever does).
-    let key = eunomia_fs::paths::path_key(&canonical)
-        .map_err(|source| crate::project_register::rejected_non_utf8_path(source.path()))?;
+    // lookup, keyed the way the add flow keys it (DB-030) through the
+    // one `repo_identity` spelling. The identity cannot refuse here —
+    // canonicalize's UTF-8 gate produced `canonical` — but the
+    // guarantee is enforced, not assumed (the shared encoding
+    // envelope answers if it ever does).
+    let (_, key) = eunomia_fs::paths::repo_identity(&canonical)
+        .map_err(|source| crate::project_register::rejected_non_utf8_path(source.path()))?
+        .into_parts();
     let database = managed_db(app)?;
     let registered = database
         .run(move |transaction| {

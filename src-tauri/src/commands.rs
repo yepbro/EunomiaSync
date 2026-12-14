@@ -106,8 +106,8 @@ use tauri::{AppHandle, Manager, Runtime};
 use jiff::Timestamp;
 
 use crate::app_support::{
-    bounded_echo, bounded_param, data_root, dirty_verdict, managed_db, narrow_u32,
-    projects_store_to_app_error, reject_during_sync, rejected_field,
+    RepoAdmission, admit_repo_root, bounded_echo, bounded_param, data_root, dirty_verdict,
+    managed_db, narrow_u32, projects_store_to_app_error, reject_during_sync, rejected_field,
 };
 use crate::data_dirs;
 use crate::db::{self, Db};
@@ -125,7 +125,7 @@ use crate::logging;
 use crate::markdown;
 use crate::project_register::{
     ColorOccupancy, ProjectFields, Registered, WriteDefaults, register_project,
-    rejected_non_utf8_path, repo_lookup_failed, write_access_warning,
+    rejected_non_utf8_path, write_access_warning,
 };
 use crate::recovery::{self, DbBackupInfo};
 use crate::session_paths;
@@ -1776,8 +1776,9 @@ impl AddedProject {
 /// while a sync holds `sync_running`, the answer is the typed
 /// `E_SYNC_RUNNING` refusal before anything else runs (see
 /// [`reject_during_sync`]); with the flag down, the SEC-003 gate —
-/// [`session_paths::validate_ui_path`], the T-073/D-100 boundary —
-/// is the first per-input act: a path that neither canonicalizes
+/// [`crate::app_support::admit_repo_root`]'s first half (the T-073/
+/// D-100 boundary, [`session_paths::validate_ui_path`]) — is the
+/// first per-input act: a path that neither canonicalizes
 /// onto a registered project nor onto a folder picked in this
 /// session is rejected with `E_VALIDATION` before anything else
 /// runs (a foreign folder never reaches the `.git` check, the
@@ -1905,20 +1906,13 @@ pub(crate) async fn project_add_manual_impl<R: Runtime>(
     // and still never lets a foreign folder through — during a sync
     // the foreign path simply meets the mode answer first).
     reject_during_sync(&app)?;
-    // SEC-003 (§5.6): the input gate. The canonical form comes back
-    // from the check; the walk below then re-resolves that
-    // already-canonical form (its own first step, D-086) — idempotent
-    // for the normal case, and equality with the pick stays byte
-    // equality on canonical forms.
-    let picked = session_paths::validate_ui_path(&app, &path).await?;
-    // PRJ-003/D-08: the walk-up over live folders is blocking I/O
-    // (SYS-001) — a dead mount must not stall an async worker.
-    let walked = picked.clone();
-    let root =
-        tauri::async_runtime::spawn_blocking(move || eunomia_fs::paths::find_git_root(&walked))
-            .await
-            .map_err(db::join_failure_to_app_error)?
-            .map_err(|source| repo_lookup_failed(&source))?;
+    // SEC-003 (§5.6) then PRJ-003/D-08's blocking `.git` walk — the
+    // shared admission preamble (`app_support::admit_repo_root`). The
+    // canonical pick comes back beside the root: the walk re-resolves
+    // that already-canonical pick (its own first step, D-086) —
+    // idempotent for the normal case — and equality with the pick
+    // stays byte equality on canonical forms for the offer below.
+    let RepoAdmission { picked, root } = admit_repo_root(&app, &path).await?;
     // The database every non-offer answer needs, resolved BEFORE the
     // offer branch so recovery mode answers consistently: a picked
     // folder of any depth gets the honest `NoDatabase` state answer,

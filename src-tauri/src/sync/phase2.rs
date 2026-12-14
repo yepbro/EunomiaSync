@@ -81,8 +81,9 @@
 //!    content built with the old name/scheme. The
 //!    `source_path` spelling stored in every record is the RESOLVED
 //!    path's text — D-122's one-stable-spelling contract; a resolved
-//!    path that is not UTF-8 is the class-only refusal (the phase-0
-//!    `target_path_text` family), never a lossy copy.
+//!    path that is not UTF-8 is the shared class-only refusal
+//!    (`app_support::path_text_or_fallback`, T-648/D-642), never a
+//!    lossy copy.
 //! 2. The copy loop on `spawn_blocking` AFTER the transaction
 //!    (SYS-001, the D-096 ordering — three streaming passes per file
 //!    over possibly dead volumes must never hold the one database
@@ -197,11 +198,11 @@ use eunomia_store::backup_records::{
 };
 use eunomia_store::sync_runs::{AbortDetails, abort_run, reset_projects_not_started};
 
-use crate::app_support::registry_code;
+use crate::app_support::{path_text_or_fallback, registry_code};
 use crate::db::{
     Db, backup_records_to_app_error, join_failure_to_app_error, sync_runs_to_app_error,
 };
-use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
+use crate::errors::{AppError, ErrorCode, ErrorDetails};
 use crate::sync::phase1::{Phase1Outcome, PreflightVerdict};
 use crate::sync::spawn_blocking;
 
@@ -387,7 +388,7 @@ where
         .run(move |transaction| {
             let mut facts = Vec::with_capacity(prepared.len());
             for (project_id, resolved, name, settings) in &prepared {
-                let source_text = path_text(resolved)?;
+                let source_text = path_text_or_fallback(resolved)?;
                 let last = last_checked(transaction, project_id, &source_text)
                     .map_err(backup_records_to_app_error)?;
                 facts.push(EligibleBackup {
@@ -934,21 +935,6 @@ pub(crate) fn db002_stamp(now: Timestamp) -> String {
     now.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
-/// The resolved path's text (D-122's one stable spelling), or the
-/// class-only refusal for a path that is not UTF-8 — the phase-0
-/// `target_path_text` family: the stored root is canonical and the
-/// resolution adds static ASCII names, so a miss names broken bytes
-/// the record must never guess around.
-fn path_text(path: &Path) -> Result<String, AppError> {
-    path.to_str().map(str::to_owned).ok_or_else(|| {
-        d037_fallback(
-            "ResolvedPathNotUtf8",
-            "a resolved target path is not valid UTF-8 — the stored \
-             project path and the file name are UTF-8 by construction",
-        )
-    })
-}
-
 /// The typed `E_BACKUP_FAILED` envelope with BKP-005's field list,
 /// split across the two surfaces the frozen error UI renders: the
 /// user-visible half is `params` (`project`, `path` — UI-011's
@@ -1225,36 +1211,6 @@ mod tests {
             (verify, "VerifyFailed"),
         ] {
             assert_eq!(error_kind(&error), kind, "error={error:?}");
-        }
-    }
-
-    /// The resolved-path refusal (`path_text`): the ordinary path
-    /// reads back; a non-UTF-8 path on Unix answers the recorded
-    /// D-037 fallback with the class-only label and fixed sentence —
-    /// no bytes of the broken path enter the diagnostic (SEC-008,
-    /// the phase-0 `target_path_text` twin).
-    #[test]
-    fn the_resolved_path_text_reads_or_refuses_class_only() {
-        assert_eq!(
-            path_text(Path::new("/repos/demo/AGENTS.md")),
-            Ok("/repos/demo/AGENTS.md".to_owned())
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            let broken = Path::new(std::ffi::OsStr::from_bytes(b"/repos/\xff\xfe.md"));
-            let error = path_text(broken).expect_err("the broken path must be refused");
-            assert_eq!(error.code, ErrorCode::DbLocked);
-            let details = error.details.expect("the refusal carries details");
-            assert_eq!(details.os_code, None);
-            assert_eq!(details.os_kind.as_deref(), Some("ResolvedPathNotUtf8"));
-            assert_eq!(
-                details.os_message.as_deref(),
-                Some(
-                    "a resolved target path is not valid UTF-8 — the stored \
-                     project path and the file name are UTF-8 by construction"
-                )
-            );
         }
     }
 

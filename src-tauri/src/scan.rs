@@ -1099,8 +1099,9 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
         if !findings.admits(&canonical) {
             return Err(rejected_unreported_path(&canonical.to_string_lossy()));
         }
-        let key = eunomia_fs::paths::path_key(&canonical)
-            .map_err(|source| crate::project_register::rejected_non_utf8_path(source.path()))?;
+        let (_, key) = eunomia_fs::paths::repo_identity(&canonical)
+            .map_err(|source| crate::project_register::rejected_non_utf8_path(source.path()))?
+            .into_parts();
         if seen.insert(key) {
             candidates.push(canonical);
         }

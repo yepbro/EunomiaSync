@@ -134,9 +134,9 @@ use eunomia_core::snapshot::BuildSnapshot;
 use eunomia_store::build_snapshot::read as read_build_snapshot;
 use eunomia_store::sync_runs::{NewSyncRunProject, SyncRun};
 
-use crate::app_support::managed_db;
+use crate::app_support::{managed_db, path_text_or_fallback};
 use crate::db::{Db, join_failure_to_app_error, sync_runs_to_app_error};
-use crate::errors::{AppError, d037_fallback};
+use crate::errors::AppError;
 use crate::store_errors::build_snapshot_to_app_error;
 use crate::sync::running::SyncGuard;
 use crate::sync::spawn_blocking;
@@ -296,7 +296,9 @@ async fn run_impl<R: Runtime>(
     let inputs = build
         .iter()
         .map(|project| {
-            target_path_text(&project.target_path).map(|target| {
+            // The TEXT spelling of the built target path, from the one
+            // class-only fallback spelling (T-648/D-642).
+            path_text_or_fallback(&project.target_path).map(|target| {
                 (
                     project.project_id.as_str().to_owned(),
                     target,
@@ -408,71 +410,4 @@ pub(crate) async fn record_run(
             Ok(run)
         })
         .await
-}
-
-/// The TEXT spelling of a built target path for the
-/// `sync_run_projects.target_path` column — and of the same join for
-/// every later reader of the built path (T-358's
-/// `project_build_preview` answer; the D-149 one-spelling law).
-///
-/// Total by construction, not a hopeful conversion: the snapshot's
-/// root comes from `projects.path` — TEXT, therefore UTF-8, and
-/// validated UTF-8 at its write boundary (`project_add_manual`
-/// rejects a non-UTF-8 path before the row exists) — and the file
-/// name joined onto it is one of four static ASCII literals, so the
-/// joined path is valid UTF-8 on every platform this app builds for.
-/// A failure here names a broken invariant of that chain, surfaced as
-/// the typed `TargetPathNotUtf8` fallback (the D-037 corrupt-arm
-/// posture, class-only diagnostic) — never a lossy `to_string_lossy`
-/// that would silently rewrite the stored path. `pub(crate)`: the
-/// preview command reads the same spelling the run row records.
-pub(crate) fn target_path_text(path: &std::path::Path) -> Result<String, AppError> {
-    path.to_str().map(str::to_owned).ok_or_else(|| {
-        // Class-only diagnostics (SEC-008): the bytes of a broken
-        // path never enter the message.
-        d037_fallback(
-            "TargetPathNotUtf8",
-            "a built target path is not valid UTF-8 — the stored \
-             project path and the file name are UTF-8 by construction",
-        )
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    //! The module's own pure half — the target-path TEXT spelling
-    //! (the managed-text seam moved to `eunomia_core::target_file`'s
-    //! suite when this module's mirror dissolved, T-265/D-145; the
-    //! wire mapper's arms are pinned at the one mapper's home,
-    //! `db_tests.rs`, since T-264/D-149 consolidated the copies). The phase
-    //! behavior (the card's criterion, the flag, the records, the
-    //! chunk boundary) lives in `sync_phase0_tests.rs`, which owns
-    //! its mock-app harness.
-
-    use std::path::PathBuf;
-
-    use super::target_path_text;
-
-    /// The UTF-8 spelling is the path verbatim; the broken-invariant
-    /// arm is class-only (the broken bytes never enter the message).
-    #[test]
-    fn target_path_text_is_verbatim_and_the_refusal_is_class_only() {
-        let path = PathBuf::from("/repos/demo/AGENTS.md");
-        assert_eq!(
-            target_path_text(&path),
-            Ok("/repos/demo/AGENTS.md".to_owned())
-        );
-        // A non-UTF-8 path on Unix: the honest refusal, no bytes in
-        // the diagnostic.
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            let broken = PathBuf::from(std::ffi::OsStr::from_bytes(b"/repos/\xff\xfe.md"));
-            let error = target_path_text(&broken).expect_err("the broken path must be refused");
-            assert_eq!(
-                error.details.expect("details").os_kind.as_deref(),
-                Some("TargetPathNotUtf8")
-            );
-        }
-    }
 }

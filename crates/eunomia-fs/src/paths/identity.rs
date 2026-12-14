@@ -1,7 +1,7 @@
-//! The project-path identity concern: canonicalization and the
-//! `path_key`. One of the `paths` module's four concerns since the
-//! T-620 split (see `paths`'s module docs); the deep-dive below moved
-//! here from the single-file module's docs.
+//! The project-path identity concern: canonicalization, the strict
+//! path text and the `path_key`. One of the `paths` module's four
+//! concerns since the T-620 split (see `paths`'s module docs); the
+//! deep-dive below moved here from the single-file module's docs.
 
 //! # Canonicalization and the path_key (DB-030, DB-031, D-07)
 //!
@@ -183,16 +183,15 @@ pub fn canonicalize(path: &Path) -> Result<std::path::PathBuf, CanonicalizeError
 /// the seam DB-031's symlink rule lives in. A folder and a symlink to
 /// it resolve to the same canonical form, so they get ONE key.
 ///
-/// The landed flows compose the primitives themselves instead of
-/// calling this: the add flow runs `validate_ui_path` →
-/// `find_git_root` → `path_key` (src-tauri's `commands`), and the
-/// SEC-003 gate and the scan key their already-canonical paths the
-/// same way (`session_paths`, `scan_classify`). T-609 therefore
-/// retired the function from the production surface: it compiles
-/// only for tests (this crate's own suites) and for the non-default
-/// `fixtures` feature — the dev-dependency edges of this crate,
-/// `eunomia-sync` and the bench crate turn that feature on for
-/// their test builds, so the external suites (`ipc_tests`,
+/// The landed flows do not call this: they start from a canonical
+/// form already in hand (`canonicalize` in the SEC-003 gate and the
+/// scan commit, `find_git_root` in the add/relink flows) and read
+/// the identity pair through [`repo_identity`] (T-648/D-642).
+/// T-609 therefore retired the function from the production surface:
+/// it compiles only for tests (this crate's own suites) and for the
+/// non-default `fixtures` feature — the dev-dependency edges of this
+/// crate, `eunomia-sync` and the bench crate turn that feature on
+/// for their test builds, so the external suites (`ipc_tests`,
 /// `project_relink_tests`) keep it while every production artifact
 /// compiles this crate without it.
 ///
@@ -231,6 +230,102 @@ pub fn canonical_path_key(path: &Path) -> Result<String, CanonicalizeError> {
     })
 }
 
+/// The strict UTF-8 text of `path` — the workspace's one lossless
+/// `Path` → `String` conversion for stored and derived repository
+/// paths (DB-030's stored path is TEXT; the D-086 addendum made
+/// non-UTF-8 text a refusal, never a lossy conversion). The answer is
+/// the path's text verbatim: no normalization, no separator rewrite
+/// (those belong to [`path_key`]'s format contract).
+///
+/// # Errors
+///
+/// [`PathTextError`] when the path's text is not valid UTF-8 — a fact
+/// about the text, not an OS failure (the D-090 split). The error
+/// carries the LOSSY spelling for diagnostics and the boundary
+/// refusal echo only, never a stored value.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+/// use eunomia_fs::paths::path_text;
+///
+/// assert_eq!(
+///     path_text(Path::new("/repos/demo/AGENTS.md")).unwrap(),
+///     "/repos/demo/AGENTS.md"
+/// );
+/// ```
+pub fn path_text(path: &Path) -> Result<String, PathTextError> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| PathTextError {
+            path: path.to_string_lossy().into_owned(),
+        })
+}
+
+/// The DB-030 identity of a repository root: its verbatim UTF-8
+/// `path` text (the stored `projects.path` spelling) and its
+/// `path_key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoIdentity {
+    /// The root's verbatim UTF-8 text.
+    path: String,
+    /// The DB-030 key of that text.
+    path_key: String,
+}
+
+impl RepoIdentity {
+    /// The root's verbatim UTF-8 path text (the stored `projects.path`
+    /// spelling).
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The DB-030 identity key of that path.
+    #[must_use]
+    pub fn path_key(&self) -> &str {
+        &self.path_key
+    }
+
+    /// Consumes the identity into its `(path, path_key)` pair.
+    #[must_use]
+    pub fn into_parts(self) -> (String, String) {
+        (self.path, self.path_key)
+    }
+}
+
+/// The DB-030 identity pair of an ALREADY-CANONICAL repository root:
+/// its verbatim UTF-8 path text and its `path_key`, read from the
+/// same strict text pass ([`path_text`]) — the one spelling of the
+/// "root becomes stored path + key" composition the add and relink
+/// flows, the SEC-003 gate, the scan commit and the fixture roots
+/// share (T-648/D-642). Pure over the path text (no I/O): callers
+/// start from a canonical form (`canonicalize` or `find_git_root`).
+///
+/// # Errors
+///
+/// [`PathTextError`] when the root's text is not valid UTF-8 — the
+/// D-086 addendum's refusal; the error's path is the lossy spelling
+/// for the log and dialog echo.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+/// use eunomia_fs::paths::repo_identity;
+///
+/// let identity = repo_identity(Path::new("/repo/MyProject")).unwrap();
+/// assert_eq!(identity.path(), "/repo/MyProject");
+/// // The stored path stays verbatim; the key is the platform rule's.
+/// assert!(!identity.path_key().ends_with('/'));
+/// ```
+pub fn repo_identity(root: &Path) -> Result<RepoIdentity, PathTextError> {
+    let path = path_text(root)?;
+    let path_key = path_key_with_rule(&path, platform_rule());
+    Ok(RepoIdentity { path, path_key })
+}
+
 /// The identity key of an ALREADY-CANONICALIZED path (DB-030): the
 /// platform's key rule (`PathKeyRule`) applied to the path text — `/`
 /// separators, interior and trailing separator runs collapsed, and on
@@ -241,9 +336,10 @@ pub fn canonical_path_key(path: &Path) -> Result<String, CanonicalizeError> {
 /// input: a non-canonical path gets the key of its TEXT (e.g. `/repo`
 /// and a symlink spelled `/alias` key differently until
 /// canonicalized), which is why `canonical_path_key` is the
-/// ready-made one-call composition for consumers starting from a raw
-/// path; the landed flows compose the primitives themselves instead
-/// (its doc names the callers). The repository scan (ALG-053) keys the
+/// ready-made one-call composition for test and fixture consumers
+/// starting from a raw path; the production flows read the pair from
+/// a canonical form through [`repo_identity`] instead (its doc names
+/// the callers). The repository scan (ALG-053) keys the
 /// paths it walked; that holds given the scan is rooted at a stored
 /// canonical path and keeps D-07's no-follow rule — the scan task
 /// owns both preconditions.
@@ -461,6 +557,50 @@ impl std::error::Error for CanonicalizeError {
     }
 }
 
+/// Why [`path_text`] said no: the path's text is not valid UTF-8 —
+/// the D-086 addendum (owner ruling 2026-11-20, variant 2) made
+/// stored paths and keys refuse such text instead of converting it
+/// lossily. A fact about the text, not an OS failure (the D-090
+/// split): no `io::Error` to carry, `os_code()` has no meaning here.
+/// The `path` field is the LOSSY spelling — the form the log and
+/// dialog show, never the database. Hand-rolled impls, not
+/// `thiserror`: the crate's §5.2 dependency list has none (the
+/// DECISIONS.md D-017 store precedent).
+#[derive(Debug)]
+pub struct PathTextError {
+    /// The path's lossy text (the form logs and dialogs show for such
+    /// paths).
+    path: String,
+}
+
+impl PathTextError {
+    /// The path's lossy text this failure is about — the log line's
+    /// subject, never a stored value.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Consumes the error into the lossy path text — for callers that
+    /// re-wrap the refusal into their own envelope (`rejected_non_utf8_path`).
+    #[must_use]
+    pub fn into_path(self) -> String {
+        self.path
+    }
+}
+
+impl fmt::Display for PathTextError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "cannot read the path text of {}: the path text is not valid UTF-8",
+            self.path
+        )
+    }
+}
+
+impl std::error::Error for PathTextError {}
+
 /// Why [`path_key`] said no: the path's text is not valid UTF-8, and
 /// the D-086 addendum (owner ruling 2026-11-20, variant 2) made the
 /// key builder refuse such text instead of keying it lossily — keys
@@ -525,7 +665,11 @@ mod tests {
     //! Unix backslash and the verbatim-UNC key spelling, the DB-031
     //! one-folder-one-key symlink acceptance test, and the non-UTF-8
     //! refusal of both canonicalization and the key builder over a real
-    //! Linux fixture (the D-086 addendum).
+    //! Linux fixture (the D-086 addendum). The T-648/D-642 additions —
+    //! `path_text` (verbatim valid text, empty path, a large input,
+    //! the lossy-echo class-only refusal) and `repo_identity` (the
+    //! verbatim path beside the platform-rule key, with the same
+    //! refusal) — sit beside the DB-030 identity tests.
 
     #![allow(clippy::print_stderr)] // test skip-notices and benchmark timings print deliberately
 
@@ -1172,5 +1316,88 @@ mod tests {
             path_key(&canonicalize(&alias).expect("the symlink resolves to the same folder"))
                 .expect("the canonical text keys"),
         );
+    }
+
+    // ---- T-648/D-642: the strict path text and the identity pair ------
+
+    #[test]
+    fn path_text_returns_valid_utf8_verbatim_and_refuses_non_utf8() {
+        // Verbatim: no normalization, no separator rewrite — the stored
+        // path spelling is the filesystem's own text.
+        assert_eq!(
+            path_text(Path::new("/repos/demo/AGENTS.md")).expect("valid UTF-8 text reads"),
+            "/repos/demo/AGENTS.md"
+        );
+        assert_eq!(
+            path_text(Path::new("")).expect("the empty path is valid UTF-8 text"),
+            ""
+        );
+        // A large valid input stays verbatim and linear (rule 6).
+        let long = format!("/repos/{}", "x".repeat(100_000));
+        assert_eq!(
+            path_text(Path::new(&long)).expect("a long valid path reads"),
+            long
+        );
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            let broken = Path::new(OsStr::from_bytes(b"/tmp/\xff\xfe"));
+            let error = path_text(broken).expect_err("non-UTF-8 text must be refused");
+            assert_eq!(
+                error.path(),
+                "/tmp/\u{fffd}\u{fffd}",
+                "the refusal carries only the lossy echo for diagnostics"
+            );
+            assert!(
+                error.to_string().contains("not valid UTF-8"),
+                "the Display text names the encoding fact: {error}"
+            );
+            assert!(
+                std::error::Error::source(&error).is_none(),
+                "a text fact carries no OS source"
+            );
+            // The lossy echo of a large broken path stays linear in the
+            // input (one replacement per invalid byte, no byte dump).
+            let mut bytes = b"/tmp/".to_vec();
+            bytes.extend(std::iter::repeat_n(0xff_u8, 100_000));
+            let large = path_text(Path::new(OsStr::from_bytes(&bytes)))
+                .expect_err("the large broken path is refused too");
+            assert!(large.path().starts_with("/tmp/"));
+            assert_eq!(
+                large.path().chars().filter(|ch| *ch == '\u{fffd}').count(),
+                100_000
+            );
+            assert!(large.into_path().len() >= 100_000);
+        }
+    }
+
+    #[test]
+    fn repo_identity_reads_the_text_and_key_from_one_canonical_root() {
+        // The stored path stays verbatim; the key is DB-030's platform
+        // rule (Linux keeps case, Windows/macOS fold and slash).
+        let identity =
+            repo_identity(Path::new("/Repo/MyProject")).expect("valid UTF-8 root identity");
+        assert_eq!(identity.path(), "/Repo/MyProject");
+        let expected_key = if cfg!(any(windows, target_os = "macos")) {
+            "/repo/myproject"
+        } else {
+            "/Repo/MyProject"
+        };
+        assert_eq!(identity.path_key(), expected_key);
+        let (path, key) = identity.into_parts();
+        assert_eq!(
+            (path.as_str(), key.as_str()),
+            ("/Repo/MyProject", expected_key)
+        );
+
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            let error = repo_identity(Path::new(OsStr::from_bytes(b"/repo/\xff")))
+                .expect_err("a non-UTF-8 root has no lossless identity");
+            assert_eq!(error.path(), "/repo/\u{fffd}");
+        }
     }
 }

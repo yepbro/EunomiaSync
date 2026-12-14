@@ -564,6 +564,45 @@ fn the_missing_state_construction_has_one_home() {
 }
 
 #[test]
+fn the_path_text_refusal_os_kind_has_one_spelling_in_the_workspace() {
+    // The structural unity pin for the single path-text refusal label
+    // (T-648/D-642): after the two phase helpers folded into
+    // `eunomia_fs::paths::path_text` + `app_support::path_text_or_fallback`,
+    // the surviving `os_kind` label exists ONCE in production
+    // (app_support.rs), and the retired `ResolvedPathNotUtf8` label has
+    // no production spelling at all. Needle text lives in this exempt
+    // `*_tests.rs` file and the scan cuts cfg(test) items, so the tests'
+    // own assertions are not counted.
+    let sources = production_sources();
+    let mut target_homes: Vec<(std::path::PathBuf, usize)> = Vec::new();
+    let mut retired_hits: Vec<(std::path::PathBuf, usize)> = Vec::new();
+    for (file, scanned) in &sources {
+        let target = scanned.matches("\"TargetPathNotUtf8\"").count();
+        if target > 0 {
+            target_homes.push((file.clone(), target));
+        }
+        let retired = scanned.matches("\"ResolvedPathNotUtf8\"").count();
+        if retired > 0 {
+            retired_hits.push((file.clone(), retired));
+        }
+    }
+    let expected = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("app_support.rs");
+    assert_eq!(
+        target_homes,
+        vec![(expected, 1)],
+        "the path-text refusal os_kind label must have exactly one \
+         production spelling, in app_support.rs's path_text_or_fallback"
+    );
+    assert!(
+        retired_hits.is_empty(),
+        "ResolvedPathNotUtf8 is retired — no production spelling may remain: \
+         {retired_hits:?}"
+    );
+}
+
+#[test]
 fn the_std_mutex_poison_policy_has_one_home() {
     // The structural unity pin (T-633, D-628 reading B2): with the
     // two-and-a-dozen spellings folded into

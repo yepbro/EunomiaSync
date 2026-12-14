@@ -19,12 +19,11 @@
 //! The gate order is the add flow's mirror (the only family member
 //! that also receives a picked folder): SYS-005 first
 //! ([`reject_during_sync`] — a check, never an acquire), then the
-//! SEC-003 session gate ([`session_paths::validate_ui_path`] — the
-//! Locate path is a UI-named path from `dialog_pick_folder`, so it
-//! must be a registered project or a folder picked this session),
-//! then the `.git` check ([`eunomia_fs::paths::find_git_root`] on the
-//! blocking pool, BEFORE the transaction — the D-096 ordering: a dead
-//! drive must not hold the one database lock), then the database and
+//! shared admission preamble ([`crate::app_support::admit_repo_root`]:
+//! the SEC-003 session gate on the UI-named Locate path, then the
+//! `.git` root walk via [`eunomia_fs::paths::find_git_root`] on the
+//! blocking pool — the D-096 ordering: a dead drive must not hold the
+//! one database lock), then the database and
 //! the one transaction: the by-id row read, the converging
 //! same-location arm, the DB-015 collision check, the transition and
 //! the journal insert.
@@ -52,14 +51,13 @@ use eunomia_store::projects::{self, ProjectState};
 use tauri::{AppHandle, Runtime};
 
 use crate::app_support::{
-    bounded_echo, managed_db, projects_store_to_app_error, reject_during_sync, rejected_field,
+    admit_repo_root, bounded_echo, managed_db, projects_store_to_app_error, reject_during_sync,
+    rejected_field,
 };
-use crate::db::join_failure_to_app_error;
 use crate::errors::AppError;
 use crate::file_watch;
 use crate::logging;
-use crate::project_register::{rejected_non_utf8_path, repo_lookup_failed};
-use crate::session_paths;
+use crate::project_register::rejected_non_utf8_path;
 
 /// Re-points the project with this id at a newly picked folder (D-09's
 /// "Locate…": the action an unavailable column offers beside
@@ -158,37 +156,22 @@ async fn project_relink_impl<R: Runtime>(
     // sync holds `sync_running`, the relink is refused with
     // `E_SYNC_RUNNING` whatever the input is (see `reject_during_sync`).
     reject_during_sync(&app)?;
-    // SEC-003 (§5.6): the input gate, the add flow's own order — the
-    // Locate path is a UI-named path (the picker's answer), so it must
-    // be a registered project or a folder picked in this session
-    // before anything else runs: a foreign folder never reaches the
-    // `.git` check, the database, or the disk probes. The canonical
-    // form comes back from the check.
-    let picked = session_paths::validate_ui_path(&app, &path).await?;
-    // D-09's `.git` check (the card's dependency: find the git
-    // repository ROOT for the selected folder): the walk-up over live
-    // folders is blocking I/O (SYS-001) — a dead mount must not stall
-    // an async worker — and it runs BEFORE the transaction (the
-    // D-096 probe-order rule: a dead drive delays only this response,
-    // never the one database lock). A subfolder resolves to its
-    // repository's canonical root (nearest root wins, D-06); a folder
-    // outside any repository is `E_NOT_A_REPO`; a refused probe is
+    // SEC-003 (§5.6) then D-09's `.git` check (the add flow's order):
+    // the shared admission preamble opens the UI-named Locate path
+    // through the session gate, then walks up to the repository ROOT
+    // on the blocking pool (SYS-001; D-096's probe order — a dead
+    // drive never holds the one database lock). A subfolder resolves
+    // to its canonical root (nearest root wins, D-06); outside any
+    // repository is `E_NOT_A_REPO`; a refused probe is
     // `E_PROJECT_UNAVAILABLE` with the OS facts (D-090's split).
-    let walked = picked;
-    let root =
-        tauri::async_runtime::spawn_blocking(move || eunomia_fs::paths::find_git_root(&walked))
-            .await
-            .map_err(join_failure_to_app_error)?
-            .map_err(|source| repo_lookup_failed(&source))?;
+    let root = admit_repo_root(&app, &path).await?.root;
     // The identity half of the add flow's `ProjectFields::derive` (the
     // row keeps its own name and every other field): the canonical
-    // root's verbatim UTF-8 text and its DB-030 key.
-    let new_path = root
-        .to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| rejected_non_utf8_path(&root.to_string_lossy()))?;
-    let new_path_key = eunomia_fs::paths::path_key(&root)
-        .map_err(|source| rejected_non_utf8_path(source.path()))?;
+    // root's verbatim UTF-8 text and its DB-030 key, from the one
+    // `repo_identity` spelling.
+    let (new_path, new_path_key) = eunomia_fs::paths::repo_identity(&root)
+        .map_err(|source| rejected_non_utf8_path(source.path()))?
+        .into_parts();
     let database = managed_db(&app)?;
     let committed = database
         .run_with_mirror(move |transaction, mirror| {

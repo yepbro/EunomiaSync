@@ -16,8 +16,9 @@
 //! The module implements, one concern per submodule (T-620): the
 //! project-folder availability check (`availability`, spec 6.9's
 //! project-path row, 9.4 preflight step 1), the project-path
-//! canonicalization with the `path_key` identity key (`identity`,
-//! DB-030, DB-031, D-07), the Git repository root lookup (`git_root`,
+//! canonicalization with the strict `path_text` / `repo_identity`
+//! identity pair and the `path_key` (`identity`, DB-030, DB-031,
+//! D-07), the Git repository root lookup (`git_root`,
 //! PRJ-003's walk-up from a chosen subfolder, D-08), and the sync
 //! target-path resolution with its symlink checks (`target`, 9.4
 //! preflight step 2, 9.5 step 1, T-F6). Each concern keeps its own
@@ -39,7 +40,10 @@ pub use availability::{ProjectUnavailableError, check_project_available};
 pub use git_root::{NotARepoError, find_git_root};
 #[cfg(any(test, feature = "fixtures"))]
 pub use identity::canonical_path_key;
-pub use identity::{CanonicalizeError, PathKeyError, canonicalize, path_key};
+pub use identity::{
+    CanonicalizeError, PathKeyError, PathTextError, RepoIdentity, canonicalize, path_key,
+    path_text, repo_identity,
+};
 pub use target::{TargetPath, TargetPathError, resolve_target_path};
 
 // The key builder's rule machinery, crate-visible for the scan's

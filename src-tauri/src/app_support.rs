@@ -16,22 +16,30 @@
 //! `journal_and_record` (T-391, D-228) and the typed §10 code
 //! conversion `registry_code`; the shared dirty-verdict read
 //! `dirty_verdict` (T-254's DB-021 display verdict over the
-//! recalculation service's session cache, D-591); and
+//! recalculation service's session cache, D-591);
 //! `projects_store_to_app_error` — the single-copy projects mapper
 //! D-564 kept out of `store_errors.rs` by D-149's second-copy
-//! ruling, whose home this module is since the split. The multi-copy
-//! store-error families
+//! ruling, whose home this module is since the split; the one
+//! class-only path-text refusal mapper `path_text_or_fallback`
+//! (T-648/D-642) and the shared repository-admission preamble
+//! `admit_repo_root` (the SEC-003 gate plus the blocking `.git`
+//! root walk, T-648/D-642) the add and relink flows both run. The
+//! multi-copy store-error families
 //! stay consolidated in [`crate::store_errors`]; the `db.rs`
 //! sync-run pair keeps its D-149 home.
 //!
 //! Layering: imported by `commands.rs`, every service and command
 //! module, and `store_errors.rs` (the builders); imports only the
 //! state modules (`data_dirs`, `db`, the dirty service's
-//! `dirty_recalc`, `sync::running`), the error module, the logging
-//! mirror and the store — never a command module.
+//! `dirty_recalc`, `sync::running`), the two reciprocal domain edges
+//! these single-copy helpers need (`session_paths` for the SEC-003
+//! gate, `project_register` for the root-lookup mapper — both
+//! already import this module; the D-591 reciprocal-edge precedent),
+//! the error module, the logging mirror and the store — never a
+//! command module.
 
 use std::num::TryFromIntError;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -175,6 +183,60 @@ pub(crate) fn reject_during_sync<R: Runtime>(app: &AppHandle<R>) -> Result<(), A
         return Err(sync_running_refusal());
     }
     Ok(())
+}
+
+/// The strict UTF-8 path text for a stored or derived path whose text
+/// is UTF-8 by construction ([`eunomia_fs::paths::path_text`]), mapped
+/// to the one recorded class-only D-037 refusal when that invariant is
+/// broken (T-648/D-642). The fallback carries `TargetPathNotUtf8` as
+/// `os_kind` and the fixed sentence below — no path bytes, empty
+/// params (SEC-008) — the single spelling phase 0's record join,
+/// phase 2's backup `source_path`, `project_build_preview` and
+/// `project_target_path` share.
+pub(crate) fn path_text_or_fallback(path: &Path) -> Result<String, AppError> {
+    eunomia_fs::paths::path_text(path).map_err(|_| {
+        d037_fallback(
+            "TargetPathNotUtf8",
+            "a built target path is not valid UTF-8 — the stored \
+             project path and the file name are UTF-8 by construction",
+        )
+    })
+}
+
+/// The admitted picked-folder pair the two repository-admitting flows
+/// share: the SEC-003-validated canonical pick and the repository root
+/// the `.git` walk resolved from it (T-648/D-642). The add flow's
+/// PRJ-003 subfolder offer compares the two; the relink flow consumes
+/// the root alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RepoAdmission {
+    /// The canonical form `session_paths::validate_ui_path` admitted.
+    pub(crate) picked: PathBuf,
+    /// The nearest repository root `find_git_root` resolved from it.
+    pub(crate) root: PathBuf,
+}
+
+/// The repository-admission preamble both picked-folder flows run
+/// before their database work: the SEC-003 UI-path gate
+/// ([`crate::session_paths::validate_ui_path`] — canonical form or the
+/// typed refusal), then the `.git` root walk on the blocking pool
+/// (SYS-001) mapped through the shared join-failure and root-lookup
+/// mappers (D-090's split). The SYS-005 `reject_during_sync` gate
+/// stays each command's own first act; this helper owns the input
+/// gate and the root probe that were duplicated verbatim
+/// (T-648/D-642).
+pub(crate) async fn admit_repo_root<R: Runtime>(
+    app: &AppHandle<R>,
+    path: &str,
+) -> Result<RepoAdmission, AppError> {
+    let picked = crate::session_paths::validate_ui_path(app, path).await?;
+    let walked = picked.clone();
+    let root =
+        tauri::async_runtime::spawn_blocking(move || eunomia_fs::paths::find_git_root(&walked))
+            .await
+            .map_err(db::join_failure_to_app_error)?
+            .map_err(|source| crate::project_register::repo_lookup_failed(&source))?;
+    Ok(RepoAdmission { picked, root })
 }
 
 /// The one store-integer → wire-`i32` conversion (T-386, the D-274
@@ -694,5 +756,108 @@ mod tests {
             2_147_483_648_i64,
             "the domain label rides the panic verbatim",
         );
+    }
+
+    // ---- T-648/D-642: the one path-text refusal and admission preamble ----
+
+    #[test]
+    fn path_text_or_fallback_returns_valid_text_and_refuses_with_the_one_wire_os_kind() {
+        assert_eq!(
+            path_text_or_fallback(Path::new("/repos/demo/AGENTS.md")).expect("valid path text"),
+            "/repos/demo/AGENTS.md"
+        );
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            let broken = Path::new(OsStr::from_bytes(b"/repos/\xff\xfe.md"));
+            let error = path_text_or_fallback(broken).expect_err("the broken path must be refused");
+            assert_eq!(error.code, ErrorCode::DbLocked);
+            assert_eq!(error.message_key, "errors.db_locked");
+            assert!(error.params.is_empty(), "no broken bytes in params");
+            // The wire envelope carries the one os_kind label and no
+            // bytes of the broken path (SEC-008).
+            let wire = serde_json::to_value(&error).expect("AppError serializes");
+            assert_eq!(
+                wire["details"]["os_kind"],
+                serde_json::json!("TargetPathNotUtf8")
+            );
+            assert_eq!(wire["params"], serde_json::json!({}));
+            assert!(
+                !wire.to_string().contains('\u{fffd}'),
+                "no broken path bytes on the wire: {wire}"
+            );
+            let details = error.details.expect("the refusal carries details");
+            assert_eq!(details.os_code, None);
+            assert_eq!(
+                details.os_message.as_deref(),
+                Some(
+                    "a built target path is not valid UTF-8 — the stored \
+                     project path and the file name are UTF-8 by construction"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn admit_repo_root_returns_the_canonical_pick_and_its_repository_root() {
+        use std::fs;
+        let temp = tempfile::tempdir().expect("a temp directory");
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(repo.join(".git")).expect("the .git fixture");
+        let subfolder = repo.join("packages").join("inner");
+        fs::create_dir_all(&subfolder).expect("the subfolder fixture");
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("the mock app builds");
+        app.manage(crate::session_paths::SessionPaths::new());
+        let picked =
+            eunomia_fs::paths::canonicalize(&subfolder).expect("the fixture canonicalizes");
+        crate::session_paths::remember_pick(app.handle(), picked.clone())
+            .expect("the pick is remembered");
+        let admission = tauri::async_runtime::block_on(admit_repo_root(
+            app.handle(),
+            &subfolder.display().to_string(),
+        ))
+        .expect("the picked subfolder is admitted");
+        assert_eq!(admission.picked, picked);
+        assert_eq!(
+            admission.root,
+            eunomia_fs::paths::canonicalize(&repo).expect("the root canonicalizes"),
+            "the walk resolves the nearest repository root, not the pick"
+        );
+        // Windows teardown rule: the app's managed state drops first.
+        drop(app);
+        drop(temp);
+    }
+
+    #[test]
+    fn admit_repo_root_maps_a_folder_outside_any_repository_to_e_not_a_repo() {
+        use std::fs;
+        let temp = tempfile::tempdir().expect("a temp directory");
+        let plain = temp.path().join("plain");
+        fs::create_dir_all(&plain).expect("the plain folder fixture");
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("the mock app builds");
+        app.manage(crate::session_paths::SessionPaths::new());
+        let picked = eunomia_fs::paths::canonicalize(&plain).expect("the fixture canonicalizes");
+        crate::session_paths::remember_pick(app.handle(), picked.clone())
+            .expect("the pick is remembered");
+        let error = tauri::async_runtime::block_on(admit_repo_root(
+            app.handle(),
+            &plain.display().to_string(),
+        ))
+        .expect_err("a folder outside any repository is not admitted");
+        assert_eq!(error.code, ErrorCode::NotARepo);
+        assert_eq!(
+            error.params.get("path").map(String::as_str),
+            picked.to_str(),
+            "the refused path is the canonical pick"
+        );
+        assert!(error.details.is_none());
+        // Windows teardown rule: the app's managed state drops first.
+        drop(app);
+        drop(temp);
     }
 }

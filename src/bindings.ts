@@ -320,8 +320,9 @@ export const commands = {
 	 *  while a sync holds `sync_running`, the answer is the typed
 	 *  `E_SYNC_RUNNING` refusal before anything else runs (see
 	 *  [`reject_during_sync`]); with the flag down, the SEC-003 gate —
-	 *  [`session_paths::validate_ui_path`], the T-073/D-100 boundary —
-	 *  is the first per-input act: a path that neither canonicalizes
+	 *  [`crate::app_support::admit_repo_root`]'s first half (the T-073/
+	 *  D-100 boundary, [`session_paths::validate_ui_path`]) — is the
+	 *  first per-input act: a path that neither canonicalizes
 	 *  onto a registered project nor onto a folder picked in this
 	 *  session is rejected with `E_VALIDATION` before anything else
 	 *  runs (a foreign folder never reaches the `.git` check, the

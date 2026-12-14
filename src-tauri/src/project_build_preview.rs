@@ -41,8 +41,9 @@
 //! - the target path — §9.4 phase 1 step 2's spelling
 //!   (`<root>/<base_name>` or `<root>/<STEM>.project.md`), the same
 //!   join [`eunomia_core::content_build`] spells for the sync, as
-//!   TEXT through phase 0's single spelling
-//!   ([`crate::sync::phase0::target_path_text`]).
+//!   TEXT through the single class-only spelling
+//!   ([`crate::app_support::path_text_or_fallback`] over
+//!   [`eunomia_fs::paths::path_text`]).
 //!
 //! The answer is byte-identical with the sync's own build by
 //! construction: every seam above is the one the pipeline calls
@@ -78,11 +79,10 @@ use eunomia_core::body::build_body;
 use eunomia_core::content_build::build_one;
 use eunomia_store::build_snapshot::read as read_build_snapshot;
 
-use crate::app_support::{bounded_echo, managed_db, rejected_field};
+use crate::app_support::{bounded_echo, managed_db, path_text_or_fallback, rejected_field};
 use crate::errors::AppError;
 use crate::logging;
 use crate::store_errors::build_snapshot_to_app_error;
-use crate::sync::phase0::target_path_text;
 
 /// The `project_build_preview` answer (§7.10, MAIN-033): where the
 /// next sync would write, and the managed content it would lay down
@@ -182,9 +182,8 @@ async fn project_build_preview_impl<R: Runtime>(
                 .expect("the project was found in the snapshot's own project list");
             let built = build_one(project, body);
             // The target path — the same §9.4 phase-1-step-2 join the
-            // sync's build spells, through phase 0's single TEXT
-            // spelling of it.
-            let target_path = target_path_text(&built.target_path)?;
+            // sync's build spells, through the shared TEXT spelling.
+            let target_path = path_text_or_fallback(&built.target_path)?;
             Ok(BuildPreview {
                 target_path,
                 text: built.managed,

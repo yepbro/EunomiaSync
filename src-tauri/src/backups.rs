@@ -476,15 +476,17 @@ where
     // `FilePath::into_path()` path whose text is not valid UTF-8 — is
     // refused BEFORE anything is written, so no file lands at a
     // location the answer could only misname (`display()` would
-    // silently replace the offending bytes).
-    let Some(path_text) = destination.to_str() else {
-        return Err(crate::app_support::rejected_field(
+    // silently replace the offending bytes). The strict text read is
+    // the shared `eunomia_fs::paths::path_text` spelling; the
+    // refusal keeps the export's own E_VALIDATION sentence (T-648/D-642).
+    let path_text = eunomia_fs::paths::path_text(&destination).map_err(|error| {
+        crate::app_support::rejected_field(
             "path",
-            &destination.to_string_lossy(),
+            error.path(),
             "the chosen save path contains a name that is not valid UTF-8: the \
              export cannot answer it (rename the folder or pick another location)",
-        ));
-    };
+        )
+    })?;
 
     // The §9.5 write, STREAMING (T-650/D-621): the copy streams
     // in chunks into the staging file beside the destination
@@ -523,7 +525,7 @@ where
         &record.sha256,
     )
     .map_err(|error| atomic_write_refusal(&record.id, &destination, &error))?;
-    Ok(Some(path_text.to_owned()))
+    Ok(Some(path_text))
 }
 
 /// The production save-dialog seam: the dialog plugin's Rust-side API

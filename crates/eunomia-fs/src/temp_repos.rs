@@ -54,7 +54,7 @@ use std::path::PathBuf;
 
 use tempfile::TempDir;
 
-use crate::paths::{canonicalize, path_key};
+use crate::paths::{canonicalize, repo_identity};
 
 /// Maps the fixture's canonicalization refusal onto the plain
 /// [`io::Error`] the fixture's own signature returns: the OS kind for
@@ -66,6 +66,13 @@ fn fixture_canonicalize_error(error: crate::paths::CanonicalizeError) -> io::Err
         .io_error()
         .map_or(io::ErrorKind::Other, io::Error::kind);
     io::Error::new(kind, error.to_string())
+}
+
+/// Maps the identity's path-text refusal onto the fixture's plain
+/// [`io::Error`] (unreachable here — the labels are validated ASCII —
+/// but mapped honestly, never `unwrap`ped).
+fn fixture_path_text_error(error: crate::paths::PathTextError) -> io::Error {
+    io::Error::other(error.to_string())
 }
 
 /// One created repository root: its canonical path (DB-030, the
@@ -150,11 +157,13 @@ impl TempRepos {
             let repo = repos.group_dir.join(format!("repo-{index:04}"));
             write_minimal_git(&repo)?;
             let canonical = canonicalize(&repo).map_err(fixture_canonicalize_error)?;
-            // The key of the already-canonical form — the same value
+            // The key of the already-canonical form through the one
+            // `repo_identity` spelling — the same value
             // `canonical_path_key` would return, without a second
             // canonicalization pass.
-            let path_key =
-                path_key(&canonical).map_err(|error| io::Error::other(error.to_string()))?;
+            let (_, path_key) = repo_identity(&canonical)
+                .map_err(fixture_path_text_error)?
+                .into_parts();
             repos.roots.push(RepoRoot {
                 path: canonical,
                 path_key,

@@ -104066,3 +104066,272 @@ verification was re-run after the fixes: the translation-branch
 mutation still reddens the gone-parent and coalescing pins with the
 run's own shapes, and the memo mutation (dropping the `probed` map)
 reddens the new call-count assertion; restored, both green.
+
+### D-642 — T-648: the cross-duplication fold — one `eunomia_fs::paths::path_text` with one `os_kind`, one `repo_identity` for the canonical-root identity pair, one `admit_repo_root` preamble in `app_support`, and the already-landed `sync/phase2.rs` identity shims verified gone — 2026-12-14
+
+Source: the 2026-12-10 backend audit, part 6
+(`.opencode/review/2026-12-10-backend/part-6-cross-cutting.md`) rows
+11, 12 and 13; row 16 (journal skeleton) and rows 5/7/15/18 are the
+sibling tasks T-638/T-597/T-625/T-643. The card's anchors predate the
+T-593/D-565 split (`sync/` folder, `app_support.rs`), the
+T-620/D-608 paths split (four concern modules, `canonicalize_raw` at
+the crate root) and T-635/D-624; all sites were re-located on base
+`274ca87` before planning (rule 2).
+
+Fresh inventory at base `274ca87` (production files: `*_tests.rs`
+and `tests/` excluded, `cfg(test)` regions inside mixed files kept):
+
+- The three path-text spellings coexist as the audit saw them:
+  `display().to_string()` 27 production sites (244 including tests),
+  `to_string_lossy()` 85 (178), `.to_str()` 47 (114). The counts
+  drifted; the lossy/display spellings are not this task's targets —
+  they are the D-086 diagnostic spelling and the display-echo paths
+  (rule 8 keeps them lossy by design). The strict `Path -> Result<String,
+_>` conversions are the duplication row 11 names.
+- Row 11's four "strict path text or class-only refusal" sites on
+  this HEAD: `sync/phase0.rs` `target_path_text` (used by phase 0's
+  record inputs, `project_build_preview`, `project_target_path`),
+  `sync/phase2.rs` `path_text` (the backup record's `source_path`),
+  `project_relink.rs`'s inline `root.to_str()` (the same inline
+  conversion sits in `project_register.rs`'s `ProjectFields::derive` —
+  the audit's old `commands.rs:4098-4099` region, now split out),
+  and `project_register.rs`'s `rejected_non_utf8_path` (the wire
+  refusal, the audit's old `commands.rs:4379-4386`). The two phase
+  helpers were byte-identical except the `os_kind` label
+  (`TargetPathNotUtf8` vs `ResolvedPathNotUtf8`); `backups.rs`'s
+  dialog-boundary `destination.to_str()` is the same strict shape
+  with its own `E_VALIDATION` sentence.
+- Row 12's five `canonicalize` + `path_key` sites on this HEAD:
+  `session_paths::validate_ui_path` (canonicalizes the UI input, keys
+  the canonical form for `find_by_path_key`), `scan.rs`'s scan-commit
+  gate 3 (canonicalizes the admitted set, keys each canonical form
+  for dedup), `project_relink.rs` (root identity: path text + key),
+  `project_register::ProjectFields::derive` (root identity: path text
+  - key), and `crates/eunomia-fs/src/temp_repos.rs` (canonicalizes
+    each fixture root, keys the canonical form). `canonical_path_key`
+    is still compiled only for tests/fixtures (T-609/D-588).
+- Row 13's admission preamble is duplicated in
+  `commands.rs` `project_add_manual_impl` and `project_relink.rs`
+  `project_relink_impl`: SEC-003 `validate_ui_path` →
+  `find_git_root` on the blocking pool → `join_failure_to_app_error`
+  → `repo_lookup_failed`.
+- The folded triage item asks to delete the identity shims
+  `core_scheme`/`core_base_name` in `sync/phase2.rs`. They are
+  already gone at this base: T-635/D-624 (commit `fa53830`) removed
+  the stopgap store-to-core mapping together with the projects-table
+  re-read, and `grep 'fn core_scheme\|fn core_base_name'
+src-tauri/src/sync/phase2.rs` answers 0. Resolved by landing; no
+  code edit is owed. (Two unrelated same-named test helpers remain in
+  `project_update_tests.rs` and the store's `tests/backup_retention.rs`
+  — outside this task.)
+
+Readings, fixed before any code (rule 1):
+
+1. **`path_text` and `PathTextError` live in
+   `eunomia_fs::paths::identity`, re-exported from `paths`.** The
+   D-086 UTF-8 gate is the identity concern's rule; the four concern
+   modules keep the T-620 shape. `PathTextError` mirrors the
+   `PathKeyError` house shape: a class-only fact about the text (no
+   OS code, no source), carrying the LOSSY path spelling for
+   diagnostics and the boundary refusal echo only — never a stored
+   value. `path_text` returns the path's UTF-8 text verbatim (`to_str`
+   - copy); any other path is `PathTextError`. `canonicalize`'s
+     output gate and `path_key` keep their borrowed `to_str()` checks:
+     they ask the same validity question without owning a path copy, so
+     routing them through `path_text` would add an allocation to every
+     successful canonicalization and every scan classification for no
+     consolidation gain (the owned-text conversion is what was
+     duplicated across the shell; those two are borrow gates).
+2. **One surviving `os_kind` label: `TargetPathNotUtf8`; one fixed
+   class-only sentence.** `TargetPathNotUtf8` is the labelled refusal
+   with the wider consumer base (phase 0's record join, the preview
+   and target-path reads; `logging.rs` and D-406 already name it),
+   so it survives and `ResolvedPathNotUtf8` is retired. The sentence
+   stays the phase-0 literal, byte for byte: "a built target path is
+   not valid UTF-8 — the stored project path and the file name are
+   UTF-8 by construction". The shell mapping lives ONCE in
+   `app_support::path_text_or_fallback` (a `d037_fallback` call with
+   empty params and no path bytes — SEC-008's class-only rule); phase
+   0, phase 2, the preview and the target-path read call it. The two
+   refusal envelope families stay distinct by design: the broken
+   invariant on stored/derived paths is the typed `E_DB_LOCKED`
+   class-only fallback, while a boundary/identity path is
+   `rejected_non_utf8_path`'s `E_VALIDATION` with the lossy echo.
+   `backups.rs`'s dialog destination uses `path_text` with its own
+   existing `E_VALIDATION` sentence unchanged (its save-path refusal
+   is not the project path's encoding envelope).
+3. **`repo_identity(root)` is pure over an already-canonical root and
+   returns both strings.** `eunomia_fs::paths::RepoIdentity { path,
+path_key }` + `repo_identity(root: &Path) -> Result<RepoIdentity,
+PathTextError>` (in `identity`, re-exported from `paths`):
+   `path_text` once and the key from that same text via
+   `path_key_with_rule` — no second `to_str` pass. It replaces the
+   hand composition at the five row-12 sites. `canonical_path_key`
+   stays the test/fixture composition (T-609/D-588): un-gating it
+   would not fit the sites — three need the canonical `PathBuf` too
+   (session gate, scan commit, fixture roots), and two are documented
+   pure over an already-canonical root (`ProjectFields::derive`,
+   `project_relink`), where canonicalizing again would add OS I/O and
+   break `ProjectFields::derive`'s no-I/O contract and its synthetic
+   path tests. `canonicalize` remains the separate primitive where
+   the canonical `PathBuf` is the value; `repo_identity` is the one
+   identity-pair spelling.
+4. **`admit_repo_root` returns the canonical pick beside the root.**
+   In `app_support`, the audit's `-> Result<PathBuf, AppError>`
+   sketch would lose the canonical `picked` path that
+   `project_add_manual` compares against `root` for the PRJ-003
+   repository-root offer (subfolder detection); returning a
+   `RepoAdmission { picked, root }` keeps the offer semantics with
+   one SEC-003 gate and one blocking walk. `project_relink` consumes
+   the root alone. The SYS-005 `reject_during_sync` gate stays at
+   each command's top (it precedes SEC-003 and is the command's own
+   first act); the helper owns the SEC-003 → git-root → join-failure
+   → root-lookup preamble. `app_support` gains reciprocal edges to
+   `session_paths` and `project_register` (both already import
+   `app_support`), the D-591 precedent for support-layer edges.
+5. **No wire behavior drift beyond the retired duplicate label.**
+   Phase 0's envelope, the two read commands' envelopes, the
+   relink/add validation envelopes and the dialog's save-path
+   envelope keep their codes, params, messages and lossy spellings
+   byte-identical. Phase 2's refusal changes only its internal
+   `os_kind`/message to the surviving single pair (its broken-
+   invariant path is unreachable through the product flow; the pin
+   moves to the shared helper's wire test). Row 16 (journal skeleton)
+   and the lossy/display spellings are out of scope.
+
+Outcome (what landed):
+
+- **`eunomia_fs::paths::path_text` / `PathTextError`** (in
+  `paths/identity.rs`, re-exported from `paths`): the one strict
+  `Path -> Result<String, PathTextError>` conversion; the error
+  mirrors `PathKeyError`'s class-only shape (lossy path echo,
+  `path()`/`into_path()`, no OS source). `canonicalize` and
+  `path_key` keep their borrowed `to_str()` gates per reading 1.
+- **`eunomia_fs::paths::repo_identity` / `RepoIdentity`**: the pure
+  identity pair (`path`, `path_key`) from one `path_text` pass,
+  adopted at the five row-12 sites (`session_paths::validate_ui_path`
+  key, `scan.rs` gate-3 key, `project_relink` root identity,
+  `ProjectFields::derive` root identity, `temp_repos` fixture key).
+  `canonical_path_key` stays the test/fixture seam; its doc now points
+  production at `repo_identity`.
+- **One class-only path-text refusal**:
+  `app_support::path_text_or_fallback` returns the strict text or the
+  `E_DB_LOCKED` `d037_fallback` with `os_kind = TargetPathNotUtf8`
+  and the verbatim phase-0 sentence; phase 0's `target_path_text` and
+  phase 2's `path_text` helpers are deleted, and phase 0,
+  `project_build_preview`, `project_target_path` and phase 2 call the
+  one mapper. `ResolvedPathNotUtf8` is retired. `backups.rs`'s dialog
+  destination and `ProjectFields::derive`/`project_relink` route their
+  strict conversions through `path_text`/`repo_identity` with their
+  existing `E_VALIDATION` envelopes unchanged.
+- **`app_support::admit_repo_root` / `RepoAdmission`**: the SEC-003 →
+  blocking `.git` walk → join-failure → root-lookup preamble once;
+  `project_add_manual_impl` destructures `{ picked, root }` for the
+  PRJ-003 offer, `project_relink_impl` consumes `.root`. The SYS-005
+  `reject_during_sync` gate stays each command's own first act.
+- **Identity shims**: already gone at base (T-635/D-624, commit
+  `fa53830`); `grep 'fn core_scheme\|fn core_base_name'` over both
+  phase files answers 0 — verified, no edit owed.
+- **`src/bindings.ts`**: regenerated by the D-579 export test after
+  the `project_add_manual` doc comment re-pointed at
+  `admit_repo_root`; doc-comment text only (one hunk), the first run
+  reddened by design, the second green (the D-565/D-591 precedent).
+
+Grep oracles (final tree):
+
+- `fn path_text` in production: 1 (`crates/eunomia-fs/src/paths/identity.rs`);
+  the shell mapper is `fn path_text_or_fallback` (1, `app_support.rs`).
+- `fn repo_identity`: 1 (production definition); `repo_identity(` at
+  exactly the 5 production call sites above.
+- `fn admit_repo_root`: 1 (production definition in `app_support.rs`);
+  its preamble appears nowhere else (`grep validate_ui_path` in
+  `commands.rs`/`project_relink.rs` production → 0; `find_git_root`
+  in those two files → only the doc link in `app_support.rs`/the
+  helper).
+- `fn target_path_text` / `fn core_scheme` / `fn core_base_name`:
+  0 in `sync/phase0.rs` and `sync/phase2.rs`.
+- `"TargetPathNotUtf8"` in production: 1 (`app_support.rs:199`);
+  `"ResolvedPathNotUtf8"` in production: 0 (also pinned structurally
+  by `errors_tests::the_path_text_refusal_os_kind_has_one_spelling_in_the_workspace`).
+- Strict conversion sites: `to_str()` in `project_relink.rs`,
+  `project_register.rs`, `sync/phase0.rs`, `sync/phase2.rs`,
+  `backups.rs` → 0.
+
+Mutation evidence (rule 4; each mutation applied, its pin reddened,
+then the exact original restored and re-run green):
+
+- **M1** — `path_text` returns `to_string_lossy()` (accepts non-UTF-8):
+  `path_text_returns_valid_utf8_verbatim_and_refuses_non_utf8` FAILED
+  (exit 100 — "non-UTF-8 text must be refused"). Restored, PASS.
+- **M2** — `repo_identity` keys with `PathKeyRule::Windows` instead of
+  `platform_rule()`: `repo_identity_reads_the_text_and_key_from_one_canonical_root`
+  FAILED on Linux (exit 100 — key `/repo/myproject` vs
+  `/Repo/MyProject`). Restored, PASS.
+- **M3** — the surviving label changed to `ResolvedPathNotUtf8` in
+  `path_text_or_fallback`: both the app_support wire test (os_kind
+  mismatch) and the structural unity pin FAILED (exit 100).
+  Restored, both PASS.
+- **M4** — `admit_repo_root` returned the pick as the root
+  (`root: picked`): `admit_repo_root_returns_the_canonical_pick_and_its_repository_root`
+  FAILED (exit 100 — subfolder vs repository root). Restored, PASS.
+- **M5** — `ProjectFields::derive`'s `repo_identity` refusal echoes an
+  empty path: `a_non_utf8_root_is_refused_by_the_encoding_envelope`
+  FAILED (exit 100 — `Some("")` vs the lossy echo). Restored, PASS.
+
+Test disposition (the no-check-evasion audit): the two deleted
+phase-local helper tests (`target_path_text_is_verbatim_and_the_refusal_is_class_only`
+in `sync/phase0.rs` and `the_resolved_path_text_reads_or_refuses_class_only`
+in `sync/phase2.rs`) tested the two helpers this task folds away; their
+oracles migrate to the new homes — the fs `path_text` test pins valid
+verbatim (plus empty and 100k-char inputs) and the lossy-echo refusal,
+and the app_support wire test pins the serialized `E_DB_LOCKED`
+envelope (`TargetPathNotUtf8`, the fixed sentence, empty params, no
+broken bytes). New coverage: `repo_identity` pair/key/refusal, the
+`admit_repo_root` pair and E_NOT_A_REPO mapping, the non-UTF-8
+`ProjectFields::derive` refusal, and the structural one-label pin.
+No test was skipped, ignored, or loosened.
+
+Verification (exit-code gated, this worktree, CARGO_BUILD_JOBS=2):
+`cargo fmt --all -- --check` 0; `cargo clippy --workspace
+--all-targets -- -D warnings` 0; `cargo nextest run --no-fail-fast
+--test-threads=4` exit 0 — 2564 tests, 2564 passed, 0 skipped (the
+first run's one red was the D-579 export test regenerating the
+doc-only `src/bindings.ts`, green on the re-run); `cargo test --doc
+--workspace` 0; `cargo deny check` 0 (no new ignores); `pnpm run
+format:check` 0.
+
+**Review round 1 (zai-coding-plan/glm-5.3#max; report
+`/tmp/opencode/t-648/review-r1-report.md`): APPROVE — 0×P0/P1/P2,
+one P3.** The reviewer verified every acceptance grep, the per-site
+strict/lossy readings, the wire-text preservation and SEC-008
+class-only envelope, `repo_identity` purity and canonical inputs, the
+`RepoAdmission { picked, root }` offer preservation, the identity-shims
+resolved-by-landing claim against history (`fa53830`), frozen zones
+untouched, the four test-audit checks (pass; the two deleted phase
+helper tests' oracles demonstrably migrated), D-642's claims and the
+single English commit. One P3 accepted and fixed: `repo_lookup_failed`'s
+doc in `project_register.rs` carried stale line anchors
+(`scan.rs:1084`/`scan.rs:1122`/`project_relink.rs:183`, already
+approximate at base); replaced with symbol-based anchors (the scan
+commit's gate-3 canonicalization and gate-4 root walk, the relink's
+shared admission walk). Doc-comment-only fix: no test pin to mutate;
+`cargo fmt --all -- --check` green and the amended commit `b16cd7a`
+re-reviewed in round 2.
+
+**Review round 2 (opencode-go/hy4-flash; report
+`/tmp/opencode/t-648/review-r2-report.md`): APPROVE — no findings at
+any severity (0×P0/P1/P2/P3).** The reviewer re-verified the round-1
+amendment (`git diff 892ec5c..b16cd7a` = the single 3-line doc hunk),
+all helper-unity greps on HEAD, wire texts/SEC-008, `repo_identity`
+purity/canonical callers, `admit_repo_root` shape and offer semantics,
+identity shims, frozen zones, the mandatory four-check test audit and
+D-642's accuracy; the review phase ends here (two rounds on two
+different models, no third).
+
+Post-review check chain re-run on the final tree (exit-code gated,
+CARGO_BUILD_JOBS=2): `cargo fmt --all -- --check` 0; `cargo clippy
+--workspace --all-targets -- -D warnings` 0; `cargo nextest run
+--no-fail-fast --test-threads=4` exit 0 — 2564 tests, 2564 passed, 0
+skipped; `cargo test --doc --workspace` 0; `cargo deny check` 0;
+`pnpm run format:check` 0. The review rounds produced one doc-only
+amend; the commit stands single with `(T-648)` in its subject.

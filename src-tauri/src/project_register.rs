@@ -87,12 +87,13 @@ impl ProjectFields {
         // validator, the D-151 NUL addendum's seam).
         let description = eunomia_core::project_validators::validate_description("")
             .map_err(|source| rejected_field("description", "", &source.to_string()))?;
-        let path_key = eunomia_fs::paths::path_key(root)
-            .map_err(|source| rejected_non_utf8_path(source.path()))?;
-        let path = root
-            .to_str()
-            .map(str::to_owned)
-            .ok_or_else(|| rejected_non_utf8_path(&root.to_string_lossy()))?;
+        // The root's identity pair (verbatim UTF-8 text + DB-030 key)
+        // comes from the one `repo_identity` spelling; a non-UTF-8
+        // root refuses here with the shared encoding envelope before
+        // any row is shaped.
+        let (path, path_key) = eunomia_fs::paths::repo_identity(root)
+            .map_err(|source| rejected_non_utf8_path(source.path()))?
+            .into_parts();
         Ok(Self {
             name,
             label,
@@ -392,9 +393,9 @@ pub(crate) fn rejected_non_utf8_path(path: &str) -> AppError {
 /// same two ways: the manual add's walk (PRJ-003,
 /// [`project_add_manual_impl`], `commands.rs`), the scan
 /// commit's canonicalization and root checks (T-077/D-179,
-/// `scan_commit_impl`, `scan.rs:1084` and `scan.rs:1122`), and the
-/// relink's Locate probe (D-09, `project_relink_impl`,
-/// `project_relink.rs:183`).
+/// `scan_commit_impl`, its gate-3 canonicalization and gate-4 root
+/// walk), and the relink's Locate probe (D-09, `project_relink_impl`,
+/// its shared admission walk).
 pub(crate) fn repo_lookup_failed(source: &NotARepoError) -> AppError {
     let code = match source {
         NotARepoError::NoGitEntry { .. } => ErrorCode::NotARepo,
@@ -672,6 +673,34 @@ mod tests {
             fields.path, "/home/user/eunomia-repo",
             "the stored path is verbatim"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_root_is_refused_by_the_encoding_envelope() {
+        // T-648/D-642: the root identity comes from the shared
+        // `repo_identity` spelling, so a non-UTF-8 root refuses with the
+        // shared encoding envelope — field path, lossy echo value, the
+        // UTF-8 reason, no OS details — before any row is shaped.
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let root = Path::new(OsStr::from_bytes(b"/home/user/repo\xff"));
+        let error = ProjectFields::derive(root).expect_err("a non-UTF-8 root must be refused");
+        assert_eq!(error.code, ErrorCode::Validation);
+        assert_eq!(error.message_key, "errors.validation");
+        assert_eq!(error.params.get("field").map(String::as_str), Some("path"));
+        assert_eq!(
+            error.params.get("value").map(String::as_str),
+            Some("/home/user/repo\u{fffd}")
+        );
+        assert!(
+            error
+                .params
+                .get("reason")
+                .is_some_and(|reason| reason.contains("UTF-8")),
+            "the reason names the encoding: {error:?}"
+        );
+        assert!(error.details.is_none());
     }
 
     #[test]
