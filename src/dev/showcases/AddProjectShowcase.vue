@@ -5,7 +5,7 @@
 // picks a fresh mock path (the mock's dialogPickFolder suffixes the
 // store size), so the happy add repeats, and the mock answers the
 // archived-restore arm when its pick names an archived row. The
-// filesystem arms — repo_root_offered and E_NOT_A_REPO — need a
+// filesystem arms — repoRootOffered and E_NOT_A_REPO — need a
 // filesystem the mock does not model (its documented limits), so they
 // stay the spec tests', synthesized at the facade seam. The
 // duplicate arm needs a FIXED pick, which the gallery's fresh-path

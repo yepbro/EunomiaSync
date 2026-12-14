@@ -103139,3 +103139,207 @@ assignment to throw after the originalT capture still runs the
 `finally` and leaves both globals untouched — verified, then
 restored). The amended commit remains the single task commit; the
 review phase is complete after two rounds on two different models.
+
+### D-637 — CI 49378217874 service fix: the T-638 structural pins' home keys normalize to the pins' `/` spelling (Windows `Path::display` renders `\`), and the S1 e2e root-offer stub answers T-632's tagged-union wire shape — 2026-12-14
+
+Problem (CI run 49378217874, push `7d46ab7..d6d0bec`, ten task
+commits; branch `cifix-49378217874`, service commit outside the task
+window per the owner's 2026-12-14 ruling): the run is RED in two real
+places, plus runner noise. Real class 1 — `test-matrix
+(windows-latest)`, "Rust tests", 1224 passed / 3 failed: T-638's
+structural source-scanning pins
+`journal::tests::the_entry_skeleton_has_one_home_per_shape`
+(panicked at journal.rs:405 — pre-fix line numbers throughout this
+entry are the run's panic locations),
+`session_state::tests::the_cancel_slot_machinery_is_spelled_once_and_the_types_stay_separate`
+(panicked at session_state.rs:555, the sync_slot assert — the
+scan_lease/sync_lease asserts after it were never reached) and
+`throttle::tests::the_budgets_stay_their_own_d202_constants`
+(panicked at throttle.rs:203), all green on Linux and on the ubuntu
+legs. Real
+class 2 — the e2e job, one failed test: `s1-add-project.spec.ts:165`
+"the repository-root offer: cancelling adds nothing, confirming adds
+the root (S1 alt)", `expect(offer).toBeVisible()` timed out with
+"element(s) not found". Infra noise (NOT fixed, by the brief's
+ruling): the macOS legs — build macos-15 + macos-15-intel, package
+macos-15, test-matrix macos-15 — all failed with "log not found" and
+no failed steps while the same code built and tested green on the
+macos-15-intel package and test-matrix legs; the test job's roll-up
+gate printed `MATRIX_RESULT: abandoned`. Recorded as runner
+infrastructure noise, to be verified as gone by the next green run.
+
+Class 1, verified mechanism (rule 2, from the run's own panics plus
+the pin sources): the three pins key their found maps by
+`relative.display().to_string()` after `file.strip_prefix(manifest_src)`
+(journal.rs:396, session_state.rs:522-525, throttle.rs:183-194 at the
+pre-fix HEAD) and compare against forward-slash string spellings —
+`Path::display` renders the component separator as the platform's:
+`/` on Unix, `\` on Windows. The run's panics prove it is the WHOLE
+defect: every count agreed (`left` and `right` carried identical
+per-home counts — journal 1/2/2/1, session_state 1, throttle 1), only
+the keys differed (`"sync\\phase4.rs"` vs `"sync/phase4.rs"`,
+`"sync\\state.rs"` vs `"sync/state.rs"`, `["sync\\progress.rs"]` vs
+`["sync/progress.rs"]`). That rules out the other two hypotheses: CRLF
+cannot be the cause (`strip_comments` has folded `\r\n` to `\n` since
+the D-229 round-1 fix, CI 46170697061, with its own CRLF-twin fixture
+tests), and the manifest-dir walk resolved correctly (strip_prefix
+succeeded — the keys are relative, the app-layer filter worked; a
+misresolved walk would have produced empty maps or full paths).
+
+Solution, class 1: two shared helpers in config_tests.rs, beside
+`joined_needle` — `forward_slash_key(&str) -> String`, rendering the
+display string with every `\` mapped to `/` (the same idiom and
+reasoning the module's own `capability_files` walk already uses for
+its repo-relative keys), and `relative_source_key(&Path) -> String`
+(the review round's P3-3 refactor), the one spelling of a walked
+source's home key that all four call sites go through (journal.rs,
+session_state.rs, throttle.rs ×2 — the throttle pair share one `home`
+closure): strip_prefix's result, displayed and folded. One builder,
+pinned by the pipeline replay test, instead of four hand-spelled
+folds. The oracle is NOT
+weakened: the needles, the comment-stripped scanning, the counts and
+the expected maps are untouched — the found key is the same string on
+Linux (the fold is a no-op on a `/`-spelled key) and the pinned
+`/`-spelling on Windows, so a new hand-spelled skeleton, a moved home
+or a deleted spelling reddens exactly as before, on both platforms.
+The D-274 "compare as `PathBuf`s" rule stays the other house idiom —
+the T-633/T-591 unity pins and store_errors/ipc pins need no change.
+
+Falsifiability, class 1 (rule 4, no Windows machine): two synthetic
+unit tests in config_tests.rs feed Windows-style input through the
+exact code path the pins use. `a_windows_separator_source_key_
+normalizes_to_the_pins_spelling` feeds the key shapes the run's panics
+printed (`sync\phase4.rs`, `sync\run.rs`, `sync\state.rs`,
+`sync\progress.rs`, a multi-segment `deeply\nested\source.rs`, plus
+the single-component keys that passed) through the shared builder.
+`the_pin_key_pipeline_normalizes_a_windows_shaped_
+relative_path` calls the pins' own key builder (`relative_source_key`)
+over the `strip_prefix` result of a backslash-joined walked path: on
+Linux `join("sync\\state.rs")` appends one component whose display is
+verbatim `sync\state.rs` (the exact intermediate the Windows leg's
+two-component path produces), and on Windows the same input parses as
+two components rendering the same string, so the replay is meaningful
+on both. Verified by mutation (re-run after the review's P3-3
+refactor): with `forward_slash_key` reverted to the pre-fix identity,
+BOTH tests go red with the run's own panic shapes — the table test on
+`left: "sync\\phase4.rs"` / `right: "sync/phase4.rs"`, the pipeline
+test on `left: "sync\\state.rs"` / `right: "sync/state.rs"`; with the
+fix, both green. The three repaired pins stay green on Linux.
+
+Audit of the other source-scanning pins for the same class (the
+brief's sweep): every other walker consumer is platform-safe by
+construction and untouched — errors_tests.rs's four pins and
+store_errors_tests.rs compare as `PathBuf`s (the D-274 rule their
+assert messages record); sidecar.rs keys by bare `file_name()`
+(no separator); layering_tests.rs matches `components()` windows
+(`under_crate_src`); config_tests.rs's own exemptions use
+`Path::ends_with`, which matches whole components and is
+separator-agnostic (the forward-slash literals parse into components
+on both platforms); updater_tests.rs uses `display()` only in failure
+messages, never as an oracle. The maps OBSERVED green on Windows this
+run are the single-component-keyed ones — session_state's
+set_if_empty/clear_store/scan_slot and throttle's scan_budget (no
+separator to disagree about); session_state's scan_lease and
+sync_lease asserts sit AFTER the panicking sync_slot assert and were
+never reached (sync_lease expects the multi-component
+`sync/state.rs` and would have reddened identically). The
+multi-component expectations (sync/state.rs, sync/
+progress.rs, sync/phase4.rs, sync/run.rs) are exactly the red ones.
+No other latent defect found; nothing else changed.
+
+Class 2, verified mechanism: T-632 (`5a2d6fa`, D-627 readings W3/W4)
+replaced `project_add_manual`'s string-outcome-plus-Options answer
+with the internally tagged `ProjectAddResult` — tag `outcome`,
+camelCase members (`added`, `repoRootOffered`, `duplicateActive`,
+`archivedDuplicate`), each variant carrying only its own payload
+(bindings.ts:3352: `{ outcome: "repoRootOffered"; offered_root:
+string }`). The flow's switch (useAddProjectFlow.ts:172) matches
+`'repoRootOffered'`; an unknown outcome hits the exhaustive default
+arm and THROWS (useAddProjectFlow.ts:201-210) — the store's
+mapper-throw posture, so a drifted answer can never end the flow
+silently. The e2e seam stub `stubAddManualRootOffer`
+(e2e/project-flow-seam.ts:101-108 pre-fix) still answered the retired
+shape — `outcome: 'repo_root_offered'` with the now-unrepresentable
+`project: null` / `existing: null` arms — so the unflagged attempt
+threw in the default arm, `rootOffer.show()` never ran, and the offer
+dialog never appeared. T-632's diff touched 34 files, none under
+`e2e/`: the camelCase sweep updated the mock, the unit specs
+(AddProjectFlow.spec.ts, useShortcuts.spec.ts) and the flow, and
+missed the page-side seam helper — the previous CI batch (49257622163,
+push ending `7d46ab7`, before T-632) was e2e-green, which dates the
+regression to exactly this commit.
+
+Side of the fault, class 2: the TEST side. The wire contract is the
+specta-generated bindings (the D-627 W1-W5 pin set: "everything else
+on the wire is byte-identical"), the Rust command, the mock and the
+frontend flow all already speak the tagged union; only the stub's
+hand-written answer literal was stale. The fix updates the stub to
+answer `{ outcome: 'repoRootOffered', offered_root: root }` and
+records the shape in its doc comment (rule 11). The sibling stubs are
+verified consistent and untouched: the error-envelope stubs
+(`stubAddManualNotARepo`, `stubPickUnreadable`) reject with the
+unchanged §7.10 envelope (D-627: byte-identical), and
+`stubAddManualWriteWarning` reads `outcome === 'added'` (unchanged
+member) and sets `write_access_warning` (the AddedProject field,
+still snake_case per bindings) — both their specs stayed green this
+run and locally.
+
+Falsifiability, class 2: reproduced locally BEFORE the fix — the spec
+failed at s1-add-project.spec.ts:180 with the run's exact error
+(element(s) not found, dialog 'Add the repository root?'); after the
+fix the whole spec file is green (7/7) and the full e2e suite is
+green (154 passed, chromium+webkit). The CI red run is the
+mutation evidence for the old shape: a stub answering a retired wire
+spelling must redden the spec (and does — through the flow's
+unknown-outcome throw, not a silent pass).
+
+Verification (branch `cifix-49378217874`, all synchronous,
+CARGO_BUILD_JOBS=2): `cargo fmt --all --check` green; `cargo clippy
+--workspace --all-targets -- -D warnings` green; `cargo nextest run
+--no-fail-fast --test-threads=4` run FROM THE REPO ROOT (the
+full-workspace form) green — 2547 tests run, 2547 passed, including
+the two new synthetic tests and the three repaired pins; `cargo test
+--doc --workspace` green; `cargo deny check` green; `pnpm run
+format:check` green; `pnpm run test` (vitest) green (3043/3043);
+`pnpm exec playwright test` — after the review fixes, 153/154 with
+the one failure being the matrix-scroll-perf fps measurement under
+full-suite CPU contention (the spec's own T-222 sensitivity record),
+re-run in isolation: 54.1 fps, green; before the review fixes the
+same full suite was 154/154 — the s1-add-project spec (the change's
+surface) passed in every run. The Windows and macOS legs
+themselves are verified only by the next CI run — the final authority
+for any platform fix (the D-229 precedent's own posture); the macOS
+legs are expected green as infra noise clears, the windows-latest leg
+is expected green from the key normalization. (Correction, review
+P2-1: the pre-amend record here claimed the package-scoped 1265-test
+run from `src-tauri/` as the workspace chain's nextest result —
+1265 is the eunomia-sync package alone; the count above is the true
+workspace run. The reviewer also caught that the session_state
+pin's scan_lease map was never reached on Windows — its assert sat
+after the panicking sync_slot assert — which this entry's audit
+paragraph now records.)
+
+Review: round 1 on `opencode-go/deepseek-v4.1-flash`, report
+`.opencode/review/cifix-49378217874-r1-report.md` — APPROVE-WITH-
+FIXES, 0×P0/P1, 1×P2, 3×P3, all four taken: P2-1 (the false
+nextest count above, corrected with a re-run from the repo root),
+P3-1 (pre-fix panic lines relabeled, the scan_lease never-reached
+correction, the helper doc's "above"→"below" direction fix, and the
+per-test mutation shapes), P3-2 (the retired `repo_root_offered`
+spelling swept from the stale comments: project-flow-seam.ts's
+module header, s1-add-project.spec.ts's two comments, and
+AddProjectShowcase.vue), P3-3 (the `relative_source_key` refactor —
+the pins' four key sites and the pipeline test now share one builder
+— plus the multi-segment and empty-string boundary cases in the
+table test). The mutation verification was re-run after the refactor:
+identity → both synthetic tests red with their distinct panic shapes,
+fixed → green.
+
+Follow-up reported to the orchestrator (board card is the
+orchestrator's to create): the e2e seam stubs answer wire shapes as
+untyped literals inside `page.evaluate`, so a wire rename cannot
+redden them at compile time — this run needed a full e2e CI leg to
+find the drift. A follow-up could type the seam helpers' synthesized
+answers against the generated bindings types at the helper boundary
+(where TS can see them), making the next wire rename a typecheck
+failure instead.

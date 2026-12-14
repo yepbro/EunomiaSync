@@ -179,19 +179,19 @@ mod tests {
             let text =
                 std::fs::read_to_string(file).expect("a listed source file must be readable");
             let stripped = crate::config_tests::strip_comments(&text);
+            // D-637: the budget homes are normalized to the pins' `/`
+            // spelling — a Windows checkout's display string renders
+            // the same components with `\` (CI 49378217874).
+            let home = |file: &std::path::Path| {
+                file.strip_prefix(&manifest_src)
+                    .map(crate::config_tests::relative_source_key)
+                    .unwrap_or_else(|_| name.to_owned())
+            };
             if stripped.contains(scan_needle.as_str()) {
-                scan_budget.push(
-                    file.strip_prefix(&manifest_src)
-                        .map(|relative| relative.display().to_string())
-                        .unwrap_or_else(|_| name.to_owned()),
-                );
+                scan_budget.push(home(file));
             }
             if stripped.contains(sync_needle.as_str()) {
-                sync_budget.push(
-                    file.strip_prefix(&manifest_src)
-                        .map(|relative| relative.display().to_string())
-                        .unwrap_or_else(|_| name.to_owned()),
-                );
+                sync_budget.push(home(file));
             }
         }
         assert_eq!(

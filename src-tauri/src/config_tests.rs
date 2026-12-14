@@ -470,6 +470,39 @@ pub(crate) fn joined_needle(parts: &[&str]) -> String {
     parts.concat()
 }
 
+/// Renders a walked source's `Path::display` string in the structural
+/// pins' forward-slash spelling. The walked paths are built from
+/// `CARGO_MANIFEST_DIR` joins and `read_dir` entries, whose stored
+/// bytes carry the PLATFORM's separator (`\` on Windows, `/` on
+/// Unix) — `Path::display` prints those bytes verbatim — while the
+/// T-638 pins assert homes like `sync/run.rs` as string keys
+/// (D-637): CI run 49378217874's windows-latest leg reddened exactly
+/// there — the pins' found maps keyed `sync\phase4.rs` against the
+/// expected `sync/phase4.rs` with the counts in full agreement, only
+/// the separator spelling differed. The D-274 unity pins avoid the
+/// class by comparing as `PathBuf`s; these pins keep the
+/// human-readable relative spelling (their failure messages name
+/// homes like `sync/progress.rs`), so the spelling is pinned to `/`.
+/// The input is a repo-relative source path: ASCII, and `\` is always
+/// a component separator, never a byte of a workspace source's file
+/// name — the same idiom and the same reasoning as the capability
+/// walk's `.replace('\\', "/")` below in this module.
+pub(crate) fn forward_slash_key(relative_display: &str) -> String {
+    relative_display.replace('\\', "/")
+}
+
+/// One spelling of a walked source's home key: the path RELATIVE to
+/// the manifest `src` root (the caller strips the prefix — the
+/// app-layer scope filter decides which files are in scope, this
+/// helper only renders the key), displayed and folded to the pins'
+/// `/` spelling by [`forward_slash_key`]. Every structural pin that
+/// keys by a relative source path goes through here, so the
+/// platform-independent rendering lives in exactly one place the
+/// synthetic replay tests pin (D-637).
+pub(crate) fn relative_source_key(relative: &std::path::Path) -> String {
+    forward_slash_key(&relative.display().to_string())
+}
+
 #[test]
 fn tracing_events_are_constructed_only_in_the_logging_module() {
     // Arrange & Act: every workspace `.rs` source, scanned raw (comments
@@ -2702,6 +2735,81 @@ fn the_real_updater_needles_match_a_crlf_checkout() {
         "the install-gate pin's needle must match a CRLF checkout (the \
          run's updater_tests::the_install_command_wires_the_gate_\
          confirmation_timeout_and_installer failure)"
+    );
+}
+
+#[test]
+fn a_windows_separator_source_key_normalizes_to_the_pins_spelling() {
+    // CI 49378217874, replayed synthetically: the windows-latest leg
+    // handed the T-638 pins' key builders `Path::display` strings with
+    // the platform's `\` separator while the pins' expected maps spell
+    // `/` — three pins reddened on the keys alone (the counts agreed;
+    // D-637). The exact key shapes the run's panics printed are fed
+    // through the shared key builder: every Windows-spelled key must
+    // come out in the pins' spelling, and a Unix-spelled key must pass
+    // through unchanged (the normalization is idempotent, so the Linux
+    // legs the pins were written on keep their exact behavior — the
+    // oracle is not weakened, only the spelling made
+    // platform-independent).
+    for (windows_key, pin_key) in [
+        ("sync\\phase4.rs", "sync/phase4.rs"),
+        ("sync\\run.rs", "sync/run.rs"),
+        ("sync\\state.rs", "sync/state.rs"),
+        ("sync\\progress.rs", "sync/progress.rs"),
+        ("deeply\\nested\\source.rs", "deeply/nested/source.rs"),
+        ("db_verify.rs", "db_verify.rs"),
+        ("journal.rs", "journal.rs"),
+        ("session_state.rs", "session_state.rs"),
+        ("throttle.rs", "throttle.rs"),
+        ("scan.rs", "scan.rs"),
+    ] {
+        assert_eq!(
+            forward_slash_key(windows_key),
+            pin_key,
+            "the pins' expected key `{pin_key}` must be what the Windows \
+             leg's display string `{windows_key}` normalizes to"
+        );
+    }
+    assert_eq!(
+        forward_slash_key("sync/progress.rs"),
+        "sync/progress.rs",
+        "an already-forward-slash key is a no-op (the Linux legs' shape)"
+    );
+    assert_eq!(
+        forward_slash_key(""),
+        "",
+        "an empty relative (the walker never produces one) is a no-op"
+    );
+}
+
+#[test]
+fn the_pin_key_pipeline_normalizes_a_windows_shaped_relative_path() {
+    // The exact key builder the three T-638 pins call —
+    // `relative_source_key`, over the `strip_prefix` result of a
+    // walked file — replayed on the synthetic Windows-shaped input.
+    // Linux cannot build a two-component `Path` that renders with a
+    // backslash, but it does not need to: `join` with the
+    // backslash-joined spelling appends one component whose display is
+    // verbatim `sync\state.rs` — the exact intermediate string the
+    // Windows leg's two-component path produces — so the pipeline
+    // below reproduces the run's left-hand key, and the shared builder
+    // must repair it. On the Windows leg the same input parses as two
+    // components and the display is the same string, so this replay
+    // is green there too. Red against the pre-D-637 logic (the bare
+    // `display().to_string()` the pins used): the key stays
+    // `sync\state.rs` and the assert fails — the mutation shape this
+    // test's own panic would print, while the table test's is
+    // `sync\phase4.rs`'s.
+    let manifest_src = std::path::Path::new("/repo/src-tauri/src");
+    let walked = manifest_src.join("sync\\state.rs");
+    let home = walked
+        .strip_prefix(manifest_src)
+        .map(relative_source_key)
+        .unwrap_or_else(|_| "state.rs".to_owned());
+    assert_eq!(
+        home, "sync/state.rs",
+        "the session_state pin's expected key must survive a \
+         Windows-shaped walked path (CI 49378217874, D-637)"
     );
 }
 

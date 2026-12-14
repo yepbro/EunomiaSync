@@ -519,9 +519,12 @@ mod tests {
             // The TYPE needles name the two slot homes as paths
             // relative to the app layer's src root, so a hit outside
             // it (none expected) still names its own place honestly.
+            // D-637: the home key is normalized to the pins' `/`
+            // spelling — a Windows checkout's display string renders
+            // the same components with `\` (CI 49378217874).
             let home = file
                 .strip_prefix(&manifest_src)
-                .map(|relative| relative.display().to_string())
+                .map(crate::config_tests::relative_source_key)
                 .unwrap_or_else(|_| name.to_owned());
             for (needle, hits) in [
                 (&set_if_empty_needle, &mut set_if_empty),

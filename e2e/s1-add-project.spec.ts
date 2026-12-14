@@ -26,7 +26,7 @@ import {
 // the duplicate arms run the mock's own path-key comparison (the pick
 // is stood in at the facade seam so it names an existing row — the
 // native folder dialog cannot run in a browser at all); the
-// filesystem arms the mock does not model (`repo_root_offered`, the
+// filesystem arms the mock does not model (`repoRootOffered`, the
 // `E_NOT_A_REPO` rejection, the §6.9 write-access probe — the
 // documented no-filesystem limits recorded on the AddProject
 // showcase) are synthesized at the same seam with the exact wire
@@ -169,7 +169,7 @@ test('the repository-root offer: cancelling adds nothing, confirming adds the ro
   await expect(page.locator('.grid-head .c-proj')).toHaveCount(2)
   // The mock has no filesystem to resolve a repository root, so the
   // offer arm is synthesized at the facade seam (the recorded reading):
-  // every unflagged attempt answers repo_root_offered with the picked
+  // every unflagged attempt answers repoRootOffered with the picked
   // folder's parent as the offered root; the CONFIRMED retry falls
   // through to the real mock add, so the confirmed arm's row, refresh
   // and settings tail are all real behavior.

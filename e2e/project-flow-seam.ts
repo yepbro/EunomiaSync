@@ -13,7 +13,7 @@
  * a `?t=`-suffixed URL and the plain import would patch a stale
  * instance — re-start the server rather than reason around it. The same seam synthesizes the arms the
  * mock backend cannot answer for its documented no-filesystem limits —
- * `repo_root_offered`, the `E_NOT_A_REPO` rejection and the §6.9
+ * `repoRootOffered`, the `E_NOT_A_REPO` rejection and the §6.9
  * write-access probe all need a real filesystem (`src/ipc/mock/
  * commands.ts`'s own header records the limits, and the AddProject
  * showcase's comment records the reading: "the filesystem arms … are
@@ -78,10 +78,15 @@ export async function stubPickedFolder(page: Page, pickedPath: string): Promise<
  * Synthesizes the PRJ-003 repository-root offer on EVERY
  * `accept_repo_root`-less add attempt: the answer reports the picked
  * folder's parent as the repository root, exactly the wire shape the
- * real backend answers for a folder inside a repo but not at its root.
- * The confirmed retry (any flagged call) falls through to the REAL
- * mock command, so the confirmed arm's add runs the actual duplicate
- * check and registers the row the columns refresh will serve.
+ * real backend answers for a folder inside a repo but not at its root
+ * — since T-632/D-627 the internally tagged `ProjectAddResult` (tag
+ * `outcome`, camelCase `repoRootOffered`, the variant carrying only
+ * its `offered_root` payload; the old string-outcome-plus-Options
+ * shape's `project: null`/`existing: null` arms are unrepresentable
+ * now). The confirmed retry (any flagged call) falls through to the
+ * REAL mock command, so the confirmed arm's add runs the actual
+ * duplicate check and registers the row the columns refresh will
+ * serve.
  */
 export async function stubAddManualRootOffer(page: Page): Promise<void> {
   await page.evaluate(
@@ -100,11 +105,14 @@ export async function stubAddManualRootOffer(page: Page): Promise<void> {
         // re-sending `false` fails here instead of passing green.
         if (acceptRepoRoot === null) {
           const root = path.replace(/\/[^/]+$/, '') || '/'
+          // The T-632 tagged-union shape (CI 49378217874: this stub
+          // still answered the retired `repo_root_offered` spelling,
+          // the flow's switch hit its unknown-outcome default, and
+          // the offer dialog never opened — the e2e half of that
+          // run's red).
           return Promise.resolve({
-            outcome: 'repo_root_offered',
-            project: null,
+            outcome: 'repoRootOffered',
             offered_root: root,
-            existing: null,
           })
         }
         if (acceptRepoRoot === true) return real(path, acceptRepoRoot)

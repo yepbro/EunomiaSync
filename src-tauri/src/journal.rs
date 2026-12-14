@@ -393,7 +393,11 @@ mod tests {
                 .matches(needle.as_str())
                 .count();
             if hits > 0 {
-                found.insert(relative.display().to_string(), hits);
+                // D-637: the key is normalized to the pins' `/`
+                // spelling — a Windows checkout's display string
+                // renders the same components with `\` (CI
+                // 49378217874), and the expected map below spells `/`.
+                found.insert(crate::config_tests::relative_source_key(relative), hits);
             }
         }
         let expected = std::collections::BTreeMap::from([
