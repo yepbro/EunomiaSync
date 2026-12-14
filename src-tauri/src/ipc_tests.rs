@@ -12776,7 +12776,7 @@ fn an_archived_projects_edits_no_longer_reach_the_wire_while_its_active_sibling_
     let flush_base = app
         .state::<crate::file_watch::FileWatchState>()
         .pass_count();
-    // The a19fe45 class (file_watch.rs's own battery doc): the
+    // The a19fe45 class (file_watch/pass.rs's own battery doc): the
     // routing table keys the RESOLVED path spelling, while the
     // fixture paths are the raw tempdir spelling — /var vs
     // /private/var on macOS, the resolved-vs-env form on Windows —

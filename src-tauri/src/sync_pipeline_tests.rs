@@ -71,7 +71,7 @@
 //! pin. That is spec v1.0's OUT-014 ("no file watcher … There is no
 //! watcher code and no conflict dialogs"); spec v1.1 (commit `16a0597`)
 //! replaced it with the display-only watcher of §5.7, and the landed
-//! service (`file_watch.rs`, T-102) is that watcher. So the pin here is
+//! service (`file_watch/`, T-102) is that watcher. So the pin here is
 //! the clause the spec assigns today — "a watch event never writes a
 //! file", per scheme, with the real service live — not the absence of
 //! the service (DECISIONS.md D-183). The clause's other half — the

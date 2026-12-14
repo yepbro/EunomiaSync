@@ -5,7 +5,7 @@
 //!
 //! The module is deliberately mechanic, not semantic: it knows file
 //! paths and events, nothing about projects, builds or schemes. The
-//! app-layer service (`src-tauri/src/file_watch.rs`) decides WHICH
+//! app-layer service (`src-tauri/src/file_watch/mod.rs`) decides WHICH
 //! files make up the set (active + available projects, §5.7's closed
 //! name list) and what an event MEANS (the SYS-008 re-read and
 //! comparison); this crate only keeps the watches and the debounce

@@ -100577,3 +100577,202 @@ already-classified table; the docs claim only the partition,
 and the equivalence still rests on review (a shared read-set
 constant was judged more invasive than the drift it would
 catch; recorded here for the orchestrator's follow-up triage).
+
+### D-626 — T-641 reading: the `file_watch` split map — `FileWatchState` stays the root hub, verdict/pass/service/seam become children, the tests follow their halves, and the shutdown arm leaves the production loop for one gated helper — 2026-12-14
+
+Problem (T-641, audit 2026-12-10 part-5 P3): `src-tauri/src/file_watch.rs`
+carries the whole target-file watch service in one file, mixes a pure
+verdict half with the service loop, and threads test-only shutdown arms
+through the production loop. Verified at HEAD `7d46ab7` (rule 2 — the
+card's anchors are `ddec770` coordinates and have drifted): the file is
+5,026 lines, production lines 1–2105, tests 2107–5026. Production
+regions at this HEAD: the module docs + imports (1–267), the constants
+(269–339: `DEBOUNCE` :272, `MUTATION_REFRESH_BUDGET` :289,
+`REARM_FOLLOW_UP_DELAY` :306, `TARGET_READ_CAP_BYTES` :326,
+`BUS_CAPACITY` :339), the wire types and `Command` (341–436; the
+`Shutdown` variant already carries `#[cfg(test)]` at :429), `FileFlags`
+/ `CLEAN` (438–451), `FileWatchState` (453–765), the verdict (767–879:
+`TargetFileVerdict` :771, `classify_target_file` :817, its two helpers
+:853/:867), the build half (881–967: `ProjectFact` :884, `facts_of`
+:899, `bodies_of` :939), the pass (969–1570: `blocking_half` :1038,
+`refresh_pass` :1418, `finish_pass` :1480, `refusal_wire_class` :1564),
+the service (1572–1953: `arm_availability_refresh` :1594,
+`listen_availability` :1622, `pump_event` :1661,
+`schedule_rearm_follow_up` :1695, `spawn_service` :1721, with the
+`#[cfg(test)]` stop locals/label at :1763–1770, the two stop match arms
+at :1822 and :1864, and the stop tail at :1941), and the two seams
+(1955–2105: `refresh_after_sync` :1992, `refresh_after_mutation` :2035,
+their private helpers :2062–2105).
+
+The card's "after T-595" condition is already satisfied and its
+prediction held: T-595 (`96ea54e`, D-550) deleted `probe_marker_line`
+and moved both comparison sides onto the core seams
+(`target_file::markerless_from_managed`,
+`assembly_b::markerless_block`, `file_watch.rs:245,253`), so the
+verdict half is 113 lines including docs at this HEAD against the card's
+~150 — still pure, still core-only, and still a clean extraction.
+
+Readings chosen (rule 1, recorded before implementation):
+
+1. **Layout: `file_watch/mod.rs` plus children, not an adjacent
+   `file_watch.rs` plus a directory.** The tree's only folder module is
+   `sync/` (`src-tauri/src/sync/mod.rs`, T-593/D-565); the split follows
+   that precedent. A three-file-only split (the card's named trio) was
+   rejected on measurement: the pass half is ~600 lines, and burying it
+   in `service.rs` would produce a ~980-line service file — the split's
+   point lost. The map:
+   - `mod.rs` — the module docs, `DEBOUNCE` / `MUTATION_REFRESH_BUDGET`
+     / `REARM_FOLLOW_UP_DELAY` / `BUS_CAPACITY`, `ProjectFileChange`,
+     `FileChangedEvent` (with its manual `Event` impl), `Command`,
+     `FileFlags` / `CLEAN`, and `FileWatchState` with its impl.
+     `FileWatchState` lives at the root because all four children
+     consume it and a parent's private items are visible to its
+     descendants, so its private fields and methods (`diff_against_last`,
+     `record`, `note_pass`, `release_availability_refresh`, `with_timings`)
+     widen to nobody. A separate `state.rs` was rejected: every child
+     would need `pub(super)` widenings on the hub's members plus a
+     re-export, for no ownership gain while the state remains the
+     service's single hub.
+   - `verdict.rs` — `TargetFileVerdict` and `classify_target_file`
+     (both stay `pub(crate)`, exactly as at :771/:817), the two
+     comparison helpers (private), and `TargetFileVerdict::flags`
+     widened to `pub(super)` — the pass is its only consumer outside
+     this module (:1189).
+   - `pass.rs` — `TARGET_READ_CAP_BYTES` (private, as at :326), the
+     build half, and the pass half. `refresh_pass` and `PassReport`
+     (struct and fields) become `pub(super)` for the service loop;
+     `refusal_wire_class` stays `pub(crate)`; everything else private.
+   - `service.rs` — the availability slot helpers
+     (`release_availability_slot` widened to `pub(super)`: the root's
+     `release_availability_refresh` delegates to it, :707),
+     `listen_availability` and `spawn_service` (`pub(crate)`),
+     `pump_event` / `schedule_rearm_follow_up` (private).
+   - `seam.rs` — `refresh_after_sync` and `refresh_after_mutation`
+     (`pub(crate)`) with their private send/await/error helpers.
+     Root re-exports (`pub(crate) use verdict::{…}`, `pass::…`,
+     `service::…`, `seam::…`) preserve every external
+     `crate::file_watch::…` path (`lib.rs:836,1566–1568`,
+     `commands.rs:1397,1402`, `project_update.rs:429`,
+     `project_restore.rs:219`, `project_relink.rs:303`, `scan.rs:1302`,
+     `sync/run.rs:666`, and the test harnesses), so no caller file changes
+     — the parallel window's `sync/run.rs` included.
+2. **Types stay separate** (D-153's separate-latch reading,
+   `DECISIONS.md:16144–16147`: the sync token stays a separate latch, no
+   coupling): `Command` keeps its distinct variants, `PassReport`
+   stays the loop-internal answer while the seam ack keeps carrying
+   the diff alone, and no merged stop/ack type is introduced.
+3. **The shutdown arm leaves the production loop.** The `Shutdown`
+   variant stays `#[cfg(test)]` (`file_watch.rs:429`). A new private
+   helper `stop_ack_of` in `service.rs` carries the only `#[cfg(test)]`
+   in that file's production region — its `Shutdown` match arm; the
+   `spawn_service` loop calls it unconditionally from a wildcard arm at
+   both consumption points (the top-level match and the `FilesChanged`
+   drain), the stop locals and the ack-after-drop tail become
+   unconditional, and the loop label is used unconditionally (the
+   `cfg_attr(not(test), allow(unused_labels))` at :1770 retires). The
+   fn-level `#[allow(unreachable_patterns)]` covers the wildcard arm's
+   test-only reachability. Behavior is identical: the ack is still
+   answered only after the task dropped the handle, the watcher, the
+   bus receiver and the routing table. Rejected: ungating the variant
+   (widens the production surface with a never-constructed variant) and
+   the inline-arms status quo (the card's complaint; the identical
+   shape in `dirty_recalc.rs:647–703` is the same audit class and is
+   reported as a follow-up, not touched here).
+4. **Tests follow their halves** (one `#[cfg(test)] mod tests` per file,
+   blocks moved verbatim): the root keeps the wire/literal pins and the
+   diff semantics (:2134–2506); `verdict.rs` takes the SYS-008/009
+   battery (:4496–4910); `pass.rs` takes the warn gate and wire
+   vocabulary (:2507–2573), the composite SYS-010 proof and the gated
+   read (:2574–3455), and `facts_of` / `bodies_of` (:4911–5026);
+   `service.rs` takes the pump mapping (:3456–3654) and the
+   slot/fault/wave/rearm acceptance tests (:3655–4495); `seam.rs` takes
+   the two-not-answering envelope pin (:2210–2250), the only test that
+   drives the seam's private constructors. The shared 3-line fixtures
+   (`state_only`, `modified`, `deleted`, `change`) are defined once in
+   the root tests (`pub(super)`) and imported by the pass/service tests
+   that use them (verified uses: `state_only` at :2688 and :3404/:3440).
+   The mock-runtime halves stay in `ipc_tests.rs`, untouched.
+5. **Frozen zones.** No parallel-owned file is edited: `sync/run.rs`'s
+   `file_watch::refresh_after_sync` path stays true through the
+   re-export, `db.rs` carries no `file_watch` reference needing a move,
+   and the snapshot/`BuiltProject` types of T-635 are not referenced by
+   the moved code beyond the imports that already exist. This is
+   therefore not a rule-10 deviation record and the D-578
+   Reconciliation/Board bullets do not apply. Living path references to
+   the old single file are updated in the same diff
+   (`docs/manual-smoke.md:1327`, `src-tauri/src/logging.rs:2027,2141,3453,3629`,
+   `src-tauri/src/lib.rs:458`, `crates/eunomia-fs/src/watcher.rs:8`, and
+   in-file comments); `DECISIONS.md` history is not rewritten.
+
+Testing contract (landed with the code): a pure move — the existing
+watcher/`file_watch` suites stay green with their assertions verbatim,
+and the only new test is a source pin in `service.rs`'s tests asserting
+that the file's production region (above its `#[cfg(test)] mod tests`)
+contains exactly one `#[cfg(test)]` and exactly one `Command::Shutdown`,
+the latter immediately under that gate. Mutations that must redden it:
+deleting the gate line, or adding a `Shutdown` arm to the loop. The pin
+uses the house source-scan shape (`config_tests::strip_comments` over
+`include_str!`, as in `ipc_tests.rs`'s lib pins).
+
+Verification (landed): the pure move needed two corrections the suite
+caught. First, the verdict items carry no root re-export: the reading's
+`pub(crate) use verdict::{…}` drew an unused-import warning (no
+external consumer exists — grep-verified), so `TargetFileVerdict` and
+`classify_target_file` stay `pub(crate)` definitions inside
+`verdict.rs`, reachable inside the family; every path that had a real
+external consumer keeps its root re-export. Second, the first cut
+placed the loop's wildcard stop arm before the `FilesChanged` arm,
+where it swallowed every partial pass (three service acceptance tests
+reddened on their pass-count waits); the arm now sits last in both
+matches. The pin was mutation-checked both ways: deleting the
+`#[cfg(test)]` gate reddens the build (the enum variant is test-only),
+and adding a gated `Shutdown` arm to the loop reddens the pin's
+assertion. Full chain green in the landing commit (fmt, clippy
+`-D warnings`, nextest 2502/2502 including the new pin, doc-tests,
+`cargo deny check`, `pnpm run format:check`). One pre-existing broken
+intra-doc link in the moved `listen_availability` docs
+(`FileWatchState::arm_availability_refresh`, a method that does not
+exist) was corrected to the free function it always named.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict
+approve-with-fixes, no P0/P1; test audit approve-with-fixes): P2-1 —
+`stop_ack_of` swallowed the documented `Shutdown { done: None }`
+fire-and-forget stop (only `Some` acks stopped the task); the helper
+now returns `Option<Option<Sender>>`, separating "a stop arrived"
+from "an ack is owed", restoring the base arms' behavior exactly.
+P2-2 — ten intra-doc links that resolved at base broke in the move
+(parent→private-child references, two `logging::` links whose import
+stayed behind, three `BUS_CAPACITY` links): private-child targets
+became plain code spans, the logging/watcher targets full
+`crate::`/`eunomia_fs::` paths, `BUS_CAPACITY` qualified via `super::`;
+the same pass corrected the remaining pre-existing broken links in
+the moved blocks (`FileWatchState::arm_availability_refresh` in the
+state field doc, `WatchEvent::Backend`, the `new`/`with_budget`
+method links) — `cargo rustdoc -- --document-private-items` is now
+warning-free under `file_watch/`. P2-3 — the pin counted over the
+whole production region, so moving the gated arm back into the loop
+stayed green at (1, 1); it now also slices `spawn_service`'s body
+and requires zero gates and zero `Shutdown` arms there (mutation C
+verified red), and the boundary is an explicit `find`. P3-1 — the
+wildcard arms cost exhaustiveness: documented in `stop_ack_of`'s
+doc, and the pin now asserts all three production variants stay
+matched explicitly above the wildcard. Full chain re-run after the
+fixes: fmt, clippy, nextest 2502/2502, doc-tests, deny, prettier —
+all green.
+
+Review round 2 (opencode-go/hy4-flash, verdict approve; test audit
+approve, no findings): P3-1 — the round-1 paragraph's "rustdoc
+warning-free under `file_watch/`" was inaccurate: four
+`FileWatchState::with_budget` links target a `#[cfg(test)]`-only
+method and stay unresolved under a non-test rustdoc build (the same
+four links were unresolved at base; no regression, but the claim
+overreached). The four spans are now plain code spans, after which
+the claim holds as written (zero unresolved-link warnings originate
+in the `file_watch/` files; the one remaining warning naming a
+`file_watch` item is the pre-existing malformed shorthand link in
+`scan.rs`, untouched here). Focus areas otherwise clean: pure-move
+identity re-verified item by item, gating and both `done` shapes
+correct, visibility minimal, frozen zones untouched, specta surface
+byte-identical. After this doc-only fix: fmt, clippy, the file_watch
+filtered suite (60/60) and prettier re-run green. The review phase
+is complete after this fix (no third round).

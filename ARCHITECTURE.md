@@ -94,7 +94,7 @@ src-tauri/
   src/dirty_recalc.rs      # Background dirty recalc, state://dirty events (working)
   src/errors.rs            # AppError + MVP error-code registry  (working)
   src/store_errors.rs      # Store-to-wire seam: one mapper per store enum over a command family (working)
-  src/file_watch.rs        # Target-file watch service, state://file-changed (working)
+  src/file_watch/          # Target-file watch service, state://file-changed (working)
   src/logging.rs           # File log: daily + 10 MB rotation, 5-file cap (working)
   src/markdown.rs          # Markdown preview renderer (pulldown-cmark; preview only) (working)
   src/project_archive.rs   # project_archive command: §6.4 row transition + PRJ-017 exclusion (working)

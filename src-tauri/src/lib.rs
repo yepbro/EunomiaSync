@@ -455,7 +455,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         // the flag. The wire names are the spec's literal
         // `state://…`/`scan://…`/`sync://…` spellings (pinned by
         // the manual `Event` implementations in `availability.rs`,
-        // `dirty_recalc.rs`, `file_watch.rs`, `scan.rs` and
+        // `dirty_recalc.rs`, `file_watch/mod.rs`, `scan.rs` and
         // `commands.rs`, plus the proposed `sync://close-
         // confirmation` pinned the same way in `sync/close.rs`);
         // the generated TypeScript accessors are their camelCase

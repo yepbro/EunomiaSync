@@ -2024,7 +2024,7 @@ pub(crate) fn file_watch_pass_failed(error: &AppError) {
 /// computed — but the UI update did not leave the process, and the
 /// cache deliberately stays unrecorded so the next trigger
 /// re-detects and re-emits it (at-least-once, the diff contract in
-/// `file_watch.rs`). `warn`, not `error`, for exactly the
+/// `file_watch/mod.rs`). `warn`, not `error`, for exactly the
 /// `availability_emit_failed` reason: a missed UI update, not lost
 /// state. The tauri error is the whole payload — it carries no user
 /// paths.
@@ -2138,7 +2138,7 @@ pub(crate) fn file_watch_target_over_cap(project: &str, file: &Path, observed: u
 /// surfaces nothing). The exactly-once property is the CALLER'S
 /// observed class: a pass failure the budget outlives answers
 /// `FileWatchTimeout` here and is logged nowhere else (the service's
-/// awaited gate keeps its silence, `file_watch.rs`'s `done.is_none()`
+/// awaited gate keeps its silence, `file_watch/service.rs`'s `done.is_none()`
 /// arm) — the one window the D-155 chain leaves open, recorded in the
 /// D-156 addendum.
 pub(crate) fn file_watch_mutation_refresh_degraded(error: &AppError) {
@@ -3450,7 +3450,7 @@ mod tests {
         // the real seams through the committed arm); the pass-failure
         // error is the synthetic §10 form the D-155 logging tests use
         // — a real classified pass error is not ipc-constructible
-        // (the D-139 fake-backend premise, and `file_watch.rs` is
+        // (the D-139 fake-backend premise, and `file_watch/pass.rs` is
         // frozen for T-104).
         let (_temp, root) = logs_dir();
         let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Warn)
@@ -3626,7 +3626,7 @@ mod tests {
         // line per freeze episode: this test drives one freeze and
         // pins exactly one warn. The numeric literals here are the
         // pin, independent of the constant (the cap's own value has
-        // its literal pin in file_watch.rs).
+        // its literal pin in file_watch/pass.rs).
         let (_temp, root) = logs_dir();
         let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Warn)
             .expect("building the subscriber must work");

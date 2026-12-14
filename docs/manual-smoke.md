@@ -1324,7 +1324,7 @@ the File-preview modal.
 
 Source: D-581 (T-607, the 2026-12-10 backend audit part 5's P2
 `P2-partial-passes-never-re-arm-a-recreated-project-folder`). The
-Linux leg is automated (`file_watch.rs`: the acceptance proof
+Linux leg is automated (`file_watch/service.rs`: the acceptance proof
 drives the real service over real inotify — a partial pass whose
 affected root probes unavailable schedules the delayed follow-up,
 and the marking appears with no availability event, no sync, no
