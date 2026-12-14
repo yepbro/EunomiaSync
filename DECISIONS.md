@@ -99408,3 +99408,233 @@ second copy of the claim that can drift; consolidate the body, keep
 the gate names so the boundaries stay named, and lift every magic
 length the property fixes into a named constant next to the body
 that checks it.
+
+### D-620 — T-667: the three cancel mechanisms audited in one map (D-549 reading 6) — residual windows, behavioral oracles, invariants and consolidation proposals; no code changed — 2026-12-13
+
+Problem: D-549's reading 6 (`DECISIONS.md:88563-88569`) recorded the
+follow-up that became this card: the slot-shaped cancel machinery has
+three spellings, but only the sync one had its races inventoried.
+`SyncCancelSlot` is a two-step publication (set-if-empty `publish`
+before the flag take, unconditional `publish_owned` immediately after
+the take — T-636 closed the wide window); `ScanCancelSlot` is a closed
+one-step form (`try_publish` IS the second-start refusal);
+`UpdateCancelSlot` is a set of in-flight tokens drained by
+`cancel_all` — a different class. The residual windows of the two
+closed forms, and the invariants that separate the classes, were
+never written down in one place. This is an AUDIT: the only change is
+this D-record; no source file, test or refactor is in scope.
+
+Method and scope: every claim below was verified by reading the code
+at this worktree's HEAD (`9d63f3b`), not by restating the card. The
+`file:line` anchors name that HEAD. "What the user sees" is a
+behavioral oracle — the cancel command's wire answer plus the guarded
+operation's own answer and persisted effect — never a paraphrase of a
+spec sentence. A window inferred from code but not pinned by a test
+is marked as such.
+
+#### 1. `SyncCancelSlot` — two-step publish / owned
+
+Publication and observation points (all in `src-tauri/src/sync/`):
+
+- Step-0 `publish`: `sync_run_with` calls
+  `app.state::<SyncCancelSlot>().publish(&cancel)` (`run.rs:307`;
+  set-if-empty impl `state.rs:202-210`) BEFORE phase 0's flag take.
+- Flag take and owned re-assertion: `begin_sync`'s CAS
+  (`state.rs:29-35`, `phase0.rs:249`) followed by `publish_owned`
+  (`phase0.rs:260-262`; unconditional impl `state.rs:229-234`) in one
+  await-free span.
+- The single consultation `cancel.is_cancelled()` before phase 2
+  (`run.rs:463`) and the knowledge mark
+  `mark_past_point_of_no_return()` (`run.rs:488`, impl
+  `state.rs:254-257`).
+- `sync_cancel`: token read (`cancel.rs:142`) → latch
+  (`cancel.rs:148`) → knowledge read (`cancel.rs:154`) — three
+  separate accesses with no cross-atomicity.
+- Clearing: `CancelLease::drop` (`state.rs:313-318`) →
+  `clear_if_current` (`state.rs:280-291`), by `Arc::ptr_eq`, which
+  also resets `past_point`.
+
+| Window (between which steps)                                                                                                                   | What the user sees (behavioral oracle)                                                                                                                                                                                                                                                                                                                                      | Anchor at HEAD                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| S1 — a loser's step-0 `publish` → the winner's `publish_owned` (the eventual loser's token sits in the slot before the winner owns it).        | `sync_cancel` reads the LOSER's token, latches it and answers `cancelled`; the winner drives a DIFFERENT token, so the run proceeds — its own answer (`Completed`/`NeedsConfirmation`/a stop summary) is authoritative and no cancel effect occurs. Advisory by the DTO's own words; no standalone test pins this interleaving — it is D-549 reading 3's accepted residual. | `state.rs:149-158`, `phase0.rs:187-189`, `cancel.rs:56-70`        |
+| S2 — the winner's flag CAS → its `publish_owned` store, with the loser's lease clearing in between.                                            | The slot is briefly `None` while the flag is up: `sync_cancel` answers `nothingToCancel` and latches nothing; the live run is unaffected. A handful of instructions (the wide D-549 window is closed); no standalone test.                                                                                                                                                  | `state.rs:152-158`, `phase0.rs:250-262`, `state.rs:280-291`       |
+| S3 — the consultation's read → the point-of-no-return mark (no await between them on the non-cancelled path).                                  | The latch lands after the consultation read: `sync_cancel` answers `cancelled` (mark still false), but the run is already in the uncancellable tail and finishes on its own. Advisory, explicitly documented.                                                                                                                                                               | `run.rs:463`, `run.rs:488`, `cancel.rs:56-61`, `state.rs:259-271` |
+| S4 — step-0 publish → the consultation, when the run ends at a PRE-check stop (D-25 `NeedsConfirmation`, availability refusal, phase-1 `Err`). | `sync_cancel` answered `cancelled`, but no consultation ever read the latch: the run answers `NeedsConfirmation` with its list, or the typed `Err`; its row is `aborted` by that stop, not by the cancel; the user's confirm re-call is a NEW run with a NEW token.                                                                                                         | `run.rs:235-245`, `run.rs:434-452`, `cancel.rs:61-64`             |
+| S5 — the command's token read → its knowledge read, across a run boundary (run A finishes, run B starts and passes its point).                 | `sync_cancel` latched run A but reads run B's mark: the answer can be `tooLate` (or `cancelled`) describing the wrong run; the latch on A remains a no-op with no data effect. Advisory, explicitly documented.                                                                                                                                                             | `cancel.rs:142-158`, `state.rs:288-289`                           |
+| S6 — nothing live / a stale click after the run's lease cleared.                                                                               | Answers `nothingToCancel`, latches nothing, writes nothing — the converging no-op for the window-close and stale-click races.                                                                                                                                                                                                                                               | `cancel.rs:142-144`, `cancel.rs:80-84`, `state.rs:313-318`        |
+
+S1–S2 are the residual D-549 reading 3 deliberately kept; S3–S5 are
+the cases the `SyncCancelOutcome::Cancelled` doc pins
+(`cancel.rs:56-70`); S6 is the `NothingToCancel` member
+(`cancel.rs:80-84`). No sync window can let a stale token survive a
+live run PAST THE WINNER'S `publish_owned`: `publish` is set-if-empty
+and `clear_if_current` is identity-based (the wide empty/dead-token
+window T-636 closed).
+
+#### 2. `ScanCancelSlot` — one-step `try_publish` as the refusal
+
+Points: `try_publish` (`scan.rs:582-593`) called at `scan.rs:763`;
+`false` is the `E_SYNC_RUNNING` second-start refusal (`scan.rs:764`)
+with NO lease created; `ScanLease` (`scan.rs:766-769`, drop
+`scan.rs:637-642`, `clear_if_current` `scan.rs:611-622`); SEC-003 and
+the per-scan snapshot (`scan.rs:771-779`); the walk spawn
+(`scan.rs:793-841`) with the walker's per-entry cancel check
+(`crates/eunomia-fs/src/scan.rs:529-534`) and its exact outcome rule
+(`crates/eunomia-fs/src/scan.rs:411-419`, `478-484`, `512-516`);
+`scan_cancel` (`scan.rs:898-911`); findings publication on completion
+(`scan.rs:866`, `876-883`).
+
+| Window (between which steps)                                                                                | What the user sees (behavioral oracle)                                                                                                                                                                                                                                                                                                                                                                                                                                | Anchor at HEAD                                                                   |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| W1 — `try_publish` → the walk's first entry check (the SEC-003 and snapshot awaits).                        | CLOSED by early publication: `scan_cancel` finds the token and latches it; the walk observes it on its first entry and answers `Cancelled` with no findings and no census change; `scan_cancel` itself always answers `Ok(())`. This is the missed-cancel window the one-step form deliberately closes (D-153).                                                                                                                                                       | `scan.rs:763-779`, `crates/eunomia-fs/src/scan.rs:529-534`                       |
+| W2 — the last entry check → the walk's end / the caller regaining control.                                  | The flip arrives after every check, so NO thread observed it: the walker answers `Completed` by its exactness rule, the command publishes the found candidates and answers `Completed` with the candidate list. `scan_cancel` answered `Ok(())`, yet the user sees a completed scan with selectable candidates — the late-click no-op. The key residual of this closed form; its far end is the walk's tail after the last entry, not a fixed number of instructions. | `crates/eunomia-fs/src/scan.rs:411-419`, `478-484`, `512-516`, `scan.rs:852-866` |
+| W3 — window close / stale click: the scan finishes between the user's click and `scan_cancel`'s token read. | The slot is empty → no latch, `Ok(())`; the postcondition "no scan keeps running" holds either way, so the loser branch never errors.                                                                                                                                                                                                                                                                                                                                 | `scan.rs:891-895`, `scan.rs:907-910`                                             |
+| W4 — benign identity race: the command's token read → latch, against the lease's `clear_if_current`.        | The command latches a clone of the very token the walk drives; if the walk already ended the latch is a no-op on a token nobody reads, and `Arc::ptr_eq` clearing means a later scan's token is never cancelled by a stale click. The answer stays `Ok(())` — this form has no knowledge state that could diverge.                                                                                                                                                    | `scan.rs:907-910`, `scan.rs:611-622`, `scan.rs:637-642`                          |
+
+Its invariant (D-549 reading 6): `try_publish` IS the refusal, so a
+refused start never creates a lease and no loser exit can empty the
+slot; there is no separate flag to reconcile.
+
+#### 3. `UpdateCancelSlot` — an in-flight set drained by `cancel_all`
+
+Points: `publish` pushes a token into a `Vec` under the slot mutex
+(`updater.rs:379-386`), for both an on-demand check
+(`updater.rs:760-768`) and the startup check
+(`updater.rs:1013-1026`); `attach` stores the abort callback under
+that same mutex (`updater.rs:300-318`, called `updater.rs:791`);
+`finish` removes the token under the lock (`updater.rs:390-395`,
+called `updater.rs:783` and `1046`); `cancel_all` drains AND latches
+under the lock, then aborts outside it (`updater.rs:402-420`, called
+`updater.rs:826`); the task's post-finish check and verdict send
+(`updater.rs:777-789`, startup `1040-1053`); the outcome mapping
+(`updater.rs:796-800`) and the startup-status compensation
+(`updater.rs:1027-1032`).
+
+| Window (between which steps)                                                    | What the user sees (behavioral oracle)                                                                                                                                                                                                                                                                                                                                                                                         | Anchor at HEAD                                                                           |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| U1 — `publish` → `attach` (abort callback not yet stored).                      | A cancel in this gap latches the token but cannot abort yet; `attach` re-checks under the shared mutex, sees `cancelled`, and aborts immediately. `update_check` answers `Cancelled` (no message; `token.is_cancelled()`), `update_cancel` answers `Ok(())`. CLOSED by construction.                                                                                                                                           | `updater.rs:300-318`, `updater.rs:791`, `updater.rs:796-800`                             |
+| U2 — cancel/complete linearization: `finish` vs `cancel_all` on the slot mutex. | If `finish` wins, the token is gone: `cancel_all` sees no token, `update_cancel` is a no-op and the check's `Completed` verdict stands (a stale click). If `cancel_all` wins, it drains and latches under the lock before `finish`, so the task's post-`finish` `is_cancelled()` read suppresses the send and `update_check` answers `Cancelled`. No task can pass `finish` and publish a verdict after a cancel won the slot. | `updater.rs:390-395`, `updater.rs:402-420`, `updater.rs:782-789`, `updater.rs:1045-1053` |
+| U3 — `cancel_all` returning → `startup.set(Cancelled)` in the command.          | The cancel latched a startup token, but the task may not yet have written its terminal status: the compensation (`Checking` immediately followed by a `token.is_cancelled()` re-read) stops `Checking` from overwriting the terminal cancel state. The About badge shows `Cancelled`, not a stuck `Checking`.                                                                                                                  | `updater.rs:826-828`, `updater.rs:1027-1032`                                             |
+| U4 — the task's `is_cancelled()` read → `answer_tx.send().await`.               | The token was already removed by `finish`, so a cancel arriving here sees no token for this check and cannot latch it; the verdict is sent and `update_check` answers `Completed`. If the task ends with no verdict and no latch (an abort from elsewhere or a panic), the honest `update_check_task_ended` `Err` is answered.                                                                                                 | `updater.rs:782-789`, `updater.rs:796-800`                                               |
+
+The set is semantic: a startup check and an About check may overlap,
+so there is no refusal and `cancel_all` cancels every live token; the
+confirmed install protocol stays outside the slot
+(`updater.rs:803-810`).
+
+#### Invariants (the class-wide facts)
+
+1. Early publication: the token is published before any await or
+   guarded work, so a cancel during setup is latched, not missed
+   (`run.rs:297-307`; `scan.rs:751-763`; `updater.rs:376-386`, `791`).
+2. Identity-based clearing: `clear_if_current`/`finish` clear only
+   the lease's own token by pointer identity (`state.rs:280-291`;
+   `scan.rs:611-622`; `updater.rs:390-395`), so no exit or stale click
+   unpublishes another operation's token.
+3. RAII clearing on every exit: each lease spans the whole guarded
+   call and is dropped at the answer, on an `Err` early return and on
+   a panic unwind (`state.rs:294-318`; `scan.rs:625-642`;
+   `updater.rs:432-446`).
+4. An idempotent cancel command when nothing is live (sync
+   `cancel.rs:80-84`/`142-144`; scan `scan.rs:891-895`; update
+   `updater.rs:803-810`) — window-close and stale clicks never error.
+5. The guarded operation's own answer is authoritative, not the
+   cancel command's: sync's `Cancelled` is advisory
+   (`cancel.rs:56-70`), scan's and update's `Ok(())` carry no verdict.
+6. One non-orthographic difference IN THE CANCEL COMMAND'S ANSWER:
+   sync answers a 3-valued knowledge state
+   (`Cancelled`/`TooLate`/`NothingToCancel`, `cancel.rs:48-85`)
+   because it has a point of no return and a `past_point` fact
+   (`state.rs:174-188`); scan and update have no such fact and answer
+   `Ok(())`. The other class differences are semantic, not spelling
+   differences — enumerated below, not overridden by this item.
+
+#### Class comparison: semantic differences vs orthographic spellings
+
+Must differ (semantic):
+
+- Cardinality: sync has one live run (a separate flag CAS plus the
+  slot ownership reconcile), scan has one live scan (the slot IS the
+  guard, `try_publish` returns the refusal), update has many
+  overlapping checks (a `Vec` set, no refusal).
+- Cancel mechanism: sync and scan use a cooperative shared
+  `Arc<AtomicBool>` consulted by the guarded work (`run.rs:463`;
+  `crates/eunomia-fs/src/scan.rs:531`); update latches the same style
+  but ALSO aborts the spawned future through a stored callback
+  (`updater.rs:300-318`), because a network request would otherwise
+  wait out its timeout.
+- Answer shape: sync's 3-valued knowledge answer versus scan's and
+  update's idempotent `Ok(())` (`cancel.rs:48-85`; `scan.rs:898-911`;
+  `updater.rs:810-833`).
+- Ownership reconcile: sync needs `publish_owned` because the
+  publication and the flag take are different races
+  (`state.rs:212-234`); scan's single atomic `try_publish` makes a
+  loser impossible (`scan.rs:582-593`); update has no single-live-run
+  claim to reconcile.
+- Token types are deliberately separate: sync's own `CancelToken`
+  (`state.rs:51-75`), the walker's `eunomia_fs::scan::CancelToken`
+  (`crates/eunomia-fs/src/scan.rs:212-234`), and update's
+  `UpdateCheckToken` with kind and abort callback
+  (`updater.rs:282-286`) — recorded in D-153 and `scan.rs:549-557`.
+
+Orthographic (same idea, different spelling):
+
+- The identity-clear predicate is spelled three times with the same
+  `Arc::ptr_eq` idea (`state.rs:286`, `scan.rs:618`,
+  `updater.rs:394`) — twice on an `Option`, once as a `Vec::retain`.
+- The "publish first, an RAII lease clears on every exit" lifecycle is
+  spelled three times (`state.rs:305-318`, `scan.rs:632-642`,
+  `updater.rs:435-446`), with different clearing policies.
+- The "latch before the consumer starts, consumer observes later"
+  publication-gap close is spelled three ways (pre-take publish,
+  early `try_publish`, attach-under-mutex) for one invariant.
+
+#### Consolidation candidates — PROPOSALS for separate tasks, not edits
+
+- P1 (proposal): a shared identity-clear helper taking the `Arc` and
+  the stored slot, unifying the three `ptr_eq` bodies while leaving
+  the `Option` vs `Vec` clearing at the call sites. Separate task;
+  an owner ruling is required before any code.
+- P2 (proposal): a shared lifecycle/lease abstraction for "publish a
+  token, clear on every exit", parameterized by the clearing policy —
+  a design task, not a mechanical merge, because the three leases
+  clear different things.
+- P3 (proposal): a single documented statement of the class-wide
+  invariant (early publication, identity clearing, idempotent
+  cancel) that all three modules point to, with no behavior change —
+  the cheapest way to pin the class boundary so a fourth spelling
+  cannot drift.
+- P4 (proposal): consider a common answer type for the two `Ok(())`
+  cancel commands (scan and update), keeping sync's 3-valued answer
+  distinct — only if a real consumer needs it; otherwise YAGNI.
+- Explicitly NOT proposed: merging sync's two-step ownership
+  reconcile with scan's one-step refusal. That is the semantic line
+  D-549 drew, not a spelling difference.
+
+Verification: AUDIT — no source, test or refactor diff; the test
+suites are NOT run (md-only discipline, `AGENTS.local.md`).
+`pnpm run format:check` is run for this DECISIONS.md-only diff. One
+commit, subject to one review round and `git commit --amend` fixes.
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict
+approve-with-fixes, no P0/P1): P2-1 — invariant 6's "the one
+non-orthographic difference" contradicted the separate semantic list;
+qualified to the cancel command's ANSWER and cross-referenced below.
+P3-2 — S6 belongs to the `NothingToCancel` member, not the `Cancelled`
+doc; corrected. P3-3 — U4's "empty set" narrowed to "no token for
+this check" (other live checks can still be cancelled by the same
+cancel). P3-4 — the "no stale token survives" sentence qualified with
+"past the winner's `publish_owned`" so it no longer reads as a denial
+of S1/S2. P3-5 informational — the four consolidation proposals are
+follow-ups for the orchestrator's board, not tracked by this record.
+All four fixes were verified against the code and applied in the same
+commit; the single round completes the review phase (md-only).
+
+Lesson (the class): three cancel mechanisms can share a safety
+invariant — publish early, clear by identity, never error on a stale
+click — while remaining three different classes. The class boundary
+is the number of live operations and the presence of a point of no
+return: one-token/one-run WITH a knowledge flag, one-token-as-guard
+with no knowledge, and a set with abort callbacks. Consolidate the
+repeated identity/lease mechanics only after naming that boundary:
+finding the same `ptr_eq` three times finds a spelling, not a class.
