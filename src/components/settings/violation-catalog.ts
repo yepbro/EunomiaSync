@@ -17,9 +17,8 @@
 // emits — the five kinds the binding itself names (bindings.ts:2473–
 // 2477: `"instruction"`, `"heading"`, `"variant"`, `"assignment"`,
 // `"project"`; the DTO comment carries the producer's truth since
-// T-442 — `db_verify.rs` emits `EntityType::Heading` for a
-// mis-positioned heading row, DB-011's `kind` arm,
-// src-tauri/src/db_verify.rs:357–358). Labeled keys per
+// T-442 — `db_verify.rs`'s `db_011` kind arm emits
+// `EntityType::Heading` for a mis-positioned heading row). Labeled keys per
 // member, the raw string for anything else.
 //
 // The detail sentence is an EXHAUSTIVE switch over the eight

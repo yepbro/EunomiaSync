@@ -12,11 +12,11 @@
 //! storage/repository code on top of them — the build shape's single
 //! declaration point (D-010), intentionally with no dependency on
 //! Tauri so that database logic can be developed and tested
-//! independently of the UI layer. The sanctioned SQL outside this
-//! crate — the shell's startup-gate pragmas and the `db_verify`
-//! sweeps over the one `Db` connection (D-037/D-536) — is the
-//! Layering contract's recorded exception (ARCHITECTURE.md, the
-//! section this gloss points at).
+//! independently of the UI layer. The only sanctioned SQL outside this
+//! crate — the shell's startup-gate `PRAGMA` reads and the `Db`
+//! executor (D-037) — is the Layering contract's recorded exception
+//! (ARCHITECTURE.md, the section this gloss points at); the §6.3
+//! invariant sweeps live here in [`invariants`].
 
 pub mod action_log;
 pub mod backup_records;
@@ -30,6 +30,9 @@ pub mod build_snapshot;
 /// out.
 #[cfg(any(test, feature = "fixtures"))]
 pub mod data_sets;
+/// The read-only §6.3 invariant sweeps (`db_verify`'s schema reads) —
+/// one function per invariant sweep, raw rows out (T-698, D-643).
+pub mod invariants;
 pub mod library;
 pub mod library_versions;
 pub mod projects;

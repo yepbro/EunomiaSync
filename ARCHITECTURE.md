@@ -65,6 +65,7 @@ crates/
     src/backup_retention.rs    #   BKP-003 retention: newest N copies per pair (working)
     src/build_snapshot.rs      #   ALG-001 snapshot read: one read transaction (SYS-005) (working)
     src/data_sets.rs           #   Deterministic benchmark data sets M and L (working)
+    src/invariants.rs          #   Read-only §6.3 invariant sweeps for db_verify (DB-010…016, T-698) (working)
     src/library.rs             #   Library repository: items, variants, assignments (working)
     src/library_versions.rs    #   Revisions bookkeeping: ALG-070…072 + prune + history reads (working)
     src/projects.rs            #   Projects + exclusions repository (working)
@@ -91,7 +92,7 @@ src-tauri/
   src/config.rs            # config.toml load-or-create; broken file falls back to defaults (working)
   src/data_dirs.rs         # Data-directory layout + SEC-007 Unix modes (working)
   src/db.rs                # DB state + one-transaction executor   (working)
-  src/db_verify.rs         # DB invariant checks + db_verify: §6.3 sweep, DB-017 journal (working)
+  src/db_verify.rs         # DB invariant report shell + db_verify: §6.3 typed report, DB-017 journal (working)
   src/dirty_recalc.rs      # Background dirty recalc, state://dirty events (working)
   src/errors.rs            # AppError + MVP error-code registry  (working)
   src/store_errors.rs      # Store-to-wire seam: one mapper per store enum over a command family (working)
@@ -285,15 +286,14 @@ Two finer rules complete the graph:
   the data-directory layout and the recovery paths
   (`perms::set_owner_only`, DECISIONS.md D-540).
 - **SQL lives in the store.** All schema and statement text — the
-  embedded migrations and every repository — is `eunomia-store`'s; the
-  only other `rusqlite` edges are the shell's executor and the bench's
-  fixture connection (the edge list above), and the shell's two
-  sanctioned SQL exceptions are the `PRAGMA` reads of the startup
-  gates and the executor (`db.rs` — `user_version`, `quick_check`)
-  and `db_verify.rs`'s §6.3 invariant sweeps — a task-window
-  placement that stayed (its own docs record the D-017/D-051 scope
-  line). A third raw-SQL module in the shell, or a first SQL statement
-  in a library crate, is a DECISIONS.md decision before it is code.
+  embedded migrations, every repository and the §6.3 invariant sweeps
+  (`invariants.rs`, T-698) — is `eunomia-store`'s; the only other
+  `rusqlite` edges are the shell's executor and the bench's fixture
+  connection (the edge list above), and the shell's one sanctioned SQL
+  exception is the `PRAGMA` reads of the startup gates and the
+  executor (`db.rs` — `user_version`, `quick_check`, D-037). A second
+  raw-SQL module in the shell, or a first SQL statement in a library
+  crate, is a DECISIONS.md decision before it is code.
 
 The pin's honest boundaries are its own module docs' (the
 workspace-root manifest is not parsed — a sixth member joins the
@@ -329,7 +329,8 @@ Rust commands are registered through `tauri-specta`:
    `db_backups_list`, `db_restore_backup`, `db_recreate` — the
    System module's `db_verify` (T-131, `src-tauri/src/db_verify.rs`):
    §6.3's invariant check on demand — one `Db::run_with_mirror`
-   transaction runs the DB-010…016 data sweeps, journals each found
+   transaction runs the DB-010…016 data sweeps (`eunomia_store::invariants`,
+   T-698), journals each found
    violation as an `error.reported` entry at the error level (DB-017,
    the T-324/D-228 mirror buffer flushed only after the commit) and
    answers the typed violation list; the same pass runs at session

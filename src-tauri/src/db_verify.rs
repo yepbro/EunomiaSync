@@ -109,14 +109,17 @@
 //!
 //! # Why the app layer
 //!
-//! The checks are read-only SQL over the live connection plus the
-//! journal writes — the shape `recovery.rs` (raw statements over the
-//! connection) and every command's closure (journal inserts inside
-//! `Db::run`) already use; the store crate is the schema owner and
-//! stays untouched (D-017/D-051's scope line, the brief's own
-//! preference). Placement in a module of its own, not `commands.rs`,
-//! is D-189's reading 1 — the minimal conflict surface while
-//! parallel tasks edit `commands.rs` from their own cards.
+//! The store owns the schema and every SQL read of it: the seven
+//! read-only §6.3 sweeps live in `eunomia_store::invariants`
+//! (`crates/eunomia-store/src/invariants.rs`), one read per sweep named
+//! by its invariant (T-698, closing D-578 residue 3). This module is
+//! the typed-report, journal and command shell over those reads: it
+//! classifies the rows each read returns into the §7.10 violation
+//! facts, journals each found violation inside the check's one
+//! transaction (DB-017), and serves the command and startup arms.
+//! Placement in a module of its own, not `commands.rs`, is D-189's
+//! reading 1 — the minimal conflict surface while parallel tasks edit
+//! `commands.rs` from their own cards.
 
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
@@ -127,6 +130,7 @@ use crate::app_support::{managed_db, narrow_u32};
 use crate::db::sqlite_error_to_app_error;
 use crate::errors::AppError;
 use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
+use eunomia_store::invariants::{self, InvariantsError};
 
 // ---------------------------------------------------------------------------
 // The wire answer (§7.10)
@@ -293,36 +297,18 @@ impl Violation {
 /// at all (count zero), the two conditional sums carry the sentence's
 /// own pair — and the verdict is the sentence: fewer than one active,
 /// or a main count that is not exactly one.
-fn db_010(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Error> {
-    let mut statement = transaction.prepare(
-        "SELECT i.id, \
-                COALESCE(SUM(CASE WHEN v.state = 'active' THEN 1 ELSE 0 END), 0), \
-                COALESCE(SUM(CASE WHEN v.state = 'active' AND v.is_main = 1 THEN 1 ELSE 0 END), 0) \
-           FROM library_items AS i \
-           LEFT JOIN instruction_variants AS v ON v.instruction_id = i.id \
-          WHERE i.kind = 'instruction' AND i.state = 'active' \
-          GROUP BY i.id \
-          ORDER BY i.id",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, i64>(2)?,
-        ))
-    })?;
+fn db_010(transaction: &Transaction<'_>) -> Result<Vec<Violation>, InvariantsError> {
     let mut violations = Vec::new();
-    for row in rows {
-        let (id, active, active_main) = row?;
-        if active < 1 || active_main != 1 {
+    for row in invariants::db_010_active_variant_counts(transaction)? {
+        if row.active < 1 || row.active_main != 1 {
             violations.push(Violation {
                 invariant: "DB-010",
                 kind: EntityType::Instruction,
-                row_id: id,
+                row_id: row.instruction_id,
                 project_id: None,
                 detail: Some(DbViolationDetail::VariantCounts {
-                    active: narrow_u32(active),
-                    active_main: narrow_u32(active_main),
+                    active: narrow_u32(row.active),
+                    active_main: narrow_u32(row.active_main),
                 }),
             });
         }
@@ -336,32 +322,26 @@ fn db_010(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
 /// the row at 1-based place k must sit at position k — any difference
 /// is a duplicate, a hole or an overshoot, one row and one pair of
 /// numbers each. Linear in the table (a bounded, user-sized list).
-fn db_011(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Error> {
-    let mut statement = transaction
-        .prepare("SELECT id, kind, position FROM library_items ORDER BY position, id")?;
-    let rows = statement.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, i64>(2)?,
-        ))
-    })?;
+fn db_011(transaction: &Transaction<'_>) -> Result<Vec<Violation>, InvariantsError> {
     let mut violations = Vec::new();
-    for (index, row) in rows.enumerate() {
-        let (id, kind, position) = row?;
+    for (index, row) in invariants::db_011_ordered_positions(transaction)?
+        .into_iter()
+        .enumerate()
+    {
         // The 1-based place in position order (the deterministic
-        // position-then-id sort above), what "row 1..=N" assigns.
+        // position-then-id sort the store's read states), what
+        // "row 1..=N" assigns.
         let expected = narrow_u32(index as i64 + 1);
-        let position_u32 = narrow_u32(position);
+        let position_u32 = narrow_u32(row.position);
         if position_u32 != expected {
             violations.push(Violation {
                 invariant: "DB-011",
-                kind: if kind == "heading" {
+                kind: if row.kind == "heading" {
                     EntityType::Heading
                 } else {
                     EntityType::Instruction
                 },
-                row_id: id,
+                row_id: row.id,
                 project_id: None,
                 detail: Some(DbViolationDetail::Position {
                     position: position_u32,
@@ -389,51 +369,33 @@ fn db_011(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
 /// assignment; the verdict is the sentence's own conjunction, in a fixed
 /// priority (missing, then foreign, then deleted — the more fundamental
 /// break first).
-fn db_012(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Error> {
-    let mut statement = transaction.prepare(
-        "SELECT pi.project_id, pi.instruction_id, pi.variant_id, \
-                v.instruction_id, v.state \
-           FROM project_instructions AS pi \
-           LEFT JOIN instruction_variants AS v ON v.id = pi.variant_id \
-          WHERE pi.variant_id IS NOT NULL \
-          ORDER BY pi.project_id, pi.instruction_id",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, Option<String>>(4)?,
-        ))
-    })?;
+fn db_012(transaction: &Transaction<'_>) -> Result<Vec<Violation>, InvariantsError> {
     let mut violations = Vec::new();
-    for row in rows {
-        let (project_id, instruction_id, variant_id, variant_owner, variant_state) = row?;
+    for row in invariants::db_012_assignment_variant_links(transaction)? {
         // The missing arm: the join found no variant row at all.
-        let detail = match (variant_owner.as_deref(), variant_state.as_deref()) {
+        let detail = match (row.variant_owner.as_deref(), row.variant_state.as_deref()) {
             (None, _) => DbViolationDetail::MissingVariant {
-                variant_id: variant_id.clone(),
+                variant_id: row.variant_id.clone(),
             },
             // The foreign arm: the variant exists but lives under
             // another instruction — the same-instruction half.
-            (Some(owner), _) if owner != instruction_id.as_str() => {
+            (Some(owner), _) if owner != row.instruction_id.as_str() => {
                 DbViolationDetail::ForeignVariant {
-                    variant_id: variant_id.clone(),
+                    variant_id: row.variant_id.clone(),
                     instruction_id: owner.to_owned(),
                 }
             }
             // The soft-delete arm: LIB-023's move never ran over it.
             (Some(_), Some("active")) => continue,
             (Some(_), _) => DbViolationDetail::DeletedVariant {
-                variant_id: variant_id.clone(),
+                variant_id: row.variant_id.clone(),
             },
         };
         violations.push(Violation {
             invariant: "DB-012",
             kind: EntityType::Assignment,
-            row_id: format!("{project_id}/{instruction_id}"),
-            project_id: Some(project_id),
+            row_id: format!("{}/{}", row.project_id, row.instruction_id),
+            project_id: Some(row.project_id),
             detail: Some(detail),
         });
     }
@@ -446,26 +408,16 @@ fn db_012(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
 /// assignments" is the absence of a delete path, "does not take part
 /// in syncs" and "not counted as dirty" are behavior (module docs) —
 /// none of those is a row this SQL could read.
-fn db_014(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Error> {
-    let mut statement = transaction.prepare(
-        "SELECT id, state FROM projects \
-          WHERE (state = 'archived' AND archived_at IS NULL) \
-             OR (state = 'active' AND archived_at IS NOT NULL) \
-          ORDER BY id",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
+fn db_014(transaction: &Transaction<'_>) -> Result<Vec<Violation>, InvariantsError> {
     let mut violations = Vec::new();
-    for row in rows {
-        let (id, state) = row?;
+    for row in invariants::db_014_project_archive_mismatches(transaction)? {
         violations.push(Violation {
             invariant: "DB-014",
             kind: EntityType::Project,
-            project_id: Some(id.clone()),
-            row_id: id,
+            project_id: Some(row.project_id.clone()),
+            row_id: row.project_id,
             detail: Some(DbViolationDetail::ArchivedAtMismatch {
-                on_active: state == "active",
+                on_active: row.state == "active",
             }),
         });
     }
@@ -479,35 +431,25 @@ fn db_014(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
 /// (ordered by `created_at`, then id — deterministic) is a violation:
 /// the first row is the legitimate holder, the later ones the
 /// duplicates.
-fn db_015(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Error> {
-    let mut statement = transaction.prepare(
-        "SELECT p.id, p.path_key \
-           FROM projects AS p \
-           JOIN (SELECT path_key FROM projects \
-                  GROUP BY path_key HAVING COUNT(*) > 1) AS d \
-             ON d.path_key = p.path_key \
-          ORDER BY p.path_key, p.created_at, p.id",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
+fn db_015(transaction: &Transaction<'_>) -> Result<Vec<Violation>, InvariantsError> {
     let mut violations = Vec::new();
     let mut current_key: Option<String> = None;
-    for row in rows {
-        let (id, path_key) = row?;
-        let is_first_of_group = current_key.as_deref() != Some(path_key.as_str());
+    for row in invariants::db_015_duplicated_path_keys(transaction)? {
+        let is_first_of_group = current_key.as_deref() != Some(row.path_key.as_str());
         if is_first_of_group {
             // The group's legitimate holder (the deterministic order's
             // first row): not itself a violation.
-            current_key = Some(path_key);
+            current_key = Some(row.path_key);
             continue;
         }
         violations.push(Violation {
             invariant: "DB-015",
             kind: EntityType::Project,
-            project_id: Some(id.clone()),
-            row_id: id,
-            detail: Some(DbViolationDetail::SharedPathKey { path_key }),
+            project_id: Some(row.project_id.clone()),
+            row_id: row.project_id,
+            detail: Some(DbViolationDetail::SharedPathKey {
+                path_key: row.path_key,
+            }),
         });
     }
     Ok(violations)
@@ -529,7 +471,7 @@ fn db_015(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
 /// the exact predicate in Rust then rejects the near-misses (a marker
 /// inside a line is legal text). Linear in the stored bytes; only
 /// candidate rows cross the SQL/Rust boundary.
-fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Error> {
+fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, InvariantsError> {
     use eunomia_core::block_markers::{BEGIN_MARKER, END_MARKER, MarkerLine};
     use eunomia_core::library_validators::reserved_line;
 
@@ -549,21 +491,12 @@ fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
     // The variant texts (any state — a soft-deleted variant's stored
     // text is stored data too; the sweep has no "live only" scope in
     // the sentence).
-    let mut statement = transaction.prepare(
-        "SELECT id, content FROM instruction_variants \
-          WHERE content LIKE '%' || ?1 || '%' OR content LIKE '%' || ?2 || '%' \
-          ORDER BY id",
-    )?;
-    let rows = statement.query_map(rusqlite::params![BEGIN_MARKER, END_MARKER], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
-    for row in rows {
-        let (id, content) = row?;
-        if let Some((line, marker)) = reserved_line(&content) {
+    for row in invariants::db_016_variant_marker_candidates(transaction)? {
+        if let Some((line, marker)) = reserved_line(&row.content) {
             violations.push(Violation {
                 invariant: "DB-016",
                 kind: EntityType::Variant,
-                row_id: id,
+                row_id: row.variant_id,
                 project_id: None,
                 detail: Some(DbViolationDetail::MarkerLine {
                     line: narrow_u32(line),
@@ -575,26 +508,13 @@ fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
     // The per-project custom texts (MAIN-007's replace text and MAIN-034's
     // extend supplement alike — the same rejection the save path applies
     // to both).
-    let mut statement = transaction.prepare(
-        "SELECT project_id, instruction_id, custom_text FROM project_instructions \
-          WHERE custom_text LIKE '%' || ?1 || '%' OR custom_text LIKE '%' || ?2 || '%' \
-          ORDER BY project_id, instruction_id",
-    )?;
-    let rows = statement.query_map(rusqlite::params![BEGIN_MARKER, END_MARKER], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
-    for row in rows {
-        let (project_id, instruction_id, custom_text) = row?;
-        if let Some((line, marker)) = reserved_line(&custom_text) {
+    for row in invariants::db_016_custom_marker_candidates(transaction)? {
+        if let Some((line, marker)) = reserved_line(&row.custom_text) {
             violations.push(Violation {
                 invariant: "DB-016",
                 kind: EntityType::Assignment,
-                row_id: format!("{project_id}/{instruction_id}"),
-                project_id: Some(project_id),
+                row_id: format!("{}/{}", row.project_id, row.instruction_id),
+                project_id: Some(row.project_id),
                 detail: Some(DbViolationDetail::MarkerLine {
                     line: narrow_u32(line),
                     marker: marker_literal(marker).to_owned(),
@@ -634,12 +554,22 @@ fn verify_and_journal(
         db_015(transaction),
         db_016(transaction),
     ] {
-        violations.extend(found.map_err(sqlite_error_to_app_error)?);
+        violations.extend(found.map_err(invariants_error_to_app_error)?);
     }
     for violation in &violations {
         journal_violation(transaction, mirror, violation)?;
     }
     Ok(violations)
+}
+
+/// Maps a store invariant-read failure onto the §7.10 wire through the
+/// shared SQLite base classifier — the same mapping the checks'
+/// in-module statement errors took before the sweeps moved into the
+/// store.
+fn invariants_error_to_app_error(error: InvariantsError) -> AppError {
+    match error {
+        InvariantsError::Sql(source) => sqlite_error_to_app_error(source),
+    }
 }
 
 /// Writes one violation's journal entry (DB-017's durable half):

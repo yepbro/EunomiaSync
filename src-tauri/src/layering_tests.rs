@@ -85,6 +85,13 @@
 //! `eunomia-fs` edge, by contrast, is REQUIRED (a missing edge is as
 //! red as an extra one).
 //!
+//! A sibling pin, `the_sql_rule_holds_for_the_db_verify_shell`
+//! (task T-698, D-643), holds the SQL rule's shell side after the
+//! `db_verify` sweeps moved into the store: `db_verify.rs` carries no
+//! statement text, and `crates/eunomia-store/src/invariants.rs` carries
+//! the seven schema reads (eight `SELECT` keywords with DB-015's
+//! nested subquery).
+//!
 //! A second pin, `no_non_dev_dependency_table_enables_fixtures`
 //! (task T-699, D-604), mechanizes the fixtures guarantee the
 //! feature blocks' manifest comments carry (D-588): the same five
@@ -468,6 +475,40 @@ fn no_non_dev_dependency_table_enables_fixtures() {
              lost its production edges)"
         );
     }
+}
+
+/// The SQL rule's shell-side pin (T-698, D-643): the store owns every
+/// schema read, so the `db_verify` shell carries no statement text —
+/// it reads through `eunomia_store::invariants` and stays the
+/// typed-report/journal/command layer — while the store module carries
+/// the seven sweeps (the `SELECT` count is a non-vacuity floor: seven
+/// read functions whose queries spell eight `SELECT` keywords, because
+/// DB-015's duplicated-key query nests a subquery — round-2 review's
+/// P3-1 tightened the floor from seven to eight so dropping a read
+/// would redden even before the compile breaks on its caller).
+/// Falsifiability (rule 4): planting a `SELECT` in `db_verify.rs`'s
+/// production text reddens this pin; the card's grep oracle is the
+/// same needle, and lowering one of the store's eight keywords reddens
+/// the floor.
+#[test]
+fn the_sql_rule_holds_for_the_db_verify_shell() {
+    let shell = strip_comments(include_str!("db_verify.rs"));
+    assert!(
+        !shell.contains("SELECT"),
+        "src-tauri/src/db_verify.rs must carry no schema-read SQL: \
+         the §6.3 sweeps live in crates/eunomia-store/src/invariants.rs \
+         and the shell reads through eunomia_store::invariants \
+         (ARCHITECTURE.md, Layering contract, SQL lives in the store; \
+         T-698, D-643)"
+    );
+    let store = strip_comments(include_str!("../../crates/eunomia-store/src/invariants.rs"));
+    assert!(
+        store.matches("SELECT").count() >= 8,
+        "crates/eunomia-store/src/invariants.rs must carry the seven \
+         schema-read sweeps (eight SELECT keywords, one query nesting a \
+         subquery): an empty or shrunken read module would make the \
+         shell-side prohibition vacuous (T-698, D-643)"
+    );
 }
 
 /// The walk's TARGET-NESTED branch, falsified on an inline manifest

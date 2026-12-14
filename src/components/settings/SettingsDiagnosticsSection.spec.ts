@@ -382,7 +382,7 @@ describe('the violations display (DB-017 shown in diagnostics — the AC oracle)
       },
       // DB-011 position sentence renders in the DOM (the audit
       // DB-011 arm), on the sweep HEADING entity (the producer truth:
-      // db_verify.rs:354–356).
+      // db_verify.rs's `db_011` kind arm).
       {
         invariant: 'DB-011',
         entity_type: 'heading',

@@ -104335,3 +104335,202 @@ CARGO_BUILD_JOBS=2): `cargo fmt --all -- --check` 0; `cargo clippy
 skipped; `cargo test --doc --workspace` 0; `cargo deny check` 0;
 `pnpm run format:check` 0. The review rounds produced one doc-only
 amend; the commit stands single with `(T-648)` in its subject.
+
+### D-643 — T-698: the seven raw-SQL `db_verify` sweeps move into `eunomia-store`'s invariant reads — the layering exception retires, `db_verify.rs` becomes the report/journal/command shell, and D-578 residue 3 closes — 2026-12-14
+
+Problem: D-578 residue 3 (`DECISIONS.md:93504-93660`), the card
+source of T-698. Seven read-only `SELECT` sweeps in
+`src-tauri/src/db_verify.rs` parse schema columns by hand although
+`eunomia-store` owns the schema; the card's anchors were verified at
+HEAD `44656b0`, re-located at this base (`de2e990`, rule 2) to
+`src-tauri/src/db_verify.rs:298` (DB-010 joined variant counts), `:341`
+(DB-011 ordered library rows), `:394` (DB-012 assignment join), `:451`
+(DB-014 project state), `:484-489` (DB-015 duplicated `path_key`, its
+subquery included), `:553` (DB-016 variant texts), `:579` (DB-016
+custom texts). Since D-536/T-592 (`ARCHITECTURE.md` Layering contract)
+these were the named exception to "SQL lives in the store"; the module
+docs at `db_verify.rs:110-119` justified the placement as a
+task-window conflict-surface choice. The owner chose the full move
+(option a, recommendation of the D-578 reconciliation).
+
+Readings fixed before code (rule 1):
+
+1. **Store read-function shape and boundary — one read function per
+   sweep, named by invariant, raw rows out.** A new public store module
+   `crates/eunomia-store/src/invariants.rs` owns the seven reads
+   (`db_010_active_variant_counts`, `db_011_ordered_positions`,
+   `db_012_assignment_variant_links`,
+   `db_014_project_archive_mismatches`, `db_015_duplicated_path_keys`,
+   `db_016_variant_marker_candidates`,
+   `db_016_custom_marker_candidates`). Each moves its `SELECT` verbatim
+   (same columns, predicates, joins, ordering) and returns row structs
+   carrying the raw `TEXT`/`INTEGER` cells, with no vocabulary decode:
+   the sweeps exist for data no writer of this app can produce, and
+   D-039's typed `Member` decode would turn a corrupt cell into an
+   error instead of preserving the current sweep's exact behavior. The
+   verdict remains in `db_verify.rs` (the DB-010 thresholds, DB-011
+   expected-place arithmetic, DB-012 priority arms, DB-014
+   `on_active`, DB-015 first-of-group skip, DB-016 `reserved_line`
+   predicate) so the typed report (`Violation`/`DbViolationDetail`),
+   the journal and the command stay one shell and every wire/report
+   byte is unchanged. The store's error is a small `InvariantsError`
+   enum (`Sql(rusqlite::Error)`, house Display/Error/From shape);
+   `db_verify.rs` maps it through the existing
+   `sqlite_error_to_app_error`, so the error wire is unchanged.
+2. **Migration order — migrate callers, then delete.** Each shell
+   `db_010`…`db_016` calls its store read and keeps its verdict; the
+   raw `prepare`/`query_map` blocks are deleted only after every
+   caller goes through the store (migrate-callers-then-delete). No
+   `SELECT` remains in `src-tauri/src/db_verify.rs`; the only shell
+   SQL exception left in `ARCHITECTURE.md` is the startup-gate and
+   executor `PRAGMA` reads in `db.rs` (D-037).
+3. **Exception removal wording and record reconciliation.** The
+   `ARCHITECTURE.md` Layering contract SQL rule loses the `db_verify`
+   exception (and gains the store-owned invariant reads); the
+   workspace layout lists `eunomia-store/src/invariants.rs` and
+   re-labels `src-tauri/src/db_verify.rs` as the report/journal shell;
+   `crates/eunomia-store/src/lib.rs`'s crate-root exception gloss is
+   rewritten true (the shell's startup-gate/executor `PRAGMA` reads
+   alone). Per D-578's convention the historical D-536/D-578 records
+   are not rewritten: this entry carries the closing
+   `Reconciliation:` and `Board:` bullets.
+4. **Machine pin for the SQL rule on `db_verify.rs`.** The layering
+   pin family gains a source pin (in `src-tauri/src/layering_tests.rs`,
+   using the shared `strip_comments` reader) that
+   `src-tauri/src/db_verify.rs`'s production text carries no `SELECT`
+   and that `crates/eunomia-store/src/invariants.rs` carries the read
+   SQL (non-vacuity) — the card's grep oracle becomes a reddening test
+   rather than a manual check.
+5. **Tests and the mutation oracle.** The existing `db_verify_tests.rs`
+   battery stays untouched as the behavioral pin (wire/report
+   byte-identical, 1:1 switches). A store integration suite
+   `crates/eunomia-store/tests/invariants.rs` drives each read
+   directly on a migrated database (seeded legal rows, planted
+   violations through raw side connections where schema floors stand,
+   and the clean world) — real coverage of each moved read, not a
+   mirror of the SQL. The mutation oracle is a broken column in one
+   moved read: the matching shell invariant test and the matching
+   store test must redden.
+6. **Stale frontend line anchors.** Three comment-only line references
+   to `db_verify.rs` (violation-catalog and two specs) are rewritten
+   to symbol names in this change, so rule 11 holds after the shell's
+   line numbers move.
+
+Reconciliation and tracking (the D-578 convention, carried in this
+record):
+
+- **Reconciliation:** DONE — T-698 moved D-578 residue 3's seven
+  sweeps (`src-tauri/src/db_verify.rs:298,341,394,451,484-489,553,579`
+  at `de2e990`) into `crates/eunomia-store/src/invariants.rs`;
+  `src-tauri/src/db_verify.rs` is now the typed-report/journal/command
+  shell reading through `eunomia_store::invariants`; the `db_verify.rs`
+  exception is deleted from `ARCHITECTURE.md`'s Layering contract SQL
+  rule, and the workspace layout plus the store crate-root gloss name
+  the store module. D-536's historical site inventory is reconciled by
+  this entry and stands unedited.
+- **Board:** T-698 (this task's card, the follow-up D-578 residue 3
+  owed). No new card needed.
+
+Implementation (one commit with this entry):
+
+- `crates/eunomia-store/src/invariants.rs` (new, `pub mod
+invariants` in the store root): the seven moved `SELECT` sweeps as
+  read functions — `db_010_active_variant_counts`,
+  `db_011_ordered_positions`, `db_012_assignment_variant_links`,
+  `db_014_project_archive_mismatches`, `db_015_duplicated_path_keys`,
+  `db_016_variant_marker_candidates`,
+  `db_016_custom_marker_candidates` — with raw row structs mapped
+  through the shared `FromRow`/`collect_rows` helpers and a minimal
+  `InvariantsError::Sql` error shape. The SQL text, column lists,
+  predicates, join arms and ordering are the moved originals verbatim.
+- `src-tauri/src/db_verify.rs`: the six shell classifiers now call
+  the store reads and keep their verdicts, journal and command/startup
+  arms; `invariants_error_to_app_error` routes the store error through
+  the shared `sqlite_error_to_app_error`. The module's "Why the app
+  layer" section documents the new report/journal/command-shell
+  boundary; no `SELECT` remains in the file.
+- `ARCHITECTURE.md`: the Layering contract's SQL rule drops the
+  `db_verify` exception (the shell's only opposite exception is
+  `db.rs`'s startup-gate/executor `PRAGMA` reads) and names the store's
+  invariant sweeps; the workspace layout lists `eunomia-store/src/invariants.rs`
+  and re-labels `src-tauri/src/db_verify.rs` as the report shell; the
+  IPC contract's `db_verify` note names the store reads.
+- `crates/eunomia-store/src/lib.rs`: the crate-root SQL-exception gloss
+  is rewritten true and the new module is declared/documented.
+- `src-tauri/src/layering_tests.rs`: the machine pin
+  `the_sql_rule_holds_for_the_db_verify_shell` (comments-stripped
+  source scan: no `SELECT` in `db_verify.rs`, a non-vacuity floor of
+  eight `SELECT` keywords in the store's invariants module — the
+  seven reads with DB-015's nested subquery; tightened from seven in
+  round 2, P3-1).
+- `crates/eunomia-store/tests/invariants.rs` (new flat store test
+  root, `#![forbid(unsafe_code)]`): eight tests driving each read
+  directly on a migrated database — legal neighbors and the planted
+  violation rows per invariant, exact row/column/order oracles, and
+  the typed `Sql` error path on a schema-less connection.
+- Comment-only stale line anchors in `src/components/settings/violation-catalog.ts`,
+  `violation-catalog.spec.ts` and `SettingsDiagnosticsSection.spec.ts`
+  now name the `db_011` arm instead of `db_verify.rs` line numbers.
+
+Testing and falsifiability (rule 4; each mutant verified red, then
+restored and re-verified green):
+
+- Mutation M1 (broken column in one moved read): `db_011`'s store
+  query selected `state` in place of `kind` (`SELECT id, state,
+position …`) — the store test
+  `db_011_returns_every_library_row_in_position_then_id_order` went
+  red (exit 101: `kind: "active"` against `"instruction"`/`"heading"`)
+  and the shell pin
+  `db_verify_tests::db_011_flags_a_duplicate_position_on_a_heading`
+  went red (exit 100: `entity_type: "instruction"` against `"heading"`).
+- Mutation M2 (the SQL-rule pin): a `const _SQL_PIN_MUTANT: &str =
+"SELECT 1";` planted in `db_verify.rs` reddened
+  `layering_tests::the_sql_rule_holds_for_the_db_verify_shell` with
+  the prohibition message (exit 100).
+- Mutation M3 (the round-2 floor fix): lowering one store query's
+  `SELECT` keyword to lowercase (`db_016_custom_marker_candidates`'s
+  `select project_id, …`) reddened
+  `layering_tests::the_sql_rule_holds_for_the_db_verify_shell` on the
+  eight-keyword floor (exit 100); the old `>= 7` floor would have
+  stayed green.
+
+Checks (exit-code gated, green on the tree): `CARGO_BUILD_JOBS=2
+cargo fmt --all --check` (0); `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings` (0); `CARGO_BUILD_JOBS=2
+cargo nextest run --no-fail-fast --test-threads=4` (0; 2573 passed,
+0 skipped — the shell's `db_verify_tests.rs` battery byte-identical
+and green); `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` (0);
+`cargo deny check` (0; no new ignores); `pnpm run format:check` (0).
+
+Review round 1 (`zai-coding-plan/glm-5.3#max`, report
+`/tmp/opencode/t-698/review-r1-report.md`, verdict APPROVE; 0×P0,
+0×P1, 0×P2, 3×P3): the reviewer compared all seven SQL texts and
+every verdict/DTO mapping against `de2e990` 1:1, confirmed the grep
+oracles, the append-only D-record, the frozen-zone cleanliness, the
+SQL-rule pin's scanner semantics, the mutation claims M1/M2 against
+the code, and PASSed the mandatory four-check test audit (all
+pass). No fixes were required. The three P3 notes: P3-1 (the SQL-rule
+pin is case-sensitive and pins only `db_verify.rs`, not every shell
+module — the card's grep-oracle scope by design; a shell-wide
+SQL scan pin with the `db.rs` PRAGMA allowlist is reported to the
+orchestrator as an optional follow-up card); P3-2 (the bespoke
+aggregate/join reads mirror no `*_COLUMNS` const like the table-row
+repositories — accepted as no-change: the verbatim statement text
+and exact-row tests are the order contract); P3-3 (the DB-015 fixture
+hardcodes the v5 `projects` column list — accepted: a future column
+fails the fixture loudly, not silently).
+
+Review round 2 (`opencode-go/hy4-flash`, report
+`/tmp/opencode/t-698/review-r2-report.md`, verdict APPROVE; 0×P0,
+0×P1, 0×P2, 1×P3): the reviewer independently re-verified the 1:1 SQL
+and DTO parity, the grep and DECISIONS oracles, ran the new store
+suite (8/8), the SQL-rule pin (1/1) and the shell battery (31/31),
+re-checked the mutation claims, and PASSed the four-check test audit.
+P3-1 accepted and fixed: the pin's non-vacuity floor had one unit of
+slack (`>= 7` while the module spells eight `SELECT` keywords) —
+tightened to `>= 8`, with Mutation M3 proving the tightened floor
+reddens a lowered keyword where the old floor stayed green. P3-2
+(round-1 P3-1 re-confirmed: case-sensitive needle, `db_verify.rs`
+scope only) stays an optional shell-wide follow-up card;
+P3-3/round-1 P3-2/P3-3 no-change dispositions concurred. Review
+phase complete after two rounds on two different models.

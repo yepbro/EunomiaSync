@@ -53,8 +53,8 @@ describe('the entity table covers the sweep-emitted vocabulary', () => {
   it('the labeled kinds are exactly the sweep-emitted set (the producer truth)', () => {
     // The binding's comment names the producer's truth since T-442:
     // the five kinds at bindings.ts:2473–2477, heading included —
-    // `db_verify.rs` emits EntityType::Heading for DB-011's
-    // mis-positioned heading rows (src-tauri/src/db_verify.rs:357–358).
+    // `db_verify.rs`'s `db_011` kind arm emits EntityType::Heading for
+    // DB-011's mis-positioned heading rows.
     expect(Object.keys(ENTITY_LABELS).sort()).toEqual(
       ['assignment', 'heading', 'instruction', 'project', 'variant'].sort(),
     )
