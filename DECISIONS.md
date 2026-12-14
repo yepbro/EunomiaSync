@@ -103520,3 +103520,177 @@ it needs a conscious golden migration. No accepted fixes; the commit
 stands as the single task commit. The reviewer re-ran the
 `eunomia-sync` suite (1266 passed), the targeted 15-test selection,
 doctests, fmt and prettier — all 0.
+
+### D-639 — T-663: SEC-007 pins — the caller chmod-refusal mappings get forcing tests, the no-inline-mode invariant gets its strict machine scan, and the store's post-copy re-assertion belt gets a visibility pin — the readings fixed before code — 2026-12-14
+
+Problem: two follow-ups of T-598 (D-540 review round 1 P3-13 and
+P3-11) plus the recorded debt folded from T-657 (D-568 review round 1
+P3-4). (1) `DataLayoutError`'s chmod arm (`data_dirs.rs:255-262`,
+`secure_backups_dir`) and `RecoveryError::Io` op `"secure"`
+(`recovery.rs:776-784`, `secure_owner_only`) are exercised only
+through the mode pins' happy paths — breaking either error mapping
+today stays green. (2) The D-540 invariant "raw owner-only modes live
+only in `perms.rs`" is guarded by a manual grep, not a machine pin; on
+this HEAD T-657 is merged (`75ef1c0` is an ancestor of `db63ffe`), the
+store's cfg-gated helper is gone and `storage.rs` delegates all three
+chmods to `eunomia_fs::perms::set_owner_only`, so the pin needs no
+store exception. (3) The store's post-copy re-assertion of the staged
+copy's mode (`storage.rs:925` at this HEAD, after `VACUUM INTO` and
+before `publish_no_clobber`) is a belt: the staging file is born
+owner-only, so deleting the call is invisible to the suite (D-568).
+
+Readings fixed before code (rule 1):
+
+1. **Chmod-refusal forcing mechanics: fault injection at the primitive
+   boundary, not permission-bit fixtures.** A POSIX chmod refusal
+   cannot be arranged deterministically with an unprivileged
+   read-only-mode fixture: chmod checks ownership of the inode, not
+   write access to a directory or file, so a directory or file the
+   test process owns stays chmoddable even under `0o555`/`0o444`
+   (and root bypasses permission bits entirely — the existing
+   `running_as_root_is_untestable` gates). Closing a parent's search
+   bit or deleting the path yields a refusal only if the path lookup
+   itself fails, which in `ensure_data_layout` happens at the creation
+   step, never after the backup directory was created — there is no
+   interleaving point between `create_dir` and `secure_backups_dir`
+   without a race. Chosen: a one-shot thread-local fault in the
+   existing `eunomia_fs::fault_injection` module —
+   `arm_perms_failure(io::Error) -> Armed` consumed at
+   `perms::set_owner_only`'s entry. The `fault-injection` feature is
+   already enabled for the shell's test builds through its
+   dev-dependency edge (D-226), is absent from production builds by
+   construction (D-101), and the module's `Armed` guard discipline
+   (thread-local, one-shot, drop disarms) keeps parallel tests
+   isolated. The tests inject `io::ErrorKind::PermissionDenied` —
+   std's portable vocabulary, no raw errno constants (rule 3) — and
+   assert the callers' mapped error class/code and fields, not the OS
+   mechanics. Platform sensitivity: the injection point sits before
+   `set_owner_only`'s `cfg(unix)` arm, so the shared caller mapping is
+   forced on every platform (on Windows the production chmod is the
+   SEC-007 no-op; the forced refusal exists only in test builds and
+   changes nothing in production).
+2. **Post-copy belt pin mechanics: a local `#[cfg(test)]` one-shot
+   post-copy hook in `storage.rs`.** The belt's window is between
+   `VACUUM INTO` finishing and the re-assertion inside
+   `stage_and_link_copy`; the staging file is born owner-only, so no
+   natural fixture widens it there. `eunomia-store` has no
+   `fault-injection` feature (its only test feature is `fixtures`,
+   D-588), and only this module's own unit tests need the seam —
+   adding a cross-crate feature edge or enabling `fault-injection`
+   here is a feature/dependency decision (rule 9) not required by the
+   card. Chosen: a `#[cfg(test)]` thread-local one-shot
+   `FnOnce(&Path)` hook fired at the exact post-copy seam, armed
+   through an RAII guard in the test module. The pin widens the staged
+   file to `0o644` in the hook, asserts the hook fired (non-vacuity,
+   so an unreachable seam cannot pass silently) and that the published
+   copy is exactly `0o600`; deleting the re-assertion leaves `0o644`
+   published and reddens the pin (mutation C). The hook is
+   `#[cfg(test)]` only — no production or release surface.
+3. **Scan pin form: T-592's production-source scan over the
+   config_tests walker, strict (no store exception).** A machine pin
+   in `config_tests.rs` walks `workspace_rust_sources()`, skips
+   `*_tests.rs` files and any path carrying a `tests` component
+   (integration suites never ship), reads each remaining file through
+   `strip_comments` and `strip_cfg_test_items` (production text only —
+   docs legitimately spell `0700`/`0600`, and inline `#[cfg(test)]`
+   fixtures use mode bits), and forbids the raw owner-only spellings
+   (`0o700`, `0o600` and the leading-zero twins `0o0700`, `0o0600`) in
+   every file except the exact repo-relative path
+   `crates/eunomia-fs/src/perms.rs` (the primitive's one home; not a
+   bare-filename exemption). Non-vacuity controls: `perms.rs` itself
+   must still carry both `0o700` and `0o600` in production text and
+   the walker must have scanned non-exempt production files — a lost
+   needle or empty walk cannot pass. Mutation B: an inline `0o700`
+   planted in a production file outside `perms.rs` reddens the scan.
+4. **Scope boundaries.** Production behavior changes only by the
+   test-only fault check in `perms::set_owner_only` (compiled out of
+   production); T-657's migration, the other SEC-007 sites and
+   writer/mirror stay untouched; the frozen files are not edited;
+   `DECISIONS.md` receives this appended entry only.
+
+Implementation (one commit with this entry):
+
+- `crates/eunomia-fs/src/fault_injection.rs`: `PERMS_FAULT` thread-local
+  (`io::Error`, cleared by `Armed::drop`), `arm_perms_failure` public
+  one-shot arming entry, `inject_perms_failure` crate-private
+  consumption point, and the module-docs point-catalogue bullet.
+- `crates/eunomia-fs/src/perms.rs`: `set_owner_only` checks
+  `inject_perms_failure` before its `cfg(unix)` arm and returns the
+  injected error; production builds compile the test-only
+  `#[cfg(any(test, feature = "fault-injection"))]` check out.
+- `crates/eunomia-fs/tests/fault_injection.rs`: the point's own
+  behavior test — the armed refusal surfaces as the primitive's raw
+  `PermissionDenied`, is consumed by its first firing, and the guard's
+  drop disarms a freshly armed refusal.
+- `src-tauri/src/data_dirs.rs`: forcing test
+  `a_chmod_refusal_is_mapped_into_the_layout_error` — armed refusal
+  aborts `ensure_data_layout`; asserts the `DataLayoutError` path is
+  the `backups/` directory, the source kind is the injected
+  `PermissionDenied`, `source()` is `Some`, and `Display` names the
+  offending path.
+- `src-tauri/src/recovery_tests.rs`: forcing test
+  `a_preserve_chmod_refusal_maps_to_the_secure_io_error` — armed
+  refusal aborts `preserve_damaged`; asserts
+  `RecoveryError::Io { op: "secure", path: <database path>, source }`
+  with the injected kind, the wire form (`E_NO_WRITE_ACCESS`,
+  `params.op`, `params.path`, `details.os_kind`), the live file
+  byte-identical and `db-backups/` empty (the rename never ran).
+- `crates/eunomia-store/src/storage.rs`: a test-only hook type
+  (`PostCopyHook`), thread-local `POST_COPY_HOOK`, `run_post_copy_hook`
+  fired after `VACUUM INTO` and before the re-assertion, plus the
+  test-side `arm_post_copy_hook`/`PostCopyHookGuard`; test
+  `a_post_copy_mode_widening_is_reasserted_before_publication` widens
+  the staged copy to `0o644` inside the hook, asserts the hook fired
+  and the published copy is exactly `0o600`.
+- `src-tauri/src/config_tests.rs`: the strict scan pin
+  `raw_owner_only_modes_live_only_in_the_perms_module`.
+
+Testing and falsifiability (rule 4; each mutant verified red, then
+restored and re-verified green):
+
+- Mutation A1 (data_dirs mapping): `secure_backups_dir`'s map_err
+  path replaced by `PathBuf::new()` — reddens
+  `a_chmod_refusal_is_mapped_into_the_layout_error` (left `""`, right
+  the backups path), exit 100.
+- Mutation A2 (recovery mapping): `secure_owner_only`'s op label
+  changed from `"secure"` to `"preserve"` — reddens
+  `a_preserve_chmod_refusal_maps_to_the_secure_io_error` (op assertion),
+  exit 100.
+- Mutation B (inline mode): `let _inline_owner_only_mode = 0o700;`
+  planted in `data_dirs.rs`'s `create_dir` — reddens
+  `raw_owner_only_modes_live_only_in_the_perms_module`, naming the
+  file and `0o700`, exit 100.
+- Mutation C (belt removal): the `eunomia_fs::perms::set_owner_only`
+  re-assertion call deleted from `stage_and_link_copy` — reddens
+  `a_post_copy_mode_widening_is_reasserted_before_publication`
+  (published mode `0o644` against the exact `0o600`), exit 100.
+
+Checks (exit-code gated, green on the committed tree):
+`CARGO_BUILD_JOBS=2 cargo fmt --all --check` (0);
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D
+warnings` (0); `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` (0; 2553 passed, 0 skipped);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` (0; 93 core + 9 fs
+doc-tests); `cargo deny check` (0; advisories/bans/licenses/sources
+ok, no new ignores); `pnpm run format:check` (0).
+
+Review round 1 (`zai-coding-plan/glm-5.3#max`, verdict approve; P0/P1/
+P2 — none; P3-1 accepted): the `run_post_copy_hook` doc comment
+claimed "this crate's suites live in this file", which is false — the
+crate has integration suites under `tests/` that compile without
+`cfg(test)` and cannot see the hook. Reworded to state that the seam's
+only consumer is this file's unit tests (integration suites cannot see
+it; none needs it); doc-only fix, no pin affected. The four-check test
+audit passed (real coverage, task match, no useless tests, no check
+evasion — purely additive diff).
+
+Review round 2 (`opencode-go/hy4-flash`, verdict approve; P0/P1/P2/P3 —
+none): the reviewer verified the amended round-1 doc against the 20
+integration suites under `crates/eunomia-store/tests/` (which compile
+without `cfg(test)` and cannot see the hook), the single-commit shape
+(`db63ffe..b23dbcd` = 1), the feature gates and production absence of
+the fault point, both caller forcing tests against the actual
+error/Display mappings, the scan's strip/skip/exact-path/non-vacuity
+discipline, the belt seam and mutation C's reddening, and the
+four-check test audit (all pass). No findings; review phase complete
+after two rounds on two different models.

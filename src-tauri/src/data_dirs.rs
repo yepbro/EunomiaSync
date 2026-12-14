@@ -426,6 +426,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_chmod_refusal_is_mapped_into_the_layout_error() {
+        // Arrange: a clean root and an armed chmod refusal at the fs
+        // mode primitive, so the SEC-007 step on the first backup
+        // directory fails with an injected `PermissionDenied`.
+        let (_temp, root) = nonexistent_root();
+        let _fault = eunomia_fs::fault_injection::arm_perms_failure(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "injected chmod refusal",
+        ));
+
+        // Act
+        let error = ensure_data_layout(&root)
+            .expect_err("the injected chmod refusal must abort the layout");
+
+        // Assert: the layout error's chmod arm names the backups
+        // directory being secured, carries the injected OS cause
+        // unchanged, and surfaces it through Display and source().
+        assert_eq!(
+            error.path,
+            root.join("backups"),
+            "the chmod refusal must name the failing backup directory"
+        );
+        assert_eq!(
+            error.source.kind(),
+            std::io::ErrorKind::PermissionDenied,
+            "the raw OS cause must ride into the layout error unchanged"
+        );
+        assert!(
+            error.source().is_some(),
+            "the OS cause must stay reachable through the error chain"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains(&root.join("backups").display().to_string()),
+            "the startup abort message must name the offending path, got: {error}"
+        );
+    }
+
     // ---- SEC-007 directory modes (Unix only) --------------------------------
     //
     // Spec §13 SEC-007: the backups folders are `0700`. Both of them:

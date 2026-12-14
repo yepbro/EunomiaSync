@@ -1229,6 +1229,90 @@ fn workspace_sources_contain_no_network_client_code() {
 }
 
 #[test]
+fn raw_owner_only_modes_live_only_in_the_perms_module() {
+    // The D-540/T-598 invariant, machine-pinned (T-663/D-639): the
+    // SEC-007 raw owner-only mode values (`0o700`, `0o600`) exist only
+    // in the fs mode primitive (`crates/eunomia-fs/src/perms.rs`).
+    // Comments are stripped (docs legitimately spell the modes) and
+    // cfg(test) items are cut (inline test fixtures use their own mode
+    // bits); test files and test directories never ship. Strict: no
+    // store exception remains — T-657 (75ef1c0) moved the store's last
+    // mode helper onto the primitive.
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The walker builds this path with the same `manifest_dir/../crates`
+    // prefix (`workspace_rust_sources`), so the comparison is the exact
+    // repo-relative file (not a bare `perms.rs` suffix that a second
+    // crate could inherit).
+    let exempt = manifest_dir.join("../crates/eunomia-fs/src/perms.rs");
+    let needles = ["0o700", "0o600", "0o0700", "0o0600"];
+    let files = workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+    let mut scanned_production = 0usize;
+    let mut exempt_seen = false;
+    for file in &files {
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("file names must be UTF-8");
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        if file
+            .components()
+            .any(|component| component.as_os_str() == "tests")
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).unwrap_or_else(|_| {
+            panic!("a listed source file must be readable: {}", file.display())
+        });
+        let production = strip_cfg_test_items(&strip_comments(&text));
+        if file == &exempt {
+            exempt_seen = true;
+            // Control: the exemption is real, not vacuous — the
+            // primitive must still carry the raw owner-only values the
+            // scan hunts everywhere else. A lost needle or a moved
+            // definition reddens here.
+            for needle in ["0o700", "0o600"] {
+                assert!(
+                    production.contains(needle),
+                    "the exemption's control: `{}` must still carry the raw \
+                     `{needle}` owner-only mode (a lost needle would make the \
+                     scan vacuous)",
+                    file.display()
+                );
+            }
+            continue;
+        }
+        scanned_production += 1;
+        for needle in needles {
+            assert!(
+                !production.contains(needle),
+                "`{}` must not spell the raw owner-only mode `{needle}`: \
+                 SEC-007's modes live only in \
+                 `crates/eunomia-fs/src/perms.rs` (call \
+                 `perms::set_owner_only` with `OwnerOnlyMode`); this is the \
+                 D-540/T-598 invariant machine-pinned by T-663 (D-639)",
+                file.display()
+            );
+        }
+    }
+    assert!(
+        exempt_seen,
+        "the walker must have scanned the exempt mode primitive `{}` — \
+         a moved or renamed file must be a conscious edit of this pin",
+        exempt.display()
+    );
+    assert!(
+        scanned_production > 0,
+        "the scan must have checked non-exempt production sources"
+    );
+}
+
+#[test]
 fn log_internal_errors_stays_off_in_the_shared_subscriber_builder() {
     // Arrange & Act: `logging.rs`, compile-time constant, with comments
     // stripped. The fmt layer's writer-error fallback is an `eprintln!`

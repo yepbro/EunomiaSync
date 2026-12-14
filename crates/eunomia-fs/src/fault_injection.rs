@@ -81,6 +81,11 @@
 //!   read-only mark by design, so its point is fixture-driven, not
 //!   injected; the write path's own read-only-shaped refusals
 //!   (`EROFS`/`EACCES`) are injectable at any atomic step.
+//! - **Owner-only chmod refusal** — [`arm_perms_failure`]: the next
+//!   [`crate::perms::set_owner_only`] call on the armed thread returns
+//!   the injected error instead of touching the path, forcing the
+//!   callers' error mappings without a permission-bit fixture (T-663,
+//!   D-639).
 //! - **Locked file (Windows)** — [`arm_locked_replace`] drives the
 //!   REAL §9.5 retry schedule with simulated lock refusals, so the
 //!   typed `E_FILE_LOCKED` endgame runs on every platform (a real
@@ -122,10 +127,10 @@
 //! so arming a second fixture mid-scope and dropping the first guard
 //! cancels both — combine what a test needs into one plan.
 //!
-//! Point faults ([`AtomicFault`], [`BackupCopyFault`], the pause)
-//! are one-shot events: they fire once (the backup and pause plans
-//! may skip arrivals first) and are consumed by the firing. The
-//! free-space override is a STATE, not an event: it holds for every
+//! Point faults ([`AtomicFault`], [`BackupCopyFault`], the pause, the
+//! chmod refusal) are one-shot events: they fire once (the backup and
+//! pause plans may skip arrivals first) and are consumed by the firing.
+//! The free-space override is a STATE, not an event: it holds for every
 //! probe while its guard lives. Injection never changes semantics —
 //! the injected value enters the production path exactly where the
 //! real one would, and every cleanup branch that runs is the
@@ -315,6 +320,7 @@ impl PauseControl {
 
 thread_local! {
     static FAULT: RefCell<Option<AtomicFault>> = const { RefCell::new(None) };
+    static PERMS_FAULT: RefCell<Option<io::Error>> = const { RefCell::new(None) };
     static STAGING_TOKENS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static LOCKED_REPLACE: RefCell<Option<LockedReplacePlan>> = const { RefCell::new(None) };
     static LOCK_PAUSES: RefCell<Option<Vec<Duration>>> = const { RefCell::new(None) };
@@ -344,6 +350,7 @@ pub struct Armed;
 impl Drop for Armed {
     fn drop(&mut self) {
         FAULT.with(|cell| *cell.borrow_mut() = None);
+        PERMS_FAULT.with(|cell| *cell.borrow_mut() = None);
         STAGING_TOKENS.with(|cell| cell.borrow_mut().clear());
         LOCKED_REPLACE.with(|cell| *cell.borrow_mut() = None);
         LOCK_PAUSES.with(|cell| *cell.borrow_mut() = None);
@@ -357,6 +364,16 @@ impl Drop for Armed {
 /// Arms `fault` until the returned guard drops.
 pub fn arm_atomic_fault(fault: AtomicFault) -> Armed {
     FAULT.with(|cell| *cell.borrow_mut() = Some(fault));
+    Armed
+}
+
+/// Arms one owner-only chmod refusal: the next
+/// [`crate::perms::set_owner_only`] call on the armed thread returns
+/// `error` instead of touching the path — the callers' error-mapping
+/// input (T-663, D-639). One-shot: consumed by the firing; dropping the
+/// guard disarms it.
+pub fn arm_perms_failure(error: io::Error) -> Armed {
+    PERMS_FAULT.with(|cell| *cell.borrow_mut() = Some(error));
     Armed
 }
 
@@ -591,6 +608,14 @@ pub(crate) fn record_lock_pause_if_armed(pause: Duration) -> bool {
             None => false,
         }
     })
+}
+
+/// The one-shot consumption point of the owner-only chmod fault (see
+/// [`arm_perms_failure`]): returns the injected refusal once, so the
+/// caller's error mapping runs on the raw error the real chmod would
+/// have produced.
+pub(crate) fn inject_perms_failure() -> Option<io::Error> {
+    PERMS_FAULT.with(|cell| cell.borrow_mut().take())
 }
 
 /// The one-shot consumption point of the backup copy pass: counts

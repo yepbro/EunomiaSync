@@ -86,6 +86,13 @@ impl OwnerOnlyMode {
 /// Fails when the OS refuses the chmod — the path does not exist, the
 /// process does not own it, or the filesystem rejects the mode.
 pub fn set_owner_only(path: &Path, mode: OwnerOnlyMode) -> io::Result<()> {
+    // Test-builds fault point (T-663, D-639): a one-shot injected chmod
+    // refusal lets the callers' error mappings be forced on every
+    // platform; production builds compile it out with the feature.
+    #[cfg(any(test, feature = "fault-injection"))]
+    if let Some(source) = crate::fault_injection::inject_perms_failure() {
+        return Err(source);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

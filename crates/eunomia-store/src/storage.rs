@@ -912,6 +912,12 @@ fn stage_and_link_copy(
             source: BackupError::Sqlite(err),
         });
     }
+    // The post-copy seam (T-663, D-639): a unit-test hook fires
+    // between the finished copy and the mode re-assertion, so the pin
+    // can widen the staging file there and prove the belt restores
+    // owner-only before publication. Test builds only.
+    #[cfg(test)]
+    run_post_copy_hook(staging.path());
     // SEC-007, second half: the mode re-asserted before publication.
     // The temporary was created owner-only above and nothing in the
     // copy changed it, so this chmod is the belt, not the moment the
@@ -933,6 +939,30 @@ fn stage_and_link_copy(
     {
         PublishOutcome::Published => Ok(CopyPublication::Linked),
         PublishOutcome::NameTaken => Ok(CopyPublication::NameTaken),
+    }
+}
+
+#[cfg(test)]
+type PostCopyHook = Box<dyn FnOnce(&Path)>;
+
+#[cfg(test)]
+thread_local! {
+    static POST_COPY_HOOK: std::cell::RefCell<Option<PostCopyHook>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs the one-shot post-copy hook a test armed (T-663, D-639) — the
+/// seam between `VACUUM INTO` finishing and the pre-publication
+/// re-assertion. Unit tests only: the seam's only consumer is this
+/// file's unit tests — the integration suites under `tests/` compile
+/// the library without `cfg(test)` and cannot see this seam (none
+/// needs it) — so a local `#[cfg(test)]` seam suffices and adds no
+/// feature or release-visible surface.
+#[cfg(test)]
+fn run_post_copy_hook(staging_path: &Path) {
+    let hook = POST_COPY_HOOK.with(|cell| cell.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook(staging_path);
     }
 }
 
@@ -3127,6 +3157,76 @@ mod tests {
             file_mode(&final_path),
             0o600,
             "the published copy must be owner-only (SEC-007)"
+        );
+
+        // Windows: close the handle before removing the directory.
+        drop(writer);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Arms the one-shot post-copy hook that runs between `VACUUM INTO`
+    /// finishing and the pre-publication mode re-assertion (T-663,
+    /// D-639). The guard disarms on drop so a panicking test cannot
+    /// leak the hook into its neighbours.
+    fn arm_post_copy_hook(hook: impl FnOnce(&Path) + 'static) -> PostCopyHookGuard {
+        POST_COPY_HOOK.with(|cell| *cell.borrow_mut() = Some(Box::new(hook)));
+        PostCopyHookGuard
+    }
+
+    struct PostCopyHookGuard;
+
+    impl Drop for PostCopyHookGuard {
+        fn drop(&mut self) {
+            POST_COPY_HOOK.with(|cell| *cell.borrow_mut() = None);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_post_copy_mode_widening_is_reasserted_before_publication() {
+        // The belt's visibility pin (T-663, D-639): the staging file is
+        // born owner-only, so deleting the pre-publication re-assertion
+        // would otherwise be invisible to the suite (D-568). The armed
+        // hook widens the staging mode after `VACUUM INTO` and before
+        // the belt; the re-assertion must restore `0600` so the link
+        // publishes an owner-only copy. The `fired` flag keeps the pin
+        // non-vacuous: an unreachable seam reddens it too.
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let dir = temp_dir("mode-reassert");
+        let backup_dir = dir.join("db-backups");
+        fs::create_dir(&backup_dir).unwrap();
+        let (_db_path, writer) = database_with_marker(&dir);
+        let fired = Arc::new(AtomicBool::new(false));
+        let fired_in_hook = Arc::clone(&fired);
+        let _hook = arm_post_copy_hook(move |staging| {
+            assert_eq!(
+                file_mode(staging),
+                0o600,
+                "precondition: the staged copy is born owner-only"
+            );
+            fs::set_permissions(staging, fs::Permissions::from_mode(0o644))
+                .expect("widening the staged copy fixture must work");
+            fired_in_hook.store(true, Ordering::Release);
+        });
+
+        let outcome = daily_backup(&writer, &backup_dir, ts("2026-11-18T10:00:00.000Z"))
+            .expect("the daily copy should be written");
+        let DailyBackupOutcome::Written(backup) = outcome else {
+            panic!("a day without a copy must be Written, got {outcome:?}");
+        };
+
+        assert!(
+            fired.load(Ordering::Acquire),
+            "the post-copy hook must have fired between the copy and the re-assertion"
+        );
+        assert_eq!(
+            file_mode(&backup),
+            0o600,
+            "SEC-007: a staged copy widened after the copy must be re-asserted \
+             owner-only before the publish"
         );
 
         // Windows: close the handle before removing the directory.

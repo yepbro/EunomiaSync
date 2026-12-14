@@ -995,6 +995,74 @@ fn running_as_root_is_untestable(temp: &Path) -> bool {
         == 0
 }
 
+// ---- SEC-007 chmod-refusal mapping (T-663, D-639) --------------------------
+
+#[test]
+fn a_preserve_chmod_refusal_maps_to_the_secure_io_error() {
+    // Arrange: a damaged database in a complete layout and an armed
+    // chmod refusal at the fs mode primitive. The fixture has no
+    // sidecar siblings, so the preserve's one-shot fault fires on the
+    // main file's required `secure_owner_only` step.
+    let (temp, root) = data_root();
+    let db_path = db_path_of(&root);
+    let bytes = b"damaged database bytes".to_vec();
+    std::fs::write(&db_path, &bytes).expect("writing the damaged fixture must work");
+    let _fault = eunomia_fs::fault_injection::arm_perms_failure(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "injected chmod refusal",
+    ));
+
+    // Act
+    let error = recovery::preserve_damaged(&db_path, &backups_dir_of(&root), seam_now())
+        .expect_err("the injected chmod refusal must abort the preserve");
+
+    // Assert: the caller keeps the `secure` op label, the preserve
+    // target path and the raw OS cause; the wire form classifies the
+    // permission kind as `E_NO_WRITE_ACCESS`, and the rename never ran
+    // (the live file is untouched and nothing was preserved).
+    let RecoveryError::Io { op, path, source } = &error else {
+        panic!("expected RecoveryError::Io, got: {error:?}");
+    };
+    assert_eq!(*op, "secure", "the chmod step's op label");
+    assert_eq!(path, &db_path, "the refused file is the preserve target");
+    assert_eq!(
+        source.kind(),
+        std::io::ErrorKind::PermissionDenied,
+        "the raw OS cause must ride into the recovery error unchanged"
+    );
+    let wire = serde_json::to_value(error.app_error()).expect("the error must serialize");
+    assert_eq!(wire["code"], serde_json::json!("E_NO_WRITE_ACCESS"));
+    assert_eq!(wire["params"]["op"], serde_json::json!("secure"));
+    assert_eq!(
+        wire["params"]["path"],
+        serde_json::json!(db_path.display().to_string())
+    );
+    assert_eq!(
+        wire["details"]["os_kind"],
+        serde_json::json!("PermissionDenied")
+    );
+    assert_eq!(
+        std::fs::read(&db_path).expect("the damaged file must still exist"),
+        bytes,
+        "a failed chmod aborts before the rename, leaving the live file in place"
+    );
+    let preserved_entries: Vec<String> = std::fs::read_dir(backups_dir_of(&root))
+        .expect("db-backups/ must be readable")
+        .map(|entry| {
+            entry
+                .expect("every entry must be readable")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(
+        preserved_entries.is_empty(),
+        "a failed chmod must not preserve anything: {preserved_entries:?}"
+    );
+    drop(temp);
+}
+
 #[test]
 fn recreate_refuses_over_a_healthy_unmanaged_database() {
     // The `db_recreate` guard: "start with an empty database" is the

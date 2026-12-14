@@ -85,6 +85,7 @@ use eunomia_fs::fault_injection::{
     self, AtomicFault, AtomicStep, LockedReplacePlan, PausePlan, PausePoint,
 };
 use eunomia_fs::paths::resolve_target_path;
+use eunomia_fs::perms::{OwnerOnlyMode, set_owner_only};
 use eunomia_fs::temp_files::is_app_tmp_file;
 use eunomia_fs::write_access::{WriteAccessError, check_write_access};
 
@@ -312,6 +313,41 @@ fn an_injected_replace_refusal_keeps_the_original_and_cleans_up() {
     write_target_file(&target, b"abc")
         .expect("a write after the guard dropped must land — no fault leaked");
     assert_eq!(fs::read(&target).expect("the write must land"), b"abc");
+}
+
+// ---- the owner-only chmod refusal (T-663, D-639) --------------------
+
+#[test]
+fn an_injected_chmod_refusal_reaches_the_primitive_and_is_one_shot() {
+    let dir = TempDir::new().expect("a temporary directory must be creatable");
+    let path = existing(dir.path(), "pre-migration.sqlite3", b"data");
+    let guard = fault_injection::arm_perms_failure(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "injected chmod refusal",
+    ));
+
+    let refused = set_owner_only(&path, OwnerOnlyMode::File)
+        .expect_err("the armed refusal must surface as the primitive's raw error");
+    assert_eq!(
+        refused.kind(),
+        io::ErrorKind::PermissionDenied,
+        "the injected error enters the callers' mapping unchanged"
+    );
+
+    // One-shot: the firing consumed the fault, so the next call runs the
+    // real arm instead of refusing again.
+    set_owner_only(&path, OwnerOnlyMode::File)
+        .expect("the fault must be consumed by its first firing");
+
+    // The guard owns the fault: disarming on drop leaves no refusal behind.
+    let armed = fault_injection::arm_perms_failure(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "guard-owned refusal",
+    ));
+    drop(armed);
+    set_owner_only(&path, OwnerOnlyMode::File)
+        .expect("a dropped guard must leave no armed fault behind");
+    drop(guard);
 }
 
 // ---- out of space (spec 15.1): the pre-write verdict, the mid-write --
