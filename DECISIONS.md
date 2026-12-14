@@ -99169,6 +99169,7 @@ calls — was adopted as the offered documentation option: the
 parameter doc now states the consume contract (no signature change;
 no current caller reuses the vector, so no behavior delta and no
 test pin — the oracle is the doc itself).
+
 ### D-618 — T-666: backup_name carried four local spellings of two validation classes (the D-547 hex/charset reading) — they consolidate into one length-parameterized lowercase-hex predicate and one path-safe-charset predicate — 2026-12-13
 
 Problem: `crates/eunomia-core/src/backup_name.rs` spelled two close
