@@ -279,8 +279,25 @@ pub(crate) mod backups;
 pub(crate) mod db_verify;
 
 // File logging with daily rotation (spec §5.3, §7.7; SEC-008) — needed on
-// every platform, exactly like the app itself.
+// every platform, exactly like the app itself. The logging family's head:
+// the subscriber `init` (SYS-011/012) and the SEC-008 event facade every
+// other module logs through; the rotation writer and the action-log
+// mirror are the two sibling modules below (T-626's split).
 pub(crate) mod logging;
+
+// The rotation writer of the file log (T-255) — the `logs/` file grammar,
+// the daily + 10 MB cap decision units, and [`CappedDailyWriter`] itself,
+// split out of `logging.rs` by T-626 so the subscriber seam, the facade
+// and the writer each live in their own module. Needed on every platform,
+// exactly like the app itself.
+pub(crate) mod log_writer;
+
+// The `action_log` journal's mirror into the file log (T-324/D-228) — the
+// mirror policy, the emission edge and the commit-aware buffer
+// `Db::run_with_mirror` flushes after commit; `logging` re-exports the
+// buffer for the executor's closure signatures. Split out of
+// `logging.rs` by T-626.
+pub(crate) mod journal_mirror;
 
 // The single-instance handoff handler (SYS-006) is desktop-only, exactly
 // like the plugin whose callback calls it below.

@@ -99170,6 +99170,159 @@ parameter doc now states the consume contract (no signature change;
 no current caller reuses the vector, so no behavior delta and no
 test pin — the oracle is the doc itself).
 
+### D-617 — T-626: the logging module splits into a family and the §10 failure-edge body becomes two private macros, byte-compatible by a recorded golden — 2026-12-13
+
+**Problem.** The 2026-12-10 audit (REPORT.md §4 p.6, part-4 P3,
+proposal 6) found `logging.rs` carrying three foreign concerns in one
+file: 57 mechanically identical 9-line `*_failed(error: &AppError)`
+bodies of the §10 five-field shape (plus `sync_run_failed`'s documented
+`E_BACKUP_FAILED` special arm on the same standard tail — 58 sites),
+the rotation writer (T-255), and the journal mirror (T-324/D-228) —
+4 603 code lines in the module, 1 561 of them production.
+
+**Solution.** Three moves, one invariant: byte-compatibility of the
+formatted log line, pinned by a golden recorded from a real test run
+of the pre-refactor code (commit bb847db) — the test drives one edge
+per shape through the production subscriber and compares every line
+from the level column onward byte-for-byte against the sample.
+
+- _The macros._ `failure_edge!(error, "target", "message")` (error
+  level, 55 edges) and its warn twin `degraded_edge!` (the 2
+  `_degraded` edges) expand to the exact five-field payload; each
+  edge keeps its per-edge doc comment. Two readings the card left
+  open, resolved before code: (1) the card's two-argument spelling is
+  unsatisfiable — `macro_rules!` hygiene resolves identifiers in the
+  body at the definition site, so a body-written `error` can never
+  see the caller's parameter; the error travels as the macro's first
+  `ident` argument. (2) "one macro" reads as one macro _per level_ —
+  the codebase's own documented house style (`action_logged`'s
+  three-arm comment: tracing caches the level at the callsite); a
+  single macro taking a level would rebuild the three-arm shape the
+  macro exists to collapse. The 9 Display-shape bodies
+  (`error = %error` + message) stay hand-written: a different field
+  set with three payload variants, ~12 net lines of savings for a
+  second exported surface — declined (follow-up material, not worth
+  the surface). `sync_run_failed` keeps its D-132/D-190 class-only
+  arm hand-written and collapses only the standard tail.
+- _The split._ `log_writer.rs` takes the whole writer concern
+  (constants, `FileKey`, the name grammar, the size/prune decision
+  units, `CappedDailyWriter`, and `RotationStep` +
+  `log_rotation_failed`); `journal_mirror.rs` takes the whole mirror
+  (policy `mirror_level`, emission `action_logged`, `MirrorRecord`,
+  `MirrorBuffer`). Both zones move whole, not just their machinery,
+  because each contains a documented privacy contract that a
+  half-move would break: `log_rotation_failed` is "private to this
+  module: the writer is the only producer", and `action_logged` is
+  "private to this module, so the bug this buffer exists for
+  (mirroring while the transaction is still open) has no callable
+  path left". `logging.rs` keeps the subscriber `init` and the
+  SEC-008 facade, re-exports `MirrorBuffer` (nine production files
+  spell `crate::logging::MirrorBuffer` in closure signatures —
+  outside this task's fence; the re-export keeps them resolving,
+  retiring it is a follow-up for a task owning those files), and
+  keeps `test_support` in place (`db_tests.rs` and
+  `sync_phase4_tests.rs` reach it by path). Tests moved with the
+  units they construct (the writer suites to `log_writer`, the three
+  mirror suites to `journal_mirror`; the shared `today_stamp`/
+  `part_files` oracles joined `test_support`); the subscriber-level
+  integration suites stayed with the seam in `logging.rs`.
+- _The pins._ The macro-ban pin's exemption widens from
+  `logging.rs` to the family
+  {`logging.rs`, `log_writer.rs`, `journal_mirror.rs`} — the
+  conscious edit that pin's own docs anticipate, because the writer's
+  and mirror's event construction moved with their privacy
+  contracts. The D-553 signature pin scans the same family. A new
+  pin keeps both macro identifiers out of every source outside
+  `logging.rs`, so the macros stay private (the task card's explicit
+  requirement); Rust's textual macro scoping enforces the first half,
+  the pin the second. The byte-compat golden pins the format
+  (mutation-verified: a field rename in the macro reddens it).
+
+The folded triage item (T-700 round-1 P3-2, source cc79cde) landed
+with the split: `availability_probe_timed_out`'s doc now names BOTH
+episodes — the availability service's pass (the pass is the episode)
+and the `projects_list` read with its probe budget (the read is the
+episode, T-700) — in the honest form the second caller already
+carried at commands.rs.
+
+Net: production code 1 561 → 1 243 (−318); test code +111 (the three
+new pins — byte-compat golden, macro privacy, and the widened
+macro-ban/family-scan assertions — while the moved suites moved
+unchanged); `logging.rs` itself 4 603 → 3 307 code lines.
+
+**Review (round 1, deepseek-v4.1-flash: ACCEPT WITH FIXES — no P0/P1,
+two P2s, five P3s; all in-fence findings fixed, mutations red-green on
+each).** The reviewer verified byte-compat per item (all 57 converted
+bodies field-identical, targets/messages char-identical, the
+`E_BACKUP_FAILED` arm untouched), the move (per-item diffs show only
+the documented seam changes), doc preservation (all per-edge docs
+byte-identical except the two intended edits), the folded two-episode
+doc against both call sites, the fence (exactly the six files), and
+the D-617 metrics. Applied: P2-1 — the privacy pin's advertised
+rename-falsification branch was fiction (`owner_seen` was a path
+match, the owner never read): the pin now reads `logging.rs`, asserts
+the `macro_rules! {name} {` definitions exist (mutation-verified: a
+macro rename reddens it), and asserts no `use`/aliasing re-export of
+either macro. P2-2 — the D-553 pin's comment claimed scan coverage of
+the two moved edges its `pub(crate) fn` parser cannot see (both are
+private): the prose now states the real scope, and a NEW site-count
+pin (`logging_family_event_macros_stay_at_the_recorded_sites`) pins
+the family's event-macro sites by exact count — the writer's one
+`warn!`, the mirror's three arms — closing the by-file exemption gap
+the reviewer flagged (mutation-verified: a stray `warn!(` in
+`log_writer.rs` reddens it). P3s: the SEC-008 bullet's garbled
+parenthetical split; the golden test's doc scoped to "every shape the
+two macros produce plus one hand-written Display representative";
+`log_writer`'s stale cross-references repointed (the eprintln note to
+this module's own paragraph, the worker-thread boundary note to
+`logging.rs`). Declined with reason: none. Follow-ups (out of fence):
+`db_tests.rs:2963`'s comment still says "tracing events live in
+`logging.rs` only" — stale since the split, reported to the
+orchestrator.
+
+**Review (round 2, hy4-flash: ACCEPT WITH FIXES — no P0/P1, one P2,
+one P3; both fixed, mutations red-green on each).** The reviewer
+independently re-verified byte-compat (all 57 bodies against the
+parent, the golden's 7 lines, the strip-first-token argument), doc
+preservation (58/58 byte-identical), the folded two-episode doc
+against both call sites, the move (19 writer + 6 mirror items
+code-identical modulo the documented seam changes, 13 moved test
+bodies unchanged), the fence (exactly the six files), and all pins
+green. Applied: P2 — the round-1 site-count pin covered only
+`warn!`/`error!`/`info!`, so its comment's claim ("a new
+`#[instrument]` … reddens its count") was false for every OTHER
+macro-ban needle: the table now pins all nine needles per family file
+(the recorded sites plus expected-zero rows for `debug!`/`trace!`/
+`event!`/`span!`/`tracing::instrument`/`#[instrument`)
+(mutation-verified: a stray `debug!(` mention in `log_writer.rs`
+reddens it). P3 — the privacy pin missed `#[macro_export]` as the
+re-export route (it publishes the macro at the crate root with no
+`use` in the owner and no identifier anywhere else while unused, the
+reviewer verified with a standalone rustc experiment): the pin now
+finds each `macro_rules! {name} {` line and asserts the preceding
+line is not `#[macro_export]` (mutation-verified). Declined with
+reason: none. The review phase is complete (two rounds, the required
+cycle); the db_tests.rs:2963 follow-up stands as reported.
+
+**Lesson (the class).** A macro cannot share a body that references
+the caller's locals — hygiene forbids it by design; the parameter
+must be an argument. And when splitting a module around privacy
+contracts, the contract moves as a unit: a doc comment that says
+"private to this module" is load-bearing documentation of a
+_protection boundary_ — leaving the protected item behind while
+moving its guard (or vice versa) silently deletes the boundary the
+comment promised. And: a pin that advertises a falsification branch
+must read the thing it asserts about — a path-match "owner seen"
+proves the file exists, not that the macro does; substring asserts
+need a boundary (`macro_rules! name {`, not `name`) or a rename rides
+the prefix. An exemption is a claim about EVERY needle the exempted
+file could carry, not only the ones it carries today: a count-based
+guard must enumerate the full banned set (zeros included) or it
+silently re-opens the door it was built to close; and privacy has
+three escape spellings, not two — `use`, aliasing, and
+`#[macro_export]`, the last leaving no textual trace outside the
+owner.
+
 ### D-618 — T-666: backup_name carried four local spellings of two validation classes (the D-547 hex/charset reading) — they consolidate into one length-parameterized lowercase-hex predicate and one path-safe-charset predicate — 2026-12-13
 
 Problem: `crates/eunomia-core/src/backup_name.rs` spelled two close

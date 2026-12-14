@@ -2,49 +2,24 @@
 //! SYS-011…013, SEC-008; the 2026-11-21 owner ruling "5 files ×
 //! 10 MB" — D-129/T-253 shipped the count half, T-255 the size half).
 //!
-//! The app writes its trace log into the data directory's `logs/`
-//! subfolder — `logs/eunomiasync.<date>.log`, where `<date>` is the UTC
-//! `YYYY-MM-DD` stamp of the write — via `tracing` + a custom writer of
-//! this module, [`CappedDailyWriter`], moved onto a dedicated thread by
-//! `tracing_appender::non_blocking`. The writer rotates when the UTC
-//! day changes **and** when the current file can hold no more than the
-//! ruling's 10 MB ([`MAX_LOG_FILE_BYTES`]); at most [`MAX_LOG_FILES`]
-//! files survive — the writer's own prune runs when it is built and
-//! before every rotation, deleting the oldest beyond the cap. The
-//! first file of a day carries the exact §5.5 name; a day whose volume
-//! passes 10 MB continues into same-day parts
-//! `eunomiasync.<date>.2.log`, `.3.log`, … — T-255's recorded reading
-//! of the ruling against the §5.5 name scheme (see the DECISIONS.md
-//! T-255 entry): the ruling is unsatisfiable without same-day files,
-//! and the §5.5 structure block lists primary shapes only (the
-//! `pre-recovery-*` precedent, T-024/D-049). The writer is pointed at
-//! `<data dir>/logs/` explicitly: Tauri's `app_log_dir()` would move the
-//! logs to `~/Library/Logs/…` on macOS, away from the spec §5.5 layout —
-//! a `config_tests.rs` absence pin keeps that API out of the codebase so
-//! the regression cannot pass silently.
-//!
-//! Why a custom writer (the card's sanctioned choice over a
-//! post-rotation size check): `tracing-appender` 0.2.5 has no
-//! size-based rotation — its `Rotation` is time-based only
-//! (Minutely/Hourly/Daily/Weekly/Never, `rolling.rs:490-509`) — and the
-//! rolling appender decides rotation solely from the wall clock inside
-//! its private write path (`rolling.rs:226-241`; `should_rollover`,
-//! `rolling.rs:758-770`), with no public API to force a mid-day file
-//! switch; its builder surface is rotation/prefix/suffix/symlink/
-//! max-files and nothing else (`builder.rs:9-15`). Renaming the open
-//! file out from under it is no substitute either: the appender keeps
-//! writing into its open handle and reopens by its own date name on
-//! its own clock, and rename-while-open semantics vary by Windows
-//! version and filesystem (std's default share mode permits the
-//! rename, but the vacated name's reuse while the handle lives is not
-//! a promise std makes) — the trick is neither supported nor portable.
-//! The size half therefore required owning the
-//! file; the crate's remaining role is the `non_blocking` worker
-//! thread, which this module keeps verbatim — and taking the rolling
-//! appender out of the path also retires its `eprintln!`-on-failure
-//! sites (`rolling.rs:704-707`, `:718-724`, `:741-746`), the Windows
-//! GUI abort exposure D-129 flagged (see the failure-policy paragraph
-//! below for the one `eprintln!` left in the crate).
+//! The T-626 split carved the concern into the logging family, with
+//! this module as its head: [`init`] builds the subscribers (the file
+//! subscriber over the family's writer, and the stderr degradation
+//! twin) and keeps the SEC-008 event facade below, through which every
+//! other module of the crate logs. The two siblings: `log_writer`
+//! (the rotation writer — [`CappedDailyWriter`](crate::log_writer::CappedDailyWriter), the `logs/` name
+//! grammar, the prune; its module docs carry the rotation story) and
+//! `journal_mirror` (the `action_log` journal's file-log half — the
+//! mirror policy, the emission edge, and the commit-aware buffer that
+//! `Db::run_with_mirror` flushes; its docs carry the T-324/D-228
+//! flush discipline). The app writes its trace log into the data
+//! directory's `logs/` subfolder —
+//! `logs/eunomiasync.<date>.log`, `<date>` being the UTC `YYYY-MM-DD`
+//! stamp of the write — pointed at `<data dir>/logs/` explicitly:
+//! Tauri's `app_log_dir()` would move the logs to `~/Library/Logs/…`
+//! on macOS, away from the spec §5.5 layout — a `config_tests.rs`
+//! absence pin keeps that API out of the codebase so the regression
+//! cannot pass silently.
 //!
 //! Ordering (SYS-011): the config is read **before** logging is set up,
 //! and [`init`] applies the `log_level` it finds (`info` by default,
@@ -53,7 +28,7 @@
 //! `Vec<String>`; the `setup` hook re-emits them through this module
 //! after `init`, so they land in the file.
 //!
-//! Writer plumbing: the rolling appender is wrapped in
+//! Writer plumbing: the writer is wrapped in
 //! `tracing_appender::non_blocking`, which moves the actual writes onto a
 //! dedicated worker thread (a GUI app must not stall the UI thread on
 //! disk IO). The [`WorkerGuard`] returned alongside the writer stops and
@@ -87,64 +62,18 @@
 //! abort inside `setup`). Writer errors are therefore dropped silently:
 //! a log line that cannot be written is lost, never fatal.
 //!
-//! The same policy governs the writer's own rotation mid-run: a prune
-//! that cannot read or delete, or a next part file that cannot be
-//! opened, is reported **once** through the facade
-//! ([`log_rotation_failed`]) and then ignored — the writer keeps
-//! writing into the current file (the 10 MB cap is exceeded, never the
-//! launch) and every following write retries the rotation, so a healed
-//! disk heals the log. Reporting once per degradation episode — the
-//! gate re-arms on the next successful rotation — rather than per
-//! line, is what keeps a persistently broken rotation from turning
-//! into a warn storm through the very pipeline it is failing; and the
-//! report is an *attempt*: it rides the same lossy channel as every
-//! log line, and a full queue drops it (the honest boundary of
-//! diagnosing a pipeline through itself). The report is safe to route
-//! through the subscriber because `non_blocking`'s channel is lossy by
-//! default (`try_send`, never blocking — `non_blocking.rs:228-233`
-//! for the default builder, `:238-243` for the write arm) and the
-//! worker thread drops writer errors silently (`worker.rs:81-83`), so
-//! the writer can never deadlock on its own diagnostics. A
-//! construction-time prune failure stays fully silent: no subscriber
-//! exists yet to report through, and housekeeping must not stop the
-//! log. The one `eprintln!` left reachable in the vendored crate is
-//! the worker's final-flush failure at guard-drop shutdown
-//! (`worker.rs:86-88`) — the app never performs that shutdown (tao
-//! exits via `std::process::exit`, skipping destructors; see the
-//! guard paragraph below), and the whole workspace's own sources are
-//! kept `eprintln!`-free in production code by the workspace-level
-//! clippy gate (`[workspace.lints.clippy]` `print_stderr`/
-//! `print_stdout` in the root `Cargo.toml`, inherited by every member
-//! through `[lints] workspace = true`), the structural encoding of the
-//! D-032/D-129 Windows analysis.
-//!
-//! The `action_log` journal's file-log half is the
-//! [`MirrorBuffer`](MirrorBuffer) + [`action_logged`] pair: a
-//! journaling operation records each entry it inserts into the
-//! buffer (inside the transaction), and the DB executor — the only
-//! code that knows commit from rollback — flushes the buffer after
-//! the commit (T-324/D-228). The buffer owns its records (the
-//! entries borrow their ids from the operation's locals), and the
-//! mirror policy stays here, decided at flush time. The suite's
-//! thread-local `with_default` subscriber cannot observe that flush
-//! (the executor emits it from the blocking-pool thread, the same
-//! thread the pre-T-324 sites emitted from), and a process-global
-//! subscriber cannot be installed by more than one test in a
-//! same-process run — so the acceptance tests that pin the flush
-//! discipline (rollback leaves no line, commit exactly one, busy
-//! retry exactly one) and the sync-phase-4 end-to-end pin observe
-//! the emission through the `cfg(test)` recorder in
-//! [`test_support`], asserting per-test unique ids.
-//!
-//! # SEC-008: events are constructed here, and only here
+//! # SEC-008: events are constructed in the logging family, and only there
 //!
 //! SEC-008 (P0): *instruction text and file content never go into logs;
 //! paths do.* The enforcement is structural, not advisory:
 //!
-//! - Every `tracing` event of this crate is constructed **in this
-//!   module**, from the typed helpers below — a `config_tests.rs` text
+//! - Every `tracing` event of this crate is constructed **in the
+//!   logging family** — this module's typed helpers below (the
+//!   facade), the writer's one degradation edge (`log_writer`'s
+//!   `log_rotation_failed`), and the mirror's emission
+//!   (`journal_mirror`'s `action_logged`) — a `config_tests.rs` text
 //!   pin keeps the event macros (`info!`, `warn!`, …, `#[instrument]`)
-//!   out of every other source file, so a future task cannot
+//!   out of every source outside the family, so a future task cannot
 //!   interpolate content into a message or auto-capture it as an
 //!   `#[instrument]` field without consciously editing that pin.
 //! - The helpers' signatures are the vocabulary: paths, operation codes
@@ -164,7 +93,7 @@
 //!
 //! Library crates (`eunomia-core`, `eunomia-store`, `eunomia-fs`) do not
 //! log today. When the first of them adopts `tracing`, that task must
-//! extend the SEC-008 discipline to it (they cannot import this module —
+//! extend the SEC-008 discipline to it (they cannot import the family —
 //! the dependency points the other way); the macros pin covering
 //! `crates/**` forces that decision to be conscious.
 //!
@@ -174,29 +103,28 @@
 //! driving real events through the subscriber and reading the real log
 //! file back. The rotation's decision logic (the size check, the file
 //! naming, the prune verdict) is extracted into pure functions tested
-//! directly, with only the thin IO seam riding the real clock. Facts
-//! consciously outside what a unit test can prove: the midnight
-//! rollover (a date change mid-run) — the dated file name proves the
-//! rotation wiring, the crossing itself rests on the clock plus the
-//! manual smoke run; a tracing event emitted from *inside* the writer
-//! (the [`log_rotation_failed`] degradation line) — it is produced on
-//! the `non_blocking` worker thread, where the tests' thread-local
-//! `with_default` subscriber does not exist, so the degradation suite
-//! drives the writer directly on the test thread instead, and only the
-//! production global-install path carries the line; and the global
-//! install itself ([`tracing::subscriber::set_global_default`]) is
-//! process-global — a second install in the same process fails
-//! outright, so no suite may rely on it (`cargo test --workspace`
-//! runs the suite in one process; the CI gate is exactly that
-//! command). The mirror-flush acceptance suites therefore observe the
-//! emission through the `cfg(test)` recorder in
-//! [`test_support`] instead — the buffer paragraph above names the
-//! split of labor — and the `setup` wiring is pinned textually in
-//! `config_tests.rs` either way.
+//! directly in `log_writer`, with only the thin IO seam riding the real
+//! clock. Facts consciously outside what a unit test can prove: the
+//! midnight rollover (a date change mid-run) — the dated file name
+//! proves the rotation wiring, the crossing itself rests on the clock
+//! plus the manual smoke run; a tracing event emitted from *inside* the
+//! writer (the `log_writer::log_rotation_failed` degradation line) —
+//! it is produced on the `non_blocking` worker
+//! thread, where the tests' thread-local `with_default` subscriber does
+//! not exist, so the degradation suite drives the writer directly on
+//! the test thread instead, and only the production global-install
+//! path carries the line; and the global install itself
+//! ([`tracing::subscriber::set_global_default`]) is process-global — a
+//! second install in the same process fails outright, so no suite may
+//! rely on it (`cargo test --workspace` runs the suite in one process;
+//! the CI gate is exactly that command). The mirror-flush acceptance
+//! suites therefore observe the emission through the `cfg(test)`
+//! recorder in [`test_support`] instead — `journal_mirror`'s module
+//! docs name the split of labor — and the `setup` wiring is pinned
+//! textually in `config_tests.rs` either way.
 
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, Write as _};
+use std::io::{self};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -207,37 +135,11 @@ use crate::config::LogLevel;
 use crate::errors::{AppError, ErrorCode};
 use eunomia_store::sync_runs::{AbortDetails, VerdictMessage};
 
-/// The log file name before the date stamp (spec §5.5:
-/// `logs/eunomiasync.<date>.log`). The suffix is [`LOG_FILE_SUFFIX`];
-/// the module's own [`log_file_name`] joins them as
-/// `<prefix>.<date>.<suffix>` (part 1) and `<prefix>.<date>.<part>.
-/// <suffix>` (same-day parts).
-const LOG_FILE_PREFIX: &str = "eunomiasync";
-
-/// The log file name extension (spec §5.5).
-const LOG_FILE_SUFFIX: &str = "log";
-
-/// The maximum number of log files kept (T-253, owner ruling
-/// 2026-11-21; T-255 completed the ruling's other half): the writer's
-/// own prune — run when the writer is built (every startup) and before
-/// every rotation — deletes the oldest beyond this many, ordering by
-/// the (date, part) stamps parsed from the file names, never mtime
-/// (the D-129 retention rule: a name whose age cannot be established
-/// is not ours to judge, so foreign files are never deleted). The
-/// cap counts same-day parts like any other file: a chatty day can
-/// spend all five slots on itself — exactly the ruling's "5 файлов ×
-/// 10 МБ (≈50 МБ максимум)" model, with [`MAX_LOG_FILE_BYTES`]
-/// bounding each file.
-const MAX_LOG_FILES: usize = 5;
-
-/// The per-file size cap (T-255, the ruling's other half): when the
-/// current file can hold no more than this many bytes, the next write
-/// rolls into a new same-day part. A write that lands exactly at the
-/// cap stays (the file reaches it precisely; the write *after* that
-/// rolls), so no file exceeds the cap — except a single line that is
-/// oversized on its own, which lands alone in its part and rolls the
-/// next write (the alternative would be a loop of empty parts).
-const MAX_LOG_FILE_BYTES: u64 = 10 * 1024 * 1024;
+// T-626: the mirror buffer itself moved to `journal_mirror`; this
+// re-export keeps `crate::logging::MirrorBuffer` — the path nine
+// production files' closure signatures and doc links spell — resolving.
+// Retiring it is a follow-up for a task that owns those files.
+pub(crate) use crate::journal_mirror::MirrorBuffer;
 
 /// Why [`init`] could not build the file log: the path it could not
 /// create or open, plus the OS cause. Kept as data (like
@@ -300,11 +202,16 @@ pub(crate) enum Logger {
 /// Fails with [`LogInitError`] when today's log file cannot be opened —
 /// the directory cannot be read or the file cannot be created. Callers
 /// degrade (module docs); they never abort the launch over it.
-fn build_file_subscriber(
+pub(crate) fn build_file_subscriber(
     logs_dir: &Path,
     level: LogLevel,
 ) -> Result<(impl Subscriber + Send + Sync + 'static, WorkerGuard), LogInitError> {
-    build_file_subscriber_capped(logs_dir, level, MAX_LOG_FILES, MAX_LOG_FILE_BYTES)
+    build_file_subscriber_capped(
+        logs_dir,
+        level,
+        crate::log_writer::MAX_LOG_FILES,
+        crate::log_writer::MAX_LOG_FILE_BYTES,
+    )
 }
 
 /// The parameterized seam behind [`build_file_subscriber`]: the
@@ -312,453 +219,21 @@ fn build_file_subscriber(
 /// suite drives this function with small caps — the `fmt_subscriber`
 /// precedent, so the tests exercise the production path rather than a
 /// lookalike.
-fn build_file_subscriber_capped(
+pub(crate) fn build_file_subscriber_capped(
     logs_dir: &Path,
     level: LogLevel,
     max_files: usize,
     max_log_file_bytes: u64,
 ) -> Result<(impl Subscriber + Send + Sync + 'static, WorkerGuard), LogInitError> {
     let appender =
-        CappedDailyWriter::new(logs_dir, max_files, max_log_file_bytes).map_err(|source| {
-            LogInitError {
+        crate::log_writer::CappedDailyWriter::new(logs_dir, max_files, max_log_file_bytes)
+            .map_err(|source| LogInitError {
                 path: logs_dir.to_path_buf(),
                 source,
-            }
-        })?;
+            })?;
     let (writer, guard) = tracing_appender::non_blocking(appender);
     let subscriber = fmt_subscriber(writer, level);
     Ok((subscriber, guard))
-}
-
-// ---- The rotation writer (T-255) --------------------------------------------
-//
-// Pure decision units first (name grammar, size check, prune verdict —
-// tested directly below), then the thin IO seam that rides the real
-// clock (`today_utc_string` is its only clock read).
-
-/// The rotation key of one log file: the UTC `YYYY-MM-DD` stamp its
-/// name carries and the 1-based same-day part number. Part 1 is the
-/// unsuffixed spec §5.5 name; parts ≥ 2 are the same-day size-rolled
-/// files (see the module docs for the recorded reading). The derived
-/// ordering is chronological for canonical keys: fixed-width dates
-/// compare lexicographically, the part numerically.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct FileKey {
-    date: String,
-    part: u32,
-}
-
-/// The file name of one part: the exact §5.5 shape for part 1, the
-/// ruling's same-day part shape (`.<part>` before the suffix) for
-/// parts ≥ 2.
-fn log_file_name(key: &FileKey) -> String {
-    if key.part == 1 {
-        format!("{LOG_FILE_PREFIX}.{}.{LOG_FILE_SUFFIX}", key.date)
-    } else {
-        format!(
-            "{LOG_FILE_PREFIX}.{}.{}.{LOG_FILE_SUFFIX}",
-            key.date, key.part
-        )
-    }
-}
-
-/// The inverse of [`log_file_name`], and the grammar the prune trusts.
-/// Accepts only canonical names — the spec-shaped part 1 and parts ≥ 2
-/// in decimal without leading zeros, the date a real calendar date in
-/// the exact zero-padded `YYYY-MM-DD` shape (the dashes and padding
-/// are checked by hand because jiff's parser also admits the basic
-/// `YYYYMMDD` form, which is not our naming; jiff then rejects a
-/// hand-made `2026-02-30`). Anything else — foreign names, backups,
-/// `.1.log`, leading-zero parts — is not ours and is never deleted
-/// (the D-129 rule: a file whose age cannot be established has no age
-/// to judge).
-fn parse_log_file_name(name: &str) -> Option<FileKey> {
-    let rest = name
-        .strip_prefix(LOG_FILE_PREFIX)?
-        .strip_prefix('.')?
-        .strip_suffix(LOG_FILE_SUFFIX)?
-        .strip_suffix('.')?;
-    let (date, part) = match rest.rsplit_once('.') {
-        None => (rest, 1),
-        Some((date, digits)) => {
-            if digits.is_empty() {
-                return None;
-            }
-            let leading = digits.as_bytes()[0];
-            let canonical = leading != b'0'
-                && !(digits.len() == 1 && leading == b'1')
-                && digits.bytes().all(|b| b.is_ascii_digit());
-            if !canonical {
-                return None;
-            }
-            (date, digits.parse::<u32>().ok()?)
-        }
-    };
-    let bytes = date.as_bytes();
-    let shaped = bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, b)| b.is_ascii_digit() || ((i == 4 || i == 7) && *b == b'-'));
-    if !shaped {
-        return None;
-    }
-    date.parse::<jiff::civil::Date>().ok()?;
-    Some(FileKey {
-        date: date.to_owned(),
-        part,
-    })
-}
-
-/// Which file the next `incoming` bytes belong in: the current one, the
-/// first file of `now_date` when the UTC day changed, or the next
-/// same-day part when the current file is past holding anything more.
-/// The decision is pure — the size half's arithmetic is testable
-/// without a clock or a disk.
-///
-/// Boundary semantics (pinned by tests): a write that would land
-/// exactly at the cap stays (a part reaches the cap precisely; the
-/// write *after* it rolls); a write larger than the whole cap on an
-/// empty file also stays, landing alone in its part — anything else
-/// would spin empty parts forever; the date change wins over size.
-fn next_write_target(
-    current: &FileKey,
-    current_len: u64,
-    now_date: &str,
-    incoming: usize,
-    cap: u64,
-) -> FileKey {
-    if now_date != current.date {
-        FileKey {
-            date: now_date.to_owned(),
-            part: 1,
-        }
-    } else if current_len > 0 && current_len.saturating_add(incoming as u64) > cap {
-        // A part number at `u32::MAX` cannot exist in practice (each
-        // part holds at least one line); degrade to the current file
-        // rather than panic regardless.
-        match current.part.checked_add(1) {
-            Some(part) => FileKey {
-                date: current.date.clone(),
-                part,
-            },
-            None => current.clone(),
-        }
-    } else {
-        current.clone()
-    }
-}
-
-/// Which of `keys` a prune may delete so at most `keep` remain: the
-/// oldest by (date, part), never a protected key. Keys only ever come
-/// from [`parse_log_file_name`], so a foreign file cannot appear here
-/// at all. `keep` is the post-prune target *before* the file about to
-/// be opened is created — the same semantics as the crate's
-/// `max_log_files` (its builder docs: keep `n - 1`, then create).
-fn prune_plan(keys: &[FileKey], keep: usize, protected: &[FileKey]) -> Vec<FileKey> {
-    let mut sorted = keys.to_vec();
-    sorted.sort();
-    sorted.dedup();
-    let excess = sorted.len().saturating_sub(keep);
-    sorted
-        .into_iter()
-        .filter(|key| !protected.contains(key))
-        .take(excess)
-        .collect()
-}
-
-/// Every parseable log file in `dir` with its key. Linear in the
-/// directory's size (the prune runs per rotation, and the cap itself
-/// bounds the count of ours; foreign files are skipped, not judged).
-fn scan_log_files(dir: &Path) -> io::Result<Vec<(FileKey, PathBuf)>> {
-    let mut files = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        if !entry.file_type().is_ok_and(|file_type| file_type.is_file()) {
-            continue;
-        }
-        let file_name = entry.file_name();
-        let Some(name) = file_name.to_str() else {
-            continue;
-        };
-        if let Some(key) = parse_log_file_name(name) {
-            files.push((key, entry.path()));
-        }
-    }
-    Ok(files)
-}
-
-/// Today's UTC date as the canonical `YYYY-MM-DD` stamp — the rotation
-/// seam's only read of the real clock (D-032's precedent: the midnight
-/// crossing itself is the clock-plus-smoke boundary; the stamp's shape
-/// and calendar truth are jiff's).
-fn today_utc_string() -> String {
-    jiff::Timestamp::now()
-        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-        .date()
-        .to_string()
-}
-
-/// Today's UTC epoch day — the allocation-free half of the clock seam:
-/// the writer compares this per write and reformats the stamp only when
-/// the day changed. Exact by construction: unix seconds floor to UTC
-/// epoch days, which map one-to-one onto civil dates (`div_euclid` so
-/// pre-1970 timestamps, should a clock ever produce one, still floor).
-fn today_epoch_day() -> i64 {
-    jiff::Timestamp::now().as_second().div_euclid(86_400)
-}
-
-/// The custom writer behind the file log (T-255): the size half of the
-/// owner's "5 files × 10 MB" ruling, succeeding T-253's count half.
-/// Owns one open file; before every batch it decides — purely, via
-/// [`next_write_target`] — whether the bytes belong in the current
-/// file, the next same-day part, or the first file of a new UTC day,
-/// and rotates by pruning ([`prune_plan`], keep `max_files - 1`) and
-/// opening the target.
-///
-/// Single-threaded by construction: `non_blocking` moves the writer to
-/// its worker thread and every `write` happens there (the degradation
-/// suite drives it directly instead), so the state needs no locks.
-///
-/// Idempotent across restarts (the make-operations-idempotent rule):
-/// construction opens *today's highest existing part* and continues at
-/// its true length, so a rerun appends, a part left by an interrupted
-/// rotation is finished rather than restarted, gaps in part numbers
-/// are never refilled, and a part already at the cap rolls on its
-/// first write.
-struct CappedDailyWriter {
-    /// The `logs/` directory every rotation works in.
-    directory: PathBuf,
-    /// The ruling's count half — see [`MAX_LOG_FILES`].
-    max_files: usize,
-    /// The ruling's size half — see [`MAX_LOG_FILE_BYTES`].
-    cap: u64,
-    /// The currently open file; every write lands here.
-    file: File,
-    /// The open file's key.
-    key: FileKey,
-    /// The cached UTC date stamp the rotation decides against —
-    /// refreshed only when [`Self::day`] changes, so the per-write
-    /// clock check is one division and no allocation.
-    today: String,
-    /// The UTC epoch day of [`Self::today`] (derived from the same
-    /// stamp at construction, so the two cannot straddle a midnight).
-    day: i64,
-    /// Bytes already in the current file — the size half's accounting,
-    /// initialized from the file's length at open so a restart
-    /// continues a part at its true size.
-    len: u64,
-    /// Whether a rotation failure has been reported in the current
-    /// degradation episode (one line per episode — a persistently
-    /// broken rotation must not turn into a warn storm through the
-    /// pipeline it is failing; a successful rotation re-arms the gate).
-    rotation_reported: bool,
-}
-
-impl CappedDailyWriter {
-    /// Creates the writer over `directory`, then opens today's highest
-    /// existing part. The construction prune mirrors the
-    /// keep-`n`-then-create reasoning only when a file is about to be
-    /// created: a day with no file yet prunes to `max_files - 1` so the
-    /// new file lands the total at the cap, while a restart over
-    /// today's existing file prunes to `max_files` — a directory
-    /// already at the cap loses nothing to a mere restart (the
-    /// round-1 review's P2-2). If the directory scan fails, the
-    /// today-part defaults to 1: an exotic state (the directory is
-    /// openable but not listable) where the writer may continue part 1
-    /// out of chronological order — the cap still holds from each
-    /// opened file's true length, and the next rotation converges. A
-    /// construction-time prune failure is silent (no subscriber exists
-    /// yet to report through, and housekeeping must not stop the log);
-    /// only an unopenable file fails construction — that is the
-    /// [`LogInitError`] path the caller degrades on.
-    fn new(directory: &Path, max_files: usize, cap: u64) -> io::Result<Self> {
-        let date = today_utc_string();
-        let scan = scan_log_files(directory).unwrap_or_default();
-        let today_exists = scan.iter().any(|(key, _)| key.date == date);
-        let today_part = scan
-            .iter()
-            .map(|(key, _)| key)
-            .filter(|key| key.date == date)
-            .map(|key| key.part)
-            .max()
-            .unwrap_or(1);
-        let key = FileKey {
-            date,
-            part: today_part,
-        };
-        let keep = if today_exists {
-            max_files
-        } else {
-            max_files.saturating_sub(1)
-        };
-        Self::prune(directory, keep, std::slice::from_ref(&key), &mut false);
-        let (file, len) = Self::open(directory, &key)?;
-        // One clock read feeds both the stamp and its epoch day — the
-        // pair cannot straddle a midnight (a straddling `day` would
-        // suppress the first day-change check until the next day).
-        // If midnight strikes between the scan's stamp and this read,
-        // the writer opens the old day's part and the first write's
-        // date comparison rotates it — still correct.
-        let now = jiff::Timestamp::now();
-        let today = now
-            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-            .date()
-            .to_string();
-        let day = now.as_second().div_euclid(86_400);
-        Ok(Self {
-            directory: directory.to_path_buf(),
-            max_files,
-            cap,
-            file,
-            key,
-            today,
-            day,
-            len,
-            rotation_reported: false,
-        })
-    }
-
-    /// Opens `key`'s file for append, creating it (and the directory —
-    /// the crate's own `create_writer` behavior, kept so a missing
-    /// `logs/` recovers instead of degrading; in the app the layout
-    /// step has already made it), and reports its current length — a
-    /// part left by an interrupted rotation is continued, not
-    /// restarted.
-    fn open(directory: &Path, key: &FileKey) -> io::Result<(File, u64)> {
-        let path = directory.join(log_file_name(key));
-        let open = || fs::OpenOptions::new().append(true).create(true).open(&path);
-        let file = open().or_else(|error| {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent).map_err(|_| error)?;
-            }
-            open()
-        })?;
-        let len = file.metadata()?.len();
-        Ok((file, len))
-    }
-
-    /// Deletes the oldest parseable log files beyond `keep`, protecting
-    /// `protected` — during a rotation that is the file being replaced
-    /// (its handle is still open) and the file about to be opened.
-    /// Protecting the open file makes the outcome identical everywhere:
-    /// where an open file cannot be removed the deletion would merely
-    /// fail, and where it can (POSIX unlink, Windows' share-delete) the
-    /// log would keep writing into an unlinked, nameless file — the
-    /// next prune, with the handle closed, converges instead. Failures
-    /// are reported once per degradation episode through the facade,
-    /// then ignored: housekeeping must never stop the log (D-032's
-    /// policy).
-    fn prune(directory: &Path, keep: usize, protected: &[FileKey], reported: &mut bool) {
-        let files = match scan_log_files(directory) {
-            Ok(files) => files,
-            Err(error) => {
-                Self::report_rotation_failure(reported, RotationStep::Prune, directory, &error);
-                return;
-            }
-        };
-        let keys: Vec<FileKey> = files.iter().map(|(key, _)| key.clone()).collect();
-        for key in prune_plan(&keys, keep, protected) {
-            let Some((_, path)) = files.iter().find(|(candidate, _)| candidate == &key) else {
-                continue;
-            };
-            if let Err(error) = fs::remove_file(path) {
-                Self::report_rotation_failure(reported, RotationStep::Prune, path, &error);
-            }
-        }
-    }
-
-    /// Applies [`next_write_target`] (with the cached [`Self::today`]
-    /// stamp as the clock input): on a target change, prunes and opens
-    /// the new file; on failure, reports once per degradation episode
-    /// and keeps writing to the current file — the cap is exceeded,
-    /// never the launch — and every following write retries the
-    /// rotation, so a healed disk heals the log. A successful rotation
-    /// resets the report gate: the next *new* failure in the same
-    /// process gets its own line (a failing rotation never succeeds,
-    /// so this cannot re-enable a storm).
-    fn rotate_if_due(&mut self, incoming: usize) {
-        let target = next_write_target(&self.key, self.len, &self.today, incoming, self.cap);
-        if target == self.key {
-            return;
-        }
-        Self::prune(
-            &self.directory,
-            self.max_files.saturating_sub(1),
-            &[self.key.clone(), target.clone()],
-            &mut self.rotation_reported,
-        );
-        match Self::open(&self.directory, &target) {
-            Ok((file, len)) => {
-                // A raw `File` writes through to the OS unbuffered, so
-                // replacing the handle loses nothing already handed to
-                // the system; the flush is belt-and-braces.
-                let _ = self.file.flush();
-                self.file = file;
-                self.len = len;
-                self.key = target;
-                self.rotation_reported = false;
-            }
-            Err(error) => {
-                let path = self.directory.join(log_file_name(&target));
-                Self::report_rotation_failure(
-                    &mut self.rotation_reported,
-                    RotationStep::Open,
-                    &path,
-                    &error,
-                );
-            }
-        }
-    }
-
-    /// The once-per-episode gate for [`log_rotation_failed`] (reset by
-    /// a successful rotation — see [`rotate_if_due`]). The report is an
-    /// *attempt*: it rides the same lossy channel as every log line,
-    /// and a full queue drops it — the honest boundary of diagnosing a
-    /// pipeline through itself.
-    fn report_rotation_failure(
-        reported: &mut bool,
-        step: RotationStep,
-        path: &Path,
-        error: &io::Error,
-    ) {
-        if *reported {
-            return;
-        }
-        *reported = true;
-        log_rotation_failed(step, path, error);
-    }
-}
-
-impl io::Write for CappedDailyWriter {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        // The cheap epoch-day check first; the stamp (and its
-        // allocation) is refreshed only on a day change.
-        let day = today_epoch_day();
-        if day != self.day {
-            self.day = day;
-            self.today = today_utc_string();
-        }
-        self.rotate_if_due(buf.len());
-        if let Err(error) = self.file.write_all(buf) {
-            // A partial write (some bytes landed, then the disk
-            // refused) would leave the size ledger undercounting —
-            // resync from the file so the next rotation decision sees
-            // the file's true length (the round-2 review's P3).
-            if let Ok(len) = self.file.metadata().map(|metadata| metadata.len()) {
-                self.len = len;
-            }
-            return Err(error);
-        }
-        self.len += buf.len() as u64;
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
-    }
 }
 
 /// The fmt subscriber both sinks share: the given `writer`, the level
@@ -842,6 +317,71 @@ fn tracing_level(level: LogLevel) -> tracing::Level {
 // `config_tests.rs` macro-ban pin, and D-553's signature pin beside it:
 // no free-text `&str`/`String` parameter may enter a facade signature
 // outside the sanctioned, reason-recorded list).
+
+// ---- the failure-edge macros (T-626) ----------------------------------------
+//
+// The §10 body this module's `*_failed(error: &AppError)` edges share: the
+// error's own vocabulary — the code literal, the interpolation params,
+// and the OS facts from `details` — behind a fixed target, with the
+// per-edge message. A macro, not a function, because the payload is what
+// a function cannot hand over: `tracing` requires the level and the field
+// set as macro syntax at the callsite (its callsite caches the level at
+// compile time), so a shared function would need the
+// `journal_mirror::action_logged` three-arm match — tripling the body
+// it exists to collapse — or lose the
+// static level. The error arrives as the macro's first argument, not as
+// an ambient name: `macro_rules!` hygiene resolves identifiers in the
+// body at the definition site, so a body-written `error` can never see
+// the caller's parameter — the task card's two-argument spelling is
+// unsatisfiable, and the recorded reading (T-626, DECISIONS.md) is
+// `failure_edge!(error, target, message)`. Every edge's signature is
+// `(error: &AppError)`, the SEC-008 vocabulary.
+//
+// Private to this module on purpose (T-626's ruling): the macros are not
+// part of the facade's vocabulary — event construction stays inside the
+// logging family, and a `config_tests.rs` pin keeps both identifiers out
+// of every other source file, so exporting one is a conscious edit that
+// review sees, never an accident of reachability. One macro per level is
+// the house style `action_logged`'s three arms already document: the
+// level lives in the macro's name because tracing bakes it into the
+// callsite.
+
+/// The `error`-level failure-edge body — 55 edges: the command or
+/// operation itself failed. Expands to the five-field §10 payload; the
+/// per-edge doc comment above the calling function stays the edge's own
+/// record.
+macro_rules! failure_edge {
+    ($error:ident, $target:literal, $message:literal) => {
+        tracing::error!(
+            target: $target,
+            code = $error.code.as_str(),
+            params = ?$error.params,
+            os_code = ?$error.details.as_ref().and_then(|details| details.os_code),
+            os_kind = ?$error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
+            os_message = ?$error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+            $message
+        )
+    };
+}
+
+/// The `warn`-level twin — the degraded edges (`scan_commit_probe_degraded`,
+/// `file_watch_mutation_refresh_degraded`): the operation's own answer
+/// landed and the degradation self-heals at the next trigger, so an
+/// `error` line would read as a failure the caller did not have. The
+/// payload is the same §10 five-field set.
+macro_rules! degraded_edge {
+    ($error:ident, $target:literal, $message:literal) => {
+        tracing::warn!(
+            target: $target,
+            code = $error.code.as_str(),
+            params = ?$error.params,
+            os_code = ?$error.details.as_ref().and_then(|details| details.os_code),
+            os_kind = ?$error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
+            os_message = ?$error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+            $message
+        )
+    };
+}
 
 /// The startup completed: the data directory, layout, config and log are
 /// in place. Paths are allowed in logs (SEC-008); the effective level is
@@ -1147,279 +687,6 @@ pub(crate) fn db_busy_retry(attempt: usize, pause_ms: u64) {
     );
 }
 
-/// One buffered journal entry reaches the file log (spec §7.7): the
-/// emission half of [`MirrorBuffer::flush_committed`], which is this
-/// function's only caller — since T-324/D-228 the per-entry mirror
-/// call is executor-owned, fired after the entry's transaction
-/// committed (the buffer's docs record why). Not every entry
-/// mirrors: the policy is this function's, not the callers'. The
-/// entry itself is the payload: the action code, the result
-/// code, and the object/project/run IDs it carries, all already
-/// curated by the store's typed [`LogEntry`] (SEC-008 — its `details`
-/// is the typed enum that cannot hold instruction text, and this line
-/// does not repeat even that: codes and IDs only).
-///
-/// **What is mirrored, and what is not.** The policy lives here, not
-/// at the callers: the flush calls this once per buffered entry, and
-/// this function decides.
-///
-/// - `error` and `warn` entries mirror regardless of visibility — a
-///   degradation or failure is what the file log exists for, and a
-///   `diagnostic` one has no other surface (LOG-005: "only in the
-///   file log and in diagnostics").
-/// - An `info` entry mirrors in two cases: `result = error` — §10's
-///   "every error is written to the log" must hold even when a
-///   producer forgot the documented error-level pairing — and
-///   `visibility = diagnostic`, whose only two surfaces are the file
-///   log and diagnostics, so not mirroring would leave the database
-///   journal as the entry's single home.
-/// - The one shape that does **not** mirror: `info` + `user` + a
-///   non-error result. That is the "Activity" window's own data (the
-///   database journal already holds it), and mirroring every such
-///   entry would double the file's volume with the window's own
-///   lines. The per-event facade functions write their lines
-///   directly, not as mirrors of journal entries (`db_backup_daily`
-///   today; `file_event` once its first producer lands — D-163).
-///
-/// The first production caller is `settings_set` (T-030), which
-/// journals its `settings.changed` entries inside the operation's
-/// transaction and buffers each one for the executor's post-commit
-/// flush — the info+user+ok shape, i.e. the unmirrored one. The sync
-/// pipeline (phase 4) is the warn/error producer today: each
-/// `sync.project_result` row and the `sync.run_finished` summary ride
-/// their outcome's level at user visibility (`project_entry_shape`),
-/// so the mirror arms serve it — a skipped or failed row's warning or
-/// error reaches the file log through them.
-fn action_logged(entry: &eunomia_store::action_log::LogEntry<'_>) {
-    // The payload block is repeated across the three level arms: the
-    // tracing macro requires a constant level (its callsite caches
-    // the level at compile time), and the house style is one explicit
-    // macro per level — keep the three blocks identical.
-    let entity = entry.entity;
-    let level = mirror_level(entry);
-    // The discipline suites' seam (cfg(test)): record the emission's
-    // field set — see `test_support`. Compiled out in production.
-    #[cfg(test)]
-    if let Some(emitted_at) = level {
-        test_support::note_emission(emitted_at, entry);
-    }
-    match level {
-        None => {}
-        Some(tracing::Level::ERROR) => tracing::error!(
-            target: "eunomia::action_log",
-            action = entry.action.as_str(),
-            result = entry.result.as_str(),
-            entity_type = entity.map(|e| e.kind.as_str()).unwrap_or(""),
-            entity_id = entity.map(|e| e.id).unwrap_or(""),
-            project_id = entry.project_id.unwrap_or(""),
-            sync_run_id = entry.sync_run_id.unwrap_or(""),
-            "action-log entry written (mirrored to the file log)"
-        ),
-        Some(tracing::Level::WARN) => tracing::warn!(
-            target: "eunomia::action_log",
-            action = entry.action.as_str(),
-            result = entry.result.as_str(),
-            entity_type = entity.map(|e| e.kind.as_str()).unwrap_or(""),
-            entity_id = entity.map(|e| e.id).unwrap_or(""),
-            project_id = entry.project_id.unwrap_or(""),
-            sync_run_id = entry.sync_run_id.unwrap_or(""),
-            "action-log entry written (mirrored to the file log)"
-        ),
-        // `mirror_level` only ever returns ERROR, WARN or INFO; this
-        // arm is the INFO one (TRACE/DEBUG are never produced).
-        Some(_) => tracing::info!(
-            target: "eunomia::action_log",
-            action = entry.action.as_str(),
-            result = entry.result.as_str(),
-            entity_type = entity.map(|e| e.kind.as_str()).unwrap_or(""),
-            entity_id = entity.map(|e| e.id).unwrap_or(""),
-            project_id = entry.project_id.unwrap_or(""),
-            sync_run_id = entry.sync_run_id.unwrap_or(""),
-            "action-log entry written (mirrored to the file log)"
-        ),
-    }
-}
-
-/// The tracing level an entry mirrors at, or `None` when it does not
-/// — the policy half of [`action_logged`] (see there for the
-/// reasoning; this is the decision table, split out for the test).
-fn mirror_level(entry: &eunomia_store::action_log::LogEntry<'_>) -> Option<tracing::Level> {
-    use eunomia_store::action_log::{Level, Outcome, Visibility};
-    match (entry.level, entry.visibility, entry.result) {
-        // Failures and degradations always mirror, at their own
-        // level or better.
-        (Level::Error, _, _) | (_, _, Outcome::Error) => Some(tracing::Level::ERROR),
-        (Level::Warn, _, _) => Some(tracing::Level::WARN),
-        // A diagnostic info entry: the file log is one of its only
-        // two surfaces (LOG-005).
-        (Level::Info, Visibility::Diagnostic, _) => Some(tracing::Level::INFO),
-        // The Activity window's own data; not mirrored.
-        (Level::Info, Visibility::User, _) => None,
-    }
-}
-
-// ---- the commit-aware mirror buffer (T-324, D-228) -------------------------
-//
-// D-051 gave the journal its transactional semantics — a success entry
-// rides the operation's own transaction (a rollback erases the claim),
-// an error entry rides the next transaction that commits — but the
-// MIRROR half broke the same invariant: sites called
-// [`action_logged`] right after `action_log::insert` while the
-// transaction was still open, so a rollback left a file-log line
-// naming a row that never existed, and a busy retry duplicated lines
-// (a fresh attempt re-ran the insert AND the mirror call). T-324
-// closes the gap by moving the WHEN from the sites to the executor:
-// an operation journals its entry and records it here, and the
-// executor — the only code that knows commit from rollback — flushes
-// the buffer after the transaction commits. The WHAT (the policy) is
-// unchanged: `mirror_level` still decides, at flush time, exactly as
-// it decided at insert time.
-
-/// The mirror's own projection of one journal entry: the fields the
-/// mirrored line carries, owned. [`LogEntry`] borrows its `&str` ids
-/// from the operation's locals, which do not outlive the transaction
-/// closure — the buffer must survive it, so each record copies the
-/// ids once (linear in their length; ids are bounded — UUIDv7 row ids
-/// and dotted settings keys — so an operation's buffer is bounded by
-/// its entry count times small ids). `details` is deliberately NOT
-/// carried: the mirror line never reads it (D-051 — the payload
-/// stays in the database journal alone), so the projection is
-/// lossless for the mirror by construction, and SEC-008 holds the
-/// same way it does for the line itself: the record's strings are
-/// entity/project/run ids, never content.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct MirrorRecord {
-    /// The severity.
-    level: eunomia_store::action_log::Level,
-    /// Who the entry is for (LOG-005).
-    visibility: eunomia_store::action_log::Visibility,
-    /// What happened.
-    action: eunomia_store::action_log::Action,
-    /// The object it happened to, when the entry names one.
-    entity: Option<(eunomia_store::action_log::EntityType, String)>,
-    /// The project involved, when the entry names one.
-    project_id: Option<String>,
-    /// The sync run involved, when the entry names one.
-    sync_run_id: Option<String>,
-    /// The operation's outcome.
-    result: eunomia_store::action_log::Outcome,
-}
-
-impl MirrorRecord {
-    /// Rebuilds the borrowed entry the facade emits from — the
-    /// record's own fields are the entry's mirror-relevant half, so
-    /// the reconstruction is exact FOR THE MIRROR'S CURRENT PAYLOAD:
-    /// a field the emitted line ever grows must be added here and to
-    /// [`MirrorRecord`] too (the buffer suite's payload asserts are
-    /// the drift guard; see the struct docs for why `details` is not
-    /// part of it today).
-    fn as_entry(&self) -> eunomia_store::action_log::LogEntry<'_> {
-        eunomia_store::action_log::LogEntry {
-            level: self.level,
-            visibility: self.visibility,
-            action: self.action,
-            entity: self
-                .entity
-                .as_ref()
-                .map(|(kind, id)| eunomia_store::action_log::Entity {
-                    kind: *kind,
-                    id: id.as_str(),
-                }),
-            project_id: self.project_id.as_deref(),
-            sync_run_id: self.sync_run_id.as_deref(),
-            result: self.result,
-            details: None,
-        }
-    }
-}
-
-/// The per-attempt mirror collector (T-324, D-228): a journaling
-/// operation records each entry it inserts — inside the transaction,
-/// right after the insert — and the executor flushes the buffer
-/// **only after the transaction commits**. The buffer is the mirror's
-/// commit-awareness: a rolled-back attempt takes its records with it
-/// (the journal must not claim an action that never happened — D-051's
-/// rule, extended from the journal to its file-log echo), and a busy
-/// retry starts from a fresh buffer, so only the successful attempt's
-/// records reach the file — exactly one mirrored line per committed
-/// row.
-///
-/// Who may do what (the closest Rust visibility gets to the
-/// ownership this type encodes):
-///
-/// - **Sites record** — any code inside a transaction closure may
-///   call [`record`](Self::record): it mutates only the buffer.
-///   Journaling operations reach the buffer as the second closure
-///   parameter of [`crate::db::Db::run_with_mirror`].
-/// - **The executor constructs and flushes** — `new` and
-///   `flush_committed` are crate-visible only because Rust cannot
-///   express "visible to `crate::db` alone" from this module; the
-///   contract is that `crate::db::attempt_once` is their only
-///   production caller (a fresh buffer per attempt, the flush after
-///   `commit()` succeeds). The acceptance tests in `db_tests.rs`
-///   pin both halves: a rollback leaves no line, a commit exactly
-///   one, a busy retry exactly one.
-/// - **The direct pre-commit call is gone** — `action_logged` is
-///   private to this module, so the bug this buffer exists for
-///   (mirroring while the transaction is still open) has no callable
-///   path left; repeating it means deliberately flushing a buffer
-///   ahead of a commit, which review sees as a `flush_committed`
-///   call outside the executor.
-pub(crate) struct MirrorBuffer {
-    /// The recorded entries, in insert order.
-    records: Vec<MirrorRecord>,
-}
-
-impl MirrorBuffer {
-    /// The empty buffer an attempt starts from. Executor-owned: see
-    /// the type's docs — a busy retry gets a FRESH buffer, never a
-    /// carried-over one.
-    pub(crate) fn new() -> Self {
-        MirrorBuffer {
-            records: Vec::new(),
-        }
-    }
-
-    /// Buffers one just-inserted journal entry for the post-commit
-    /// flush. The site's contract is one call per entry it wrote
-    /// through `action_log::insert` in the same transaction — the
-    /// flush then mirrors exactly the entries that committed. The
-    /// entry's mirror-relevant fields are copied into the owned
-    /// record (see [`MirrorRecord`]); the policy decision happens at
-    /// flush time, unchanged.
-    pub(crate) fn record(&mut self, entry: &eunomia_store::action_log::LogEntry<'_>) {
-        self.records.push(MirrorRecord {
-            level: entry.level,
-            visibility: entry.visibility,
-            action: entry.action,
-            entity: entry
-                .entity
-                .map(|entity| (entity.kind, entity.id.to_owned())),
-            project_id: entry.project_id.map(str::to_owned),
-            sync_run_id: entry.sync_run_id.map(str::to_owned),
-            result: entry.result,
-        });
-    }
-
-    /// Emits the buffered mirror lines — one
-    /// [`action_logged`] call per record, in insert order. ONLY the
-    /// executor calls this, and only after the attempt's transaction
-    /// committed: a rolled-back or busy-failed attempt's buffer is
-    /// dropped unflushed. An empty buffer (the plain
-    /// [`crate::db::Db::run`] shape, or an operation that journaled
-    /// nothing) emits nothing. The flush deliberately does NOT drain
-    /// the buffer — an attempt is flushed once, and the executor
-    /// drops the whole buffer right after; a second flush on the
-    /// same buffer would re-emit every line, which the exactly-once
-    /// acceptance tests treat as the bug it is (the `&mut` is the
-    /// executor's ownership of the state, not a promise to consume).
-    pub(crate) fn flush_committed(&mut self) {
-        for record in &self.records {
-            action_logged(&record.as_entry());
-        }
-    }
-}
-
 /// The `activity_list` command failed (T-027, §10's rule that every
 /// error reaches the log with its code): the payload is the error's
 /// own §7.10 vocabulary — the code literal, the interpolation params
@@ -1442,13 +709,9 @@ impl MirrorBuffer {
 /// the journal is not an event, and journaling it would feed the
 /// journal itself.
 pub(crate) fn activity_list_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::action_log",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::action_log",
         "the activity list query failed"
     );
 }
@@ -1469,15 +732,7 @@ pub(crate) fn activity_list_failed(error: &AppError) {
 /// reading settings is not an event (the `activity_list_failed`
 /// rationale).
 pub(crate) fn settings_get_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::settings",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "the settings read failed"
-    );
+    failure_edge!(error, "eunomia::settings", "the settings read failed");
 }
 
 /// The `settings_set` command failed (T-030, §10's every-error rule):
@@ -1503,15 +758,7 @@ pub(crate) fn settings_get_failed(error: &AppError) {
 /// failed save — this line is the failure's only durable record,
 /// which is exactly why the §10 rule matters here.
 pub(crate) fn settings_set_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::settings",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "the settings save failed"
-    );
+    failure_edge!(error, "eunomia::settings", "the settings save failed");
 }
 
 /// The `app_info` command failed (T-031, §10's every-error rule): the
@@ -1523,15 +770,7 @@ pub(crate) fn settings_set_failed(error: &AppError) {
 /// acts on. Target `eunomia::system`, the §7.10 System-module group
 /// the command belongs to (`data_folder_opened`/`_failed`).
 pub(crate) fn app_info_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::system",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "the app_info command failed"
-    );
+    failure_edge!(error, "eunomia::system", "the app_info command failed");
 }
 
 /// An update check failed (T-134, §10's `E_UPDATE_FAILED` row: "No
@@ -1551,13 +790,9 @@ pub(crate) fn app_info_failed(error: &AppError) {
 /// `eunomia::updater`, the module that owns the app's one network
 /// surface (NFR-013).
 pub(crate) fn update_check_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::updater",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::updater",
         "the update check failed (update not installed; work continues — retry later)"
     );
 }
@@ -1566,13 +801,9 @@ pub(crate) fn update_check_failed(error: &AppError) {
 /// cancel is a successful no-op and never reaches this edge; only missing
 /// managed state is an error, with the same class-only §10 payload.
 pub(crate) fn update_cancel_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::updater",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::updater",
         "the update cancellation command failed (no check was cancelled)"
     );
 }
@@ -1581,13 +812,9 @@ pub(crate) fn update_cancel_failed(error: &AppError) {
 /// is network-free; this edge therefore names only the unavailable managed
 /// state and never suggests retrying the feed.
 pub(crate) fn update_status_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::updater",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::updater",
         "the update startup-status command failed (the verdict is unavailable)"
     );
 }
@@ -1602,13 +829,9 @@ pub(crate) fn update_status_failed(error: &AppError) {
 /// surface (NFR-013); successful outcomes deliberately log no routine
 /// line, the `app_info` fact-answer posture.
 pub(crate) fn update_install_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::updater",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::updater",
         "the update install failed (update not installed; work continues — retry later)"
     );
 }
@@ -1666,15 +889,7 @@ pub(crate) fn recovery_restored(backup: &Path, db_path: &Path) {
 /// theirs only there). `error` level: the recovery screen shows the
 /// failure to the user, and the log line is its durable half.
 pub(crate) fn recovery_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::db",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "recovery operation failed"
-    );
+    failure_edge!(error, "eunomia::db", "recovery operation failed");
 }
 
 /// The data directory was opened in the OS file manager
@@ -1696,13 +911,9 @@ pub(crate) fn data_folder_opened(path: &Path) {
 /// the same §10 payload shape as [`recovery_failed`], OS facts
 /// included when present.
 pub(crate) fn data_folder_open_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::system",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::system",
         "opening the data directory failed"
     );
 }
@@ -1720,15 +931,7 @@ pub(crate) fn data_folder_open_failed(error: &AppError) {
 /// log the picker would be the `activity_list` self-feed, and the
 /// future `project.added` entry covers the flow's real event).
 pub(crate) fn dialog_pick_folder_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::system",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "the folder picker command failed"
-    );
+    failure_edge!(error, "eunomia::system", "the folder picker command failed");
 }
 
 /// The `project_add_manual` command failed (T-074, §10's every-error
@@ -1751,13 +954,9 @@ pub(crate) fn dialog_pick_folder_failed(error: &AppError) {
 /// written inside the operation's transaction (D-051) — never
 /// duplicated into the file log (the info+user+ok unmirrored shape).
 pub(crate) fn project_add_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::projects",
         "adding a project by hand failed"
     );
 }
@@ -1774,13 +973,9 @@ pub(crate) fn project_add_failed(error: &AppError) {
 /// journaled and logs nothing (reading is not an event — the
 /// `activity_list` rationale).
 pub(crate) fn exclusions_list_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::projects",
         "listing the excluded paths failed"
     );
 }
@@ -1800,13 +995,9 @@ pub(crate) fn exclusions_list_failed(error: &AppError) {
 /// entry, written inside the operation's transaction (D-051) — never
 /// duplicated into the file log (the info+user+ok unmirrored shape).
 pub(crate) fn exclusion_remove_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::projects",
         "removing a path exclusion failed"
     );
 }
@@ -1829,13 +1020,9 @@ pub(crate) fn exclusion_remove_failed(error: &AppError) {
 /// info+user+ok unmirrored shape); the verified no-op (a re-sent
 /// unchanged order) writes nothing and logs nothing.
 pub(crate) fn projects_reorder_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::projects",
         "saving the new project order failed"
     );
 }
@@ -1860,15 +1047,7 @@ pub(crate) fn projects_reorder_failed(error: &AppError) {
 /// re-send on an already-archived row) writes nothing and logs
 /// nothing.
 pub(crate) fn project_archive_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "archiving a project failed"
-    );
+    failure_edge!(error, "eunomia::projects", "archiving a project failed");
 }
 
 /// The `project_restore` command failed (T-109, §10's every-error
@@ -1892,15 +1071,7 @@ pub(crate) fn project_archive_failed(error: &AppError) {
 /// (the info+user+ok unmirrored shape); the verified convergence (a
 /// re-send on an already-active row) writes nothing and logs nothing.
 pub(crate) fn project_restore_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "restoring a project failed"
-    );
+    failure_edge!(error, "eunomia::projects", "restoring a project failed");
 }
 
 /// The `project_relink` command failed (T-110, §10's every-error
@@ -1928,15 +1099,7 @@ pub(crate) fn project_restore_failed(error: &AppError) {
 /// re-send of the row's own location) writes nothing and logs
 /// nothing.
 pub(crate) fn project_relink_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "relinking a project failed"
-    );
+    failure_edge!(error, "eunomia::projects", "relinking a project failed");
 }
 
 /// The `project_update` command failed (T-106, §10's every-error
@@ -1958,13 +1121,9 @@ pub(crate) fn project_relink_failed(error: &AppError) {
 /// the verified no-op (a re-send of the stored values) writes nothing
 /// and logs nothing.
 pub(crate) fn project_update_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::projects",
         "saving the project settings failed"
     );
 }
@@ -1991,13 +1150,9 @@ pub(crate) fn project_update_failed(error: &AppError) {
 /// — the `activity_list` rationale); the answer's text is content,
 /// not a diagnostic, and never rides a log line either.
 pub(crate) fn project_build_preview_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::projects",
         "building the project preview failed"
     );
 }
@@ -2019,13 +1174,9 @@ pub(crate) fn project_build_preview_failed(error: &AppError) {
 /// never journaled and logs nothing (reading is not an event — the
 /// `activity_list` rationale).
 pub(crate) fn project_target_path_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::projects",
         "reading the project target path failed"
     );
 }
@@ -2047,15 +1198,7 @@ pub(crate) fn project_target_path_failed(error: &AppError) {
 /// never journaled and logs nothing (reading is not an event — the
 /// `activity_list` rationale).
 pub(crate) fn project_get_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "reading the project failed"
-    );
+    failure_edge!(error, "eunomia::projects", "reading the project failed");
 }
 
 /// The `projects_list` command failed (T-244, §10's every-error rule,
@@ -2072,15 +1215,7 @@ pub(crate) fn project_get_failed(error: &AppError) {
 /// facade contract; a successful read is never journaled and logs
 /// nothing (reading is not an event — the `activity_list` rationale).
 pub(crate) fn projects_list_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::projects",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "listing the projects failed"
-    );
+    failure_edge!(error, "eunomia::projects", "listing the projects failed");
 }
 
 /// The `library_get` command failed (T-083, §7.10 Library module):
@@ -2093,15 +1228,7 @@ pub(crate) fn projects_list_failed(error: &AppError) {
 /// SEC-008's rule: an instruction title or variant name never reaches
 /// the log line).
 pub(crate) fn library_get_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "reading the library tree failed"
-    );
+    failure_edge!(error, "eunomia::library", "reading the library tree failed");
 }
 
 /// The `sync_run` command failed (T-118, §9.4, §10's every-error rule):
@@ -2147,15 +1274,7 @@ pub(crate) fn sync_run_failed(error: &AppError) {
         );
         return;
     }
-    tracing::error!(
-        target: "eunomia::sync",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "running a sync failed"
-    );
+    failure_edge!(error, "eunomia::sync", "running a sync failed");
 }
 
 /// The best-effort abort of a failed run was itself refused (T-118,
@@ -2211,15 +1330,7 @@ pub(crate) fn sync_run_aborted(reason: &AbortDetails) {
 /// answer (the `aborted` summary D-138's law defines, or its
 /// completion) is the record the next reader meets.
 pub(crate) fn sync_cancel_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::sync",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "cancelling the running sync failed"
-    );
+    failure_edge!(error, "eunomia::sync", "cancelling the running sync failed");
 }
 
 /// The `sync_status` command failed (T-121, §10's every-error rule):
@@ -2233,15 +1344,7 @@ pub(crate) fn sync_cancel_failed(error: &AppError) {
 /// reading is not an event, and every ANSWER the command gives is a
 /// state.
 pub(crate) fn sync_status_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::sync",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "reading the sync status failed"
-    );
+    failure_edge!(error, "eunomia::sync", "reading the sync status failed");
 }
 
 /// The `sync_last_result` command failed (T-121, §10's every-error
@@ -2252,13 +1355,9 @@ pub(crate) fn sync_status_failed(error: &AppError) {
 /// errors of the two read transactions (the `noRuns`/`completed` ANSWERS are states and log
 /// nothing).
 pub(crate) fn sync_last_result_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::sync",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::sync",
         "reading the last sync result failed"
     );
 }
@@ -2598,15 +1697,7 @@ pub(crate) fn sync_tmp_sweep_files_refused(
 /// event (the `AlreadyPresent` posture); the cancelled stop is the
 /// decision's own info line ([`scan_cancelled`]).
 pub(crate) fn scan_start_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::scan",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "running a repository scan failed"
-    );
+    failure_edge!(error, "eunomia::scan", "running a repository scan failed");
 }
 
 /// The `scan_commit` command's ONE failure edge (T-077, the D-096
@@ -2632,13 +1723,9 @@ pub(crate) fn scan_start_failed(error: &AppError) {
 /// the operation's transaction (D-051) — never duplicated into the
 /// file log (the info+user+ok unmirrored shape).
 pub(crate) fn scan_commit_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::scan",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::scan",
         "adding the selected scanned repositories failed"
     );
 }
@@ -2653,13 +1740,9 @@ pub(crate) fn scan_commit_failed(error: &AppError) {
 /// `error`: the commit itself succeeded; only the warning-class half
 /// is missing.
 pub(crate) fn scan_commit_probe_degraded(error: &AppError) {
-    tracing::warn!(
-        target: "eunomia::scan",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    degraded_edge!(
+        error,
+        "eunomia::scan",
         "the committed scan selection's write-access probe did not run"
     );
 }
@@ -2723,43 +1806,19 @@ pub(crate) fn scan_progress_emit_failed(error: &tauri::Error) {
 /// error inside the read transaction — a successful read is silent
 /// (a read journals nothing, D-051, so there is no event to mirror).
 pub(crate) fn variant_get_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "reading a variant failed"
-    );
+    failure_edge!(error, "eunomia::library", "reading a variant failed");
 }
 
 /// The `variant_create` command failed (T-329, §10's every-error
 /// rule).
 pub(crate) fn variant_create_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "adding a variant failed"
-    );
+    failure_edge!(error, "eunomia::library", "adding a variant failed");
 }
 
 /// The `variant_update` command failed (T-329, §10's every-error
 /// rule).
 pub(crate) fn variant_update_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "saving a variant failed"
-    );
+    failure_edge!(error, "eunomia::library", "saving a variant failed");
 }
 
 /// The `markdown_preview` command failed (T-627, §10's every-error
@@ -2770,13 +1829,9 @@ pub(crate) fn variant_update_failed(error: &AppError) {
 /// overflowing text never rides the envelope), so this line is the
 /// caller's record of a refused preview render, not a data hazard.
 pub(crate) fn markdown_preview_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::library",
         "rendering the markdown preview failed"
     );
 }
@@ -2784,13 +1839,9 @@ pub(crate) fn markdown_preview_failed(error: &AppError) {
 /// The `variant_set_main` command failed (T-329, §10's every-error
 /// rule).
 pub(crate) fn variant_set_main_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::library",
         "changing the main variant failed"
     );
 }
@@ -2798,94 +1849,54 @@ pub(crate) fn variant_set_main_failed(error: &AppError) {
 /// The `variant_delete` command failed (T-329, §10's every-error
 /// rule).
 pub(crate) fn variant_delete_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "deleting a variant failed"
-    );
+    failure_edge!(error, "eunomia::library", "deleting a variant failed");
 }
 
 /// The `variant_restore` command failed (T-329, §10's every-error
 /// rule).
 pub(crate) fn variant_restore_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "restoring a variant failed"
-    );
+    failure_edge!(error, "eunomia::library", "restoring a variant failed");
 }
 
 /// The `assignment_set` command failed (T-331, §10's every-error rule).
 pub(crate) fn assignment_set_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::assignments",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::assignments",
         "changing an assignment failed"
     );
 }
 
 /// The `assignment_set_custom` command failed (T-331, §10's every-error rule).
 pub(crate) fn assignment_set_custom_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::assignments",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::assignments",
         "changing per-project custom text failed"
     );
 }
 
 /// The `assignments_bulk` command failed (T-331, §10's every-error rule).
 pub(crate) fn assignments_bulk_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::assignments",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::assignments",
         "changing a bulk assignment set failed"
     );
 }
 
 /// The `revisions_list` command failed (T-331, §10's every-error rule).
 pub(crate) fn revisions_list_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::history",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::history",
         "listing instruction history failed"
     );
 }
 
 /// The `revision_get` command failed (T-331, §10's every-error rule).
 pub(crate) fn revision_get_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::history",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "reading a revision failed"
-    );
+    failure_edge!(error, "eunomia::history", "reading a revision failed");
 }
 
 /// The availability recheck failed (T-079, D-09/DB-032, §10's
@@ -2902,13 +1913,9 @@ pub(crate) fn revision_get_failed(error: &AppError) {
 /// mostly answer "fine" is not an event, and an unchanged diff emits
 /// nothing either (the diff contract in `availability.rs`).
 pub(crate) fn availability_check_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::availability",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::availability",
         "the project-availability recheck failed"
     );
 }
@@ -2930,20 +1937,28 @@ pub(crate) fn availability_emit_failed(error: &tauri::Error) {
 }
 
 /// Project-folder probes timed out under their budget (T-606, D-576):
-/// `count` probes of one pass did not answer within
-/// [`PROBE_BUDGET`](crate::availability::PROBE_BUDGET) — the
-/// dead-mount world (D-156's motivating case; D-084's probes are
-/// separate OS calls over a live folder, and a hard-mounted share
-/// that goes away can make one never return) — and those projects are
-/// reported unavailable with the `probe_timed_out` reason instead of
-/// hanging the pass. `warn`, not `error`: the pass still succeeded —
-/// every project answered, the diff was emitted — and the degrade
-/// self-heals at the next check point (the diff contract: a mount
-/// that answers again is a change). One line per pass (the pass is
-/// the episode — the D-156/T-278 ruling's analog); the count and the
-/// budget's milliseconds are the whole payload — numbers, never user
-/// content (SEC-008's class-only posture, rule 8). A pass whose every
-/// probe answered logs nothing, as before.
+/// `count` probes of one episode did not answer within
+/// [`PROBE_BUDGET`](crate::availability::PROBE_BUDGET) (the read
+/// carries its own budget, T-700) — the dead-mount world (D-156's
+/// motivating case; D-084's probes are separate OS calls over a live
+/// folder, and a hard-mounted share that goes away can make one never
+/// return) — and those projects are reported unavailable with the
+/// `probe_timed_out` reason instead of hanging the caller. `warn`, not
+/// `error`: the caller still succeeded — every project answered, the
+/// answer reached whoever asked — and the degrade self-heals at the
+/// next check point (the diff contract: a mount that answers again is
+/// a change).
+///
+/// Two callers, two episodes (T-700 added the second; the doc used to
+/// name only the first): the availability service's pass — one line
+/// per pass with expired probes, the pass is the episode (the
+/// D-156/T-278 ruling's analog) — and the `projects_list` read with
+/// its probe budget — one line per read with expired probes, the read
+/// is the episode (the window-open read IS a DB-032 availability
+/// check point). Each counts only its own expired probes. The count
+/// and the budget's milliseconds are the whole payload — numbers,
+/// never user content (SEC-008's class-only posture, rule 8). An
+/// episode whose every probe answered logs nothing, as before.
 pub(crate) fn availability_probe_timed_out(count: usize, budget: Duration) {
     tracing::warn!(
         target: "eunomia::availability",
@@ -2997,13 +2012,9 @@ pub(crate) fn file_watch_init_failed(error: &eunomia_fs::watcher::WatcherInitErr
 /// `FileWatchTimeout` and is logged nowhere else — the D-156
 /// addendum's recorded boundary).
 pub(crate) fn file_watch_pass_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::file_watch",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::file_watch",
         "a file-watch pass failed; nothing was recorded and the next trigger retries"
     );
 }
@@ -3131,13 +2142,9 @@ pub(crate) fn file_watch_target_over_cap(project: &str, file: &Path, observed: u
 /// arm) — the one window the D-155 chain leaves open, recorded in the
 /// D-156 addendum.
 pub(crate) fn file_watch_mutation_refresh_degraded(error: &AppError) {
-    tracing::warn!(
-        target: "eunomia::file_watch",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    degraded_edge!(
+        error,
+        "eunomia::file_watch",
         "the watch refresh after the project mutation degraded; the \
          committed state stands and the next watch anchor re-derives \
          the set"
@@ -3169,13 +2176,9 @@ pub(crate) fn file_watch_mutation_refresh_degraded(error: &AppError) {
 /// logs nothing — an empty diff is silent by contract (the diff
 /// contract in `dirty_recalc.rs`).
 pub(crate) fn dirty_check_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::dirty",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::dirty",
         "the dirty recalculation pass failed; nothing was recorded and the next trigger retries"
     );
 }
@@ -3333,50 +2336,6 @@ impl RestoreStep {
     }
 }
 
-/// The steps of the rotation writer's file switch (T-255), for
-/// [`log_rotation_failed`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RotationStep {
-    /// The retention prune could not read the directory or remove an
-    /// aged file.
-    Prune,
-    /// The next part file could not be opened.
-    Open,
-}
-
-impl RotationStep {
-    /// The word the log line carries (`step=…`).
-    fn as_str(self) -> &'static str {
-        match self {
-            RotationStep::Prune => "prune",
-            RotationStep::Open => "open",
-        }
-    }
-}
-
-/// The file log's own rotation degraded (T-255): the prune could not
-/// read or delete, or the next part file could not be opened. `warn`,
-/// emitted at most once per degradation episode — the writer keeps
-/// writing into the current file (the 10 MB cap is exceeded, never the
-/// launch) and retries the rotation on every following write, and a
-/// successful rotation re-arms the gate — so the line marks the
-/// degradation, not every refusal; a healed disk produces no second
-/// line, the healed rotation speaks for itself. The payload is
-/// the step code, the path and the OS error — paths and codes, the
-/// SEC-008 vocabulary; no content exists at this seam to keep out.
-/// Private to this module: the writer is the only producer, and the
-/// event fires on `non_blocking`'s worker thread (see the module docs
-/// for the testing boundary that follows from that).
-fn log_rotation_failed(step: RotationStep, path: &Path, error: &io::Error) {
-    tracing::warn!(
-        target: "eunomia::log",
-        step = step.as_str(),
-        path = %path.display(),
-        error = %error,
-        "the file log could not rotate; writing continues into the current file"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // The four Library instruction commands (T-328, §7.10 Library module;
 // the `eunomia::library` target, D-188)
@@ -3398,15 +2357,7 @@ fn log_rotation_failed(step: RotationStep, path: &Path, error: &io::Error) {
 /// create is the journal entry itself (D-051's mirror policy —
 /// info+user+ok is not mirrored to the file log).
 pub(crate) fn instruction_create_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "creating an instruction failed"
-    );
+    failure_edge!(error, "eunomia::library", "creating an instruction failed");
 }
 
 /// The `instruction_update` command failed (T-328, §10's every-error
@@ -3421,15 +2372,7 @@ pub(crate) fn instruction_create_failed(error: &AppError) {
 /// the journal entry itself; the verified no-op (a same-name rename,
 /// D-188) writes nothing and logs nothing.
 pub(crate) fn instruction_update_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "renaming an instruction failed"
-    );
+    failure_edge!(error, "eunomia::library", "renaming an instruction failed");
 }
 
 /// The `instruction_hide` command failed (T-328, §10's every-error
@@ -3442,15 +2385,7 @@ pub(crate) fn instruction_update_failed(error: &AppError) {
 /// itself; the verified no-op (a repeated hide, D-188) writes
 /// nothing and logs nothing.
 pub(crate) fn instruction_hide_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "hiding an instruction failed"
-    );
+    failure_edge!(error, "eunomia::library", "hiding an instruction failed");
 }
 
 /// The `instruction_restore` command failed (T-328, §10's every-error
@@ -3465,15 +2400,7 @@ pub(crate) fn instruction_hide_failed(error: &AppError) {
 /// itself; the verified no-op (a restore of an active row, D-188)
 /// writes nothing and logs nothing.
 pub(crate) fn instruction_restore_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "restoring an instruction failed"
-    );
+    failure_edge!(error, "eunomia::library", "restoring an instruction failed");
 }
 
 // ---------------------------------------------------------------------------
@@ -3484,56 +2411,24 @@ pub(crate) fn instruction_restore_failed(error: &AppError) {
 /// The envelope carries no heading title; successful creates are the
 /// journal's own `heading.created` entries (D-051).
 pub(crate) fn heading_create_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "creating a heading failed"
-    );
+    failure_edge!(error, "eunomia::library", "creating a heading failed");
 }
 
 /// The `heading_update` command failed (T-330, §10's every-error rule).
 /// Level/range refusals carry only measured numbers and field names.
 pub(crate) fn heading_update_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "updating a heading failed"
-    );
+    failure_edge!(error, "eunomia::library", "updating a heading failed");
 }
 
 /// The `heading_delete` command failed (T-330, §10's every-error rule).
 pub(crate) fn heading_delete_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "deleting a heading failed"
-    );
+    failure_edge!(error, "eunomia::library", "deleting a heading failed");
 }
 
 /// The `items_move` command failed (T-330, §10's every-error rule).
 /// Self-move and level-boundary refusals carry indexes, never titles.
 pub(crate) fn items_move_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::library",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
-        "moving a library item failed"
-    );
+    failure_edge!(error, "eunomia::library", "moving a library item failed");
 }
 
 /// The `backups_list` command failed (T-125, §10's every-error rule):
@@ -3550,13 +2445,9 @@ pub(crate) fn items_move_failed(error: &AppError) {
 /// `BackupRecordsCorrupt`). A successful listing logs nothing — the
 /// tab's reads are not events.
 pub(crate) fn backups_list_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::backups",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::backups",
         "listing a project's backup copies failed"
     );
 }
@@ -3573,13 +2464,9 @@ pub(crate) fn backups_list_failed(error: &AppError) {
 /// destination's content (a refused write left it whole). A clean
 /// export logs nothing: the user pressed the button and got a file.
 pub(crate) fn backup_save_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::backups",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::backups",
         "exporting a stored backup copy failed"
     );
 }
@@ -3598,13 +2485,9 @@ pub(crate) fn backup_save_failed(error: &AppError) {
 /// nothing (the `mark_interrupted_runs` zero-case pattern — a healthy
 /// startup is silent).
 pub(crate) fn db_verify_failed(error: &AppError) {
-    tracing::error!(
-        target: "eunomia::db_verify",
-        code = error.code.as_str(),
-        params = ?error.params,
-        os_code = ?error.details.as_ref().and_then(|details| details.os_code),
-        os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
-        os_message = ?error.details.as_ref().and_then(|details| details.os_message.as_deref()),
+    failure_edge!(
+        error,
+        "eunomia::db_verify",
         "running the DB invariant checks failed"
     );
 }
@@ -3694,7 +2577,8 @@ pub(crate) mod test_support {
     }
 
     /// One mirror line the facade emitted — the field set of the
-    /// `action_logged` macros, recorded for the discipline suites.
+    /// `journal_mirror`'s `action_logged` macros, recorded for the
+    /// discipline suites.
     /// Keep the field list in lockstep with the macro payload: a
     /// field the macros grow must land here too, and the buffer
     /// suite's file-vs-payload asserts are the drift guard.
@@ -3717,7 +2601,8 @@ pub(crate) mod test_support {
     }
 
     /// The emissions recorded so far. A process-wide `cfg(test)`
-    /// static: `action_logged` appends from whatever thread the flush
+    /// static: `journal_mirror`'s `action_logged` appends from whatever
+    /// thread the flush
     /// runs on, and the suites READ WITHOUT DRAINING — the snapshot
     /// is filtered by each test's own unique entry ids, so neither a
     /// parallel test's emissions (same-process `cargo test`) nor this
@@ -3727,7 +2612,8 @@ pub(crate) mod test_support {
     static EMITTED: Mutex<Vec<EmittedMirrorLine>> = Mutex::new(Vec::new());
 
     /// Records one emission — the seam's write half, called only by
-    /// `action_logged` under `cfg(test)`, the house idiom of
+    /// `journal_mirror`'s `action_logged` under `cfg(test)`, the house
+    /// idiom of
     /// `Db::set_busy_timeout_for_tests` (a thread-crossing edge a
     /// test must observe deterministically).
     pub(crate) fn note_emission(
@@ -3756,6 +2642,70 @@ pub(crate) mod test_support {
             });
     }
 
+    /// The log files of `dir` split by part, matched **by hand** — an
+    /// oracle independent of the production name code: the §5.5 shape
+    /// `eunomiasync.<YYYY-MM-DD>.log` (part 1) and the same-day part
+    /// shape `eunomiasync.<YYYY-MM-DD>.<N>.log` where `N` is ≥ 2 in
+    /// decimal without leading zeros. Anything else in the directory is
+    /// not a part and stays invisible to this helper.
+    pub(crate) fn part_files(dir: &Path) -> Vec<(String, Option<u32>, PathBuf)> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(dir).expect("the logs directory must be readable") {
+            let path = entry.expect("every logs entry must be readable").path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let Some(rest) = name
+                .strip_prefix("eunomiasync.")
+                .and_then(|rest| rest.strip_suffix(".log"))
+            else {
+                continue;
+            };
+            // `<date>` alone is part 1; `<date>.<N>` (N ≥ 2, no leading
+            // zeros) is a same-day part — matched by hand so the oracle
+            // stays independent of the production name code.
+            let (date, part) = match rest.rsplit_once('.') {
+                None => (rest, None),
+                Some((date, digits)) => {
+                    let canonical = !digits.starts_with('0')
+                        && digits != "1"
+                        && digits.bytes().all(|b| b.is_ascii_digit());
+                    if !canonical {
+                        continue;
+                    }
+                    let Ok(part) = digits.parse::<u32>() else {
+                        continue;
+                    };
+                    (date, Some(part))
+                }
+            };
+            let bytes = date.as_bytes();
+            let shaped = bytes.len() == 10
+                && bytes[4] == b'-'
+                && bytes[7] == b'-'
+                && bytes
+                    .iter()
+                    .enumerate()
+                    .all(|(i, b)| b.is_ascii_digit() || ((i == 4 || i == 7) && *b == b'-'));
+            if !shaped {
+                continue;
+            }
+            files.push((date.to_owned(), part, path));
+        }
+        files.sort();
+        files
+    }
+
+    /// Today's UTC stamp, computed test-side straight from jiff — the
+    /// independent calendar oracle for seeding and asserting on
+    /// today-named files.
+    pub(crate) fn today_stamp() -> String {
+        jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .date()
+            .to_string()
+    }
+
     /// Snapshots the recorded emissions — non-destructive on purpose
     /// (see the static's docs): a suite reads, filters by its own
     /// unique ids, and asserts; nothing it does can affect another
@@ -3780,11 +2730,11 @@ mod tests {
     //! filter, and which values the events carry (the SEC-008 contract).
     //!
     //! Expected names are pinned as literals, never derived from
-    //! [`super::LOG_FILE_PREFIX`]/[`super::LOG_FILE_SUFFIX`] — a mutated
+    //! `log_writer`'s `LOG_FILE_PREFIX`/`LOG_FILE_SUFFIX` — a mutated
     //! constant must fail its own test (the same trick as the
     //! `data_dirs.rs` and `config.rs` suites).
 
-    use super::test_support::{dated_log_files, logs_dir, read_log_file};
+    use super::test_support::{dated_log_files, logs_dir, part_files, read_log_file};
     use super::*;
     use std::error::Error as _;
     use std::fs;
@@ -4236,350 +3186,6 @@ mod tests {
             "the line must name the situation, got: {log}"
         );
         drop(temp);
-    }
-
-    #[test]
-    fn action_log_entries_mirror_by_level_result_and_visibility() {
-        // Arrange: five journal entries the way a future command task
-        // builds them — a routine user action (info, not mirrored), a
-        // diagnostic info entry (mirrored: the file log is one of its
-        // only two surfaces), a diagnostic warn, a failed operation's
-        // fail-then-log error entry, and the defensive case: a failure
-        // whose producer forgot the error-level pairing (info + user +
-        // result=error — still mirrored, at ERROR). All beside a
-        // realistic instruction text that stays in scope throughout.
-        // The error entry carries a typed details payload too; the
-        // mirrored line must not repeat even that (codes and IDs only).
-        let (temp, root) = logs_dir();
-        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Info)
-            .expect("building the subscriber must work");
-        let instruction_text = "\
-            SECRET-INSTRUCTION-MARKER: always answer in the user's language.\n\
-            Follow every step of SECRET-RECIPE-4f2a before touching the build.\n\
-            The deployment token is sk-live-9d1e2f3a4b5c.\n";
-        let entity_id = "0193a2aa-6c9e-7c8e-9c6d-1a2b3c4d5e6f";
-        let project_id = "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f";
-        let sync_run_id = "0193a2cc-2222-7333-9c6d-1a2b3c4d5e6f";
-
-        // Act: the emission the executor's post-commit flush makes
-        // once per buffered entry (T-324/D-228); the facade decides
-        // what reaches the file — the policy half, driven directly
-        // here because the buffer's own test above already pins
-        // record→flush.
-        tracing::subscriber::with_default(subscriber, || {
-            use eunomia_store::action_log::{
-                Action, Details, Entity, EntityType, FailureCode, Level, LogEntry, Outcome,
-                Visibility,
-            };
-            let info_user = LogEntry::new(
-                Action::SettingsChanged,
-                Level::Info,
-                Visibility::User,
-                Outcome::Ok,
-            );
-            let info_diagnostic = LogEntry::new(
-                Action::ProjectArchived,
-                Level::Info,
-                Visibility::Diagnostic,
-                Outcome::Ok,
-            );
-            let mut warn_entry = LogEntry::new(
-                Action::SyncProjectResult,
-                Level::Warn,
-                Visibility::Diagnostic,
-                Outcome::Skipped,
-            );
-            warn_entry.entity = Some(Entity {
-                kind: EntityType::Project,
-                id: project_id,
-            });
-            warn_entry.sync_run_id = Some(sync_run_id);
-            let mut error_entry = LogEntry::new(
-                Action::VariantChanged,
-                Level::Error,
-                Visibility::User,
-                Outcome::Error,
-            );
-            error_entry.entity = Some(Entity {
-                kind: EntityType::Variant,
-                id: entity_id,
-            });
-            error_entry.project_id = Some(project_id);
-            error_entry.details = Some(Details::Failure {
-                code: FailureCode::new("E_CONTENT_RESERVED").unwrap(),
-                path: Some(temp.path().join("repo").join("AGENTS.md")),
-                os_code: None,
-            });
-            // The forgotten-pairing case: a failure written at info.
-            let info_failure = LogEntry::new(
-                Action::HeadingChanged,
-                Level::Info,
-                Visibility::User,
-                Outcome::Error,
-            );
-            action_logged(&info_user);
-            action_logged(&info_diagnostic);
-            action_logged(&warn_entry);
-            action_logged(&error_entry);
-            action_logged(&info_failure);
-            let _ = instruction_text;
-        });
-        drop(guard);
-
-        // Assert: everything except the info+user+ok entry is
-        // mirrored, each at the right level (the level word appears
-        // on the fmt line), with codes and IDs only (SEC-008's
-        // allowed vocabulary), and no marker of the instruction
-        // text — or of the details payload — leaked. The entity_id
-        // assertion pins the quoted field value (the fmt layer quotes
-        // string fields), not the bare digits.
-        let log = read_log_file(&root);
-        assert!(
-            log.contains("WARN") && log.contains("ERROR") && log.contains("INFO"),
-            "warn, error and diagnostic-info entries are mirrored, got: {log}"
-        );
-        assert!(
-            log.contains("action=\"sync.project_result\"") && log.contains("result=\"skipped\""),
-            "the warn mirror must carry the action and result codes, got: {log}"
-        );
-        assert!(
-            log.contains(&format!("sync_run_id=\"{sync_run_id}\"")),
-            "the warn mirror must carry the sync-run ID, got: {log}"
-        );
-        assert!(
-            log.contains("action=\"variant.changed\"") && log.contains("result=\"error\""),
-            "the error mirror must carry the action and result codes, got: {log}"
-        );
-        assert!(
-            log.contains(&format!("entity_id=\"{entity_id}\"")),
-            "the error mirror must carry the entity ID, got: {log}"
-        );
-        assert!(
-            log.contains("entity_type=\"variant\""),
-            "the error mirror must carry the entity type code, got: {log}"
-        );
-        assert!(
-            log.contains(&format!("project_id=\"{project_id}\"")),
-            "the error mirror must carry the project ID, got: {log}"
-        );
-        assert!(
-            log.contains("action=\"project.archived\""),
-            "a diagnostic info entry must be mirrored (LOG-005: the file \
-             log is one of its only two surfaces), got: {log}"
-        );
-        assert!(
-            log.contains("action=\"heading.changed\""),
-            "an info entry with result=error must still mirror (the §10 \
-             pairing, defended), got: {log}"
-        );
-        assert!(
-            !log.contains("action=\"settings.changed\""),
-            "an info+user+ok entry must not be mirrored into the file log, got: {log}"
-        );
-        for marker in [
-            "SECRET-INSTRUCTION-MARKER",
-            "SECRET-RECIPE-4f2a",
-            "sk-live-9d1e2f3a4b5c",
-            "always answer in the user's language",
-        ] {
-            assert!(
-                !log.contains(marker),
-                "SEC-008 violation: instruction text leaked into the mirrored \
-                 line (`{marker}`), got: {log}"
-            );
-        }
-        drop(temp);
-    }
-
-    #[test]
-    fn the_mirror_buffer_owns_its_records_and_flushes_them() {
-        // T-324/D-228, the logging half: `record` copies the entry's
-        // mirror-relevant fields into an owned record — the entries
-        // borrow their ids from operation locals that end with the
-        // transaction closure — and `flush_committed` emits each
-        // record through the facade's unchanged policy. The ownership
-        // is proven structurally: the entries below borrow from locals
-        // whose scope ENDS before the flush, so the buffer compiles
-        // only because it owns its data; the payload fidelity is
-        // proven by the mirrored line's own fields.
-        use eunomia_store::action_log::{
-            Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
-        };
-        let (temp, root) = logs_dir();
-        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Info)
-            .expect("building the subscriber must work");
-        let entity_id = "0193a2aa-6c9e-7c8e-9c6d-1a2b3c4d5e6f".to_owned();
-        let project_id = "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned();
-        let sync_run_id = "0193a2cc-2222-7333-9c6d-1a2b3c4d5e6f".to_owned();
-
-        let mut buffer = MirrorBuffer::new();
-        {
-            // The borrowed halves, in a scope that ends before the
-            // flush: the strings above outlive it, but the entries'
-            // borrows do not.
-            let entity_id = entity_id.as_str();
-            let project_id = project_id.as_str();
-            let sync_run_id = sync_run_id.as_str();
-            let mut skipped = LogEntry::new(
-                Action::SyncProjectResult,
-                Level::Warn,
-                Visibility::User,
-                Outcome::Skipped,
-            );
-            skipped.entity = Some(Entity {
-                kind: EntityType::Project,
-                id: project_id,
-            });
-            skipped.project_id = Some(project_id);
-            skipped.sync_run_id = Some(sync_run_id);
-            let activity = LogEntry::new(
-                Action::SettingsChanged,
-                Level::Info,
-                Visibility::User,
-                Outcome::Ok,
-            );
-            let mut failed = LogEntry::new(
-                Action::SyncRunFinished,
-                Level::Error,
-                Visibility::User,
-                Outcome::Error,
-            );
-            failed.entity = Some(Entity {
-                kind: EntityType::SyncRun,
-                id: entity_id,
-            });
-            failed.sync_run_id = Some(sync_run_id);
-            buffer.record(&skipped);
-            buffer.record(&activity);
-            buffer.record(&failed);
-        }
-        // The borrows are gone; the flush runs on the buffer's own
-        // data — on this test thread, so the thread-local default
-        // covers it.
-        tracing::subscriber::with_default(subscriber, || {
-            buffer.flush_committed();
-        });
-        drop(guard);
-
-        // Assert: the policy applies per record — the warn and error
-        // records mirror exactly once with their full id payload (the
-        // owned avatar carried it), and the info+user+ok record does
-        // not mirror at all. Exactly-once, not "present": a doubled
-        // flush would double the lines and fail the count.
-        let log = read_log_file(&root);
-        assert_eq!(
-            log.matches("action=\"sync.project_result\"").count(),
-            1,
-            "the recorded warn entry must mirror exactly once, got: {log}"
-        );
-        assert_eq!(
-            log.matches("action=\"sync.run_finished\"").count(),
-            1,
-            "the recorded error entry must mirror exactly once, got: {log}"
-        );
-        assert!(
-            log.contains("result=\"skipped\"") && log.contains("result=\"error\""),
-            "the mirrored lines must carry their result codes, got: {log}"
-        );
-        assert!(
-            log.contains(&format!("entity_id=\"{project_id}\""))
-                && log.contains(&format!("entity_id=\"{entity_id}\"")),
-            "the mirrored lines must carry the owned entity ids, got: {log}"
-        );
-        assert!(
-            log.contains(&format!("sync_run_id=\"{sync_run_id}\""))
-                && log.contains(&format!("project_id=\"{project_id}\"")),
-            "the mirrored lines must carry the owned sync-run and \
-             project ids, got: {log}"
-        );
-        assert!(
-            !log.contains("action=\"settings.changed\""),
-            "the info+user+ok record must not mirror, got: {log}"
-        );
-        drop(temp);
-    }
-
-    #[test]
-    fn the_mirror_policy_table_is_the_documented_one() {
-        // The decision table, driven directly: every (level,
-        // visibility, result) combination maps to the documented
-        // tracing level or to no line at all.
-        use eunomia_store::action_log::{Action, Level, LogEntry, Outcome, Visibility};
-        let cases: [(Level, Visibility, Outcome, Option<tracing::Level>); 12] = [
-            (
-                Level::Error,
-                Visibility::User,
-                Outcome::Ok,
-                Some(tracing::Level::ERROR),
-            ),
-            (
-                Level::Error,
-                Visibility::Diagnostic,
-                Outcome::Error,
-                Some(tracing::Level::ERROR),
-            ),
-            (
-                Level::Error,
-                Visibility::User,
-                Outcome::Error,
-                Some(tracing::Level::ERROR),
-            ),
-            (
-                Level::Warn,
-                Visibility::User,
-                Outcome::Ok,
-                Some(tracing::Level::WARN),
-            ),
-            (
-                Level::Warn,
-                Visibility::Diagnostic,
-                Outcome::Skipped,
-                Some(tracing::Level::WARN),
-            ),
-            // §10's pairing, defended: a failure written at warn or
-            // info still mirrors at ERROR.
-            (
-                Level::Warn,
-                Visibility::User,
-                Outcome::Error,
-                Some(tracing::Level::ERROR),
-            ),
-            (
-                Level::Info,
-                Visibility::User,
-                Outcome::Error,
-                Some(tracing::Level::ERROR),
-            ),
-            (
-                Level::Info,
-                Visibility::Diagnostic,
-                Outcome::Error,
-                Some(tracing::Level::ERROR),
-            ),
-            (
-                Level::Info,
-                Visibility::Diagnostic,
-                Outcome::Ok,
-                Some(tracing::Level::INFO),
-            ),
-            (
-                Level::Info,
-                Visibility::Diagnostic,
-                Outcome::Skipped,
-                Some(tracing::Level::INFO),
-            ),
-            // The Activity window's own data.
-            (Level::Info, Visibility::User, Outcome::Ok, None),
-            (Level::Info, Visibility::User, Outcome::Skipped, None),
-        ];
-        for (level, visibility, result, expected) in cases {
-            let entry = LogEntry::new(Action::ErrorReported, level, visibility, result);
-            assert_eq!(
-                mirror_level(&entry),
-                expected,
-                "{level:?}/{visibility:?}/{result:?}"
-            );
-        }
     }
 
     #[test]
@@ -5254,6 +3860,127 @@ mod tests {
             log.contains("the settings read failed") && log.contains("the settings save failed"),
             "each command's line must say what failed, got: {log}"
         );
+        drop(temp);
+    }
+
+    #[test]
+    fn failure_edge_lines_are_byte_identical_to_the_recorded_sample() {
+        // The T-626 byte-compatibility pin. The facade's failure edges
+        // are generated by the private `failure_edge!`/`degraded_edge!`
+        // macros; this test pins that every line shape the two macros
+        // produce — plus one hand-written Display-shape representative
+        // — is BYTE-identical to the sample recorded from a real test
+        // run of the pre-macro code (commit bb847db, 2026-12-13).
+        // One edge per shape: the full five-field error line (code +
+        // params + all three OS facts), the params-only error line, the
+        // no-payload error line (None fields), the hand-written
+        // `E_BACKUP_FAILED` class-only arm of `sync_run_failed`, the
+        // warn-level degraded line, the multi-line-continuation message,
+        // and the 5-line Display shape (db_backup_retention_failed).
+        // The first token of each line — the RFC3339 UTC timestamp — is
+        // run-dependent and stripped (split at the first space);
+        // everything from the level column through the last field is
+        // compared byte-for-byte. A macro that renames a field, reorders
+        // the payload, drops a field, shifts a level, or mangles a
+        // continuation string fails here.
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Trace)
+            .expect("building the subscriber must work");
+
+        let mut full = AppError::new(crate::errors::ErrorCode::DbLocked);
+        full.params
+            .insert("path".to_owned(), "/data/library".to_owned());
+        full.details = Some(crate::errors::ErrorDetails {
+            os_code: Some(13),
+            os_kind: Some("DatabaseBusy".to_owned()),
+            os_message: Some("the database is locked".to_owned()),
+        });
+        let mut params_only = AppError::new(crate::errors::ErrorCode::Validation);
+        params_only
+            .params
+            .insert("field".to_owned(), "from_ts".to_owned());
+        params_only
+            .params
+            .insert("value".to_owned(), "2026-11-10T00:00:00Z".to_owned());
+        params_only.params.insert(
+            "reason".to_owned(),
+            "must be a DB-002 UTC timestamp (YYYY-MM-DDTHH:MM:SS.sssZ)".to_owned(),
+        );
+        let plain = AppError::new(crate::errors::ErrorCode::Validation);
+        let mut backup_failed = AppError::new(crate::errors::ErrorCode::BackupFailed);
+        backup_failed
+            .params
+            .insert("path".to_owned(), "/data/backups/daily-copy".to_owned());
+        backup_failed
+            .params
+            .insert("project".to_owned(), "the-project-name".to_owned());
+        let retention_error = std::io::Error::other("the disk is full");
+
+        tracing::subscriber::with_default(subscriber, || {
+            scan_start_failed(&full);
+            activity_list_failed(&params_only);
+            sync_cancel_failed(&plain);
+            sync_run_failed(&backup_failed);
+            scan_commit_probe_degraded(&plain);
+            file_watch_mutation_refresh_degraded(&plain);
+            db_backup_retention_failed(std::path::Path::new("/data/db-backups"), &retention_error);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        let observed: Vec<&str> = log
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| line.split_once(' ').map(|(_, rest)| rest).unwrap_or(line))
+            .collect();
+        let golden: Vec<&str> = vec![
+            // The sample, recorded from a real run of the pre-macro code
+            // (bb847db): full five-field error line.
+            "ERROR eunomia::scan: running a repository scan failed \
+             code=\"E_DB_LOCKED\" params={\"path\": \"/data/library\"} \
+             os_code=Some(13) os_kind=Some(\"DatabaseBusy\") \
+             os_message=Some(\"the database is locked\")",
+            // Params-only error line.
+            "ERROR eunomia::action_log: the activity list query failed \
+             code=\"E_VALIDATION\" params={\"field\": \"from_ts\", \"reason\": \
+             \"must be a DB-002 UTC timestamp (YYYY-MM-DDTHH:MM:SS.sssZ)\", \
+             \"value\": \"2026-11-10T00:00:00Z\"} os_code=None os_kind=None \
+             os_message=None",
+            // The no-payload error line (every Option None, empty params).
+            "ERROR eunomia::sync: cancelling the running sync failed \
+             code=\"E_VALIDATION\" params={} os_code=None os_kind=None \
+             os_message=None",
+            // The hand-written E_BACKUP_FAILED arm of `sync_run_failed`
+            // (D-132/D-190): class-only — the path fact, never the name.
+            "ERROR eunomia::sync: running a sync failed \
+             code=\"E_BACKUP_FAILED\" path=Some(\"/data/backups/daily-copy\") \
+             os_code=None os_kind=None",
+            // The warn-level degraded line (degraded_edge!).
+            " WARN eunomia::scan: the committed scan selection's \
+             write-access probe did not run code=\"E_VALIDATION\" params={} \
+             os_code=None os_kind=None os_message=None",
+            // The multi-line continuation message, resolved to one line.
+            " WARN eunomia::file_watch: the watch refresh after the project \
+             mutation degraded; the committed state stands and the next \
+             watch anchor re-derives the set code=\"E_VALIDATION\" params={} \
+             os_code=None os_kind=None os_message=None",
+            // The 5-line Display shape (stays hand-written): path + error.
+            " WARN eunomia::db: protective-copy retention failed; continuing \
+             without it (retried at the next open) path=/data/db-backups \
+             error=the disk is full",
+        ];
+        assert_eq!(
+            observed.len(),
+            golden.len(),
+            "one pinned line per driven edge, got: {observed:?}"
+        );
+        for (index, (line, expected)) in observed.iter().zip(&golden).enumerate() {
+            assert_eq!(
+                line, expected,
+                "edge {index}: the formatted line must stay byte-identical to the \
+                 recorded sample (timestamp stripped), full log: {log}"
+            );
+        }
         drop(temp);
     }
 
@@ -6921,113 +5648,6 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_at_a_full_cap_deletes_nothing() {
-        // The round-1 review's P2-2 edge: a restart over a directory
-        // already at the cap whose newest file is today's creates no
-        // replacement file, so the construction prune must not delete
-        // one either — the "keep n, then create" reasoning applies only
-        // when a file is about to be created.
-        let (temp, root) = logs_dir();
-        let today = today_stamp();
-        for day in 1..=4 {
-            fs::write(
-                root.join(format!("eunomiasync.2020-01-0{day}.log")),
-                b"an old day's log",
-            )
-            .expect("seeding an old dated log must work");
-        }
-        fs::write(
-            root.join(format!("eunomiasync.{today}.log")),
-            "today's existing tail",
-        )
-        .expect("seeding today's part must work");
-
-        let mut writer = CappedDailyWriter::new(&root, MAX_LOG_FILES, 100)
-            .expect("the writer must build over the full directory");
-        writer
-            .write_all(b"a line that still fits\n")
-            .expect("the write must land");
-        writer.flush().expect("flush must work");
-
-        let names: Vec<String> = part_files(&root)
-            .into_iter()
-            .map(|(_, _, path)| path.file_name().unwrap().to_str().unwrap().to_owned())
-            .collect();
-        assert_eq!(
-            names.len(),
-            5,
-            "a restart over a full cap keeps all five files, got: {names:?}"
-        );
-        for day in 1..=4 {
-            assert!(
-                names.contains(&format!("eunomiasync.2020-01-0{day}.log")),
-                "no old day is deleted by a mere restart"
-            );
-        }
-        let tail = fs::read_to_string(root.join(format!("eunomiasync.{today}.log")))
-            .expect("today's part must be readable");
-        assert!(
-            tail.contains("today's existing tail") && tail.contains("a line that still fits"),
-            "the restart continues today's part in order, got: {tail:?}"
-        );
-        drop(temp);
-    }
-
-    /// The log files of `dir` split by part, matched **by hand** — an
-    /// oracle independent of the production name code: the §5.5 shape
-    /// `eunomiasync.<YYYY-MM-DD>.log` (part 1) and the same-day part
-    /// shape `eunomiasync.<YYYY-MM-DD>.<N>.log` where `N` is ≥ 2 in
-    /// decimal without leading zeros. Anything else in the directory is
-    /// not a part and stays invisible to this helper.
-    fn part_files(dir: &Path) -> Vec<(String, Option<u32>, PathBuf)> {
-        let mut files = Vec::new();
-        for entry in fs::read_dir(dir).expect("the logs directory must be readable") {
-            let path = entry.expect("every logs entry must be readable").path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let Some(rest) = name
-                .strip_prefix("eunomiasync.")
-                .and_then(|rest| rest.strip_suffix(".log"))
-            else {
-                continue;
-            };
-            // `<date>` alone is part 1; `<date>.<N>` (N ≥ 2, no leading
-            // zeros) is a same-day part — matched by hand so the oracle
-            // stays independent of the production name code.
-            let (date, part) = match rest.rsplit_once('.') {
-                None => (rest, None),
-                Some((date, digits)) => {
-                    let canonical = !digits.starts_with('0')
-                        && digits != "1"
-                        && digits.bytes().all(|b| b.is_ascii_digit());
-                    if !canonical {
-                        continue;
-                    }
-                    let Ok(part) = digits.parse::<u32>() else {
-                        continue;
-                    };
-                    (date, Some(part))
-                }
-            };
-            let bytes = date.as_bytes();
-            let shaped = bytes.len() == 10
-                && bytes[4] == b'-'
-                && bytes[7] == b'-'
-                && bytes
-                    .iter()
-                    .enumerate()
-                    .all(|(i, b)| b.is_ascii_digit() || ((i == 4 || i == 7) && *b == b'-'));
-            if !shaped {
-                continue;
-            }
-            files.push((date.to_owned(), part, path));
-        }
-        files.sort();
-        files
-    }
-
-    #[test]
     fn writing_past_ten_megabytes_rolls_into_a_same_day_part() {
         // The owner ruling's per-file half (T-255, D-129: "5 файлов ×
         // 10 МБ"): one UTC day whose volume passes 10 MB must roll into
@@ -7083,169 +5703,6 @@ mod tests {
         drop(temp);
     }
 
-    /// Today's UTC stamp, computed test-side straight from jiff — the
-    /// independent calendar oracle for seeding and asserting on
-    /// today-named files.
-    fn today_stamp() -> String {
-        jiff::Timestamp::now()
-            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-            .date()
-            .to_string()
-    }
-
-    /// A [`FileKey`] built from a literal — the pure suites' input.
-    fn key(date: &str, part: u32) -> FileKey {
-        FileKey {
-            date: date.to_owned(),
-            part,
-        }
-    }
-
-    #[test]
-    fn file_names_follow_the_spec_shape_and_the_part_scheme() {
-        // Part 1 is the spec §5.5 literal — pinned as a literal, so a
-        // mutated prefix/suffix or date placement fails here; parts ≥ 2
-        // are the T-255 same-day scheme (the ruling's reading, D-entry).
-        assert_eq!(
-            log_file_name(&key("2026-11-22", 1)),
-            "eunomiasync.2026-11-22.log"
-        );
-        assert_eq!(
-            log_file_name(&key("2026-11-22", 2)),
-            "eunomiasync.2026-11-22.2.log"
-        );
-        assert_eq!(
-            log_file_name(&key("2026-11-22", 10)),
-            "eunomiasync.2026-11-22.10.log"
-        );
-    }
-
-    #[test]
-    fn name_parsing_accepts_only_the_canonical_grammar() {
-        // The prune trusts exactly this grammar (D-129's rule: a name
-        // whose age cannot be established is never deleted), so the
-        // accept/reject table is the safety net of the whole retention.
-        let accepted = [
-            ("eunomiasync.2026-11-22.log", key("2026-11-22", 1)),
-            ("eunomiasync.2024-02-29.log", key("2024-02-29", 1)), // a real leap day
-            ("eunomiasync.2026-11-22.2.log", key("2026-11-22", 2)),
-            ("eunomiasync.2026-11-22.10.log", key("2026-11-22", 10)),
-        ];
-        for (name, expected) in accepted {
-            assert_eq!(parse_log_file_name(name), Some(expected), "{name}");
-        }
-        let rejected = [
-            // Impossible calendar dates.
-            "eunomiasync.2026-02-30.log",
-            "eunomiasync.2026-13-01.log",
-            // Non-canonical shapes.
-            "eunomiasync.2026-11-2.log",    // unpadded day
-            "eunomiasync.2026-1-22.log",    // unpadded month
-            "eunomiasync.20261122.log",     // no dashes
-            "eunomiasync.2026-11-22.1.log", // part 1 is the unsuffixed name
-            "eunomiasync.2026-11-22.02.log",
-            "eunomiasync.2026-11-22.0.log",
-            "eunomiasync.2026-11-22.2g.log",
-            "eunomiasync.2026-11-22..log",
-            "eunomiasync.2026-11-22.log.bak",
-            "eunomiasync.2026-11-22.txt",
-            "eunomiasync..log",
-            "app.2026-11-22.log",
-            "2026-11-22.log",
-        ];
-        for name in rejected {
-            assert_eq!(
-                parse_log_file_name(name),
-                None,
-                "`{name}` is not a canonical log file name"
-            );
-        }
-    }
-
-    #[test]
-    fn the_size_decision_boundary_is_exact() {
-        // The ruling's arithmetic, driven as a table over the pure
-        // decision: a write landing exactly at the cap stays (the file
-        // reaches it precisely; the NEXT write rolls), a lone
-        // oversized write on an empty file stays (no empty-part spin),
-        // and the date change wins over size.
-        let current = key("2026-11-22", 3);
-        let cases = [
-            // (current_len, incoming, now_date) → expected target
-            (0_u64, 10_usize, "2026-11-22", key("2026-11-22", 3)), // fresh file, fits
-            (10, 10, "2026-11-22", key("2026-11-22", 3)),          // fits
-            (90, 10, "2026-11-22", key("2026-11-22", 3)),          // lands exactly at the cap
-            (91, 10, "2026-11-22", key("2026-11-22", 4)),          // would pass the cap
-            (100, 1, "2026-11-22", key("2026-11-22", 4)), // at the cap: the next write rolls
-            (0, 1_000, "2026-11-22", key("2026-11-22", 3)), // lone oversized line
-            (50, 1_000, "2026-11-22", key("2026-11-22", 4)), // rotate first, land alone there
-            (10, 10, "2026-11-23", key("2026-11-23", 1)), // the day changed
-            (100, 10, "2026-11-23", key("2026-11-23", 1)), // and it wins over size
-        ];
-        for (current_len, incoming, now_date, expected) in cases {
-            assert_eq!(
-                next_write_target(&current, current_len, now_date, incoming, 100),
-                expected,
-                "len={current_len} incoming={incoming} now={now_date}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_prune_plan_keeps_the_newest_and_the_protected() {
-        // The count half's verdict as a table: oldest beyond `keep` go,
-        // protected keys never do, and same-day parts order numerically
-        // (`.10` is newer than `.9`, not lexicographically older).
-        let d1 = key("2020-01-01", 1);
-        let p1 = key("2020-01-02", 1);
-        let p2 = key("2020-01-02", 2);
-        let p9 = key("2020-01-02", 9);
-        let p10 = key("2020-01-02", 10);
-        assert_eq!(
-            prune_plan(&[d1.clone(), p1.clone(), p9.clone()], 2, &[]),
-            vec![d1.clone()],
-            "the oldest beyond the keep count goes"
-        );
-        assert_eq!(
-            prune_plan(
-                &[d1.clone(), p1.clone(), p2.clone(), p9.clone(), p10.clone()],
-                3,
-                &[]
-            ),
-            vec![d1.clone(), p1.clone()],
-            "parts order numerically: .2 is older than .10, so d1 and \
-             part 1 go — a lexicographic sort would pick .10 instead"
-        );
-        assert_eq!(
-            prune_plan(
-                &[d1.clone(), p1.clone(), p9.clone()],
-                2,
-                std::slice::from_ref(&d1)
-            ),
-            vec![p1.clone()],
-            "protection wins over age: the protected oldest stays and the \
-             oldest *deletable* goes, so the count still lands on `keep` — \
-             the realistic shape is the open file being protected while \
-             being the newest, this pins the tie-break under clock skew"
-        );
-        assert_eq!(
-            prune_plan(&[d1.clone(), p1.clone()], 1, &[d1.clone(), p1.clone()]),
-            Vec::<FileKey>::new(),
-            "nothing deletable: the next prune converges instead"
-        );
-        assert_eq!(
-            prune_plan(&[p1.clone(), p2.clone()], 5, &[]),
-            Vec::<FileKey>::new(),
-            "below the keep count nothing is deleted"
-        );
-        assert_eq!(
-            prune_plan(&[p1.clone(), p1.clone(), p2.clone()], 2, &[]),
-            Vec::<FileKey>::new(),
-            "a duplicated key is the same file: two unique files against \
-             keep 2 delete nothing (counting duplicates would phantom-delete)"
-        );
-    }
-
     #[test]
     fn a_chatty_day_through_the_subscriber_rolls_within_a_small_cap() {
         // The small-cap twin of the ten-megabyte pin: the same
@@ -7255,9 +5712,13 @@ mod tests {
         // earliest line in part 1 and the latest in the last part.
         let cap = 4_000u64;
         let (temp, root) = logs_dir();
-        let (subscriber, guard) =
-            build_file_subscriber_capped(&root, LogLevel::Info, MAX_LOG_FILES, cap)
-                .expect("building the subscriber must work");
+        let (subscriber, guard) = build_file_subscriber_capped(
+            &root,
+            LogLevel::Info,
+            crate::log_writer::MAX_LOG_FILES,
+            cap,
+        )
+        .expect("building the subscriber must work");
 
         tracing::subscriber::with_default(subscriber, || {
             for i in 0..120 {
@@ -7298,277 +5759,6 @@ mod tests {
         assert!(
             last.contains("roll probe 0119"),
             "the last part carries the latest lines"
-        );
-        drop(temp);
-    }
-
-    #[test]
-    fn a_restart_continues_todays_highest_part() {
-        // Idempotency across restarts (the make-operations-idempotent
-        // rule): a second writer over the same directory appends to
-        // today's highest part at its true length — no new file below
-        // the cap, no data loss — and rolls only after continuing past
-        // the cap. Driven directly through `io::Write` for exact byte
-        // accounting.
-        let (temp, root) = logs_dir();
-        let cap = 100u64;
-        {
-            let mut writer = CappedDailyWriter::new(&root, MAX_LOG_FILES, cap)
-                .expect("the first writer must build");
-            for i in 0..25 {
-                writer
-                    .write_all(format!("run-1-{i:03}\n").as_bytes())
-                    .expect("the first run's writes must land");
-            }
-            writer.flush().expect("flush must work");
-        }
-        let sizes_after_run1: Vec<u64> = part_files(&root)
-            .iter()
-            .map(|(_, _, path)| fs::metadata(path).unwrap().len())
-            .collect();
-        assert_eq!(
-            sizes_after_run1,
-            vec![100, 100, 50],
-            "25 ten-byte lines at a 100-byte cap: two full parts and a \
-             50-byte tail, found: {sizes_after_run1:?}"
-        );
-
-        let mut writer = CappedDailyWriter::new(&root, MAX_LOG_FILES, cap)
-            .expect("the second writer must build over the same directory");
-        writer
-            .write_all(b"run-2-000\n")
-            .expect("the restart's write must land");
-        writer.flush().expect("flush must work");
-        let parts = part_files(&root);
-        assert_eq!(
-            parts.len(),
-            3,
-            "one line below the cap continues the tail part — no new file, \
-             found: {parts:?}"
-        );
-        let tail = fs::read_to_string(&parts[2].2).expect("the tail part must be readable");
-        assert!(
-            tail.contains("run-1-024\nrun-2-000\n"),
-            "the restart appends after the first run's last line, got: {tail:?}"
-        );
-
-        // Continuing past the cap rolls — the restarted writer obeys
-        // the same arithmetic from the part's true length.
-        for i in 1..6 {
-            writer
-                .write_all(format!("run-2-{i:03}\n").as_bytes())
-                .expect("the second run's writes must land");
-        }
-        writer.flush().expect("flush must work");
-        let parts = part_files(&root);
-        assert_eq!(
-            parts.len(),
-            4,
-            "crossing the cap after the restart rolls into the next part, \
-             found: {parts:?}"
-        );
-        let last = fs::read_to_string(&parts[3].2).expect("the new part must be readable");
-        assert!(
-            last.contains("run-2-005"),
-            "the post-cap lines land in the new part, got: {last:?}"
-        );
-        drop(temp);
-    }
-
-    #[test]
-    fn a_restart_over_a_full_day_rolls_on_its_first_write() {
-        // The crash-recovery edge of the same idempotency: a previous
-        // run left today's part exactly at the cap (or an interrupted
-        // rotation left it full), and the restart must not append past
-        // the cap — the first write rolls into the next part and the
-        // full part is left byte-identical.
-        let (temp, root) = logs_dir();
-        let today = today_stamp();
-        let full = root.join(format!("eunomiasync.{today}.log"));
-        fs::write(&full, "x".repeat(100)).expect("seeding a full part must work");
-
-        let mut writer = CappedDailyWriter::new(&root, MAX_LOG_FILES, 100)
-            .expect("the writer must build over the full part");
-        writer
-            .write_all(b"the first line after the restart\n")
-            .expect("the write must land");
-        writer.flush().expect("flush must work");
-
-        assert_eq!(
-            fs::metadata(&full)
-                .expect("the full part must survive")
-                .len(),
-            100,
-            "a part already at the cap is never appended past it"
-        );
-        assert_eq!(
-            fs::read_to_string(&full).expect("the full part must be readable"),
-            "x".repeat(100),
-            "and its content is untouched"
-        );
-        let second = root.join(format!("eunomiasync.{today}.2.log"));
-        assert!(
-            fs::read_to_string(&second)
-                .expect("part 2 must exist")
-                .contains("the first line after the restart"),
-            "the restart's first line lands in the next part"
-        );
-        drop(temp);
-    }
-
-    #[test]
-    fn parts_count_toward_the_five_file_cap() {
-        // The count half over the writer's own rotation (T-253's seed
-        // pattern, now with a same-day part in the set): four old dated
-        // files plus today's full part is the five-file status quo; the
-        // rotation that opens part 2 prunes the oldest day first and
-        // lands the directory back at exactly five files.
-        let (temp, root) = logs_dir();
-        let today = today_stamp();
-        for day in 1..=4 {
-            fs::write(
-                root.join(format!("eunomiasync.2020-01-0{day}.log")),
-                b"an old day's log",
-            )
-            .expect("seeding an old dated log must work");
-        }
-        fs::write(
-            root.join(format!("eunomiasync.{today}.log")),
-            "x".repeat(100),
-        )
-        .expect("seeding today's full part must work");
-
-        let mut writer = CappedDailyWriter::new(&root, MAX_LOG_FILES, 100)
-            .expect("the writer must build over the seeded directory");
-        writer
-            .write_all(b"the line that tips the day over the cap\n")
-            .expect("the write must land");
-        writer.flush().expect("flush must work");
-
-        let mut names: Vec<String> = part_files(&root)
-            .into_iter()
-            .map(|(_, _, path)| path.file_name().unwrap().to_str().unwrap().to_owned())
-            .collect();
-        names.sort();
-        assert_eq!(
-            names,
-            vec![
-                "eunomiasync.2020-01-02.log".to_owned(),
-                "eunomiasync.2020-01-03.log".to_owned(),
-                "eunomiasync.2020-01-04.log".to_owned(),
-                format!("eunomiasync.{today}.2.log"),
-                format!("eunomiasync.{today}.log"),
-            ],
-            "the oldest day goes, the four newest plus the new part stay — \
-             exactly five files (lexicographic name order: `.2.log` sorts \
-             before the part-1 name)"
-        );
-        drop(temp);
-    }
-
-    #[test]
-    fn a_blocked_rotation_degrades_reports_once_and_loses_no_lines() {
-        // The never-fatal half (D-032's policy applied to rotation): a
-        // next part file that cannot be opened — here a directory sits
-        // on its name, the portable stand-in for a refused create —
-        // must not lose the line, abort, or stop the log: the writer
-        // keeps writing into the current file (past the cap — the
-        // honest overrun), reports the degradation exactly once through
-        // the facade, and retries silently afterwards. The warn is
-        // observed through a real subscriber over the same directory
-        // (the writer under test is driven directly, so its facade
-        // event fires on this thread — see the module docs for the
-        // worker-thread boundary of the production path).
-        let (temp, root) = logs_dir();
-        let today = today_stamp();
-        let blocked = root.join(format!("eunomiasync.{today}.2.log"));
-        fs::create_dir(&blocked).expect("blocking the part-2 name must work");
-
-        // The observing subscriber: the production seam with a 1 MB cap
-        // so it never rotates itself and its own lines stay in part 1.
-        let (subscriber, guard) =
-            build_file_subscriber_capped(&root, LogLevel::Info, MAX_LOG_FILES, 1024 * 1024)
-                .expect("building the observing subscriber must work");
-
-        let mut writer =
-            CappedDailyWriter::new(&root, MAX_LOG_FILES, 100).expect("the writer must build");
-        tracing::subscriber::with_default(subscriber, || {
-            for i in 0..40 {
-                writer
-                    .write_all(format!("blocked-rotation-{i:03}\n").as_bytes())
-                    .expect("every line must land even past the blocked rotation");
-            }
-            writer.flush().expect("flush must work");
-        });
-        drop(guard);
-
-        // The directory is still a directory — no part-2 file was
-        // created — and every driven line survived in part 1.
-        assert!(
-            blocked.is_dir(),
-            "the blocked name must still be the blocker, not a log file"
-        );
-        let part1 = root.join(format!("eunomiasync.{today}.log"));
-        let content = fs::read_to_string(&part1).expect("part 1 must be readable");
-        assert!(
-            content.contains("blocked-rotation-000\n")
-                && content.contains("blocked-rotation-039\n"),
-            "every line past the blocked rotation lands in the current file, \
-             got {} bytes",
-            content.len()
-        );
-        assert!(
-            fs::metadata(&part1).unwrap().len() > 100,
-            "the honest overrun: the current file passes the cap rather than \
-             losing lines"
-        );
-        // The degradation is reported exactly once — the facade warn
-        // landed through the observing subscriber into the same file.
-        assert_eq!(
-            content.matches("the file log could not rotate").count(),
-            1,
-            "one warn per process, no storm — got: {content:?}"
-        );
-        assert!(
-            content.contains("step=\"open\""),
-            "the warn names the failed step, got: {content:?}"
-        );
-        drop(temp);
-    }
-
-    #[test]
-    fn a_restart_never_refills_a_gap_in_part_numbers() {
-        // The "gaps never refilled" half of the idempotency rule (the
-        // round-2 review's coverage ask): with today's parts 1 and 3
-        // on disk and part 2 missing (a manual deletion or a crash
-        // window), the writer must continue at the highest part — a
-        // first-free-slot writer would recreate part 2 and write
-        // today's newest lines into a name that sorts *before* part 3.
-        let (temp, root) = logs_dir();
-        let today = today_stamp();
-        fs::write(root.join(format!("eunomiasync.{today}.log")), b"part one").expect("seed 1");
-        fs::write(
-            root.join(format!("eunomiasync.{today}.3.log")),
-            b"part three",
-        )
-        .expect("seed 3");
-
-        let mut writer = CappedDailyWriter::new(&root, MAX_LOG_FILES, 100)
-            .expect("the writer must build over the gapped directory");
-        writer
-            .write_all(b"the newest line\n")
-            .expect("the write must land");
-        writer.flush().expect("flush must work");
-
-        assert_eq!(
-            fs::read_to_string(root.join(format!("eunomiasync.{today}.3.log")))
-                .expect("part 3 must be readable"),
-            "part threethe newest line\n",
-            "the writer continues the highest part in place"
-        );
-        assert!(
-            !root.join(format!("eunomiasync.{today}.2.log")).exists(),
-            "the gap is never refilled — no part 2 is created"
         );
         drop(temp);
     }

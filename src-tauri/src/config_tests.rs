@@ -461,10 +461,13 @@ fn tracing_events_are_constructed_only_in_the_logging_module() {
     // Arrange & Act: every workspace `.rs` source, scanned raw (comments
     // included — deliberately conservative, like the devtools and tray
     // pins: even a comment showing a macro call turns this red and
-    // forces a conscious edit). `logging.rs` is the owner of event
-    // construction (its SEC-008 facade — see that module's docs), and
-    // `*_tests.rs` files never ship: cfg(test) code runs without the
-    // production subscriber and is exempt.
+    // forces a conscious edit). The logging module family is the owner
+    // of event construction (the SEC-008 facade in `logging.rs`, the
+    // rotation writer's degradation report in `log_writer.rs`, and the
+    // journal mirror's emission in `journal_mirror.rs` — the T-626
+    // split; see those modules' docs), and `*_tests.rs` files never
+    // ship: cfg(test) code runs without the production subscriber and
+    // is exempt.
     let files = workspace_rust_sources();
     assert!(
         !files.is_empty(),
@@ -486,13 +489,19 @@ fn tracing_events_are_constructed_only_in_the_logging_module() {
         "tracing::instrument",
         "#[instrument",
     ];
+    // The family members are exempted by their full in-repo paths, not
+    // bare names: a future `crates/<crate>/src/logging.rs` (or a
+    // `log_writer.rs`/`journal_mirror.rs` anywhere else) must NOT
+    // inherit the exemption — the library crates cannot import the
+    // family and need their own SEC-008 discipline when they start
+    // logging (the logging module docs say exactly that).
+    const LOGGING_FAMILY: [&str; 3] = [
+        "src-tauri/src/logging.rs",
+        "src-tauri/src/log_writer.rs",
+        "src-tauri/src/journal_mirror.rs",
+    ];
     for file in &files {
-        // `logging.rs` is exempted by its full in-repo path, not its
-        // bare name: a future `crates/<crate>/src/logging.rs` must NOT
-        // inherit the exemption — the library crates cannot import this
-        // module and need their own SEC-008 discipline when they start
-        // logging (the logging module docs say exactly that).
-        if file.ends_with("src-tauri/src/logging.rs") {
+        if LOGGING_FAMILY.iter().any(|member| file.ends_with(member)) {
             continue;
         }
         let name = file
@@ -507,10 +516,13 @@ fn tracing_events_are_constructed_only_in_the_logging_module() {
             assert!(
                 !text.contains(needle),
                 "`{}` must not use `{needle}` directly: every tracing \
-                 event is constructed in `src-tauri/src/logging.rs` from \
-                 typed, SEC-008-safe parameters (paths, codes, IDs — never \
-                 instruction text or file content). Need a new event? Add \
-                 a typed helper there (SEC-008; see the logging module docs)",
+                 event is constructed in the logging module family \
+                 (`src-tauri/src/logging.rs` — the SEC-008 facade — plus \
+                 its `log_writer.rs` and `journal_mirror.rs` siblings, \
+                 the T-626 split) from typed, SEC-008-safe parameters \
+                 (paths, codes, IDs — never instruction text or file \
+                 content). Need a new event? Add a typed helper there \
+                 (SEC-008; see the logging module docs)",
                 file.display()
             );
         }
@@ -559,6 +571,160 @@ const SANCTIONED_FREE_TEXT_PARAMS: [(&str, &str); 5] = [
     // would fabricate the typing, not add a guarantee.
     ("file_watch_target_over_cap", "project"),
 ];
+
+#[test]
+fn failure_edge_macros_stay_private_to_the_logging_module() {
+    // The T-626 structural pin for the task's explicit requirement:
+    // `failure_edge!`/`degraded_edge!` (the §10 five-field body the
+    // facade's `*_failed(error: &AppError)` edges share) may exist only
+    // inside `logging.rs`. Rust already scopes `macro_rules!` textually
+    // to its module — using the macro from another file requires a
+    // deliberate re-export (`pub(crate) use failure_edge;`) in
+    // `logging.rs` first — and this pin catches both halves of any
+    // such escape: the identifier appearing anywhere outside its owner
+    // (a call, or a doc comment showing one — raw scan, comments
+    // included, the same conservative posture as the macro-ban pin),
+    // and the re-export itself in any of its three spellings (the
+    // owner is read below: a `use` of the macros, an aliasing form,
+    // and a `#[macro_export]` attribute above either definition all
+    // redden it).
+    // Exempt are the owner itself and this file: the pin's own
+    // needles carry the identifiers, and `config_tests.rs` is
+    // cfg(test) code that never ships. Falsifiable in all three
+    // directions: a use planted in any other source reddens it; a
+    // re-export or alias planted in the owner reddens it; renaming
+    // the macros away (the identifiers ceasing to exist in
+    // `logging.rs`) reddens the macro_rules assert below.
+    let files = workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+    const NEEDLES: [&str; 2] = ["failure_edge", "degraded_edge"];
+    let mut owner = String::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file)
+            .unwrap_or_else(|_| panic!("a listed source file must be readable"));
+        if file.ends_with("src-tauri/src/logging.rs") {
+            owner = text;
+            continue;
+        }
+        if file.ends_with("src-tauri/src/config_tests.rs") {
+            continue;
+        }
+        for needle in NEEDLES {
+            assert!(
+                !text.contains(needle),
+                "`{}` must not mention `{needle}`: the failure-edge macros are \
+                 private to `src-tauri/src/logging.rs` (T-626's ruling — the \
+                 macros are not part of the facade's vocabulary, and event \
+                 construction stays in the logging family). Need the §10 \
+                 body elsewhere? Add a typed facade helper in `logging.rs` \
+                 instead",
+                file.display()
+            );
+        }
+    }
+    assert!(
+        !owner.is_empty(),
+        "the source walker must list `logging.rs` — the macros' owner"
+    );
+    for macro_name in NEEDLES {
+        let definition = format!("macro_rules! {macro_name} {{");
+        let definition_line = owner
+            .lines()
+            .position(|line| line.trim() == definition)
+            .unwrap_or_else(|| {
+                panic!(
+                    "`logging.rs` must define `{macro_name}!` \
+                     (macro_rules!): the macro was renamed or deleted — \
+                     update this pin consciously"
+                )
+            });
+        // `#[macro_export]` is the one re-export route the textual
+        // checks below cannot see: it publishes the macro at the crate
+        // root with no `use` in this file and no identifier anywhere
+        // else while it is unused (the round-2 review's P3-1 gap).
+        let preceding = owner
+            .lines()
+            .nth(definition_line.saturating_sub(1))
+            .unwrap_or("");
+        assert!(
+            !preceding.contains("#[macro_export]"),
+            "`{macro_name}!` must not be `#[macro_export]`ed — that \
+             publishes the macro at the crate root; the failure-edge \
+             macros stay private to `logging.rs` (T-626's ruling)"
+        );
+        assert!(
+            !owner.contains(&format!("use {macro_name}"))
+                && !owner.contains(&format!("{macro_name} as ")),
+            "`logging.rs` must not re-export or alias `{macro_name}` — the \
+             macros stay private to this module (T-626's ruling)"
+        );
+    }
+}
+
+#[test]
+fn logging_family_event_macros_stay_at_the_recorded_sites() {
+    // The T-626 site-count pin: the macro-ban pin exempts the logging
+    // family BY FILE, which would let a future raw `warn!`/`info!`/
+    // `#[instrument]` added to `log_writer.rs` or `journal_mirror.rs`
+    // pass silently — and the D-553 signature pin's parser sees only
+    // `pub(crate) fn`, so the family's two PRIVATE event constructors
+    // (`log_rotation_failed`, `action_logged`) are invisible to it.
+    // This pin closes that gap by SITE COUNT, raw scan (comments
+    // included, the macro-ban posture), over the macro-ban pin's FULL
+    // needle list: the two files carry exactly the event-macro sites
+    // the split recorded — the writer's one `warn!` (its
+    // `log_rotation_failed` degradation edge) and the mirror's three
+    // arms (`action_logged`'s error/warn/info blocks) — and NONE of
+    // the other needles. A new event macro, span, or `#[instrument]`
+    // in either file reddens its count and becomes a conscious edit
+    // of this table (the same edit discipline the macro-ban pin's
+    // exemption list imposes).
+    let files = workspace_rust_sources();
+    const FAMILY_EVENT_MACRO_SITES: [(&str, &str, usize); 18] = [
+        // log_writer.rs: the writer's one degradation warn, nothing else.
+        ("src-tauri/src/log_writer.rs", "error!(", 0),
+        ("src-tauri/src/log_writer.rs", "warn!(", 1),
+        ("src-tauri/src/log_writer.rs", "info!(", 0),
+        ("src-tauri/src/log_writer.rs", "debug!(", 0),
+        ("src-tauri/src/log_writer.rs", "trace!(", 0),
+        ("src-tauri/src/log_writer.rs", "event!(", 0),
+        ("src-tauri/src/log_writer.rs", "span!(", 0),
+        ("src-tauri/src/log_writer.rs", "tracing::instrument", 0),
+        ("src-tauri/src/log_writer.rs", "#[instrument", 0),
+        // journal_mirror.rs: the mirror's three emission arms, nothing else.
+        ("src-tauri/src/journal_mirror.rs", "error!(", 1),
+        ("src-tauri/src/journal_mirror.rs", "warn!(", 1),
+        ("src-tauri/src/journal_mirror.rs", "info!(", 1),
+        ("src-tauri/src/journal_mirror.rs", "debug!(", 0),
+        ("src-tauri/src/journal_mirror.rs", "trace!(", 0),
+        ("src-tauri/src/journal_mirror.rs", "event!(", 0),
+        ("src-tauri/src/journal_mirror.rs", "span!(", 0),
+        ("src-tauri/src/journal_mirror.rs", "tracing::instrument", 0),
+        ("src-tauri/src/journal_mirror.rs", "#[instrument", 0),
+    ];
+    for (member, needle, expected) in FAMILY_EVENT_MACRO_SITES {
+        let path = files
+            .iter()
+            .find(|file| file.ends_with(member))
+            .unwrap_or_else(|| panic!("the source walker must list {member}"));
+        let text =
+            std::fs::read_to_string(path).unwrap_or_else(|_| panic!("{member} must be readable"));
+        let seen = text.matches(needle).count();
+        assert_eq!(
+            seen, expected,
+            "`{member}` carries {seen} occurrences of `{needle}` — the \
+             logging family's event-macro sites are pinned by the T-626 \
+             split ({expected} expected: the writer's one degradation \
+             warn, the mirror's three emission arms, none of the other \
+             needles). A new event macro, span, or instrument here is a \
+             facade change: add a typed helper and update this table \
+             consciously",
+        );
+    }
+}
 
 /// Extracts every `pub(crate) [async] [const] [unsafe] fn name<…>(…)`
 /// parameter list from comment-stripped Rust source: the position
@@ -731,14 +897,31 @@ fn logging_facade_signatures_carry_no_free_text_payloads() {
     // free-text parameter does. Falsifiable in both directions: a
     // new free-text parameter reddens the first assert; deleting a
     // sanctioned parameter without pruning the list reddens the
-    // second.
+    // second. Since the T-626 split the scan covers the whole logging
+    // family's `pub(crate)` signatures — the facade in `logging.rs`,
+    // the writer's and the mirror's crate-visible methods — so a
+    // signature that moved out of `logging.rs` keeps the same
+    // discipline. The family's two PRIVATE event constructors
+    // (`log_writer`'s `log_rotation_failed`, `journal_mirror`'s
+    // `action_logged`) are below this parser's `pub(crate) fn` needle;
+    // their event-macro sites are pinned by count instead, in
+    // `logging_family_event_macros_stay_at_the_recorded_sites`.
     let files = workspace_rust_sources();
-    let logging = files
-        .iter()
-        .find(|file| file.ends_with("src-tauri/src/logging.rs"))
-        .expect("the source walker must list the logging module");
-    let text = std::fs::read_to_string(logging).expect("logging.rs must be readable");
-    let stripped = strip_comments(&text);
+    let mut stripped = String::new();
+    for member in [
+        "src-tauri/src/logging.rs",
+        "src-tauri/src/log_writer.rs",
+        "src-tauri/src/journal_mirror.rs",
+    ] {
+        let path = files
+            .iter()
+            .find(|file| file.ends_with(member))
+            .unwrap_or_else(|| panic!("the source walker must list {member}"));
+        let text =
+            std::fs::read_to_string(path).unwrap_or_else(|_| panic!("{member} must be readable"));
+        stripped.push_str(&strip_comments(&text));
+        stripped.push('\n');
+    }
 
     let mut sanctioned_seen = [false; SANCTIONED_FREE_TEXT_PARAMS.len()];
     for (function, params) in crate_function_params(&stripped) {
@@ -754,11 +937,12 @@ fn logging_facade_signatures_carry_no_free_text_payloads() {
                     });
             assert!(
                 index.is_some(),
-                "`logging::{function}({param}: {param_type})` is a free-text \
-                 payload parameter: the facade takes typed parameters only \
-                 (SEC-008 — paths, codes, IDs, closed enums; see the module \
-                 docs and D-553). Either type the payload or add the \
-                 (function, parameter) pair to the sanctioned list WITH a \
+                "`{function}({param}: {param_type})` is a free-text \
+                 payload parameter in the logging family: the facade \
+                 takes typed parameters only (SEC-008 — paths, codes, \
+                 IDs, closed enums; see the module docs and D-553). \
+                 Either type the payload or add the (function, \
+                 parameter) pair to the sanctioned list WITH a \
                  recorded reason",
             );
             sanctioned_seen[index.expect("checked above")] = true;
@@ -768,8 +952,9 @@ fn logging_facade_signatures_carry_no_free_text_payloads() {
         assert!(
             seen,
             "the sanctioned entry `logging::{function}({param})` matches no \
-             live free-text parameter — the signature changed; prune the \
-             list or re-point the sanction",
+             live free-text parameter in the logging family — the \
+             signature changed or moved modules; prune the list or \
+             re-point the sanction",
         );
     }
 }
