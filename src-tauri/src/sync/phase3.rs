@@ -507,10 +507,15 @@ fn failure_of(error: AtomicWriteError) -> WriteFailure {
                 eunomia_fs::atomic::VerifyMismatch::Digest { actual_sha256_hex } => {
                     Some(actual_sha256_hex.clone())
                 }
-                eunomia_fs::atomic::VerifyMismatch::Unreadable { .. } => None,
+                // The Size arm is the streaming pre-publish gate's
+                // (T-650/D-621) — the buffer arm never produces it;
+                // it carries no digest either way.
+                eunomia_fs::atomic::VerifyMismatch::Size { .. }
+                | eunomia_fs::atomic::VerifyMismatch::Unreadable { .. } => None,
             },
             source: match failed.mismatch {
-                eunomia_fs::atomic::VerifyMismatch::Digest { .. } => None,
+                eunomia_fs::atomic::VerifyMismatch::Size { .. }
+                | eunomia_fs::atomic::VerifyMismatch::Digest { .. } => None,
                 eunomia_fs::atomic::VerifyMismatch::Unreadable { source } => Some(source),
             },
         },

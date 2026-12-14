@@ -88,7 +88,13 @@
 //!    [`VerifyFailed::cleanup`] for the run's `discarded` sweep to
 //!    retry. `verify_backup_copy` is the check as its own function —
 //!    the same removal-on-failure contract — so callers and tests can
-//!    drive it directly.
+//!    drive it directly. The check underneath it,
+//!    [`check_copy_matches`], is PUBLIC and NON-DESTRUCTIVE (T-650,
+//!    D-621): it only measures, for callers whose bytes must survive
+//!    a failed comparison (the `backup_save` export verifies the
+//!    stored copy against the record before the dialog and before
+//!    the write; removing on mismatch there would delete the user's
+//!    stored copy for somebody else's corrupt record).
 //!
 //! # Dedup (BKP-010)
 //!
@@ -277,8 +283,10 @@ pub struct BackupCopy {
 ///
 /// Crate-private (T-609): the check's one production caller is
 /// `backup_target_file`'s verification step; the export cannot use
-/// this entry by contract (it removes the copy on mismatch), and the
-/// in-crate suite drives it directly.
+/// this entry by contract (it removes the copy on mismatch) — it
+/// uses the public non-destructive [`check_copy_matches`] instead
+/// (T-650, D-621), and the in-crate suite drives this entry
+/// directly.
 pub(crate) fn verify_backup_copy(
     copy_path: &Path,
     expected_size: u64,
@@ -620,15 +628,59 @@ fn copy_file(source_handle: &File, source: &Path, copy_path: &Path) -> Result<()
     Ok(())
 }
 
-/// The BKP-010 check over the copy: size first, then the digest of
-/// the copy's bytes, each compared with the expected snapshot. The
-/// digest is not computed for a size mismatch — the size check alone
-/// has already failed.
-fn check_copy_matches(
+/// The BKP-010 check over the copy, NON-DESTRUCTIVE (T-650, D-621):
+/// size first, then the digest of the copy's bytes, each compared
+/// with the expected snapshot. The digest is not computed for a
+/// size mismatch — the size check alone has already failed.
+///
+/// **Non-destructive by contract**: this function only probes,
+/// opens, measures and hashes — it never removes or modifies
+/// anything, on success or on any mismatch, and its error carries
+/// no cleanup outcome because no removal exists to report. The
+/// destructive twin is [`verify_backup_copy`] (crate-private): the
+/// same check plus removal-on-failure, for freshly written backup
+/// copies. Hand paths whose bytes must survive a failed comparison
+/// (the export's stored copy, a future restore's source) to THIS
+/// entry.
+///
+/// The entry-kind gate runs before the open (`symlink_metadata`,
+/// regular-file only — the `hash_source` gate's shape): a FIFO,
+/// device node or symlink PRESENT AT THE PROBE is
+/// [`VerifyMismatch::Unreadable`] with an `InvalidInput` source,
+/// refused before any open can block (the D-131 host-verified
+/// fact). The probe-then-open shape keeps the honest race every
+/// gate in this crate carries (round-1 review P3-1): an entry
+/// swapped between the probe and the open is followed by the
+/// open — closing that window wants `O_NONBLOCK` + an `fstat`
+/// re-check on the handle, which is not this seam's contract.
+///
+/// # Errors
+///
+/// [`VerifyMismatch::Size`] / [`VerifyMismatch::Digest`] for a
+/// measured copy that is not the expected bytes;
+/// [`VerifyMismatch::Unreadable`] when the copy cannot be probed,
+/// is not a regular file, or cannot be read to the end.
+pub fn check_copy_matches(
     copy_path: &Path,
     expected_size: u64,
     expected_sha256_hex: &str,
 ) -> Result<(), VerifyMismatch> {
+    // The entry-kind gate (see the docs): a non-regular entry is
+    // refused before the open can block on it. A failed probe (a
+    // vanished copy) is Unreadable with the OS fact — the same
+    // class the open's own failure took before the gate existed.
+    match fs::symlink_metadata(copy_path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => {
+            return Err(VerifyMismatch::Unreadable {
+                source: io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the backup copy is not a regular file",
+                ),
+            });
+        }
+        Err(source) => return Err(VerifyMismatch::Unreadable { source }),
+    }
     let mut copy = File::open(copy_path).map_err(|source| VerifyMismatch::Unreadable { source })?;
     let actual_size = copy
         .metadata()
@@ -973,7 +1025,9 @@ mod tests {
     //! vectors), the exact builder spelling of the created name, the
     //! dedup acceptance (same digest → no copy, no folders; different →
     //! a copy), the substituted same-size corrupt copy and the truncated
-    //! copy caught by the crate-private `verify_backup_copy` and removed, an untouched
+    //! copy caught by the crate-private `verify_backup_copy` and removed, the
+    //! public non-destructive `check_copy_matches` leaving mismatched bytes
+    //! exactly as found (T-650/D-621), an untouched
     //! copy passing the check, the 8 MiB streaming case, the empty file,
     //! a missing source, folder creation including the SEC-007 mode, the
     //! never-overwrite collision, the hostile project id and hostile
@@ -1587,6 +1641,176 @@ mod tests {
             "the truncated copy must be removable"
         );
         assert!(!copy.path.exists(), "the truncated copy must be removed");
+    }
+
+    #[test]
+    fn check_copy_matches_is_non_destructive_on_a_digest_mismatch() {
+        // T-650/D-621 reading 3: the public check is the
+        // non-destructive twin — a same-size substitution refuses
+        // Digest and the file's bytes stay exactly as found (the
+        // destructive `verify_backup_copy` removal contract above
+        // must NOT leak into it; the export's stored copy survives
+        // a failed comparison). Mutation arm: adding the removal
+        // to `check_copy_matches` reds this test.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let copy_path = dir.path().join("copy.md");
+        fs::write(&copy_path, b"xyz").expect("writing the fixture copy must work");
+
+        let mismatch = check_copy_matches(&copy_path, 3, ABC_DIGEST)
+            .expect_err("substituted bytes must fail the digest check");
+
+        let VerifyMismatch::Digest {
+            actual_size,
+            actual_sha256_hex,
+        } = &mismatch
+        else {
+            panic!("the size matched, the digest did not: {mismatch:?}");
+        };
+        assert_eq!(*actual_size, 3);
+        assert_eq!(
+            actual_sha256_hex,
+            // The real digest of b"xyz" (hashlib oracle, as above).
+            "3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282"
+        );
+        assert_eq!(
+            fs::read(&copy_path).expect("the copy must survive the check"),
+            b"xyz",
+            "a failed non-destructive check leaves the bytes untouched"
+        );
+    }
+
+    #[test]
+    fn check_copy_matches_is_non_destructive_on_a_size_mismatch_and_passes_intact() {
+        // Both remaining arms of the non-destructive contract: the
+        // size check fails first (no digest computed, file intact),
+        // and a passing check leaves the copy byte-identical.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let copy_path = dir.path().join("copy.md");
+        fs::write(&copy_path, b"a").expect("writing the fixture copy must work");
+
+        let mismatch = check_copy_matches(&copy_path, 3, ABC_DIGEST)
+            .expect_err("a truncated copy must fail the size check");
+        assert!(
+            matches!(mismatch, VerifyMismatch::Size { actual_size: 1 }),
+            "the size arm reports the measured size first, got: {mismatch:?}"
+        );
+        assert_eq!(
+            fs::read(&copy_path).expect("the copy must survive the check"),
+            b"a",
+            "a size-mismatched copy is left exactly as found"
+        );
+
+        fs::write(&copy_path, b"abc").expect("rewriting the fixture copy must work");
+        check_copy_matches(&copy_path, 3, ABC_DIGEST).expect("the records bytes must pass");
+        assert_eq!(
+            fs::read(&copy_path).expect("the copy must survive the check"),
+            b"abc",
+            "a passing check leaves the copy untouched"
+        );
+
+        // A missing copy is Unreadable and creates nothing.
+        let missing = dir.path().join("never-created.md");
+        let mismatch = check_copy_matches(&missing, 3, ABC_DIGEST)
+            .expect_err("a missing copy must be Unreadable");
+        assert!(
+            matches!(
+                &mismatch,
+                VerifyMismatch::Unreadable { source } if source.kind() == io::ErrorKind::NotFound
+            ),
+            "the probe's NotFound rides whole, got: {mismatch:?}"
+        );
+        assert!(!missing.exists(), "the check creates nothing");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_copy_matches_refuses_a_fifo_before_the_open_instead_of_blocking() {
+        // The public seam's entry-kind gate (the D-131 fact: an
+        // open-for-read on an empty FIFO blocks): a FIFO at the
+        // copy path is Unreadable(InvalidInput) BEFORE any open —
+        // driven on a worker thread behind a bounded receive so a
+        // gate regression fails loudly instead of hanging (the
+        // FIFO-source test's own shape below).
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let fifo = dir.path().join("pipe-copy.md");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("running mkfifo must work");
+        assert!(status.success(), "mkfifo must create the fixture");
+
+        let worker_fifo = fifo.clone();
+        let (settled, watchdog) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = check_copy_matches(&worker_fifo, 3, ABC_DIGEST);
+            settled
+                .send(result)
+                .expect("the result channel must be alive");
+        });
+        let mismatch = match watchdog.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(result) => result.expect_err("a FIFO copy must be refused"),
+            Err(_) => panic!(
+                "the entry-kind gate regressed: the check did not settle \
+                 within 60 s — the FIFO open is blocking the check"
+            ),
+        };
+        worker.join().expect("the check worker must not panic");
+
+        assert!(
+            matches!(
+                &mismatch,
+                VerifyMismatch::Unreadable { source }
+                    if source.kind() == io::ErrorKind::InvalidInput
+            ),
+            "a non-regular entry is refused as Unreadable(InvalidInput), got: {mismatch:?}"
+        );
+        assert!(
+            fs::symlink_metadata(&fifo).is_ok(),
+            "the FIFO fixture itself is untouched (non-destructive)"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn check_copy_matches_refuses_a_symlink_at_the_copy_path() {
+        // The gate's symlink arm (the doc claim pinned): a symlink
+        // at the copy path — even to a regular file holding the
+        // expected bytes — is refused `Unreadable(InvalidInput)`
+        // at the probe, never followed; the link target and the
+        // link itself survive untouched (non-destructive).
+        // Mutation arm: dropping the gate follows the link, the
+        // digest matches, and the check passes — red.
+        use std::os::unix::fs::symlink;
+
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let real = dir.path().join("real.md");
+        fs::write(&real, b"abc").expect("writing the fixture target must work");
+        let link = dir.path().join("copy.md");
+        symlink(&real, &link).expect("planting the symlink must work");
+
+        let mismatch = check_copy_matches(&link, 3, ABC_DIGEST)
+            .expect_err("a symlink at the copy path must be refused at the probe");
+
+        assert!(
+            matches!(
+                &mismatch,
+                VerifyMismatch::Unreadable { source }
+                    if source.kind() == io::ErrorKind::InvalidInput
+            ),
+            "a symlinked entry is refused as Unreadable(InvalidInput), got: {mismatch:?}"
+        );
+        assert_eq!(
+            fs::read(&real).expect("the link target must survive"),
+            b"abc",
+            "the target's bytes are untouched"
+        );
+        assert!(
+            fs::symlink_metadata(&link)
+                .expect("the link must stat")
+                .file_type()
+                .is_symlink(),
+            "the symlink itself is untouched (non-destructive)"
+        );
     }
 
     #[cfg(unix)]

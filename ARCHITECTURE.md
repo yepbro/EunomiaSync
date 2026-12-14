@@ -675,9 +675,14 @@ Rust commands are registered through `tauri-specta`:
    `dialog_pick_folder` pattern, the suggested name
    `<stem>.backup-<stamp>.<ext>` derived by the core backup-name
    grammar), the copy's bytes are checked against the record's
-   `size_bytes`/`sha256` columns (BKP-010's stored oracle) and written
-   to the chosen path through the §9.5 atomic write
-   (`eunomia_fs::atomic::write_target_file`); the refusals are the typed
+   `size_bytes`/`sha256` columns (BKP-010's stored oracle) through
+   the fs crate's non-destructive streaming verify
+   (`eunomia_fs::backup::check_copy_matches`) before the dialog and
+   written to the chosen path through the streaming §9.5 atomic
+   write (`eunomia_fs::atomic::write_target_file_streaming`, whose
+   pre-publish gate re-verifies the written bytes against the same
+   record) — both phases O(chunk), never a whole-copy buffer;
+   the refusals are the typed
    `E_VALIDATION` for an unknown id, `E_RESTORE_SOURCE_MISSING`
    naming the record's status for a copy gone from disk (the
    terminal statuses, an `ok` row whose file vanished, an entry that

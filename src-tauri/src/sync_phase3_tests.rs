@@ -976,10 +976,12 @@ fn a_verify_mismatch_fails_the_project_with_e_verify_failed() {
         eunomia_fs::atomic::AtomicWriteError::VerifyFailed(eunomia_fs::atomic::VerifyFailed {
             path: eunomia_fs::paths::canonicalize(&target)
                 .expect("the fixture target must canonicalize"),
+            expected_size: 3,
             expected_sha256_hex: "0".repeat(64),
             mismatch: eunomia_fs::atomic::VerifyMismatch::Digest {
                 actual_sha256_hex: "f".repeat(64),
             },
+            cleanup: None,
         }),
     );
     let outcome = tauri::async_runtime::block_on(phase3::run(

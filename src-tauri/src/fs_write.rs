@@ -4,8 +4,11 @@
 //! table without importing a sync module (the audit's part-4
 //! shared-code note). The T-617 production-write pseudonyms that
 //! shared this home are gone (T-670): production callers spell the
-//! real `eunomia_fs::atomic` entries (`write_target_file` /
-//! `write_target_file_anchored`) directly.
+//! real `eunomia_fs::atomic` entries directly — the sync write's
+//! `write_target_file_anchored`, the export's streaming
+//! `write_target_file_streaming` (T-650/D-621); the caller-named
+//! buffer entry `write_target_file` has no production caller
+//! today.
 
 use eunomia_fs::atomic::AtomicWriteError;
 
@@ -90,10 +93,12 @@ mod tests {
             (
                 AtomicWriteError::VerifyFailed(eunomia_fs::atomic::VerifyFailed {
                     path: std::path::PathBuf::from("/r/AGENTS.md"),
+                    expected_size: 3,
                     expected_sha256_hex: "0".repeat(64),
                     mismatch: eunomia_fs::atomic::VerifyMismatch::Digest {
                         actual_sha256_hex: "f".repeat(64),
                     },
+                    cleanup: None,
                 }),
                 ErrorCode::VerifyFailed,
             ),

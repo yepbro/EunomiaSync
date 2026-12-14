@@ -99777,3 +99777,198 @@ return: one-token/one-run WITH a knowledge flag, one-token-as-guard
 with no knowledge, and a set with abort callbacks. Consolidate the
 repeated identity/lease mechanics only after naming that boundary:
 finding the same `ptr_eq` three times finds a spelling, not a class.
+
+### D-621 — T-650: the §9.5 write and the BKP-010 verify gain streaming seams in `eunomia-fs` — the export's conscious twin retires, both phases stream at O(chunk) — 2026-12-13
+
+Problem (D-551 readings 1 and follow-ups (a)/(b), re-verified at this
+HEAD — the card's anchors had drifted): `write_target_file`
+(`crates/eunomia-fs/src/atomic.rs:371`) holds `&[u8]`, so the
+`backup_save` export read the stored copy a second time whole
+(`src-tauri/src/backups.rs:546` `std::fs::read`) under the write —
+O(file) on the write pass over O(chunk) verification, the conscious
+residue D-551 recorded for the frozen window. And the fs crate's
+streaming verify could not serve the export: `check_copy_matches`
+(`crates/eunomia-fs/src/backup.rs:627`) was private and
+`verify_backup_copy` (`backup.rs:282`) is destructive by contract —
+so `backups.rs` carried the conscious twin: `EXPORT_CHUNK_BYTES`
+(`backups.rs:150`), `measure_stored_copy` and `stream_sha256`
+(`backups.rs:415`/`:431`) re-spelling the sync path's chunk loop.
+Out of scope, unchanged: the sync backup path (`hash_source`
+already streams; T-621's held-handle anchor), the anchored buffer
+write, and the future restore consumer.
+
+Readings (rule 1; each was open to more than one form):
+
+1. **(a) The write seam generalizes the one §9.5 pipeline over a
+   private source; no anchored twin yet.** The pipeline body
+   (`write_pipeline`, the former `write_with_anchor` body;
+   `write_with_anchor` remains the `Bytes` front the unit tests
+   drive — round-1 review P3-3 corrected this cite) is generalized
+   over a private source enum —
+   `Bytes(&[u8])` (today's two entries, byte-identical behavior) or
+   `Streaming { reader, expected_size, expected_sha256_hex }` —
+   behind one new public caller-named entry,
+   `write_target_file_streaming`. The alternative the card names,
+   building on `StagingFile` + `publish_by_rename`, is rejected: it
+   regresses the D-364 caller-named binding (the parent bound once,
+   `renameat` under the handle) to pathname rename + pathname
+   parent fsync, drops §9.5 step 2's mode copy, and re-implements
+   the probe, step-6 verify and cleanup carriage the pipeline
+   already owns; `StagingFile` stays the pathname sites' primitive
+   (config, recovery, store copies — D-557). Anchoring stays with
+   the buffer form: the only streaming consumer today is the
+   dialog export (caller-named by D-233/D-364); the sync write
+   keeps `write_target_file_anchored` over bytes; the future
+   restore can add its anchored streaming wrapper additively over
+   the same internal anchor policy when its consumer lands — an
+   unexercised public twin (plus its swap-test matrix) is not
+   shipped against a hypothetical. The demand for the pre-write
+   probe is the caller's `expected_size` (the same
+   `check_space` verdict; the write itself stays the authority on
+   a failed probe), and the chunk is the crate's one
+   `DIGEST_CHUNK_BYTES` (64 KiB, D-552).
+2. **(b) Write and hashing merge in one tee pass; the expected
+   compare gates the publish.** The streaming arm reads the reader
+   in chunks into the staging file while counting bytes and
+   feeding the incremental SHA-256 (O(chunk); a reader read failure
+   is a `WriteSync` write-path failure with the same abort/cleanup
+   classification as a write failure). After `sync_all` and BEFORE
+   the replace, the fed size+digest are compared with the caller's
+   expected pair (size first, BKP-010's order): a mismatch removes
+   the staging file and refuses `E_VERIFY_FAILED` with the target
+   untouched — staging is §9.5 steps 2–3 private debris, never the
+   destination, so BKP-010's observable contract ("the bytes that
+   land are the verified bytes; a copy swapped between the passes
+   refuses before anything is written", D-551) is preserved and
+   stays falsifiable by the dialog-instant mutation pin. Two
+   passes over one reader at the export layer are rejected: the
+   seam takes `Read`, not `Seek` (a non-seekable reader must stay
+   legal), the extra full pass buys nothing the tee does not, and
+   it would need a second exported hash seam to stand on. §9.5
+   step 6 is unchanged: after the rename the target is re-read and
+   compared with the expected digest. Two forced error-shape
+   additions make the pre-publish arm honest: `VerifyMismatch`
+   gains a `Size { actual_size }` arm (the struct gains
+   `expected_size`, mirroring `backup::VerifyFailed`'s shape), and
+   `VerifyFailed` gains `cleanup` — `None` on the post-publish
+   step-6 arm (no staging exists), the removal outcome on the
+   pre-publish arm, like every sibling failure struct. The sync
+   pipeline's match over `VerifyMismatch` gains the `Size` arm
+   (no digest, no source — the buffer arm never produces it).
+3. **(c) The verify seam is the existing check, made public and
+   gated; the destructive entry stays crate-private.**
+   `check_copy_matches` becomes `pub` with its contract stated in
+   its docs: it opens, measures and hashes — it never removes or
+   modifies anything, and returns `VerifyMismatch` only (no
+   cleanup field exists to carry a removal). A new public type is
+   rejected: the check is stateless, and a wrapper type would be
+   a second spelling of the same contract. Non-destructiveness is
+   pinned by test (a mismatch leaves the file's bytes exactly as
+   found), falsifiable against any future removal creep.
+   `verify_backup_copy` keeps its destructive contract and its
+   `pub(crate)` visibility (T-609): it becomes the documented
+   wrapper — check, then remove-on-failure — for the sync path's
+   freshly written copies. One hardening rides along: the check
+   probes the entry kind (`symlink_metadata`, regular-file only)
+   BEFORE its open, so the public seam is safe standalone on a
+   path a FIFO could block (the D-131 fact; the `hash_source`
+   gate's shape) — a non-regular entry is `Unreadable` with an
+   `InvalidInput` source. The sync path is unaffected (its copies
+   are freshly `create_new`ed regular files); a symlink swapped
+   in at a copy path now refuses `Unreadable` and the wrapper
+   removes the link instead of hashing through it.
+4. **(d) The export migrates both phases onto the seams; the twin
+   and its comments go.** `backups.rs` loses `EXPORT_CHUNK_BYTES`,
+   `stream_sha256`, `StoredCopyMeasure` and `measure_stored_copy`.
+   Phase 1 (before the dialog, D-233's refusal order unchanged):
+   `check_copy_matches` against the record's widened size and
+   stored digest — `Size`/`Digest` map to the existing
+   `export_verify_refusal`, `Unreadable` to
+   `source_read_refusal` (§10's source-missing row, the record
+   keeps its status). Phase 2 (after the dialog): the export's
+   own `gate_regular_copy` stays — it gates the export's
+   `File::open` of the copy, the same double-open gate D-551
+   P2-1 pinned (the seam reads the already-open handle, so no
+   second pathname open exists to gate) — then
+   `write_target_file_streaming` with the record's expected pair;
+   a between-passes swap refuses through reading (2)'s
+   pre-publish gate as `E_VERIFY_FAILED` before the destination
+   is touched. The module docs, the export comments and
+   ARCHITECTURE.md's `backup_save` paragraph are rewritten to the
+   streaming shape in this diff (rule 11); the bounded-buffer pin
+   migrates from the deleted `stream_sha256` test to the fs
+   crate over the new entry (recording reader, literal 64 KiB
+   bound), and `BufLenRecorder` leaves `backups_tests.rs` with
+   its only consumer.
+
+Tests (rule 4; each new pin mutation-verified — break the code,
+the pin reds, restore): the streaming happy path over a
+multi-chunk fixture (bounded-buffer pin + content + `WrittenFile`
+facts against a one-shot oracle, plus the FIPS "abc" vector) and
+the empty stream; the pre-publish refusals (same-size digest
+mismatch and size mismatch — target's old content whole, no
+staging leftover, typed `VerifyMismatch` arms); a reader that
+fails mid-stream (`WriteSync`, target untouched, staging
+removed); `check_copy_matches` non-destructive on mismatch
+(both arms), missing and FIFO-gated (watchdog shape); the
+export's existing battery unchanged (refuses-not-the-record's-
+bytes before the dialog, corrupted/deleted/FIFO-swapped at the
+dialog instant — the BKP-010 mutation pin — FIFO before the
+measure). No `read_to_end`/file-sized buffer in the new entry
+(pinned by the recording reader and grep).
+
+Mutation-verified (each reddened its pin, then restored green):
+M1 — the pre-publish gate's mismatch computation replaced with
+`None`: both fs pre-publish pins red (the swapped bytes land on
+the target) AND the export's corrupted-at-the-dialog pin reds at
+"nothing was written" — notably the refusal CODE still reads
+`E_VERIFY_FAILED` there via step 6, which is exactly why the
+destination-untouched assertion is the falsifiable half. M2 —
+the staging chunk widened to 128 KiB: the bounded-buffer pin
+reds (`got 131072` past the literal 64 KiB bound). M3 — a removal
+temporarily added to `check_copy_matches`' digest arm: the
+non-destructive pin reds (the copy is gone).
+
+Round 1 (review model `opencode-go/deepseek-v4.1-flash`, report
+`.opencode/review/t-650-r1-report.md`) — no P0/P1; the reviewer
+independently installed the `x86_64-pc-windows-msvc` target and
+greened the cross-check this commit had disclosed as unrunnable
+locally. Taken and fixed: P2-1 (`stage_write`'s buffer arm hashed
+the whole content a second time for a value the streaming-only
+gate discarded — the measured digest is now `Some` only on the
+streaming arm, pinned by a direct `stage_write` unit pin so
+restoring the discarded hash reds it), P2-2 (the deleted
+`stream_sha256` pin's verify-pass half had no replacement —
+`digest_reader` gains the recording-reader bounded-buffer pin in
+`lib.rs`), P3-1 (`check_copy_matches`' doc overstated its FIFO
+safety — now states the present-at-the-probe property and the
+honest probe→open race; the symlink arm pinned by test),
+P3-2 (`DiskFullFailure.required` reworded: the mid-write
+streaming value is the demand, not the attempted bytes), P3-3
+(four doc slips: "either entry" for three, step-6's "handed in"
+digest, reading 1's `write_with_anchor` cite, and `docs/spec.md`'s
+BKP-012 parenthetical tightened to both-phases-stream), P3-4
+(`write_target_file`'s doc states it has no production caller
+today), plus the audit's cheap nits (streaming mode-copy pin).
+Rejected: P3-5 (early size refusal inside the tee) — an early
+exit would need new plumbing to keep the `VerifyFailed(Size)`
+classification instead of degrading to a write-step io error,
+and today's sources are this crate's own regular copies; the
+gate still refuses correctly at EOF. The behavior fixes carry
+their pins (M4: restoring the buffer arm's discarded hash reds
+the `stage_write` pin; M5: widening `digest_reader`'s chunk
+reds the new pin; M6: dropping the entry gate reds the symlink
+pin); the doc fixes carry no behavior, so no unit pin can redden
+— their falsifiability rides this record (the D-537 precedent).
+
+Round 2 (review model `opencode-go/hy4-flash`, report
+`.opencode/review/t-650-r2-report.md`) — APPROVE, no P0/P1/P2;
+the round-1 fixes verified present and genuinely pinned, the
+P3-5 rejection sustained. Two P3 doc cleanups taken: `fs_write.rs`'s
+module doc now enumerates the streaming entry among the
+production `eunomia_fs::atomic` callers, and a trailing-whitespace
+hard break in reading 3 above removed (`git diff --check` clean).
+Both are doc-only — no behavior changes, so no unit pin can
+redden; their falsifiability rides this record (the D-537
+precedent). Review phase complete (two rounds, two models); the
+full check chain re-ran green after these fixes.

@@ -1,10 +1,13 @@
 //! Atomic file writes: the seven-step pipeline of spec 9.5.
 //!
-//! Two public entries over the one pipeline: [`write_target_file`]
+//! Public entries over the one pipeline: [`write_target_file`]
 //! (the caller's path is the authority itself — the D-233 dialog
-//! export's entry) and [`write_target_file_anchored`] (the
+//! export's original entry) and [`write_target_file_anchored`] (the
 //! preflight-verified entry — the sync write's, D-364; see "The
-//! anchor" below). Either entry replaces a target file's content so
+//! anchor" below), plus [`write_target_file_streaming`] (the
+//! caller-named entry over a `Read` source — T-650/D-621, the
+//! export's streaming shape; the anchored form stays with the
+//! buffer entries). Each entry replaces a target file's content so
 //! that a reader (or a crash, OUT-007) only ever sees the whole old
 //! file or the whole new one, never a partial mix. Beside them, the
 //! streaming primitives of D-557 ([`StagingFile`] and its two
@@ -51,7 +54,10 @@
 //!    on Windows, and `MOVEFILE_WRITE_THROUGH` already flushes the
 //!    rename there).
 //! 6. **Verify** — re-open the target and compare its SHA-256 with the
-//!    digest of the bytes that were handed in (§9.5 step 6). On Unix
+//!    expected digest (§9.5 step 6: the handed-in bytes' digest on
+//!    the buffer arm; the caller's expected digest on the
+//!    streaming arm, which its pre-publish gate has already proven
+//!    equal to the staged bytes). On Unix
 //!    the re-open is `openat` under the anchored parent handle with
 //!    `O_NOFOLLOW`. The check reads what is ON DISK, not the input
 //!    buffer: content that changed or corrupted after the swap is
@@ -80,8 +86,12 @@
 //!   other refusal of a pipeline step (staging create, mode copy,
 //!   write/sync, replace, folder sync), each carrying which step
 //!   failed and the raw OS error.
-//! - [`AtomicWriteError::VerifyFailed`] — `E_VERIFY_FAILED`, the
-//!   re-read digest mismatch or an unreadable target.
+//! - [`AtomicWriteError::VerifyFailed`] — `E_VERIFY_FAILED`: the
+//!   re-read digest mismatch or an unreadable target (step 6, the
+//!   file holds the new unverified content), or — the streaming
+//!   entry's pre-publish gate (T-650/D-621) — the streamed bytes'
+//!   size/digest disagreeing with the caller's expected pair
+//!   before the replace (staging removed, target untouched).
 //! - [`AtomicWriteError::NameFailed`] — also `E_WRITE_FAILED`: a
 //!   contract violation (the caller handed a path whose file name
 //!   cannot shape a staging name — the resolved targets of D-092
@@ -127,7 +137,8 @@
 //! `fault_injection::arm_free_space_override`; the unit tests keep
 //! the probe as this module's private parameter for what the override
 //! cannot express, a failing probe). The demand is exactly the
-//! content's byte count: §9.4's
+//! content's byte count — for the streaming entry, the caller's
+//! expected size (T-650/D-621): §9.4's
 //! "plus a 20% margin" arithmetic belongs to the BACKUP volume check,
 //! and no margin is pinned for the write. Only the definitive
 //! shortage verdict aborts: a FAILED probe does not block the write
@@ -181,6 +192,18 @@
 //! "Races are honest" above). Durability fixes made to the shared
 //! steps now reach all four publishers at once — the divergence the
 //! audit row exists for.
+//!
+//! Since T-650 (D-621) the pipeline itself also takes a streamed
+//! source: [`write_target_file_streaming`] runs the SAME anchored
+//! steps over a `Read` (chunked staging with a tee hash/count, the
+//! expected-size probe demand, the pre-publish expected compare,
+//! the fd-relative replace and step-6 re-read) instead of routing
+//! the dialog export through the pathname primitive — the export
+//! keeps the caller-named binding and §9.5 step 2's mode copy, and
+//! holds O(chunk) memory. The anchored (verified-tree) form stays
+//! with the buffer entries; a streaming anchored wrapper is added
+//! when a verified-tree streaming consumer (the future restore)
+//! lands (D-621 reading 1).
 //!
 //! # The anchor (D-364)
 //!
@@ -281,7 +304,7 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use eunomia_core::digest::Sha256Hex;
@@ -290,10 +313,10 @@ use eunomia_core::digest::Sha256Hex;
 use crate::fault_injection;
 use crate::free_space::{FreeSpaceError, check_space, free_bytes};
 use crate::temp_files::{TMP_TOKEN_ATTEMPTS, TmpNameError, tmp_file_name};
-use crate::{digest_reader, not_found_is_converged, os_code_of};
+use crate::{DIGEST_CHUNK_BYTES, digest_reader, not_found_is_converged, os_code_of};
 
-/// What a successful [`write_target_file`] proved about the file on
-/// disk: the target now holds exactly `size` bytes whose SHA-256 is
+/// What a successful atomic write proved about the file on disk:
+/// the target now holds exactly `size` bytes whose SHA-256 is
 /// `sha256_hex` — the digest was measured by re-reading the settled
 /// file (§9.5 step 6), not by trusting the write.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -324,6 +347,12 @@ pub struct WrittenFile {
 /// tree the caller VERIFIED earlier (the sync path's preflight) wants
 /// [`write_target_file_anchored`] instead: the re-verification of
 /// every component between preflight and this call.
+///
+/// No production caller uses this buffer entry today (round-1
+/// review P3-4): the dialog export streams through
+/// [`write_target_file_streaming`] and the sync write uses the
+/// anchored buffer entry — this entry remains the caller-named
+/// buffer form of the pipeline.
 ///
 /// `target` is the RESOLVED write path (§9.5 step 1 is the caller's —
 /// `paths::resolve_target_path`, D-092); this module renames over
@@ -421,6 +450,81 @@ pub fn write_target_file_anchored(
     write_with_anchor(target, contents, AnchorPolicy::Verified, free_bytes)
 }
 
+/// Atomically replaces `target`'s content with the bytes `reader`
+/// yields, following the SAME §9.5 pipeline as
+/// [`write_target_file`] — the STREAMING caller-named entry
+/// (T-650, D-621; the `backup_save` export's write shape). Memory
+/// is O(chunk) for a source of any size: the staging file is
+/// filled in [`DIGEST_CHUNK_BYTES`] chunks (the crate's one digest
+/// chunk, D-552) while the bytes are counted and hashed (the tee),
+/// then settled with `sync_all` exactly like the buffer arm.
+///
+/// `expected_size` / `expected_sha256_hex` are the caller's
+/// BKP-010 oracle for the bytes that must land (the export's
+/// record columns): `expected_size` is the pre-write probe's
+/// demand, and after the staging bytes settle — BEFORE the
+/// replace — the tee's count and digest are compared with the
+/// pair (size first): a mismatch removes the staging file and
+/// refuses [`AtomicWriteError::VerifyFailed`] with the target
+/// untouched (staging is §9.5 steps 2–3 private debris, never the
+/// destination). A source swapped between the caller's measure
+/// passes is therefore caught here, over the very bytes that
+/// would have been written. After a pass, §9.5 step 6 re-reads
+/// the settled target and compares its digest with the expected
+/// one, as on the buffer arm.
+///
+/// The CALLER-NAMED entry, like [`write_target_file`]: `target`'s
+/// path is the authority (the D-233 dialog export), the parent
+/// opens by one pathname `File::open` on Unix and every step after
+/// rides the handle; §9.5 step 2's mode copy, the token budget,
+/// the replace schedules and the step-7 cleanup carriage are the
+/// pipeline's own. There is deliberately NO anchored streaming
+/// twin yet (D-621 reading 1): no streaming consumer is bound to
+/// a preflight-verified tree today (the sync write stays the
+/// anchored buffer entry), and the future restore adds its
+/// wrapper over the same internal anchor policy when it lands.
+///
+/// The operation is idempotent in the pipeline's sense: re-running
+/// it over the same source bytes converges to the same file.
+///
+/// # Errors
+///
+/// The pipeline's vocabulary, as on [`write_target_file`], with
+/// the streaming arm's own readings:
+///
+/// - [`AtomicWriteError::NameFailed`]: as there — nothing created.
+/// - [`AtomicWriteError::DiskFull`]: the probe's shortage verdict
+///   against `expected_size`, or a write-path/os refusal with no
+///   space (a `StorageFull`/`QuotaExceeded` READ failure from the
+///   reader classifies here too — `abort` reads the error kind,
+///   not which side produced it).
+/// - [`AtomicWriteError::WriteFailed`] with
+///   [`WriteStep::WriteSync`]: the reader failed mid-stream, or a
+///   staging write/sync refused; the staging file was removed
+///   unless the removal was refused (`cleanup`), and the target
+///   keeps its old content whole.
+/// - [`AtomicWriteError::VerifyFailed`]: the tee's size/digest
+///   disagreed with the expected pair before the publish
+///   ([`VerifyMismatch::Size`] / [`VerifyMismatch::Digest`];
+///   staging removed unless refused — `cleanup` — target
+///   untouched), or the step-6 re-read after the rename disagreed
+///   or was unreadable (the file then holds the new unverified
+///   content, deliberately not deleted).
+/// - [`AtomicWriteError::FileLocked`]: Windows only, as there.
+pub fn write_target_file_streaming<R: Read>(
+    target: &Path,
+    reader: &mut R,
+    expected_size: u64,
+    expected_sha256_hex: &str,
+) -> Result<WrittenFile, AtomicWriteError> {
+    let source = WriteSource::Streaming {
+        reader,
+        expected_size,
+        expected_sha256_hex,
+    };
+    write_pipeline(target, source, AnchorPolicy::CallerNamed, free_bytes)
+}
+
 /// How the write obtains the parent-directory handle its §9.5 steps
 /// operate through — the D-364 anchor policy, the ONE axis the two
 /// public entries differ on.
@@ -439,16 +543,57 @@ enum AnchorPolicy {
     CallerNamed,
 }
 
-/// The one §9.5 pipeline behind both public entries (the anchor
-/// policy is how the parent handle is obtained, nothing else). The
+/// What the pipeline writes: the buffer arm's handed-in bytes, or
+/// a streamed source gated by the caller's expected pair (T-650,
+/// D-621 reading 1 — the ONE axis, with the anchor policy, the
+/// public entries differ on). The streaming arm's reader is
+/// dyn-erased at this private seam; the public entry is generic.
+enum WriteSource<'a> {
+    /// The whole-buffer source: `required` is its length, its
+    /// digest is the step-6 expected value.
+    Bytes(&'a [u8]),
+    /// The streamed source: `required` is `expected_size` (the
+    /// probe demand), the tee's count+digest must equal the
+    /// expected pair before the publish, and the pair's digest is
+    /// the step-6 expected value.
+    Streaming {
+        /// The byte source, read in `DIGEST_CHUNK_BYTES` chunks.
+        reader: &'a mut (dyn Read + 'a),
+        /// The content's byte count the caller expects to land.
+        expected_size: u64,
+        /// The content's SHA-256 the caller expects to land, 64
+        /// lowercase hex characters (the caller's BKP-010 oracle).
+        expected_sha256_hex: &'a str,
+    },
+}
+
+/// The buffer entries' front over the one pipeline: the private
+/// `write_with_anchor` seam the unit tests drive with a substituted
+/// probe (D-533), delegating with a `Bytes` source so both arms
+/// share one pipeline body (T-650, D-621).
+fn write_with_anchor<P>(
+    target: &Path,
+    contents: &[u8],
+    anchor: AnchorPolicy,
+    probe: P,
+) -> Result<WrittenFile, AtomicWriteError>
+where
+    P: FnOnce(&Path) -> Result<u64, FreeSpaceError>,
+{
+    write_pipeline(target, WriteSource::Bytes(contents), anchor, probe)
+}
+
+/// The one §9.5 pipeline behind every public entry (the anchor
+/// policy is how the parent handle is obtained, the source is
+/// where the bytes come from — nothing else differs). The
 /// `probe` is the pre-write free-space source, a private test seam
 /// (D-533): production passes `free_space::free_bytes`; the unit
 /// tests substitute fakes for what the override cannot express — a
 /// failing probe. It receives the folder the pipeline derived, so no
 /// caller derives the target's parent a second time.
-fn write_with_anchor<P>(
+fn write_pipeline<P>(
     target: &Path,
-    contents: &[u8],
+    mut source: WriteSource<'_>,
     anchor: AnchorPolicy,
     probe: P,
 ) -> Result<WrittenFile, AtomicWriteError>
@@ -567,7 +712,15 @@ where
     // never a failed probe): 15.1's "out of space" row, drivable by
     // integration tests that cannot substitute the probe's answer any
     // other way (D-533).
-    let required = u64::try_from(contents.len()).unwrap_or(u64::MAX);
+    // The probe demand: the buffer arm's byte count, the
+    // streaming arm's caller-expected size (D-621 reading 1) — a
+    // streamed source's true length is known only at its EOF, and
+    // the expected pair is the contract the pre-publish gate
+    // enforces below.
+    let required = match &source {
+        WriteSource::Bytes(contents) => u64::try_from(contents.len()).unwrap_or(u64::MAX),
+        WriteSource::Streaming { expected_size, .. } => *expected_size,
+    };
     #[cfg(any(test, feature = "fault-injection"))]
     let probe_outcome = fault_injection::override_free_space(probe(folder));
     #[cfg(not(any(test, feature = "fault-injection")))]
@@ -589,9 +742,18 @@ where
     }
 
     // The expected digest of the §9.5 step-6 check: computed from the
-    // handed-in bytes, so the check can only pass when the disk holds
-    // exactly what this run meant to write.
-    let expected_sha256_hex = sha256_hex_of(contents);
+    // handed-in bytes on the buffer arm (so the check can only pass
+    // when the disk holds exactly what this run meant to write), the
+    // caller's expected digest on the streaming arm (the pre-publish
+    // tee gate below has already proven the written bytes ARE those
+    // bytes when the replace is reached).
+    let expected_sha256_hex = match &source {
+        WriteSource::Bytes(contents) => sha256_hex_of(contents),
+        WriteSource::Streaming {
+            expected_sha256_hex,
+            ..
+        } => (*expected_sha256_hex).to_owned(),
+    };
 
     // Step 2: stage. `create_new` under the sweep's grammar; a name
     // collision retries under a fresh token, at most TMP_TOKEN_ATTEMPTS
@@ -638,31 +800,78 @@ where
         return Err(abort(failure, target, staging_removal, required));
     }
 
-    // Step 3: write every byte, then settle them.
+    // Step 3: write every byte, then settle them. The outcome
+    // carries what the staging file now holds by the tee's
+    // measurement — (byte count, digest): the buffer arm derives
+    // both from the handed-in slice, the streaming arm counted and
+    // hashed as it wrote (T-650, D-621).
     #[cfg(any(test, feature = "fault-injection"))]
     let write_outcome =
         match fault_injection::inject_atomic(fault_injection::AtomicStep::WriteSync, target) {
             Some(source) => Err(source),
-            None => write_and_sync(&staging_file, contents),
+            None => stage_write(&staging_file, &mut source),
         };
     #[cfg(not(any(test, feature = "fault-injection")))]
-    let write_outcome = write_and_sync(&staging_file, contents);
+    let write_outcome = stage_write(&staging_file, &mut source);
     // Close the handle BEFORE the rename and the error-path removal:
     // an open handle is a Windows sharing violation waiting to happen
     // (the backup module's precedent).
     drop(staging_file);
-    if let Err(source) = write_outcome {
-        return Err(abort(
-            WriteFailed {
-                step: WriteStep::WriteSync,
-                path: staging_path.clone(),
-                source,
-                cleanup: None,
-            },
-            target,
-            staging_removal,
-            required,
-        ));
+    let (written_size, written_sha256_hex) = match write_outcome {
+        Ok(measured) => measured,
+        Err(source) => {
+            return Err(abort(
+                WriteFailed {
+                    step: WriteStep::WriteSync,
+                    path: staging_path.clone(),
+                    source,
+                    cleanup: None,
+                },
+                target,
+                staging_removal,
+                required,
+            ));
+        }
+    };
+
+    // The streaming arm's pre-publish gate (between §9.5 steps 3
+    // and 4, T-650/D-621 reading 2): the staged bytes settle, the
+    // tee's facts are judged against the caller's expected pair —
+    // size first, then digest (BKP-010's order) — BEFORE the
+    // replace. A mismatch removes the staging file (its removal
+    // outcome rides `cleanup`, like every sibling failure struct)
+    // and refuses `E_VERIFY_FAILED` with the target untouched:
+    // nothing the destination holds has moved. On a pass the tee
+    // facts equal the expected pair by construction, and step 6
+    // below re-reads the disk against the same digest.
+    // The tee's digest exists only on the streaming arm
+    // (`stage_write` returns `None` for the buffer arm — no
+    // discarded second hash, round-1 P2-1); the tuple pattern
+    // keeps the gate streaming-only by construction.
+    if let (WriteSource::Streaming { expected_size, .. }, Some(written_sha256_hex)) =
+        (&source, &written_sha256_hex)
+    {
+        let mismatch = if written_size != *expected_size {
+            Some(VerifyMismatch::Size {
+                actual_size: written_size,
+            })
+        } else if written_sha256_hex.as_str() != expected_sha256_hex.as_str() {
+            Some(VerifyMismatch::Digest {
+                actual_sha256_hex: written_sha256_hex.clone(),
+            })
+        } else {
+            None
+        };
+        if let Some(mismatch) = mismatch {
+            let cleanup = remove_staging(staging_removal);
+            return Err(AtomicWriteError::VerifyFailed(VerifyFailed {
+                path: target.to_owned(),
+                expected_size: *expected_size,
+                expected_sha256_hex,
+                mismatch,
+                cleanup,
+            }));
+        }
     }
 
     // T-F2's kill window (spec 15.2), under the fault-injection cfg:
@@ -748,15 +957,21 @@ where
         Ok(actual_sha256_hex) => {
             return Err(AtomicWriteError::VerifyFailed(VerifyFailed {
                 path: target.to_owned(),
+                expected_size: required,
                 expected_sha256_hex,
                 mismatch: VerifyMismatch::Digest { actual_sha256_hex },
+                // Post-publish (step 6): the rename consumed the
+                // staging path — no staging file exists to remove.
+                cleanup: None,
             }));
         }
         Err(source) => {
             return Err(AtomicWriteError::VerifyFailed(VerifyFailed {
                 path: target.to_owned(),
+                expected_size: required,
                 expected_sha256_hex,
                 mismatch: VerifyMismatch::Unreadable { source },
+                cleanup: None,
             }));
         }
     }
@@ -1541,6 +1756,62 @@ fn write_and_sync(mut staging_file: &File, contents: &[u8]) -> io::Result<()> {
     staging_file.sync_all()
 }
 
+/// Step 3 over the pipeline's source (T-650, D-621): stage the
+/// bytes and report what landed — the `(byte count, digest)` the
+/// streaming arm's pre-publish gate judges. The digest is `Some`
+/// ONLY on the streaming arm, where the tee computes it while
+/// writing: the buffer arm's step-6 digest is computed once, from
+/// the handed-in slice, at the `expected_sha256_hex` site — a
+/// second full hash here would be computed and discarded on
+/// every buffer-arm write (round-1 review P2-1, pinned by
+/// `stage_write_on_the_buffer_arm_reports_no_second_digest`).
+/// Read failures surface as this step's `Err` on both arms.
+fn stage_write(
+    staging_file: &File,
+    source: &mut WriteSource<'_>,
+) -> io::Result<(u64, Option<String>)> {
+    match source {
+        WriteSource::Bytes(contents) => write_and_sync(staging_file, contents)
+            .map(|()| (u64::try_from(contents.len()).unwrap_or(u64::MAX), None)),
+        WriteSource::Streaming { reader, .. } => stream_write_and_sync(staging_file, &mut **reader)
+            .map(|(total, digest)| (total, Some(digest))),
+    }
+}
+
+/// Step 3's streaming arm: read `reader` to EOF in
+/// [`DIGEST_CHUNK_BYTES`] chunks into the staging file, counting
+/// bytes and feeding the incremental SHA-256 as they pass (memory
+/// O(chunk) for a source of any size — no buffer ever grows to the
+/// content), then `sync_all`. A read failure aborts the loop with
+/// the OS error riding — the pipeline classifies it at the
+/// `WriteSync` step like a staging write refusal.
+fn stream_write_and_sync(
+    mut staging_file: &File,
+    reader: &mut dyn Read,
+) -> io::Result<(u64, String)> {
+    let mut hasher = Sha256Hex::new();
+    let mut chunk = [0u8; DIGEST_CHUNK_BYTES];
+    let mut total: u64 = 0;
+    loop {
+        let read = reader.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        staging_file.write_all(&chunk[..read])?;
+        hasher.update(&chunk[..read]);
+        total = total
+            .checked_add(u64::try_from(read).unwrap_or(u64::MAX))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the streamed content size overflowed u64",
+                )
+            })?;
+    }
+    staging_file.sync_all()?;
+    Ok((total, hasher.finalize_hex()))
+}
+
 /// The next staging token: 8 lowercase hex characters. Production
 /// draws through `temp_files::fresh_token` — the grammar's single
 /// generator and counter, shared with the write-access probe (D-530;
@@ -2240,9 +2511,14 @@ pub struct DiskFullFailure {
     /// answer; `None` when the verdict came from the OS refusing a
     /// write-path step (`source`) and no probe number exists.
     pub free: Option<u64>,
-    /// The byte count the write demanded: exactly the content's
-    /// length (§9.4's 20% margin belongs to the backup-volume check;
-    /// no margin is pinned for the write).
+    /// The byte count the verdict demanded when it fired: exactly
+    /// the content's length on the buffer arm, the caller's
+    /// expected size on the streaming arm (§9.4's 20% margin
+    /// belongs to the backup-volume check; no margin is pinned
+    /// for the write). On a MID-WRITE verdict this is the demand,
+    /// not the bytes actually attempted — a streaming source that
+    /// overruns its expectation and exhausts the disk mid-write
+    /// reports the expectation here (round-1 review P3-2).
     pub required: u64,
     /// The OS no-space refusal (`ENOSPC` / `StorageFull`, or the
     /// quota twin `EDQUOT` / `QuotaExceeded` — D-554) when the
@@ -2255,31 +2531,57 @@ pub struct DiskFullFailure {
     pub cleanup: Option<io::Error>,
 }
 
-/// The failure data of the §9.5 step-6 check: what was expected, and
-/// what the settled file actually showed.
+/// The failure data of a verification that did not match: what was
+/// expected, and what was actually measured — at §9.5 step 6 (the
+/// re-read of the settled target) or at the streaming entry's
+/// pre-publish gate (the tee's facts over the staged bytes,
+/// T-650/D-621). The shape mirrors `backup::VerifyFailed` — one
+/// expectation pair, one measured mismatch, one cleanup outcome.
 #[derive(Debug)]
 pub struct VerifyFailed {
-    /// The target path that was re-read.
+    /// The target path that was (to be) written.
     pub path: PathBuf,
-    /// The expected digest: the SHA-256 of the bytes handed in, 64
-    /// lowercase hex characters.
+    /// The expected size in bytes: the handed-in content's length,
+    /// or the streaming caller's expected size.
+    pub expected_size: u64,
+    /// The expected digest: the SHA-256 of the bytes handed in, or
+    /// the streaming caller's expected digest, 64 lowercase hex
+    /// characters.
     pub expected_sha256_hex: String,
-    /// What the re-read actually measured.
+    /// What the check actually measured.
     pub mismatch: VerifyMismatch,
+    /// The staging-file removal outcome on the pre-publish arm
+    /// (`None` = removed, or already raced away; `Some` = still on
+    /// disk for the sweep). Always `None` on the post-publish
+    /// step-6 arm: the rename consumed the staging path, so no
+    /// staging file exists to remove there.
+    pub cleanup: Option<io::Error>,
 }
 
-/// What the §9.5 step-6 re-read saw, when it did not match.
+/// What a verification measured, when it did not match.
 #[derive(Debug)]
 pub enum VerifyMismatch {
-    /// The file was read whole and its bytes hash differently — the
-    /// settled content is not what this run wrote (corruption, or an
-    /// external editor inside the rename→verify window).
+    /// The measured byte count differs from the expected size —
+    /// the streaming pre-publish gate's size arm (T-650/D-621;
+    /// the buffer arm's step-6 check compares digests only, its
+    /// size being known a priori). The digest was still fed
+    /// during the tee; the size verdict is reported first,
+    /// BKP-010's order.
+    Size {
+        /// The measured size in bytes.
+        actual_size: u64,
+    },
+    /// The bytes hash differently — on the step-6 arm the settled
+    /// content is not what this run wrote (corruption, or an
+    /// external editor inside the rename→verify window); on the
+    /// pre-publish arm the staged (tee'd) bytes are not the
+    /// expected content.
     Digest {
-        /// The digest of the bytes found on disk, 64 lowercase hex
+        /// The digest of the bytes measured, 64 lowercase hex
         /// characters.
         actual_sha256_hex: String,
     },
-    /// The target could not be opened or read to the end for the
+    /// The subject could not be opened or read to the end for the
     /// check at all.
     Unreadable {
         /// The OS failure, carrying the raw error code.
@@ -2291,7 +2593,7 @@ impl VerifyMismatch {
     /// The I/O error behind the mismatch, when there is one.
     fn io_error(&self) -> Option<&io::Error> {
         match self {
-            VerifyMismatch::Digest { .. } => None,
+            VerifyMismatch::Size { .. } | VerifyMismatch::Digest { .. } => None,
             VerifyMismatch::Unreadable { source } => Some(source),
         }
     }
@@ -2325,10 +2627,13 @@ pub enum AtomicWriteError {
     /// old content whole. Unix never produces this variant — §10
     /// pins the row to Windows.
     FileLocked(FileLockedFailure),
-    /// The written file failed the §9.5 step-6 re-read check (§10
-    /// `E_VERIFY_FAILED`). The file holds the new, unverified
-    /// content and is deliberately not deleted — the remedy is the
-    /// backup copy.
+    /// A verification failed (§10 `E_VERIFY_FAILED`): the §9.5
+    /// step-6 re-read check (the file holds the new, unverified
+    /// content and is deliberately not deleted — the remedy is
+    /// the backup copy), or the streaming entry's pre-publish
+    /// gate (the staged bytes were not the expected content; the
+    /// staging file was removed unless refused, and the target
+    /// keeps its old content whole).
     VerifyFailed(VerifyFailed),
 }
 
@@ -2431,6 +2736,11 @@ impl fmt::Display for AtomicWriteError {
                     failed.path.display()
                 )?;
                 match &failed.mismatch {
+                    VerifyMismatch::Size { actual_size } => write!(
+                        f,
+                        ": {} bytes expected, {actual_size} found",
+                        failed.expected_size
+                    )?,
                     VerifyMismatch::Digest { actual_sha256_hex } => write!(
                         f,
                         ": sha256 {} expected, {actual_sha256_hex} found",
@@ -2439,6 +2749,9 @@ impl fmt::Display for AtomicWriteError {
                     VerifyMismatch::Unreadable { source } => {
                         write!(f, ": the file could not be read back: {source}")?
                     }
+                }
+                if let Some(cleanup) = &failed.cleanup {
+                    write!(f, "; the staging file could not be removed: {cleanup}")?;
                 }
                 Ok(())
             }
@@ -2482,7 +2795,11 @@ mod tests {
     //! points of T-069 live there too), so the cleanup paths run in the
     //! production code under test. The
     //! battery: the new-file and overwrite happy paths against the FIPS
-    //! "abc" oracle, the empty write, the mode copy (Unix), the
+    //! "abc" oracle, the empty write, the mode copy (Unix), the streaming
+    //! entry's battery (T-650/D-621 — the bounded-buffer recording-reader
+    //! pin, the pre-publish size/digest refusals with the target whole
+    //! and no staging left, the reader-failure `WriteSync`
+    //! classification, the expected-size probe demand), the
     //! disk-full shortage/exact-boundary/probe-failure decisions with a
     //! substituted source, no-space kinds (`ENOSPC` and the quota twin
     //! `EDQUOT`, D-554) mapped to `E_DISK_FULL`, a failure at
@@ -2672,6 +2989,313 @@ mod tests {
             "48e84525bcb5c9dcd67fa7a692ed20f31909ba8f0dd24c3ada9bd54b057468b0"
         );
         assert_eq!(fs::read(&target).expect("the file must exist"), contents);
+    }
+
+    // ---- the streaming entry (T-650, D-621) ------------------------------
+
+    /// A reader that records the largest buffer any `read` asked
+    /// for — the streaming write's bounded-buffer instrument (the
+    /// migrated `stream_sha256` pin's shape, D-551 reading 1): a
+    /// `read_to_end` mutation hands a content-sized buffer on its
+    /// first read; the chunk loop asks for the chunk, always.
+    struct BufLenRecorder<R> {
+        inner: R,
+        max_buf: usize,
+    }
+
+    impl<R: Read> Read for BufLenRecorder<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.max_buf = self.max_buf.max(buf.len());
+            self.inner.read(buf)
+        }
+    }
+
+    /// A reader that yields `remaining` bytes and then fails with
+    /// OS code 5 — the mid-stream read failure fixture.
+    struct FailAfter<R> {
+        inner: R,
+        remaining: usize,
+    }
+
+    impl<R: Read> Read for FailAfter<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.remaining == 0 {
+                return Err(io::Error::from_raw_os_error(5));
+            }
+            let take = self.remaining.min(buf.len());
+            let read = self.inner.read(&mut buf[..take])?;
+            self.remaining -= read;
+            Ok(read)
+        }
+    }
+
+    /// The deterministic multi-chunk fixture (a seeded xorshift
+    /// spanning three full 64 KiB chunks and a partial tail — the
+    /// boundary shapes a skipped or duplicated chunk corrupts).
+    fn streaming_fixture() -> Vec<u8> {
+        let mut fixture = Vec::with_capacity(3 * 64 * 1024 + 17);
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..(3 * 64 * 1024 + 17) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            fixture.push((state >> 24) as u8);
+        }
+        fixture
+    }
+
+    #[test]
+    fn a_streamed_multichunk_source_lands_whole_reading_in_bounded_buffers() {
+        // T-650/D-621: the streaming write holds O(chunk) memory —
+        // the recording reader fails if the pass ever asks for a
+        // buffer past the 64 KiB digest chunk (the read_to_end
+        // mutation), and the landed bytes/digest match the one-shot
+        // oracle over the same fixture.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = dir.path().join("AGENTS.md");
+        let fixture = streaming_fixture();
+        let mut one_shot = Sha256Hex::new();
+        one_shot.update(&fixture);
+        let expected_sha256 = one_shot.finalize_hex();
+
+        let mut recorder = BufLenRecorder {
+            inner: &fixture[..],
+            max_buf: 0,
+        };
+        let written = write_target_file_streaming(
+            &target,
+            &mut recorder,
+            fixture.len() as u64,
+            &expected_sha256,
+        )
+        .expect("a streamed source matching its expected pair must land");
+
+        assert_eq!(written.size, fixture.len() as u64);
+        assert_eq!(written.sha256_hex, expected_sha256);
+        assert_eq!(
+            fs::read(&target).expect("the file must exist"),
+            fixture,
+            "the target holds the streamed bytes whole"
+        );
+        assert_eq!(entry_names(dir.path()), ["AGENTS.md"]);
+        assert!(
+            recorder.max_buf <= 64 * 1024,
+            "the staging pass must read in chunk-sized buffers, got {}",
+            recorder.max_buf
+        );
+        assert!(recorder.max_buf > 0, "the pass must read");
+    }
+
+    #[test]
+    fn a_streamed_abc_and_an_empty_stream_match_the_fips_vectors() {
+        // The absolute-literal oracles through the streaming seam:
+        // "abc" and the empty stream, both against FIPS 180-2.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+
+        let target = dir.path().join("ABC.md");
+        let mut abc = io::Cursor::new(b"abc".to_vec());
+        let written = write_target_file_streaming(&target, &mut abc, 3, ABC_SHA256)
+            .expect("the abc stream must land");
+        assert_eq!(written.size, 3);
+        assert_eq!(written.sha256_hex, ABC_SHA256);
+        assert_eq!(fs::read(&target).expect("the file must exist"), b"abc");
+
+        let empty_target = dir.path().join("EMPTY.md");
+        let mut empty = io::Cursor::new(Vec::new());
+        let written = write_target_file_streaming(&empty_target, &mut empty, 0, EMPTY_SHA256)
+            .expect("an empty stream is a legal write");
+        assert_eq!(written.size, 0);
+        assert_eq!(written.sha256_hex, EMPTY_SHA256);
+        assert_eq!(
+            fs::read(&empty_target).expect("the file must exist"),
+            b"",
+            "the empty stream creates an empty file"
+        );
+    }
+
+    #[test]
+    fn a_streamed_digest_mismatch_refuses_before_the_publish() {
+        // The pre-publish gate's digest arm (BKP-010 over the
+        // written bytes): same size, wrong bytes — the staging
+        // file is removed, the refusal is VerifyFailed(Digest),
+        // and the target's old content is whole. Mutation arm:
+        // dropping the gate lets the bytes land and reds this.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"untouched");
+        let mut swapped = io::Cursor::new(b"xyz".to_vec());
+
+        let err = write_target_file_streaming(&target, &mut swapped, 3, ABC_SHA256)
+            .expect_err("bytes that are not the expected digest must refuse pre-publish");
+
+        let AtomicWriteError::VerifyFailed(failed) = &err else {
+            panic!("a pre-publish mismatch must be VerifyFailed, got: {err:?}");
+        };
+        assert_eq!(failed.path, target);
+        assert_eq!(failed.expected_size, 3);
+        assert_eq!(failed.expected_sha256_hex, ABC_SHA256);
+        assert!(
+            matches!(
+                &failed.mismatch,
+                VerifyMismatch::Digest { actual_sha256_hex }
+                    if actual_sha256_hex == "3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282"
+            ),
+            "the digest arm carries the tee'd digest of b\"xyz\", got: {:?}",
+            failed.mismatch
+        );
+        assert!(failed.cleanup.is_none(), "the staging removal succeeded");
+        assert_eq!(
+            fs::read(&target).expect("the target must survive"),
+            b"untouched",
+            "nothing was published"
+        );
+        assert_eq!(
+            entry_names(dir.path()),
+            ["AGENTS.md"],
+            "no staging debris is left"
+        );
+    }
+
+    #[test]
+    fn a_streamed_size_mismatch_refuses_before_the_publish() {
+        // The gate's size arm fires first (BKP-010's order): a
+        // short stream against the expected pair is
+        // VerifyFailed(Size) with the target whole.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"untouched");
+        let mut short = io::Cursor::new(b"ab".to_vec());
+
+        let err = write_target_file_streaming(&target, &mut short, 3, ABC_SHA256)
+            .expect_err("a short stream must refuse pre-publish");
+
+        let AtomicWriteError::VerifyFailed(failed) = &err else {
+            panic!("a pre-publish size mismatch must be VerifyFailed, got: {err:?}");
+        };
+        assert_eq!(failed.expected_size, 3);
+        assert!(
+            matches!(failed.mismatch, VerifyMismatch::Size { actual_size: 2 }),
+            "the size arm reports the tee'd count, got: {:?}",
+            failed.mismatch
+        );
+        assert_eq!(
+            fs::read(&target).expect("the target must survive"),
+            b"untouched"
+        );
+        assert_eq!(entry_names(dir.path()), ["AGENTS.md"]);
+    }
+
+    #[test]
+    fn a_failing_reader_is_a_writesync_failure_with_the_target_whole() {
+        // A read failure inside the tee loop classifies at the
+        // WriteSync step (the staging write's own class), the OS
+        // code rides, and the staging file is removed.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"untouched");
+        let mut failing = FailAfter {
+            inner: io::Cursor::new(b"abc".to_vec()),
+            remaining: 2,
+        };
+
+        let err = write_target_file_streaming(&target, &mut failing, 3, ABC_SHA256)
+            .expect_err("a reader failure must refuse the write");
+
+        let AtomicWriteError::WriteFailed(failed) = &err else {
+            panic!("a reader failure must be WriteFailed, got: {err:?}");
+        };
+        assert_eq!(failed.step, WriteStep::WriteSync);
+        assert_eq!(err.os_code(), Some(5), "the reader's OS code rides");
+        assert!(failed.cleanup.is_none(), "the staging removal succeeded");
+        assert_eq!(
+            fs::read(&target).expect("the target must survive"),
+            b"untouched"
+        );
+        assert_eq!(entry_names(dir.path()), ["AGENTS.md"]);
+    }
+
+    #[test]
+    fn the_streaming_probe_demands_the_expected_size_before_touching() {
+        // The pre-write demand on the streaming arm is the
+        // caller's expected size (D-621 reading 1): one byte
+        // short of it refuses DiskFull before anything is staged.
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"untouched");
+        let _guard = fault_injection::arm_free_space_override(2);
+        let mut abc = io::Cursor::new(b"abc".to_vec());
+
+        let err = write_target_file_streaming(&target, &mut abc, 3, ABC_SHA256)
+            .expect_err("one byte short of the expected size must refuse");
+
+        let AtomicWriteError::DiskFull(failed) = &err else {
+            panic!("a shortage must be DiskFull, got: {err:?}");
+        };
+        assert_eq!(failed.free, Some(2));
+        assert_eq!(failed.required, 3, "the demand is the expected size");
+        assert_eq!(
+            fs::read(&target).expect("the target must survive"),
+            b"untouched"
+        );
+        assert_eq!(entry_names(dir.path()), ["AGENTS.md"]);
+    }
+
+    #[test]
+    fn stage_write_on_the_buffer_arm_reports_no_second_digest() {
+        // Round-1 review P2-1: the buffer arm's step-6 digest is
+        // computed once at the pipeline's `expected_sha256_hex`
+        // site; `stage_write` must NOT hash again for a value the
+        // pre-publish gate (streaming-only) would discard. The
+        // pin: the Bytes arm reports `(len, None)` — restoring
+        // the discarded `Some(sha256_hex_of(contents))` reds it.
+        // (The staging file is a plain fixture file here; the
+        // settled write + sync are step 3's own behavior.)
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let staging_path = dir.path().join("staging.tmp");
+        let staging_file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staging_path)
+            .expect("the fixture staging file must create");
+
+        let (size, digest) = stage_write(&staging_file, &mut WriteSource::Bytes(b"abc"))
+            .expect("the buffer arm's stage must succeed");
+
+        assert_eq!(size, 3);
+        assert_eq!(
+            digest, None,
+            "the buffer arm reports no digest — step 6 hashes the slice once"
+        );
+        drop(staging_file);
+        assert_eq!(
+            fs::read(&staging_path).expect("the staged bytes must be there"),
+            b"abc",
+            "step 3 still writes every byte"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_streamed_overwrite_keeps_the_existing_targets_mode() {
+        // §9.5 step 2 on the streaming arm (round-1 coverage nit):
+        // the replaced file keeps the rights of the file it
+        // replaces — the shared pipeline's mode copy, driven
+        // through the streaming entry for once.
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().expect("a temporary directory must be creatable");
+        let target = existing(dir.path(), "AGENTS.md", b"the old content");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640))
+            .expect("setting the fixture mode must work");
+        let mut abc = io::Cursor::new(b"abc".to_vec());
+
+        let written = write_target_file_streaming(&target, &mut abc, 3, ABC_SHA256)
+            .expect("the streamed overwrite must succeed");
+
+        assert_eq!(written.sha256_hex, ABC_SHA256);
+        assert_eq!(fs::read(&target).expect("the file must exist"), b"abc");
+        assert_eq!(
+            mode_of(&target),
+            0o640,
+            "the replacement carries the old entry's mode, not the create default"
+        );
+        assert_eq!(entry_names(dir.path()), ["AGENTS.md"]);
     }
 
     // ---- the space check (§10 E_DISK_FULL, pre-write) -------------------
@@ -4468,10 +5092,12 @@ mod tests {
         // The verify failures: digest and unreadable shapes.
         let digest = AtomicWriteError::VerifyFailed(VerifyFailed {
             path: PathBuf::from("/repo/AGENTS.md"),
+            expected_size: 3,
             expected_sha256_hex: ABC_SHA256.to_owned(),
             mismatch: VerifyMismatch::Digest {
                 actual_sha256_hex: EMPTY_SHA256.to_owned(),
             },
+            cleanup: None,
         });
         assert_eq!(
             digest.to_string(),
@@ -4483,16 +5109,38 @@ mod tests {
 
         let unreadable = AtomicWriteError::VerifyFailed(VerifyFailed {
             path: PathBuf::from("/repo/AGENTS.md"),
+            expected_size: 3,
             expected_sha256_hex: ABC_SHA256.to_owned(),
             mismatch: VerifyMismatch::Unreadable {
                 source: io::Error::from_raw_os_error(13),
             },
+            cleanup: None,
         });
         assert!(
             unreadable.to_string().contains("could not be read back"),
             "the Display must state the refusal: {unreadable}"
         );
         assert_eq!(unreadable.os_code(), Some(13));
+
+        // The pre-publish size shape (T-650/D-621): the Display
+        // carries both sizes and the refused staging removal.
+        let sized = AtomicWriteError::VerifyFailed(VerifyFailed {
+            path: PathBuf::from("/repo/AGENTS.md"),
+            expected_size: 3,
+            expected_sha256_hex: ABC_SHA256.to_owned(),
+            mismatch: VerifyMismatch::Size { actual_size: 2 },
+            cleanup: Some(io::Error::from_raw_os_error(13)),
+        });
+        let sized_text = sized.to_string();
+        assert!(
+            sized_text.contains("3 bytes expected, 2 found"),
+            "the Display must carry both sizes: {sized_text}"
+        );
+        assert!(
+            sized_text.contains("the staging file could not be removed"),
+            "the Display must carry the cleanup refusal: {sized_text}"
+        );
+        assert_eq!(sized.os_code(), None);
 
         // The name refusal chains to the builder's typed error.
         let name_failed = AtomicWriteError::NameFailed {

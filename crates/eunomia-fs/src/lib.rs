@@ -179,4 +179,69 @@ mod tests {
             "a refused removal rides to the caller whole"
         );
     }
+
+    /// A reader that records the largest buffer any `read` asked
+    /// for — the digest loop's bounded-buffer instrument.
+    struct BufLenRecorder<R> {
+        inner: R,
+        max_buf: usize,
+    }
+
+    impl<R: Read> Read for BufLenRecorder<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.max_buf = self.max_buf.max(buf.len());
+            self.inner.read(buf)
+        }
+    }
+
+    #[test]
+    fn digest_reader_consumes_bounded_buffers_and_matches_the_one_shot_digest() {
+        // T-650 round-1 review P2-2: `digest_reader` is the chunk
+        // loop behind every streaming digest site (the BKP-010
+        // verify pass, §9.5 step 6's re-read) — the bounded-buffer
+        // pin the deleted export-side `stream_sha256` test carried
+        // for the verify pass, restored at the one body (D-552).
+        // The bound is the literal 64 KiB chunk; a `read_to_end`
+        // simplification hands a content-sized buffer on its first
+        // read and reds this pin. Digest correctness is the
+        // one-shot oracle over the same multi-chunk fixture plus
+        // the FIPS "abc" vector.
+        let mut fixture = Vec::with_capacity(3 * 64 * 1024 + 17);
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..(3 * 64 * 1024 + 17) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            fixture.push((state >> 24) as u8);
+        }
+
+        let mut recorder = BufLenRecorder {
+            inner: &fixture[..],
+            max_buf: 0,
+        };
+        let streamed = digest_reader(&mut recorder).expect("the streaming digest computes");
+        let mut hasher = Sha256Hex::new();
+        hasher.update(&fixture);
+        assert_eq!(
+            streamed,
+            hasher.finalize_hex(),
+            "the chunked digest must equal the one-shot digest of the same bytes"
+        );
+        assert!(
+            recorder.max_buf <= 64 * 1024,
+            "the digest pass must read in chunk-sized buffers, got {}",
+            recorder.max_buf
+        );
+        assert!(recorder.max_buf > 0, "the pass must read");
+
+        let mut vector_recorder = BufLenRecorder {
+            inner: b"abc".as_slice(),
+            max_buf: 0,
+        };
+        assert_eq!(
+            digest_reader(&mut vector_recorder).expect("the vector digest computes"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            "the FIPS 180-2 'abc' vector through the digest_reader seam"
+        );
+    }
 }

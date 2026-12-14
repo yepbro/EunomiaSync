@@ -30,9 +30,15 @@
 //! this command only), and writes the copy's bytes to the chosen path
 //! through the §9.5 atomic write, verified against the record's own
 //! `size_bytes`/`sha256` columns (BKP-010's stored oracle — no new
-//! digest policy; the verify STREAMS the copy — D-551 reading 1: the
-//! pass holds one chunk, never the whole file, and the write payload
-//! is re-verified before the write). It journals nothing (an export
+//! digest policy). Both phases stream through the fs crate's seams
+//! (T-650, D-621): before the dialog the copy is measured by the
+//! non-destructive `check_copy_matches`, and after it the bytes
+//! stream into the destination through
+//! `write_target_file_streaming`, whose pre-publish gate compares
+//! the written bytes' count and digest against the same record
+//! before the replace — O(chunk) end to end, never a whole-file
+//! buffer (D-551 reading 1's recorded residue, retired). It
+//! journals nothing (an export
 //! of stored data, not a recorded action) and runs no SYS-005 gate
 //! (it writes outside every managed area and changes no sync state).
 //! The refusals: the typed `E_VALIDATION` for an unknown id;
@@ -54,7 +60,7 @@
 use std::path::{Path, PathBuf};
 
 use eunomia_core::backup_name::{backup_os_path, export_suggested_name};
-use eunomia_core::digest::Sha256Hex;
+use eunomia_fs::backup::VerifyMismatch as BackupVerifyMismatch;
 use eunomia_store::backup_records::{BackupRecord, BackupRecordStatus, get, list_for_project};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -140,14 +146,6 @@ const DEFAULT_PAGE_LIMIT: i32 = 50;
 /// over a history that only grows (DB-014: retention flips statuses,
 /// rows never delete).
 const MAX_PAGE_LIMIT: i32 = 500;
-
-/// The export's verify-pass read buffer — the sync backup path's
-/// `COPY_CHUNK_BYTES` value (64 KiB), restated module-private (the fs
-/// crate's constant is private; the page-limit pair above is the
-/// restated-constants precedent, D-287/D-551 reading 1). The hashing
-/// pass's memory is O(chunk), never O(copy) — a copy's size is
-/// unbounded.
-pub(crate) const EXPORT_CHUNK_BYTES: usize = 64 * 1024;
 
 /// The request DTO of `backups_list` (§7.10 Backups module, BKP-004):
 /// the caller-named project scope plus the optional page — the
@@ -326,18 +324,20 @@ pub(crate) async fn backup_save<R: Runtime>(
 /// write, runs for real under the tests' chosen paths).
 ///
 /// The order is the refusal order: the row is read first (unknown id,
-/// then the status), and the file work — the streamed measure, the
-/// record check, the dialog, the re-read, the second record check,
-/// the write — runs on the blocking pool (SYS-001: a run of syscalls
-/// and a dialog that parks its thread, never an async worker), one
-/// closure so the record the row named stays the one oracle for both
-/// passes. The record's columns are checked BEFORE the dialog opens
-/// and before any destination byte moves: a copy that is not the
-/// record's bytes refuses without ever asking the user where to put
-/// it, the copy's bytes are re-verified against the same record after
-/// the dialog (the two passes are not the same bytes), and a refused
-/// export never touches the destination (§9.5's staging keeps the
-/// user's pre-existing file, if any, whole).
+/// then the status), and the file work — the fs crate's
+/// non-destructive record check, the dialog, the gated open, the
+/// streaming write (whose pre-publish gate is the second record
+/// check, over the written bytes) — runs on the blocking pool
+/// (SYS-001: a run of syscalls and a dialog that parks its thread,
+/// never an async worker), one closure so the record the row named
+/// stays the one oracle for both passes. The record's columns are
+/// checked BEFORE the dialog opens and before any destination byte
+/// moves: a copy that is not the record's bytes refuses without
+/// ever asking the user where to put it, the written bytes are
+/// re-verified against the same record after the dialog (the two
+/// passes are not the same bytes), and a refused export never
+/// touches the destination (§9.5's staging keeps the user's
+/// pre-existing file, if any, whole).
 pub(crate) async fn backup_save_with<R, F>(
     app: AppHandle<R>,
     id: String,
@@ -374,22 +374,16 @@ where
     Ok(exported)
 }
 
-/// The stored copy's measured facts: the file's real length (the
-/// metadata's own reading, the sync path's) and the digest of the
-/// bytes actually streamed.
-struct StoredCopyMeasure {
-    size_bytes: u64,
-    sha256: String,
-}
-
-/// The entry-kind gate for a stored copy's open: a copy that is not a
-/// regular file (a symlinked or special entry at the stored layout
-/// path) is refused before any open, class-only — the sync path's own
-/// gate order. BOTH of the export's opens are pathname re-opens (the
-/// measure's, and the write payload's after the dialog), so both pass
-/// through this gate: a special file swapped in between the two opens
-/// is refused instead of blocking or streaming (the fs crate's
-/// `copy_file` re-gates its own second open for the same window).
+/// The entry-kind gate for the export's own open of the stored
+/// copy: a copy that is not a regular file (a symlinked or special
+/// entry at the stored layout path) is refused before the open,
+/// class-only — the sync path's own gate order. The pre-dialog
+/// check's gate lives inside the fs crate's `check_copy_matches`
+/// (T-650/D-621); this gate covers the second, post-dialog open
+/// the streaming write reads from, so a special file swapped in
+/// at the dialog instant is refused instead of blocking (the
+/// D-551 P2-1 double-open gate, narrowed to the one pathname
+/// re-open the export still performs itself).
 fn gate_regular_copy(copy_path: &Path) -> std::io::Result<()> {
     let kind = std::fs::symlink_metadata(copy_path)?;
     if !kind.is_file() {
@@ -401,51 +395,14 @@ fn gate_regular_copy(copy_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Measures the stored copy at `copy_path` by STREAMING it (D-551
-/// reading 1) — the sync backup path's `hash_source` shape: the entry
-/// kind is probed BEFORE the open (an open-for-read on an empty FIFO
-/// blocks — the D-131 host-verified fact the watch-pass audit filed),
-/// the size comes from the open file's metadata, and the digest
-/// consumes fixed [`EXPORT_CHUNK_BYTES`] chunks, so the pass's memory
-/// is O(chunk) for a copy whose size is unbounded. The fs crate's own
-/// verify entries cannot serve the export (`verify_backup_copy`
-/// removes the copy on a mismatch by contract; its streaming check is
-/// private), so the shape is spelled here — the conscious twin; the
-/// fs-side entry is the follow-up card.
-fn measure_stored_copy(copy_path: &Path) -> std::io::Result<StoredCopyMeasure> {
-    gate_regular_copy(copy_path)?;
-    let mut file = std::fs::File::open(copy_path)?;
-    let size_bytes = file.metadata()?.len();
-    Ok(StoredCopyMeasure {
-        size_bytes,
-        sha256: stream_sha256(&mut file)?,
-    })
-}
-
-/// The incremental SHA-256 of everything `reader` yields, consumed in
-/// [`EXPORT_CHUNK_BYTES`] chunks — the sync path's streaming shape.
-/// `pub(crate)` for the tests' bounded-buffer seam pin (the
-/// `recheck_and_emit` posture): the pin drives a recording reader over
-/// a multi-chunk fixture and fails if the pass ever asks for a buffer
-/// past the chunk — the read_to_end mutation.
-pub(crate) fn stream_sha256<R: std::io::Read>(reader: &mut R) -> std::io::Result<String> {
-    let mut hasher = Sha256Hex::new();
-    let mut chunk = [0u8; EXPORT_CHUNK_BYTES];
-    loop {
-        let read = reader.read(&mut chunk)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&chunk[..read]);
-    }
-    Ok(hasher.finalize_hex())
-}
-
-/// The blocking half of one export: resolve the copy, stream it
-/// through the record check, open the dialog, re-read and re-verify
-/// the payload, write. Runs only on the blocking pool (the caller's
-/// `spawn_blocking`); takes the row's facts as data so the closure is
-/// one `'static` unit.
+/// The blocking half of one export: resolve the copy, check it
+/// against the record through the fs crate's non-destructive
+/// streaming verify, open the dialog, then stream the copy into
+/// the destination through the fs crate's streaming §9.5 write
+/// (its pre-publish gate re-verifies the written bytes against
+/// the same record). Runs only on the blocking pool (the caller's
+/// `spawn_blocking`); takes the row's facts as data so the closure
+/// is one `'static` unit.
 fn export_one<R, F>(
     app: &AppHandle<R>,
     data_dir: PathBuf,
@@ -479,24 +436,33 @@ where
     let copy_path =
         backup_os_path(&data_dir, &record.backup_path).map_err(backup_name_to_app_error)?;
 
-    // BKP-010's stored oracle, measured by STREAMING the copy (D-551
-    // reading 1): the size and digest cross-check runs here, before
-    // the dialog and before the destination exists, so a copy that is
-    // not what its record claims never reaches a user-chosen path —
-    // the order the verify-mismatch test pins. The pass holds one
-    // chunk, not the copy: the buffer no longer spans the dialog. The
-    // expected side takes the stored i64 through the same widening,
-    // so a corrupt negative cell compares unequal and fails here, not
-    // in a panic. An unreadable copy — gone, kind-refused, or refused
-    // by the OS — is the source-missing refusal with the OS facts
-    // attached (§10's row: the export is refused, the record keeps
-    // its stored status; `ok` is the honest cell while §10's future
+    // BKP-010's stored oracle, measured by the fs crate's
+    // NON-DESTRUCTIVE streaming check (T-650/D-621 — the fs-side
+    // entry D-551's follow-up named, replacing this module's
+    // conscious twin): the size and digest cross-check runs here,
+    // before the dialog and before the destination exists, so a
+    // copy that is not what its record claims never reaches a
+    // user-chosen path — the order the verify-mismatch test pins.
+    // The pass holds one chunk, not the copy, and a mismatch
+    // leaves the stored copy exactly as found (the export does
+    // not clean up a copy it does not own). The expected side
+    // takes the stored i64 through the same widening, so a
+    // corrupt negative cell compares unequal and fails here, not
+    // in a panic. An unreadable copy — gone, kind-refused by the
+    // check's own entry gate, or refused by the OS — is the
+    // source-missing refusal with the OS facts attached (§10's
+    // row: the export is refused, the record keeps its stored
+    // status; `ok` is the honest cell while §10's future
     // detection owns flipping it).
-    let measured = measure_stored_copy(&copy_path)
-        .map_err(|source| source_read_refusal(&copy_path, &source, record.status))?;
     let expected_size = u64::try_from(record.size_bytes).unwrap_or(u64::MAX);
-    if measured.size_bytes != expected_size || measured.sha256 != record.sha256 {
-        return Err(export_verify_refusal(&record));
+    match eunomia_fs::backup::check_copy_matches(&copy_path, expected_size, &record.sha256) {
+        Ok(()) => {}
+        Err(BackupVerifyMismatch::Size { .. } | BackupVerifyMismatch::Digest { .. }) => {
+            return Err(export_verify_refusal(&record));
+        }
+        Err(BackupVerifyMismatch::Unreadable { source }) => {
+            return Err(source_read_refusal(&copy_path, &source, record.status));
+        }
     }
 
     // The dialog. `None` is the user's cancel — nothing was written,
@@ -520,41 +486,43 @@ where
         ));
     };
 
-    // The §9.5 write: stage beside the destination, verify the
-    // settled bytes, replace in one rename — the same pipeline the
-    // sync write uses, through the caller-named entry
-    // (`eunomia_fs::atomic::write_target_file`; D-364: the dialog's
-    // verbatim path is the authority, so the export keeps the
-    // pathname-bound parent while the sync write's twin is
-    // `eunomia_fs::atomic::write_target_file_anchored`), so the
-    // export is atomic and a refused write leaves whatever the
-    // destination held before whole (§9.5 step 7).
+    // The §9.5 write, STREAMING (T-650/D-621): the copy streams
+    // in chunks into the staging file beside the destination
+    // while its count and digest are tee'd, the settled bytes are
+    // compared with the record BEFORE the replace (the seam's
+    // pre-publish gate — BKP-010's oracle over the WRITTEN bytes),
+    // the target is replaced in one rename, and §9.5 step 6
+    // re-reads the settled destination. The caller-named entry
+    // (`eunomia_fs::atomic::write_target_file_streaming`; D-364:
+    // the dialog's verbatim path is the authority, so the export
+    // keeps the bound parent while the sync write's buffer entry
+    // is `write_target_file_anchored`), so the export is atomic
+    // and a refused write leaves whatever the destination held
+    // before whole (§9.5 step 7). No whole-copy buffer exists at
+    // any point — the D-551 residue (`std::fs::read` under the
+    // `&[u8]` entry) is gone.
     //
-    // The write payload re-reads the copy — `write_target_file`'s
-    // `&[u8]` contract, the fs crate's §9.5 authority (D-551 reading
-    // 1's recorded residue). The re-open passes the same entry-kind
-    // gate as the measure (a special file swapped in between the two
-    // opens refuses instead of blocking or streaming — the sync
-    // path's `copy_file` closes the same window). The two passes are
-    // not the same bytes, so the buffer is verified against the
-    // record BEFORE the write: BKP-010's oracle over the WRITTEN
-    // bytes — a copy corrupted (or replaced) between the measure and
-    // this read refuses here, with nothing written, exactly the
-    // verified-bytes-only posture the single-buffer flow had for free.
+    // The post-dialog open passes this module's entry-kind gate (a
+    // special file swapped in at the dialog instant refuses
+    // instead of blocking — the D-551 P2-1 gate; the seam then
+    // reads the already-open handle, so no second pathname open
+    // exists to gate). The two passes are not the same bytes: a
+    // copy corrupted (or replaced) between the check and this
+    // read refuses at the seam's pre-publish gate,
+    // `E_VERIFY_FAILED`, with the destination untouched and the
+    // staging file removed — exactly the verified-bytes-only
+    // posture the single-buffer flow had for free.
     gate_regular_copy(&copy_path)
         .map_err(|source| source_read_refusal(&copy_path, &source, record.status))?;
-    let bytes = std::fs::read(&copy_path)
+    let mut copy_file = std::fs::File::open(&copy_path)
         .map_err(|source| source_read_refusal(&copy_path, &source, record.status))?;
-    let write_sha256 = {
-        let mut hasher = Sha256Hex::new();
-        hasher.update(&bytes);
-        hasher.finalize_hex()
-    };
-    if bytes.len() as u64 != expected_size || write_sha256 != record.sha256 {
-        return Err(export_verify_refusal(&record));
-    }
-    eunomia_fs::atomic::write_target_file(&destination, &bytes)
-        .map_err(|error| atomic_write_refusal(&record.id, &destination, &error))?;
+    eunomia_fs::atomic::write_target_file_streaming(
+        &destination,
+        &mut copy_file,
+        expected_size,
+        &record.sha256,
+    )
+    .map_err(|error| atomic_write_refusal(&record.id, &destination, &error))?;
     Ok(Some(path_text.to_owned()))
 }
 
