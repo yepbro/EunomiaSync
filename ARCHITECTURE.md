@@ -1642,7 +1642,19 @@ anything else, and invokes the verifying installer only after the
 artifact buffer passes. The manifest request keeps its 30-second
 budget; the artifact has a separate 15-minute total request budget,
 injected into the install seam and proven by a short-timeout loopback
-stall test. Because the plugin's `UpdaterState` is
+stall test. Three updater residuals are accepted and recorded (D-623,
+T-628; the release form lives in `docs/release-checklist.md`): the
+plugin buffers the whole artifact before verifying it, so the
+15-minute request budget is the only bound — a tampered feed can
+exhaust process memory before the signature check, and nothing
+installs before verification; the manifest's notes/version are
+unsigned display text at check time, bounded at the `check_release`
+boundary (D-622: notes 16,384 code points truncated with the count
+named, version at the 64-code-point echo cap) but unauthenticated as
+content; and the deb path of a confirmed install may request elevation
+through `pkexec`/`sudo` inside the plugin — the SEC-012 exception the
+owner accepted on 2026-12-13 (the AppImage path never elevates).
+Because the plugin's `UpdaterState` is
 private and `UpdaterExt` panics on its absence, the `setup` hook
 manages an app-side `PluginLive` witness the command and the startup
 spawn probe first — mock-runtime harnesses genuinely run without the

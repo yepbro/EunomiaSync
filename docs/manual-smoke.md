@@ -497,7 +497,11 @@ previous installed build available for the restore step.
    confirmation renders stacked over About (the shared dialog in the
    top layer; the real-WebView half of the nested-form posture, review
    round 1 P3-4). On Linux/macOS, let the installer finish and read
-   About's state. On Windows, observe the plugin's process handoff: it
+   About's state — on the deb build the finish goes through the
+   plugin's privilege prompt (`pkexec`/`sudo`: the accepted SEC-012
+   exception, D-623), which the confirmed install completes after;
+   the AppImage build prompts for nothing. On Windows, observe the
+   plugin's process handoff: it
    launches the installer and exits, so no post-install About state
    exists in the old process.
 4. Linux/macOS: quit without applying the pending restart, relaunch, and
@@ -1123,9 +1127,11 @@ the release workflow, D-514) on Windows 10 22H2 or newer (D-26).
   The data directory is `%LOCALAPPDATA%\pro.yepbro.eunomiasync\` (§5.5).
 - Every leg: the app runs unprivileged and writes its data directory
   under the spec §5.5 identifier (`pro.yepbro.eunomiasync`);
-  SEC-012/NFR-011 speak of the app, not of apt itself — only the
-  deb's system-wide install step uses the package manager's usual
-  root (step 1), and the AppImage/dmg legs never elevate at all.
+  SEC-012/NFR-011 speak of the app process, not of the package
+  manager itself — the deb package installs use the package manager's
+  usual root: the apt step here (step 1) and, inside the app, the
+  confirmed deb update install (D-623); the AppImage/dmg legs never
+  elevate at all.
 
 **Restore.** Uninstall per leg: `sudo apt remove eunomia-sync` (the
 deb's Package field is the product name's kebab spelling;

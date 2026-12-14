@@ -5568,14 +5568,17 @@ export type UpdateCheckResult_Deserialize = {
 	current_version: string,
 	/**
 	 *  The announced version (the chip's right half), `None` when up
-	 *  to date.
+	 *  to date. Display-only network text, clamped at the check
+	 *  boundary to D-115's 64-code-point echo cap (D-622).
 	 */
 	version?: string | null,
 	/**
 	 *  The release notes / changelog from the manifest (REL-002:
 	 *  "Release notes come from `CHANGELOG.md` and are shown in the
 	 *  update dialog") — the change list. `None` when no update is
-	 *  available or the manifest carried no `notes`.
+	 *  available or the manifest carried no `notes`. Unsigned display
+	 *  text, clamped at the check boundary to 16,384 code points with
+	 *  the trimmed count named (D-622).
 	 */
 	notes?: string | null,
 };
@@ -5615,14 +5618,17 @@ export type UpdateCheckResult_Serialize = {
 	current_version: string,
 	/**
 	 *  The announced version (the chip's right half), `None` when up
-	 *  to date.
+	 *  to date. Display-only network text, clamped at the check
+	 *  boundary to D-115's 64-code-point echo cap (D-622).
 	 */
 	version: string | null,
 	/**
 	 *  The release notes / changelog from the manifest (REL-002:
 	 *  "Release notes come from `CHANGELOG.md` and are shown in the
 	 *  update dialog") — the change list. `None` when no update is
-	 *  available or the manifest carried no `notes`.
+	 *  available or the manifest carried no `notes`. Unsigned display
+	 *  text, clamped at the check boundary to 16,384 code points with
+	 *  the trimmed count named (D-622).
 	 */
 	notes: string | null,
 };

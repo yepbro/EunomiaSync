@@ -99972,3 +99972,176 @@ Both are doc-only — no behavior changes, so no unit pin can
 redden; their falsifiability rides this record (the D-537
 precedent). Review phase complete (two rounds, two models); the
 full check chain re-ran green after these fixes.
+
+### D-622 — T-628 reading: the update-check notes/version clamp — dedicated code-point caps, truncate-with-marker, one boundary in `check_release` — 2026-12-13
+
+Problem (T-628 card fact 2, audit 2026-12-10 part-4 P3): the manifest's
+`notes` (and `version`) are unsigned network text with no size bound, and
+they ride straight to the UI. Verified at HEAD `96f092f`:
+`src-tauri/src/updater.rs:593-612` (`check_release`) copies
+`update.version` and `update.body` verbatim into the specta wire type
+`UpdateCheckResult`, which the About update card renders
+(`src/components/about/AboutUpdateCard.vue:221-222` splits `notes` into
+lines). No signature verification happens at check time (the app's own
+recorded ordering, `updater.rs:583-588`; the plugin verifies only in
+`download`/`install`). In the installed plugin sources
+(tauri-plugin-updater 2.14.1, `updater.rs:729,733`) `version` is the
+`Display` of a parsed semver `Version` — the parse constrains the format
+but not the length of prerelease/build identifiers — while `body` is
+`release.notes` carried through unbounded. Four readings had to be
+settled before code (rule 1), reusing the house clamp form of D-115
+(`bounded_echo`, 64 code points plus the `(+N more code points)` marker,
+`src-tauri/src/app_support.rs:221-230`; re-cited by D-208) and D-553
+(`bounded_param`, 1024 code points, same marker,
+`app_support.rs:268-292`):
+
+1. **The notes cap: a dedicated 16,384 code points.** Reusing D-553's
+   1024 was rejected on evidence: `CHANGELOG.md` at this HEAD is 1,845
+   characters in total with its largest section at 1,459 — a 1024 cap
+   would truncate legitimate release notes today. Reusing the 262,144
+   stored-text limit (D-189's field-validation bound) was rejected: it
+   bounds stored user content, not a display payload. 16,384 is 16× the
+   D-553 cap and more than 11× the largest changelog section at HEAD —
+   any realistic single-release notes section rides whole, while the
+   IPC/UI text is bounded to ≤ 16,384 code points (≤ 64 KiB UTF-8)
+   plus the marker whatever the feed sends.
+2. **The version cap: D-115's 64 code points, via the existing
+   `bounded_echo`.** A canonical semver `Display` from a real version is
+   far below 64 code points; the field is display-only (the install
+   half re-checks the feed and never trusts this string), so the echo
+   cap fits it exactly and needs no new spelling.
+3. **The failure form: truncate with the count marker, never refuse.**
+   The alternatives were refusing the whole check
+   (`E_UPDATE_FAILED`) on oversized display text, or truncating
+   silently. Refusing would let a tampered or merely verbose feed
+   suppress the update notification entirely — strictly worse than a
+   bounded display, since the install decision never trusts these
+   fields (confirmed install re-checks the feed and the plugin verifies
+   the artifact signature before installing). Silent truncation would
+   hide the cut. The D-115/D-553 form — first N code points plus
+   `(+N more code points)`, the exact remaining count — keeps the cut
+   visible and countable, and the tests pin the count as an independent
+   literal.
+4. **The boundary: the one construction site in `check_release`.**
+   Both the on-demand check and the startup check publish the
+   `UpdateCheckResult` this function builds (the startup verdict is
+   then re-read through `update_startup_status`), so clamping there
+   bounds every UI surface at once. `current_version` is the local
+   `package_info().version` — trusted local data, not network text —
+   and stays unclamped. The TypeScript mock layer is a test fixture,
+   not a network boundary, and is untouched. The count-then-take shape
+   is linear in the input length (rule 6), the same complexity the
+   house helpers already state.
+
+Testing contract (landed with the code): loopback-feed tests in
+`updater_tests.rs` whose manifests carry oversized notes (with a
+multibyte tail, so a byte-based cut reddens too) and an oversized
+version, asserting the exact capped strings as spec literals;
+mutation-checked by bypassing the clamp at the boundary — the two
+over-cap tests must go red (the at-cap test is the off-by-one
+control: it passes before and after, by design).
+
+Verification: red first (both clamp tests failed against the
+unclamped boundary), then green after the clamp landed; the mutation
+(both clamp calls bypassed at the construction site) reddened both
+tests again and was reverted. Full chain green: `cargo fmt --check`,
+clippy `-D warnings`, nextest 2487/2487 (the at-cap whole-notes test
+among them), doc-tests, `cargo deny check`, `pnpm run format:check`.
+The specta field-doc change regenerated `src/bindings.ts` (first
+`export_bindings_are_up_to_date` run red by design, second green).
+
+### D-623 — T-628: the three updater residuals accepted and recorded, and SEC-012 ruled for the deb path (owner ruling 2026-12-13) — 2026-12-13
+
+Problem (T-628 card facts 1 and 3, audit 2026-12-10 part-4 P3): three
+updater facts had no DECISIONS.md cover, and the spec's SEC-012 wording
+overclaimed against one of them. Verified at HEAD `96f092f` against the
+installed tauri-plugin-updater 2.14.1 sources:
+
+1. **The artifact is buffered whole before verification.** Plugin
+   `download()` (`updater.rs:819-907`) extends one `Vec` with every
+   chunk and calls `verify` only on the fully assembled buffer. The
+   app's only bound is time: `ARTIFACT_TIMEOUT` is 15 minutes
+   (`src-tauri/src/updater.rs:551`, injected at `:656-663`). A tampered
+   or hostile feed endpoint can therefore exhaust process memory within
+   the budget — fast, before any signature check; slow, by duration —
+   and no app-side cap exists, because the plugin owns the download
+   (replacing it would be a dependency decision, out of this card).
+   Accepted residual: the feed is the fixed HTTPS GitHub Releases URL,
+   the artifact-install exposure needs a confirmed install (the
+   check-time manifest read below does not), and the impact is bounded
+   to this process's memory and time — nothing executes before the
+   signature verifies. The same whole-buffer shape also bounds the
+   check-time manifest read (the plugin's `check` reads the response
+   whole, bounded only by the 30-second request budget) — reachable
+   without confirmation, since the startup gate defaults on; D-622's
+   clamp bounds only the copy leaving `check_release` (round-1 P2-2).
+2. **Notes/version are unsigned display text.** Fact 2 of the card,
+   covered by the clamp reading D-622: the size is now bounded at the
+   boundary, but the content stays unauthenticated until install-time
+   verification of the artifact. Accepted residual, stated in the
+   release docs: notes are display text, never instructions the app
+   acts on.
+3. **The deb install path requests elevation; AppImage does not.**
+   Plugin `install_deb` routes through
+   `try_install_with_privileges` (`updater.rs:1329-1338,1375-1412`):
+   `pkexec dpkg -i`, then a graphical-password `sudo`, then terminal
+   `sudo`. The AppImage arm (`install_appimage`, same file) rewrites
+   the user's own executable file and needs no privilege. SEC-012
+   (`docs/spec.md:913`) and NFR-011 (`docs/spec.md:861`) said flatly
+   that the app "does not ask for elevation", which the deb path
+   falsifies. **Owner ruling (2026-12-13): SEC-012 for deb is accepted
+   as a residual** — the deb path of a user-confirmed update install
+   may request elevation through the system privilege tools; behavior
+   does not change. The correction is wording only: SEC-012/NFR-011 now
+   scope the no-elevation claim to the app process (startup, running,
+   ordinary use) and name the single exception — the confirmed deb
+   update install, which elevates via `pkexec`/`sudo` to install a
+   system package the user explicitly confirmed. This supersedes
+   D-170's platform-wide no-elevation absolute for the deb arm (and
+   its NFR-011 clause). The manual smoke file's item 17 now names
+   both root steps — the apt step and the confirmed deb update
+   install (its earlier "only step 1" wording was corrected at the
+   round-1 review, P2-1). The Windows manifest pin (`asInvoker`,
+   D-026) is untouched: it governs the app process, which is what
+   SEC-012 still claims.
+
+Recorded in the release docs in the same change (`docs/release-checklist.md`
+carries facts 1–3 as accepted residuals; `docs/spec.md` carries the
+corrected SEC-012/NFR-011; `ARCHITECTURE.md`'s updater section and the
+`updater.rs` module doc state the same three facts where an implementer
+will meet them).
+
+Verification: the full check chain green in the landing commit (fmt,
+clippy, nextest 2487/2487, doc-tests, deny, format:check); no code
+behavior changed for fact 3 — the deb elevation path is the plugin's,
+unchanged — and fact 1's buffering is the plugin's `download()`,
+unchanged; only fact 2's size bound is new code (D-622).
+
+Review round 1 (opencode-go/deepseek-v4.1-flash, verdict
+approve-with-fixes, no P0/P1; test audit pass): P2-1 — the manual
+smoke item-17 closing line still said only the apt step uses root,
+and this entry certified it as needing no change; both fixed (the
+smoke file now names the confirmed deb update install as the second
+root step). P2-2 — the residual map omitted the check-time manifest
+read (whole-buffer inside the plugin's `check`, 30-second budget, no
+confirmation needed); stated in fact 1 above and in the release
+checklist. P3-1 — "~16 KiB" conflated code points with bytes
+(≤ 64 KiB UTF-8); corrected. P3-2 — "each test must go red" was false
+for the at-cap control; corrected to the two over-cap tests. P3-3 —
+the truncate-with-marker device had three copies; consolidated into
+`app_support::clamp_code_points` (one marker spelling; `bounded_echo`,
+`bounded_param`, `bounded_notes` are thin caps over it), pinned by
+the existing clamp tests. P3-4 — spec §7.10's updater paragraph now
+states the clamp bounds. P3-5 — manual-smoke item 8 now names the
+deb privilege prompt in step 3. P3-6 — D-170 named as superseded for
+the deb arm. All fixes verified against the code and applied in the
+same commit.
+
+Review round 2 (opencode-go/hy4-flash, verdict approve-with-fixes, no
+P0/P1/P3; test audit pass): P2-1 — the acceptance sentence in fact 1
+and in the release checklist said "the path/exposure needs a confirmed
+install" right after noting the check-time manifest read needs none,
+reintroducing the overclaim by ordering. Fixed by scoping the phrase
+to the artifact-install path at both sites (the check-time read
+explicitly does not need confirmation). Verified by grep; the review
+phase is complete after this fix (no third round).

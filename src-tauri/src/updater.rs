@@ -71,6 +71,19 @@
 //! `update_install` makes confirmation an explicit command outcome,
 //! gates the operation on `sync_running`, re-checks the stable feed,
 //! and runs `Update::download`/`install` only after confirmation.
+//!
+//! Accepted updater residuals (D-623, T-628): (1) the plugin buffers
+//! the whole artifact in memory before verifying it — the app's only
+//! bound is the 15-minute request budget ([`ARTIFACT_TIMEOUT`]), so a
+//! tampered feed can exhaust memory before the signature check runs;
+//! nothing installs before verification. (2) The manifest's notes and
+//! version are unsigned display text at check time —
+//! [`check_release`] bounds their size (D-622), but the content stays
+//! unauthenticated until the artifact signature verifies at install.
+//! (3) The deb path of a confirmed install may request elevation
+//! (`pkexec`/`sudo` inside the plugin, to install a system package) —
+//! the SEC-012 exception the owner accepted on 2026-12-13; the
+//! AppImage path needs no privilege.
 
 /// The app's single update channel (REL-004: "There is one update
 /// channel (stable)").
@@ -134,7 +147,7 @@ use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 use eunomia_store::settings::{self, SettingKey};
 
-use crate::app_support::{managed_db, reject_during_sync};
+use crate::app_support::{bounded_echo, clamp_code_points, managed_db, reject_during_sync};
 use crate::db::join_failure_to_app_error;
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::logging;
@@ -169,12 +182,15 @@ pub(crate) struct UpdateCheckResult {
     /// up-to-date line).
     pub(crate) current_version: String,
     /// The announced version (the chip's right half), `None` when up
-    /// to date.
+    /// to date. Display-only network text, clamped at the check
+    /// boundary to D-115's 64-code-point echo cap (D-622).
     pub(crate) version: Option<String>,
     /// The release notes / changelog from the manifest (REL-002:
     /// "Release notes come from `CHANGELOG.md` and are shown in the
     /// update dialog") — the change list. `None` when no update is
-    /// available or the manifest carried no `notes`.
+    /// available or the manifest carried no `notes`. Unsigned display
+    /// text, clamped at the check boundary to 16,384 code points with
+    /// the trimmed count named (D-622).
     pub(crate) notes: Option<String>,
 }
 
@@ -569,6 +585,23 @@ pub(crate) fn live_updater<R: Runtime>(app: &AppHandle<R>) -> Result<Updater, Ap
         .map_err(|error| updater_error_to_app_error(&error))
 }
 
+/// The release-notes cap at the check boundary (D-622): 16,384 code
+/// points — 16× D-553's 1024-code-point builder clamp and more than
+/// 11× the largest `CHANGELOG.md` section at the ruling's HEAD, so any
+/// realistic single-release notes ride whole while the IPC/UI text is
+/// bounded whatever the feed sends.
+const NOTES_MAX_CODE_POINTS: usize = 16_384;
+
+/// Bounds manifest notes to [`NOTES_MAX_CODE_POINTS`] code points, the
+/// D-115 device at this cap: the first N code points plus the exact
+/// count of the rest (`(+N more code points)`), so the cut is visible
+/// in the UI rather than silent. Linear in the input length (one
+/// count, one take) — the same stated complexity as the house echo
+/// helpers (D-622).
+fn bounded_notes(notes: &str) -> String {
+    clamp_code_points(notes, NOTES_MAX_CODE_POINTS)
+}
+
 /// The check itself, over ONE already-built [`Updater`] — the seam
 /// the substituted-endpoint tests drive (the plugin's public
 /// `UpdaterBuilder::endpoints` override, 2.14.1 `updater.rs`:
@@ -590,6 +623,15 @@ pub(crate) fn live_updater<R: Runtime>(app: &AppHandle<R>) -> Result<Updater, Ap
 /// The current version in the answer comes from the app handle — the
 /// same `package_info().version` the plugin's comparator read, so the
 /// answer's left chip and the verdict agree by construction.
+///
+/// The announced version and notes are unsigned network text, so both
+/// are clamped here, at the one construction site feeding the
+/// on-demand answer, the startup verdict and `update_startup_status`
+/// (D-622): the version at D-115's 64-code-point echo cap
+/// ([`bounded_echo`]), the notes at [`NOTES_MAX_CODE_POINTS`] with the
+/// trimmed count named. The clamp truncates, never refuses — an
+/// oversized display text must not suppress the update notification,
+/// and the install half re-checks the feed regardless.
 pub(crate) async fn check_release<R: Runtime>(
     app: &AppHandle<R>,
     updater: &Updater,
@@ -598,8 +640,8 @@ pub(crate) async fn check_release<R: Runtime>(
         Ok(Some(update)) => Ok(UpdateCheckResult {
             available: true,
             current_version: app.package_info().version.to_string(),
-            version: Some(update.version),
-            notes: update.body,
+            version: Some(bounded_echo(&update.version)),
+            notes: update.body.as_deref().map(bounded_notes),
         }),
         Ok(None) => Ok(UpdateCheckResult {
             available: false,

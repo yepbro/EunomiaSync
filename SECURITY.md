@@ -37,3 +37,7 @@ We ask that you give us a reasonable amount of time to address the issue before 
 ## Update Signing Keys
 
 Update artifacts are signed with a minisign keypair. The operational procedure for this key — generation, the CI secrets that carry the private key and its password, rotation, and backup — lives in [docs/release-keys.md](docs/release-keys.md).
+
+## Updater Residuals
+
+Three updater facts are accepted residuals, recorded in [docs/release-checklist.md](docs/release-checklist.md) and DECISIONS.md (D-622/D-623): the signed artifact is fully buffered in memory before its signature is verified (the only bound is the 15-minute request budget — nothing installs before verification); the release notes and version shown before installation are unsigned, size-bounded display text (the signature gates the artifact, not the text); and the `.deb` update path may prompt for elevation (`pkexec`/`sudo`) to install a system package after the user confirms the update, while the AppImage path never elevates (the SEC-012 exception, spec §13).

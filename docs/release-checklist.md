@@ -326,6 +326,47 @@ optional rehearsal are pre-tag work.
       fixture-backed half is `docs/manual-smoke.md` item 8; this item uses
       the published release.
 
+## Accepted updater residuals (T-628, D-622/D-623)
+
+These three updater facts are accepted residuals, recorded here so a
+release is never shipped on the assumption that they hold differently.
+None of them blocks the gate; each states what is true instead.
+
+- **The artifact is buffered whole before it is verified.** The
+  updater plugin accumulates the entire downloaded artifact in memory
+  and runs minisign verification only on the assembled buffer. The
+  app's only bound is time — the 15-minute total request budget; there
+  is no size cap, and none can be imposed app-side while the plugin
+  owns the download. A tampered or hostile feed endpoint could
+  therefore exhaust the app process's memory within that budget,
+  before any signature check. The same whole-buffer read applies at
+  check time: the plugin reads the manifest response whole inside its
+  `check`, bounded only by the 30-second request budget, and that path
+  needs no confirmation (the startup gate defaults on) — the notes
+  clamp (D-622) bounds only the copy that leaves `check_release`.
+  Accepted: the feed is the fixed HTTPS
+  GitHub Releases URL; the artifact-install path needs a
+  user-confirmed install (the check-time manifest read above does
+  not); the impact is bounded to this process's memory and time, and
+  nothing is installed before the signature verifies. Closing it means replacing
+  the plugin's download path — a separate dependency decision.
+- **Manifest notes and version are unsigned display text.** No
+  signature verification happens at check time (the artifact signature
+  is verified at download/install); the announced version and the
+  release notes shown in About are network text the feed controls.
+  Their size is bounded at the check boundary (D-622): notes are
+  truncated at 16,384 code points with the trimmed count named, and
+  the version at the 64-code-point echo cap. The content itself stays
+  unauthenticated display text — the app never acts on it; the install
+  decision rests on signature verification.
+- **The deb update install may request elevation (SEC-012 exception,
+  owner ruling 2026-12-13, D-623).** Installing a system `.deb`
+  package needs root, so the plugin's deb path prompts through
+  `pkexec` (or a graphical/terminal `sudo`) to run `dpkg -i` — only
+  after the user confirms the update. The AppImage path rewrites the
+  user's own executable file and never elevates. SEC-012/NFR-011 scope
+  the no-elevation claim to the app process accordingly.
+
 ## Owner procedure and sign-off
 
 The procedure itself is `CONTRIBUTING.md` → "Making a release"; this is

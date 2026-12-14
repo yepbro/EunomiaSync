@@ -220,12 +220,23 @@ where
 /// spelling stays as the older, short-id form).
 pub(crate) fn bounded_echo(value: &str) -> String {
     const ECHO_CODE_POINTS: usize = 64;
+    clamp_code_points(value, ECHO_CODE_POINTS)
+}
+
+/// The one code-point clamp device (D-622, consolidated at the T-628
+/// round-1 review): the first `cap` code points plus the exact count
+/// of the rest (`(+N more code points)`), so the cut is always named,
+/// never silent. `bounded_echo` (64), `bounded_param` (1024) and the
+/// updater's notes bound (16,384, D-622) are thin spellings of this
+/// one shape at their own caps — the marker text lives here only.
+/// Linear in the input length (one count, one take).
+pub(crate) fn clamp_code_points(value: &str, cap: usize) -> String {
     let total = value.chars().count();
-    if total <= ECHO_CODE_POINTS {
+    if total <= cap {
         value.to_owned()
     } else {
-        let bounded: String = value.chars().take(ECHO_CODE_POINTS).collect();
-        format!("{bounded} (+{} more code points)", total - ECHO_CODE_POINTS)
+        let bounded: String = value.chars().take(cap).collect();
+        format!("{bounded} (+{} more code points)", total - cap)
     }
 }
 
@@ -279,16 +290,7 @@ const PARAM_ECHO_CODE_POINTS: usize = 1024;
 /// since T-591: the store-error seam's settings-write and query-bound
 /// arms share the builder-level bound (the same clamp, one spelling).
 pub(crate) fn bounded_param(value: &str) -> String {
-    let total = value.chars().count();
-    if total <= PARAM_ECHO_CODE_POINTS {
-        value.to_owned()
-    } else {
-        let bounded: String = value.chars().take(PARAM_ECHO_CODE_POINTS).collect();
-        format!(
-            "{bounded} (+{} more code points)",
-            total - PARAM_ECHO_CODE_POINTS
-        )
-    }
+    clamp_code_points(value, PARAM_ECHO_CODE_POINTS)
 }
 
 /// Converts an [`ErrorCode`] into the store's validating §10

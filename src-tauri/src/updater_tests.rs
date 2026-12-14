@@ -818,6 +818,98 @@ fn the_check_answers_the_version_and_changelog_from_the_manifest() {
     assert_eq!(feed.hits(), 1, "exactly one request reached the feed");
 }
 
+/// A dynamic-format check manifest with caller-chosen version and
+/// notes (the same shape as [`NEWER_MANIFEST`], built through serde so
+/// oversized fixtures need no hand-escaped JSON). The signature value
+/// is inert filler: no verification happens at check time.
+fn check_manifest(version: &str, notes: &str) -> String {
+    serde_json::json!({
+        "version": version,
+        "notes": notes,
+        "pub_date": "2026-11-27T10:00:00Z",
+        "url": "http://127.0.0.1/artifact",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IGZpbGxlciAoY2hlY2stdGltZSBvbmx5LCBULTEzNSBvd25zIHZlcmlmaWNhdGlvbikK",
+    })
+    .to_string()
+}
+
+#[test]
+fn the_check_clamps_oversized_notes_to_the_release_notes_cap() {
+    // T-628/D-622: the manifest's notes are unsigned network text with
+    // no feed-side size (no verification happens at check time), so the
+    // check boundary bounds them at 16,384 code points — the first
+    // 16,384 code points plus the exact count of the rest, the D-115
+    // device. The fixture is oversized AND multibyte AND large: a
+    // byte-based cut, a silently dropped tail, or a refused check each
+    // redden a different assertion below (100,000 code points in,
+    // 100,000 − 16,384 = 83,616 reported trimmed).
+    let (_temp, app) = check_app();
+    let manifest = check_manifest("999.0.0", &"é".repeat(100_000));
+    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(manifest)]);
+
+    let updater = substituted_updater(&app, &feed.endpoint());
+    let answer = tauri::async_runtime::block_on(check_release(app.handle(), &updater))
+        .expect("an oversized-notes manifest is still a successful check");
+
+    assert!(answer.available, "the newer manifest must be an update");
+    let expected = format!("{} (+83616 more code points)", "é".repeat(16_384));
+    assert_eq!(
+        answer.notes.as_deref(),
+        Some(expected.as_str()),
+        "oversized notes must be clamped at the cap with the trimmed \
+         count named, never passed through whole and never refused"
+    );
+    assert_eq!(feed.hits(), 1, "exactly one request reached the feed");
+}
+
+#[test]
+fn the_check_passes_notes_at_the_cap_whole() {
+    // The cap is a bound, not a cut: notes of exactly 16,384 code
+    // points ride whole and unmarked (D-622's off-by-one arm) — a
+    // clamp that fires at-cap would corrupt a legitimate boundary-size
+    // changelog section.
+    let (_temp, app) = check_app();
+    let notes = "a".repeat(16_384);
+    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(check_manifest(
+        "999.0.0", &notes,
+    ))]);
+
+    let updater = substituted_updater(&app, &feed.endpoint());
+    let answer = tauri::async_runtime::block_on(check_release(app.handle(), &updater))
+        .expect("the check over a serving endpoint must succeed");
+
+    assert_eq!(
+        answer.notes.as_deref(),
+        Some(notes.as_str()),
+        "notes at exactly the cap must ride whole"
+    );
+}
+
+#[test]
+fn the_check_clamps_an_oversized_version_to_the_echo_cap() {
+    // T-628/D-622: the announced version is display-only network text
+    // too — the plugin parses it as semver, but a prerelease identifier
+    // can pad it arbitrarily (here "999.0.0-" plus 100 'a's = 108 code
+    // points). The boundary applies D-115's 64-code-point echo cap:
+    // the first 64 code points (the 8 of "999.0.0-" plus 56 'a's) plus
+    // " (+44 more code points)" (108 − 64).
+    let (_temp, app) = check_app();
+    let version = format!("999.0.0-{}", "a".repeat(100));
+    let feed = LoopbackFeed::serving(vec![FeedResponse::Manifest(check_manifest(&version, "x"))]);
+
+    let updater = substituted_updater(&app, &feed.endpoint());
+    let answer = tauri::async_runtime::block_on(check_release(app.handle(), &updater))
+        .expect("an oversized-version manifest is still a successful check");
+
+    let expected = format!("999.0.0-{} (+44 more code points)", "a".repeat(56));
+    assert_eq!(
+        answer.version.as_deref(),
+        Some(expected.as_str()),
+        "an oversized version must be clamped at the echo cap with the \
+         trimmed count named"
+    );
+}
+
 #[test]
 fn the_check_answers_up_to_date_when_the_manifest_version_is_not_newer() {
     // The card's second arm: "none". A manifest whose version is not
