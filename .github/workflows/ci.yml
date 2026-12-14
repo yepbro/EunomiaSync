@@ -203,14 +203,17 @@ jobs:
       - name: Install frontend dependencies
         if: runner.os == 'Linux'
         run: pnpm install --frozen-lockfile
-      # webview2-com-sys copies WebView2Loader.dll only into ITS OWN
-      # build out-dir, while test binaries get a static import of the
-      # DLL by name and run from other crates' out-dirs — the loader
-      # then finds some foreign copy on the runner and dies with
-      # STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139). Staging our own DLL
-      # next to every test exe (exe dir is first in the search order)
-      # makes resolution deterministic. The --no-run pre-build lets the
-      # staging step see the DLL before any test binary executes.
+      # WebView2Loader.dll staging is a hedge, not the load gate
+      # (D-613): webview2-com-sys 0.39.1 links WebView2LoaderStatic
+      # (kind = static) on the msvc target, and run 49181960117's own
+      # import dump lists no WebView2Loader.dll — the 0xc0000139 the
+      # Windows legs hit is the v6-manifest mechanism below (T-241),
+      # not a DLL resolution. The copies stay as a hedge: the same
+      # crate's not-msvc cfg links the DLL by name, and a future
+      # upstream change could reintroduce a dynamic load — with the
+      # exe dir first in the loader's search order, the staged copy
+      # keeps resolution deterministic. The --no-run pre-build lets
+      # the staging step see the DLL before any test binary executes.
       # The Common-Controls v6 manifest for the Windows test binaries
       # (T-241). tauri-build's RC embed rides embed-resource's
       # `cargo:rustc-link-arg-bins`, which reaches only [[bin]] targets —
@@ -292,10 +295,26 @@ jobs:
       # above: a step-level env cannot be OS-scoped inside the
       # matrix and would un-capture the whole workspace suite's
       # stdout on every leg (D-336's log-flood history), while this
-      # step costs one extra run of a single deterministic test —
-      # the set-L generation dominates, ~40 s on the runners — and
-      # reuses the test binary the Windows DLL-staging prerequisite
-      # above already built and staged. The step gates normally (no
+      # step costs one extra compile-and-run of a single
+      # deterministic test — the set-L generation dominates the
+      # run, ~40 s on the runners; the compile is ~1m20s (run
+      # 49181960117 measured 26 crates). The rerun CANNOT reuse the
+      # exe the DLL-staging prerequisite above built and served
+      # (D-613): -p eunomia-sync --lib selects this package alone,
+      # so the shared dependencies resolve without the --workspace
+      # feature unification — cargo compiles them as fresh units
+      # (the flip back to --workspace rebuilds nothing: distinct
+      # unit sets, not invalidation) and links the lib test exe at
+      # a fresh hash in a location that did not exist when the
+      # staging step ran, where no WebView2Loader.dll and no
+      # external v6 manifest sit — a manifest-less lib harness dies
+      # at load with 0xc0000139 (the T-241 mechanism;
+      # WebView2Loader.dll is not even a static import, the v6
+      # manifest is the gate). So the step compiles first
+      # (--no-run), re-stages the DLL and the manifest beside the
+      # exe(s) cargo just linked — the staging step's own sources,
+      # globs and loud-if-empty posture, both build-dir layouts —
+      # and only then runs. The step gates normally (no
       # continue-on-error): it runs the same deterministic test the
       # suite step already ran, so a red here is the same class of
       # red, not a new gate. GitHub's bash shell runs with -e and
@@ -308,6 +327,35 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
+          cargo test -p eunomia-sync --lib startup_on_set_l_fits_the_ci_budget_bound --no-run
+          # D-613: the --no-run above links the exe at the hash the -p
+          # selection resolves — the earlier staging step served only
+          # the --workspace build's exe. Stage the loader kit beside
+          # it the same way the staging step does: the x64
+          # WebView2Loader.dll from webview2-com-sys's out-dir and
+          # the external v6 manifest, both build-dir layouts (out\
+          # for cargo 1.100+, deps\ for the pre-1.100 layout — the
+          # staging step's own coverage), loud when either glob
+          # comes up empty.
+          shopt -s nullglob
+          dlls=(target/debug/build/webview2-com-sys/*/out/x64/WebView2Loader.dll)
+          exes=(
+            target/debug/build/eunomia-sync/*/out/eunomia_sync_lib-*.exe
+            target/debug/deps/eunomia_sync_lib-*.exe
+          )
+          shopt -u nullglob
+          if [ "${#dlls[@]}" -eq 0 ]; then
+            echo "no x64 WebView2Loader.dll under the webview2-com-sys out-dirs — did cargo's build-dir layout change?" >&2
+            exit 1
+          fi
+          if [ "${#exes[@]}" -eq 0 ]; then
+            echo "no eunomia-sync lib test exe found to stage the loader kit beside — did cargo's build-dir layout change?" >&2
+            exit 1
+          fi
+          for exe in "${exes[@]}"; do
+            cp -f "${dlls[0]}" "$(dirname "${exe}")/WebView2Loader.dll"
+            cp -f src-tauri/windows/app.manifest "${exe}.manifest"
+          done
           cargo test -p eunomia-sync --lib startup_on_set_l_fits_the_ci_budget_bound -- --nocapture \
             2>&1 | tee startup-nocapture.log
           grep -F "the set-L startup sequence took" startup-nocapture.log
@@ -406,7 +454,12 @@ jobs:
               matches = glob.glob(pattern)
               if not matches:
                   sys.exit('no file matches ' + pattern + ' - did cargo build-dir layout change?')
-              return matches[0]
+              # Several hashes of the same exe coexist once a filtered
+              # rerun relinks it beside the suite's build (D-613), and
+              # matches[0] then inspects an arbitrary one — in run
+              # 49181960117 it was the STAGED exe, not the failing one.
+              # Newest mtime = the exe the failing step just linked.
+              return max(matches, key=os.path.getmtime)
           lib_exe = one(r'target\debug\build\eunomia-sync\*\out\eunomia_sync_lib-*.exe')
           store_exe = one(r'target\debug\build\eunomia-store\*\out\settings-*.exe')
           lib, store = imports(lib_exe), imports(store_exe)

@@ -98570,3 +98570,111 @@ cross-target check (`rustup target add x86_64-pc-windows-msvc` +
 `cargo check -p <crate> --tests --target …`) to its verification — no
 host test can catch a cfg mismatch on another target. A follow-up card
 (INBOX) proposes adding the check to the refactor checklist.
+
+### D-613 — CI 49181960117: T-679's --nocapture rerun is a different cargo selection that relinks the lib test exe where nothing is staged — the step now compiles first and stages the loader kit beside the exe it links — 2026-12-13
+
+Problem: run 49181960117 (push cc79cde..ecbbfb2) — every job green
+except test-matrix (windows-latest)'s new step «Startup budget
+observability (Windows, --nocapture)» (T-679's step, landed d2e22e1).
+The compile succeeded and the test binary then died at START: exit
+code 0xc0000139 (STATUS_ENTRYPOINT_NOT_FOUND) on
+`target\debug\build\eunomia-sync\bf5c24cf105b98fe\out\eunomia_sync_lib-bf5c24cf105b98fe.exe`
+— a hash no earlier step had ever linked (the --no-run prerequisite
+built 8c4092f198e0c10c).
+
+Diagnosis (rule 2, first-hand): the job log carries the whole
+sequence. The prerequisite (`cargo test --workspace --no-run`) linked
+the lib test exe at 8c4092f…; the staging step served
+WebView2Loader.dll beside every `out\` exe and the external v6
+manifest beside 3 eunomia-sync exes; «Rust tests» ran the 8c4092f…
+exe green (`startup_on_set_l_fits_the_ci_budget_bound … ok`). The
+T-679 step then invoked `cargo test -p eunomia-sync --lib <filter>` —
+a DIFFERENT selection: `-p` resolves the shared dependencies without
+the `--workspace` feature unification, those units have never been
+built, and cargo compiles them fresh (26 crates — getrandom, sha2,
+uuid, tempfile, eunomia-fs, eunomia-store, the tauri stack,
+eunomia-sync, tauri-specta…; 1m19s), linking the lib test exe at a
+NEW hash in a NEW out-dir that did not exist when the staging step
+ran — beside it neither the DLL nor the external v6 manifest. A
+manifest-less lib harness binds comctl32 5.82 and dies at load on
+tao/tauri's static TaskDialogIndirect import — T-241's mechanism;
+this run's diagnostics print TaskDialogIndirect among the staged
+exe's comctl32 imports, and WebView2Loader.dll is no static import
+at all, so PATH-based delivery could never have fixed the load. Two
+traps worth recording: the diagnostics' «EMBEDDED MANIFEST PRESENT:
+True» on the staged exe is a byte-search false positive —
+config_tests.rs:212 `include_str!`s app.manifest into the test
+binary, so the manifest text rides in .rdata (the loader honors no
+embedded manifest for that exe, only the external file — build.rs
+documents the T-241 link-arg reality); and the flip is asymmetric —
+rebuilding `--workspace` afterwards compiles NOTHING (its units
+stayed cached), proving the two selections build DISTINCT unit sets
+rather than invalidating each other. Locally reproduced on Linux
+(cargo 1.99.1, deps\ layout): `--workspace --no-run` →
+eunomia_sync_lib-976c44494645a820; `-p --no-run` → the same
+26-crate rebuild → eunomia_sync_lib-94e35fcc3f76957f; back to
+`--workspace` → 0 compiles.
+
+Solution (service commit on the CI-fix chain, no task consumed): the
+step now (1) compiles with `--no-run` — the exe at the hash the `-p`
+selection resolves now exists; (2) stages the loader kit beside it
+the same way the staging step does (the x64 DLL from
+webview2-com-sys's out-dir, the external v6 manifest from
+src-tauri/windows/app.manifest), over both build-dir layouts
+(`build\<pkg>\<hash>\out\` for cargo 1.100+, `deps\` for pre-1.100 —
+the staging step's own dual coverage), loud when a glob comes up
+empty; (3) runs the test with `--nocapture`. The grep guard, the tee
+and the step's gating are untouched. The DLL half is a hedge, not
+the load gate: webview2-com-sys 0.39.1 links WebView2LoaderStatic
+(kind = static) on the msvc target — run 49181960117's import dump
+lists no WebView2Loader.dll (the run-1 review caught the staging
+step's old comment claiming a static DLL import; ci.yml now states
+the measured fact, and the diagnostics' `one()` now picks the
+NEWEST matching exe — matches[0] inspected the staged exe, not the
+failing one). Rejected shapes: PATH delivery (the DLL search order
+includes PATH, but the v6 manifest is an activation-context lookup
+beside the EXE — PATH cannot deliver it, and the DLL is not the
+load gate anyway); running the served exe directly (loses cargo's
+test selection, and the layout duality makes «the served exe»
+ambiguous); `cargo test --workspace --lib <filter>` (review-round
+proposal, measured locally: 0 recompiles, links the prerequisite's
+exe 976c44494645a820 — but that reuse rests on the unit-graph
+equality between the all-targets and the --lib --workspace
+selections, an unguaranteed invariant with no guard: CI runs cargo
+1.100+ and any member's dev-dep change can break the equality, and
+when it breaks the step relinks an unstaged exe and re-dies with
+the cryptic 0xc0000139 — precisely this incident's shape; the
+chosen shape stages whatever cargo just linked and survives any
+relink, at a measured ~1m20s compile cost per windows push).
+
+Verification: the exact run-block text (extracted from the committed
+YAML, not a hand copy) executed locally under GitHub's bash flags
+(-e -o pipefail): with the exe glob empty the loud guard fired and
+failed the step with its message (Linux exes carry no .exe suffix —
+the step is Windows-only); with a stand-in DLL and exe name it ran
+end-to-end green — `--no-run` linked the exe, the staging landed
+WebView2Loader.dll and `<exe>.manifest` beside it, the following run
+recompiled nothing and executed the SAME exe, «the set-L startup
+sequence took …» reached the tee'd log and the grep guard passed.
+actionlint (lint:workflows) and the workflow-ensure unit tests
+(13/13) green; prettier green. Review round 1 (read-only,
+independent): APPROVE — its re-verification re-ran the extracted
+script with a stub cargo across five scenarios (both guards, both
+layouts, multi-dir) and confirmed the fingerprint divergence; its
+two justified findings (the staging step's false DLL-import
+paragraph, the diagnostics glob inspecting the staged exe) are
+fixed in this commit, and its cheaper-shape proposal is measured
+and rejected above. Limit: no Windows host here — the
+loader's behavior at load (the 0xc0000139 and the external
+manifest's effect) cannot run locally; the push's re-run is the
+final oracle.
+
+Lesson (the class, D-612's sibling): a filtered single-test rerun
+with `-p <pkg>` is NOT the same build as the suite's — the selection
+changes feature resolution, cargo links a different test exe, and
+any beside-the-exe staging done for the suite's exe does not cover
+it. On Windows, every step that re-runs a filtered test must compile
+first and stage the loader kit AFTER the `-p` compile. And «the
+command was verified» must mean the artifact that ships was
+executed: this step's author verified the command text; here the
+shipped run-block was extracted from the YAML and run.
