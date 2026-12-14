@@ -365,18 +365,35 @@ pub(crate) async fn sync_run_with<R: Runtime>(
     emit_sync_progress(&app, &progress, SyncPhaseWire::Preflight, 0, progress_total);
 
     // Step 3 — phase 1 over the built content. The free-space seam is
-    // the production closure the phase's docs prescribe.
+    // the production closure the phase's docs prescribe. Phase 0's
+    // outcome splits HERE (T-635/D-624): the guard stays this
+    // function's lease to the finish below, and the run id +
+    // built projects move into phase 1 BY VALUE — no clone of the
+    // built snapshot survives into preflight.
+    let phase0::Phase0Outcome {
+        guard,
+        run,
+        projects,
+    } = phase0;
+    let run_id = run.id;
     let free_probe = {
         let dir = data_dir.clone();
         move || eunomia_fs::free_space::free_bytes(&dir)
     };
-    let phase1 =
-        match phase1::run(&database, &phase0, free_probe, std::time::SystemTime::now()).await {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                return Err(pipeline_refusal(&app, &run_id, "the preflight", error).await);
-            }
-        };
+    let phase1 = match phase1::run(
+        &database,
+        run_id.clone(),
+        projects,
+        free_probe,
+        std::time::SystemTime::now(),
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            return Err(pipeline_refusal(&app, &run_id, "the preflight", error).await);
+        }
+    };
 
     // The run's decided-so-far count (k, D-202): phase 1's terminal
     // verdicts — every `skipped`/`unchanged` project; the `ready`
@@ -416,14 +433,6 @@ pub(crate) async fn sync_run_with<R: Runtime>(
             );
         }
     }
-
-    // Phase 1 froze everything it read into its own outcome, so the
-    // built snapshot's memory goes here; the guard is the only half
-    // the rest of the run needs (the round-1 P3-4 finding).
-    let phase0::Phase0Outcome {
-        guard, projects, ..
-    } = phase0;
-    drop(projects);
 
     // The D-25 gate (§9.4 phase 1 step 6): a non-empty confirmation
     // list without the flag answers the list and stops the run — the
@@ -1012,8 +1021,8 @@ pub(crate) async fn summary_of<R: Runtime>(
 
 /// The class-only refusal for a run row that vanished between its
 /// terminal write and the summary read (the FK keeps the row alive;
-/// a miss names a broken invariant — the phase-1
-/// `project_missing_refusal` family).
+/// a miss names a broken invariant — the D-037 class-only
+/// refusal family).
 fn run_row_missing_refusal() -> AppError {
     d037_fallback(
         "SyncRunRowMissing",

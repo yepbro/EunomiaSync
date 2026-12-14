@@ -756,8 +756,10 @@ pub struct SyncFixture {
     pass_no: u16,
 }
 
-/// One project's pass inputs that the ALG-001 snapshot owns but
-/// [`BuiltProject`] does not carry.
+/// One project's fixture-side pass inputs, captured once from the
+/// fixture rows (the mirrored phases read these instead of a
+/// snapshot; since T-635/D-624 [`BuiltProject`] itself also carries
+/// the name, scheme and base name forward).
 #[derive(Debug, Clone)]
 pub struct ProjectMeta {
     /// The project's typed id (the backup name builder's input).

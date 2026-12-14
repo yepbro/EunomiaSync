@@ -298,9 +298,15 @@ fn journal_size(app: &tauri::App<tauri::test::MockRuntime>) -> i64 {
 fn run_real_sync_through_phase3(app: &tauri::App<tauri::test::MockRuntime>, data_dir: &Path) {
     let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
+    let phase0::Phase0Outcome {
+        guard: _guard,
+        run,
+        projects,
+    } = phase0;
     let phase1 = tauri::async_runtime::block_on(phase1::run(
         &database_of(app),
-        &phase0,
+        run.id,
+        projects,
         || Ok(u64::MAX),
         SystemTime::now(),
     ))
@@ -323,7 +329,7 @@ fn run_real_sync_through_phase3(app: &tauri::App<tauri::test::MockRuntime>, data
         fixed_now(),
     ))
     .expect("phase 3 must succeed over the healthy fixtures");
-    drop(phase0);
+    drop(_guard);
 }
 
 /// The ALG-030 file the written A/C target must hold: the preview's

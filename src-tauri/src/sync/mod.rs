@@ -89,8 +89,8 @@ pub(crate) mod phase2;
 // `last_synced_at`/`last_synced_hash` in one short transaction; a
 // refused write lands `failed` with its §10 code and the run takes
 // the next project (the backup stays). Phase 4 (T-117) owns the
-// final run verdict; the flag lease stays with the caller's
-// Phase0Outcome (D-123).
+// final run verdict; the flag lease stays with the pipeline
+// caller's guard unpacked from Phase0Outcome (D-123).
 pub(crate) mod phase3;
 
 // The phase4 module — the flat `src/sync_phase4.rs` file's content,
@@ -103,8 +103,8 @@ pub(crate) mod phase3;
 // journal entries — all in ONE transaction — and the after-commit
 // `state://dirty` recalculation (D-121's seam). Retention and
 // journal refusals are reported, never the verdict's; the flag lease
-// stays with the caller's Phase0Outcome (its RAII drop is §9.4
-// phase 4 step 5's reset, D-123/T-118's to own).
+// stays with the pipeline caller's guard unpacked from Phase0Outcome
+// (its RAII drop is §9.4 phase 4 step 5's reset, D-123/T-118's to own).
 pub(crate) mod phase4;
 
 // The sync driver, moved from `commands.rs` (T-593/D-565):

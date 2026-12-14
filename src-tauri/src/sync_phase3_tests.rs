@@ -251,14 +251,20 @@ fn seed_assigned_instruction(
 fn preflight_ok(app: &tauri::App<tauri::test::MockRuntime>) -> Phase1Outcome {
     let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
+    let phase0::Phase0Outcome {
+        guard: _guard,
+        run,
+        projects,
+    } = phase0;
     let outcome = tauri::async_runtime::block_on(phase1::run(
         &database_of(app),
-        &phase0,
+        run.id,
+        projects,
         || Ok(u64::MAX),
         SystemTime::now(),
     ))
     .expect("phase 1 must pass");
-    drop(phase0);
+    drop(_guard);
     outcome
 }
 

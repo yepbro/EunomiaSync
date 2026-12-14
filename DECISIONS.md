@@ -100145,3 +100145,207 @@ reintroducing the overclaim by ordering. Fixed by scoping the phrase
 to the artifact-install path at both sites (the check-time read
 explicitly does not need confirmation). Verified by grep; the review
 phase is complete after this fix (no third round).
+
+### D-624 — T-635: phases 1–2 stop re-reading projects — `BuiltProject` carries the snapshot's name/settings, phase 1 consumes projects by value, `managed` moves into the write plan — 2026-12-14
+
+Problem: the 2026-12-10 backend audit's part-5 P3 (REPORT.md), the
+residue D-578/#2 recorded as pending (`DECISIONS.md:93555-93579`).
+Verified at HEAD `524d12f` (the card's `sync_phase1.rs`/
+`sync_phase2.rs` anchors drifted in T-593/D-565; the sites now live
+in `src-tauri/src/sync/`): phase 1 re-read each project's scheme
+through `projects::get` in its read transaction
+(`phase1.rs:389-408`, loop at `:396-405`), phase 2 re-read each
+eligible project's name/scheme/base name the same way
+(`phase2.rs:341-366`, call at `:345`), both justified in-module as
+a "frozen zone for this task" (`phase1.rs:140-149`; the D-131
+"second home" ruling). The snapshot already carries every re-read
+fact — [`SnapshotProject`] holds `name` and the whole
+`ProjectWriteSettings` (`crates/eunomia-core/src/snapshot.rs:72-81`;
+`scheme`/`base_name`/`extra_local`/`extra_project` at
+`crates/eunomia-core/src/project.rs:360-369`) — but [`BuiltProject`]
+(`crates/eunomia-core/src/content_build.rs:174-192`, built at
+`:311-337`) carried only id/managed/target/hash, so the phases
+bought the facts back per project (an N+1 over the projects table,
+plus a phase-1 `projects::get` failure arm
+`project_missing_refusal` at `phase1.rs:867-872` and its phase-2
+twin at `phase2.rs:907-912`, each with a pin test). The same
+handoff cloned the built content wholesale:
+`phase0.projects.clone()` into the blocking closure
+(`phase1.rs:413`, the outcome staying alive in the caller until
+`run.rs:420-426` dropped it — so during preflight the whole
+`Vec<BuiltProject>` existed twice) and `project.managed.clone()`
+into each write plan (`phase1.rs:679`, `:696`) while `&project`
+also stayed borrowed for the markerless comparison and the
+empty-build check — 4–5 live copies of a project's text on the
+preflight path at set-L sizes. The narrow race the audit names:
+a `project_update` that passed the SYS-005 gate before
+`sync_running` rose can commit between the snapshot read and
+phases 1–2's re-reads, so the run branches (and names its
+backups) on the NEW scheme over content built under the OLD one.
+
+Readings (rule 1, decided before code; verified at HEAD):
+
+- (A) `BuiltProject` shape — CHOSEN: two added fields, `name:
+String` and `settings: ProjectWriteSettings`, copied verbatim
+  from the snapshot row in `build_one`
+  (`content_build.rs:311-337`). The settings arrive as the
+  snapshot's own grouping (`snapshot.rs:80`, a `Copy` value,
+  `project.rs:359`), so `scheme`/`base_name`/`extra_*` travel
+  together in the one shape the snapshot already validated —
+  no field can be crossed against a sibling (the pair-crossing
+  defect class D-603's `ExtraFilePair` projection exists to
+  kill). REJECTED: four loose fields (`scheme`, `base_name`,
+  `extra_local`, `extra_project`) spelled on `BuiltProject` —
+  it duplicates the grouping at a second address and invites
+  exactly those crossings at every construction site; the
+  card's list is the _contents_, and the settings value carries
+  precisely those contents. The cost is one short string clone
+  per project in `build_one` (the name, not the managed text).
+- (B) The by-value handoff — CHOSEN: `phase1::run` and
+  `run_with_abort_clock` take `(database, run_id: String,
+projects: Vec<PreparedProject>, …)` by value. The caller
+  splits `Phase0Outcome` at the call site (`run.rs` already
+  destructured it after phase 1 to drop the built snapshot and
+  keep the guard, `run.rs:420-426` — the split moves to before
+  the call): the `SyncGuard` stays a caller-side variable
+  living to the existing `drop(guard)` after phase 4 (its RAII
+  duty is unchanged), and `projects` moves into phase 1, whose
+  blocking closure iterates it by value into
+  `preflight_one(project: BuiltProject)` — which destructures
+  the value and MOVES `managed` into the [`WritePlan`]
+  (the markerless forms borrow it first; the empty-build check
+  reads `is_empty()` before the move). REJECTED: phase 1 taking
+  the whole `Phase0Outcome` by value and returning the guard
+  inside `Phase1Outcome` — it would mix the flag lease into
+  phase 1's product, and the manually built `Phase1Outcome`
+  fixtures (the phase-4 suite) would each owe a guard.
+  REJECTED: `&mut Vec` + `mem::take` drain — the ownership
+  intent would be invisible in the signature and the borrow
+  would still claim the caller holds the text.
+- (C) Phase 2's facts — CHOSEN: [`ReadyProject`] carries
+  `name` + `settings` (moved/copied out of the consumed
+  `BuiltProject` in `preflight_one`) beside its plan, so
+  phase 2 builds each `EligibleBackup` from the ready verdict
+  plus its one remaining read — the BKP-010 dedup digest
+  (`last_checked`, a `backup_records` fact, not a project row).
+  With the re-reads gone, the store→core scheme/base-name
+  mappers (`phase2.rs:888-902`) and both
+  `project_missing_refusal` functions (the FK made them
+  structurally unreachable; their pin tests go with them) are
+  deleted as dead code. REJECTED: a parallel facts map on
+  `Phase1Outcome` carried next to the verdicts — two structures
+  to keep in lockstep for facts that belong to the ready
+  project. REJECTED: keeping store-enum copies on `ReadyProject`
+  — it would keep the mappers (and a second scheme vocabulary)
+  alive for zero gain; core's `Scheme`/`BaseName` are the
+  backup builders' own inputs already.
+
+Race disposition: CLOSED FOR FREE for project facts, and
+recorded here per the card's instruction not to chase it
+further. Scheme, name and base name now come from the same
+snapshot moment as the content, target path and hash, so a
+gate-passed `project_update` committing after the snapshot can
+no longer mix old content with a new scheme inside one run —
+the whole run reads as the snapshot moment (SYS-005), and the
+edit is the next run's dirty business, exactly as a library
+edit after the snapshot already behaves (the mid-run-edit pin,
+`sync_phase0_tests.rs:330` — the new pins below extend that
+shape to the projects row). What deliberately does NOT close:
+phase 2's dedup lookup still reads `backup_records` after the
+snapshot (a records fact phase 2 owns), phase 1 still reads
+`sync.skip_identical` (a run-scoped setting, not a per-project
+snapshot fact), and the availability checkpoint keeps its own
+pre-phase-1 list read (§9.4 step 2; gated by the flag). None of
+those is a `projects` row, so none can reintroduce the mixed
+moment this task removes.
+
+Frozen-zone reconciliation (D-578's convention, for the residue
+this entry closes): the deviation was phases 1–2 re-deriving
+snapshot facts from the `projects` table because phase 0's
+zone was frozen for D-131. Reconciliation: DONE by this entry —
+[`BuiltProject`] (`content_build.rs:174`) gains `name` +
+`settings`, the two `projects::get` loops and the "scheme's
+second home" module paragraphs (`phase1.rs:140-149`,
+`phase2.rs:54-57`) disappear, and the facts travel
+snapshot → built → ready → eligible without a second read.
+Board: T-635 (this card). No follow-up card is owed for the
+residue itself; the bench's `ProjectMeta` doc in
+`benches/eunomia-load/src/lib.rs:759-761` ("inputs the snapshot
+owns but `BuiltProject` does not carry") is reworded in the
+same commit to the fixture-side fact it now is.
+
+Tests (rule 4; every pin mutation-verified red, then restored):
+the core chunk oracle's expected values gain `name`/`settings`
+spelled from the snapshot row — the same expressions `build_one`
+composes, so the equality extends the oracle's scoping coverage
+to the new fields and pinpoints a scoping leak, not field
+choice — and a two-project literal pin with distinct names and
+distinct settings shapes is the independent discriminator
+asserting each built project carries its OWN row's facts
+verbatim. The N+1's
+disappearance is pinned behaviorally, following the mid-run-edit
+precedent: a project row mutated (`UPDATE projects SET
+scheme/name/base_name`, the direct-SQL planting the phase-4
+suite already uses) between phase 0 and phase 1 must not move
+phase 1's verdict (snapshot scheme A reads `ready`/whole-file
+over a mutated-to-B row whose markers-invalid skip a re-read
+would produce), and mutated between phase 1 and phase 2 must
+not move the backup's §5.5 name (recorded `backup_path` keeps
+the snapshot name slug and A/AGENTS.md spelling); both pins
+read the row back first, so a vacuous mutation cannot pass.
+Mutation check: temporarily restoring the `projects::get`
+re-read in the touched phase reddens its pin. The
+`sync_pipeline` bench mirrors the phases inside the bench crate
+(it cannot depend on the app crate, D-145), so it measures the
+core build half, not phase 1's clones — and criterion carries no
+memory instrument, so peak preflight memory is not measurable
+there at all (no timing run is recorded as a delta; no
+pre-change baseline exists in this entry). The clone reduction
+itself is structural — by-value consumption removes the need for
+the `phase0.projects.clone()` and the two `managed.clone()` sites
+(the caller no longer keeps a second live copy), and the
+surviving copies per ready project are the plan's one owned
+`managed` (moved, not cloned). The set-L RSS startup test in the
+nextest suite (green in this task's chain) covers the build
+pass's memory budget.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`,
+approve-with-fixes; no P0/P1): P2-1 — the guard's documented
+owner still said "living in the caller's `Phase0Outcome`" in
+`phase4.rs` (×2), `phase3.rs` and `sync/mod.rs` (×2) after the
+pre-phase-1 destructure; reworded to the pipeline caller's lease
+unpacked from `Phase0Outcome`. P3-1 — `EligibleBackup.scheme`'s
+doc still described the deleted store→core mapping; reworded to
+the verbatim snapshot value. P3-2 — phase 2's dedup loop clones
+the prepared name a second time into the fact — DECLINED with
+reason, verified against `db.rs`: by-value consumption inside the
+closure is not retry-safe — `Db::run`'s closure is `FnMut` and a
+busy retry re-invokes it, so a literal move of the capture fails
+to compile (the recorded attempt), and a `mem::take`/`drain`
+variant that compiles would empty the captured inputs on a retry
+and silently skip every backup; the per-attempt clones into the
+returned facts are forced by that contract. The copies are the
+short id/name and the path, never the managed text; the loop
+carries a comment recording why it borrows. A retry-safe
+restructure (facts built outside the closure from a parallel
+dedup-input vector) exists but only saves ~2 short-string clones
+per project at the cost of that lockstep structure — declined as
+a P3 idea, not a defect.
+P3-3 — this entry's "independently spelled" oracle claim and
+"makes the clones inexpressible" corrected above. P3-4 — the
+bench sentence above now states its non-applicability (no memory
+instrument, no app-crate edge) explicitly instead of implying a
+measurement. All five verified against the code before fixing;
+the test audit found no evasion (the two deleted refusal pins
+pinned only the deleted, FK-unreachable functions).
+
+Review round 2 (`opencode-go/hy4-flash`, approve; no P0/P1/P2):
+all five round-1 fixes verified present and correct; the P3-2
+decline judged sound (a retry-safe facts-outside-closure
+restructure exists but saves only ~2 short-string clones against
+a parallel dedup-input vector) and the P3-4 bench discharge
+accepted. One P3 — the decline's mechanism sentence ("would panic
+on the retry") narrowed here and in `phase2.rs`'s comment to the
+verified shape above (compile failure for a literal move;
+silent backup-skip for take/drain). Comment/docs-only fix; the
+test audit was clean on all four checks.

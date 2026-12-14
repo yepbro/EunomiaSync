@@ -46,11 +46,13 @@
 //! partially-removed set honest if the process dies inside it.
 //!
 //! **The flag is not this phase's.** §9.4 phase 4 step 5's "Reset
-//! `sync_running`" is the RAII drop of the [`SyncGuard`] living in
-//! the caller's [`Phase0Outcome`](crate::sync::phase0::Phase0Outcome)
-//! (D-123): phases 1–4 hold it BY holding that outcome, and whatever
-//! path the pipeline takes out of phase 4, the guard's owner — the
-//! `sync_run` command (T-118) — releases the flag by dropping it.
+//! `sync_running`" is the RAII drop of the [`SyncGuard`] the
+//! pipeline caller unpacked from
+//! [`Phase0Outcome`](crate::sync::phase0::Phase0Outcome) before
+//! phase 1 (T-635/D-624; D-123): phases 1–4 run under that lease,
+//! and whatever path the pipeline takes out of phase 4, the
+//! guard's owner — the `sync_run` command (T-118) — releases the
+//! flag by dropping it.
 //! Nothing here takes, checks or drops the guard; the contract is
 //! documented, not re-implemented.
 //!
@@ -165,8 +167,9 @@ use crate::sync::phase3::{Phase3Outcome, WriteOutcome};
 /// The committed row is the verdict's record, and production reads it
 /// back off the store (the sync summary and the `sync_last_result`
 /// command, T-121, D-217's ruling), never off this outcome. The flag
-/// is deliberately absent — the guard stays with the caller's
-/// `Phase0Outcome` (the module docs' contract).
+/// is deliberately absent — the guard stays with the pipeline
+/// caller's lease unpacked from `Phase0Outcome` (the module
+/// docs' contract).
 #[derive(Debug)]
 pub(crate) struct Phase4Outcome {
     /// The BKP-003 retention sweep's report (never fatal — the
@@ -693,8 +696,8 @@ fn run_not_running_refusal() -> AppError {
 
 /// The class-only refusal for a run with an unsettled row at finish
 /// time: phases 1–3 own every `sync_run_projects` transition, so a
-/// `not_started` row here names a broken phase chain (the phase-1
-/// `project_missing_refusal` family).
+/// `not_started` row here names a broken phase chain (the D-037
+/// class-only refusal family).
 fn unsettled_row_refusal() -> AppError {
     d037_fallback(
         "Phase4RowUnsettled",

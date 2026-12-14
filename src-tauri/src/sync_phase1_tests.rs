@@ -48,7 +48,7 @@ use crate::db::sync_runs_app_error_for_tests;
 use crate::dirty_recalc::library_seed_error_for_tests;
 use crate::errors::ErrorCode;
 use crate::sync::phase0::{self, Phase0Outcome};
-use crate::sync::phase1::{self, Phase1Outcome, PreflightVerdict};
+use crate::sync::phase1::{self, Phase1Outcome, PreflightVerdict, WritePlan};
 use crate::sync::running::SyncRunning;
 
 /// The ALG-032 example marker, verbatim — a marker line of the exact
@@ -240,14 +240,20 @@ fn preflight_ok(
 ) -> Phase1Outcome {
     let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
+    let phase0::Phase0Outcome {
+        guard: _guard,
+        run,
+        projects,
+    } = phase0;
     let outcome = tauri::async_runtime::block_on(phase1::run(
         &database_of(app),
-        &phase0,
+        run.id,
+        projects,
         free_space,
         SystemTime::now(),
     ))
     .expect("phase 1 must pass");
-    drop(phase0);
+    drop(_guard);
     outcome
 }
 
@@ -475,9 +481,15 @@ fn a_free_space_shortage_aborts_the_run_with_e_disk_full() {
     // `is_some()` presence check and any derivation from `now` or the
     // real clock fail.
     const ABORT_STAMP: &str = "2026-05-01T12:00:00.123Z";
+    let phase0::Phase0Outcome {
+        guard: _guard,
+        run: phase0_run,
+        projects,
+    } = phase0;
     let refusal = tauri::async_runtime::block_on(phase1::run_with_abort_clock(
         &database_of(&app),
-        &phase0,
+        phase0_run.id.clone(),
+        projects,
         || Ok(119u64),
         SystemTime::now(),
         || ABORT_STAMP.to_owned(),
@@ -495,7 +507,7 @@ fn a_free_space_shortage_aborts_the_run_with_e_disk_full() {
     // The run row: aborted with the §10 literal and THE abort's own
     // finish stamp; the project row keeps its `not_started` (nothing
     // claims a write that did not happen); the target is untouched.
-    let run = run_row_of(&app, &phase0.run.id);
+    let run = run_row_of(&app, &phase0_run.id);
     assert_eq!(run.status, eunomia_store::sync_runs::SyncRunStatus::Aborted);
     assert_eq!(run.error_code.as_deref(), Some("E_DISK_FULL"));
     assert_eq!(
@@ -504,7 +516,7 @@ fn a_free_space_shortage_aborts_the_run_with_e_disk_full() {
         "the aborted row is stamped with the abort clock's OWN instant, verbatim"
     );
     assert!(run.details.as_deref().is_some_and(|d| d.contains("119")));
-    let rows = run_rows_of(&app, &phase0.run.id);
+    let rows = run_rows_of(&app, &phase0_run.id);
     assert_eq!(
         rows[0].status,
         eunomia_store::sync_runs::SyncRunProjectStatus::NotStarted
@@ -521,7 +533,7 @@ fn a_free_space_shortage_aborts_the_run_with_e_disk_full() {
     // project, and no syscall produced it). Phase 0's start bracket
     // sits beside it; nothing else.
     let database = database_of(&app);
-    let run_id = phase0.run.id.clone();
+    let run_id = phase0_run.id.clone();
     let journal = tauri::async_runtime::block_on(database.run(move |tx| {
         eunomia_store::action_log::recent(tx, 100).map_err(|error| {
             crate::db::sqlite_error_to_app_error(match error {
@@ -1215,9 +1227,15 @@ fn the_sweep_deletes_only_the_stale_files_of_reached_targets() {
 
     let phase0 =
         tauri::async_runtime::block_on(phase0::run(app.handle())).expect("phase 0 must run");
+    let phase0::Phase0Outcome {
+        guard: _guard,
+        run,
+        projects,
+    } = phase0;
     let outcome = tauri::async_runtime::block_on(phase1::run(
         &database_of(&app),
-        &phase0,
+        run.id,
+        projects,
         plenty,
         SystemTime::now(),
     ))
@@ -1455,17 +1473,23 @@ fn phase_1_without_a_database_is_unrepresentable() {
         run,
         projects: prepared,
     };
+    let Phase0Outcome {
+        guard,
+        run,
+        projects,
+    } = phase0_outcome;
 
     // The phase-1 drive itself: no handle, no managed state — the
     // database and the seams alone.
     let outcome = tauri::async_runtime::block_on(phase1::run(
         &database,
-        &phase0_outcome,
+        run.id,
+        projects,
         plenty,
         SystemTime::now(),
     ))
     .expect("phase 1 must pass over the plain database");
-    drop(phase0_outcome);
+    drop(guard);
 
     // The verdict and the committed rows — the same oracle the
     // criterion-1 suite pins, read back through the same database:
@@ -1497,6 +1521,106 @@ fn phase_1_without_a_database_is_unrepresentable() {
     assert_eq!(
         run_row.status,
         eunomia_store::sync_runs::SyncRunStatus::Running
+    );
+}
+
+// ---- the snapshot-carried scheme (T-635/D-624) --------------------------
+
+#[test]
+fn a_project_row_mutated_after_phase0_does_not_move_preflight() {
+    // T-635/D-624's N+1 pin (the mid-run-edit precedent of
+    // `sync_phase0_tests.rs`, extended to the projects row): phase 1
+    // branches on the scheme the SNAPSHOT built with — carried on
+    // the by-value `BuiltProject` — never on a `projects` re-read.
+    // The row is mutated (scheme A→B, base name, display name)
+    // between phase 0 and phase 1, standing in for the audit's
+    // race: a `project_update` that passed the SYS-005 gate before
+    // the flag rose and committed after the snapshot. Under a
+    // re-read, scheme B would demand markers this markerless
+    // target does not have and the verdict would skip
+    // `E_MARKERS_INVALID`; the snapshot scheme reads `ready` with
+    // the whole-file plan. The read-back asserts the mutation
+    // really landed, so the pin cannot pass vacuously.
+    let (_temp, app, repos) = phase1_app();
+    let (project, repo) = seed_repo_project(
+        &app,
+        &repos,
+        1,
+        eunomia_store::settings::Scheme::A,
+        BaseName::AgentsMd,
+    );
+    seed_assigned_instruction(&app, &project, "Be brief.");
+    fs::write(repo.join("AGENTS.md"), b"user text, no markers")
+        .expect("writing the fixture target must work");
+
+    let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
+        .expect("phase 0 must run over the seeded database");
+    let Phase0Outcome {
+        guard: _guard,
+        run,
+        projects,
+    } = phase0;
+
+    let mutated_id = project.clone();
+    tauri::async_runtime::block_on(database_of(&app).run(move |tx| {
+        tx.execute(
+            "UPDATE projects SET scheme = 'B', base_name = 'CLAUDE.md', \
+             name = 'Mutated Name' WHERE id = ?1",
+            rusqlite::params![mutated_id],
+        )
+        .map_err(crate::db::sqlite_error_to_app_error)?;
+        Ok(())
+    }))
+    .expect("mutating the project row must work");
+    let readback_id = project.clone();
+    let mutated = tauri::async_runtime::block_on(database_of(&app).run(move |tx| {
+        eunomia_store::projects::get(tx, &readback_id)
+            .map_err(crate::app_support::projects_store_to_app_error)
+    }))
+    .expect("reading the mutated row must work")
+    .expect("the seeded project row must persist");
+    assert_eq!(mutated.name, "Mutated Name");
+    assert_eq!(mutated.scheme, eunomia_store::settings::Scheme::B);
+    assert_eq!(mutated.base_name, BaseName::ClaudeMd);
+
+    let outcome = tauri::async_runtime::block_on(phase1::run(
+        &database_of(&app),
+        run.id,
+        projects,
+        plenty,
+        SystemTime::now(),
+    ))
+    .expect("phase 1 must pass over the snapshot facts");
+
+    let PreflightVerdict::Ready(ready) = verdict_of(&outcome, &project) else {
+        panic!(
+            "the snapshot scheme must read ready, got {:?}",
+            verdict_of(&outcome, &project)
+        );
+    };
+    assert_eq!(ready.name, "Project 1", "the snapshot name rides along");
+    assert_eq!(
+        ready.settings,
+        eunomia_core::project::ProjectWriteSettings {
+            scheme: eunomia_core::project::Scheme::A,
+            base_name: eunomia_core::project::BaseName::AgentsMd,
+            extra_local: eunomia_core::project::ExtraFile {
+                enabled: false,
+                position: eunomia_core::project::ExtraFilePosition::End,
+            },
+            extra_project: eunomia_core::project::ExtraFile {
+                enabled: false,
+                position: eunomia_core::project::ExtraFilePosition::End,
+            },
+        },
+        "the snapshot settings ride along verbatim"
+    );
+    assert_eq!(
+        ready.plan,
+        WritePlan::WholeFile {
+            managed: "Be brief.".to_owned()
+        },
+        "scheme A's whole-file plan over the moved managed text"
     );
 }
 
@@ -1549,14 +1673,20 @@ fn a_non_regular_target_entry_skips_instead_of_blocking_the_phase() {
         let outcome = {
             let phase0 = tauri::async_runtime::block_on(phase0::run(&worker_handle))
                 .expect("phase 0 must run");
+            let Phase0Outcome {
+                guard: _guard,
+                run,
+                projects,
+            } = phase0;
             let outcome = tauri::async_runtime::block_on(phase1::run(
                 &worker_database,
-                &phase0,
+                run.id,
+                projects,
                 plenty,
                 SystemTime::now(),
             ))
             .expect("the gated preflight must settle");
-            drop(phase0);
+            drop(_guard);
             outcome
         };
         settled.send(outcome).expect("the channel must be alive");

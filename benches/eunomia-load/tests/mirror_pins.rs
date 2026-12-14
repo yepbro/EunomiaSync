@@ -155,6 +155,8 @@ fn chunked_builds_equal_the_full_snapshot_builds() {
             );
             BuiltProject {
                 project_id: project.id.clone(),
+                name: project.name.clone(),
+                settings: project.settings,
                 managed,
                 target_path,
                 build_hash: hash,

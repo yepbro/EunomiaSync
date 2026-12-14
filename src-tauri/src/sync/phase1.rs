@@ -1,6 +1,6 @@
 //! The sync pipeline's phase 1 — preflight (spec §9.4 phase 1, §10's
 //! skip rows, D-09/D-24/D-25, OUT-008; task T-113): the per-project
-//! gate run over [`Phase0Outcome`]'s built content that decides, for
+//! gate run over phase 0's built content that decides, for
 //! every active project in `sort_order`, whether the run will write
 //! it (`ready`), already owns its file (`unchanged`, D-24/ALG-033),
 //! or must leave it alone (`skipped`, one §10 row per refusal) — and
@@ -137,19 +137,25 @@
 //! file is "not empty" in the raw, size-based reading of D-25) — the
 //! spelling recorded with this task's D-entry.
 //!
-//! **The scheme's second home.** `Phase0Outcome` carries content,
-//! hash and target path per project but not the scheme, and
-//! `sync/phase0.rs` is a frozen zone for this task — so the phase
-//! reads each project's scheme from the `projects` table in its one
-//! input transaction. The read cannot observe an app-driven change:
-//! the run holds `sync_running`, and D-123's SYS-005 gate rejects
-//! the project-mutation commands while it is up, so the scheme the
-//! check branches on is the scheme the snapshot built with (only an
-//! out-of-band writer on the database file could race it — the same
-//! residual T-100 window every post-snapshot read shares).
+//! **The scheme travels with the build (T-635/D-624).** The
+//! snapshot's write settings (and the project's name) ride
+//! [`BuiltProject`] from phase 0, so this phase branches — and
+//! phase 2 names its backups — on the scheme the snapshot built
+//! with, from the same snapshot moment as the content, hash and
+//! target path. No `projects` row is re-read here: there is no
+//! second home for the scheme any more, and the narrow race the
+//! audit recorded (a mutation that passed the SYS-005 gate before
+//! the flag rose committing between the snapshot and this phase —
+//! old-scheme content with a new scheme) cannot mix moments inside
+//! one run. The projects arrive BY VALUE ([`run`]'s `projects`
+//! parameter) and each project's `managed` text MOVES into its
+//! write plan — the clone chain this phase used to run
+//! (`phase0.projects.clone()` plus a `managed.clone()` per plan)
+//! is gone, so at most one owned copy of a project's text is live
+//! per ready project.
 //!
 //! **Composed like phase 0** (D-130): one read transaction (the
-//! setting + the schemes), the per-project probes on the blocking
+//! `sync.skip_identical` setting alone), the per-project probes on the blocking
 //! pool after it (SYS-001, the D-096 ordering — four-plus syscalls
 //! per project over possibly dead drives must never hold the one
 //! database lock), one write transaction applying every verdict, and
@@ -164,6 +170,7 @@ use std::time::SystemTime;
 use eunomia_core::assembly_b::markerless_block;
 use eunomia_core::block_markers::{MarkerSpan, parse as parse_markers};
 use eunomia_core::compare::contents_match;
+use eunomia_core::project::{ProjectWriteSettings, Scheme};
 use eunomia_core::target_file::markerless_from_managed;
 use eunomia_fs::free_space::{self, FreeSpaceError};
 use eunomia_fs::paths::{
@@ -171,18 +178,18 @@ use eunomia_fs::paths::{
 };
 use eunomia_fs::temp_files::remove_stale_tmp_files;
 use eunomia_fs::write_access::{WriteAccessError, check_write_access};
+use eunomia_store::settings;
 use eunomia_store::settings::SettingKey;
 use eunomia_store::sync_runs::{
     AbortDetails, VerdictMessage, abort_run, mark_project_skipped, mark_project_unchanged,
 };
-use eunomia_store::{projects, settings};
 
-use crate::app_support::{projects_store_to_app_error, registry_code};
+use crate::app_support::registry_code;
 use crate::db::{Db, join_failure_to_app_error, sync_runs_to_app_error};
-use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
+use crate::errors::{AppError, ErrorCode, ErrorDetails};
 use crate::logging;
 use crate::store_errors::{StorageFamily, storage_to_app_error};
-use crate::sync::phase0::{Phase0Outcome, PreparedProject};
+use crate::sync::phase0::PreparedProject;
 use crate::sync::spawn_blocking;
 
 /// The phase's product for one project: what §9.4 phase 1 decided and
@@ -251,6 +258,14 @@ pub(crate) enum WritePlan {
 /// explain).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadyProject {
+    /// The snapshot project's display name (T-635/D-624: carried
+    /// from the consumed [`BuiltProject`] so phase 2 names its
+    /// backups — and its failure envelope — from the snapshot
+    /// moment, with no `projects` re-read).
+    pub(crate) name: String,
+    /// The snapshot project's write settings, verbatim (phase 2's
+    /// backup-name inputs: scheme + base name).
+    pub(crate) settings: ProjectWriteSettings,
     /// The resolved write path (D-092): the real file behind any
     /// symlink, the path the atomic write renames over.
     pub(crate) resolved_path: PathBuf,
@@ -303,10 +318,15 @@ impl Phase1Outcome {
     }
 }
 
-/// Runs §9.4 phase 1 end to end over phase 0's outcome: one read
-/// transaction for the setting and the schemes, the seven-step
-/// preflight per project on the blocking pool, one write transaction
-/// applying the `skipped`/`unchanged` rows, and the free-space tail.
+/// Runs §9.4 phase 1 end to end over phase 0's built projects: one
+/// read transaction for the `sync.skip_identical` setting alone, the
+/// seven-step preflight per project on the blocking pool, one write
+/// transaction applying the `skipped`/`unchanged` rows, and the
+/// free-space tail. The projects arrive BY VALUE (T-635/D-624): the
+/// caller split phase 0's outcome at the call site — the flag guard
+/// stays caller-side, `run_id` and `projects` move in — so this
+/// phase consumes the built content instead of cloning it, and each
+/// `managed` text moves into its write plan.
 ///
 /// `database` is the run's resolved handle since T-611/D-597 (the
 /// audit's proposal 10): the caller — `sync::run::sync_run_with` in
@@ -330,7 +350,8 @@ impl Phase1Outcome {
 ///   rule's case.
 pub(crate) async fn run<S>(
     database: &Db,
-    phase0: &Phase0Outcome,
+    run_id: String,
+    projects: Vec<PreparedProject>,
     free_space: S,
     now: SystemTime,
 ) -> Result<Phase1Outcome, AppError>
@@ -339,7 +360,8 @@ where
 {
     run_with_abort_clock(
         database,
-        phase0,
+        run_id,
+        projects,
         free_space,
         now,
         eunomia_store::values::now_utc,
@@ -368,7 +390,8 @@ where
 /// [`run`]'s.
 pub(crate) async fn run_with_abort_clock<S>(
     database: &Db,
-    phase0: &Phase0Outcome,
+    run_id: String,
+    projects: Vec<PreparedProject>,
     free_space: S,
     now: SystemTime,
     abort_clock: impl FnOnce() -> String,
@@ -376,52 +399,35 @@ pub(crate) async fn run_with_abort_clock<S>(
 where
     S: FnOnce() -> Result<u64, FreeSpaceError> + Send + 'static,
 {
-    // Step A — one read transaction: `sync.skip_identical` and each
-    // project's scheme (the module docs' second-home ruling: the
-    // E_SYNC_RUNNING gate makes the table the snapshot's equal). The
-    // ids convert to the store's row-id strings here (D-603: core's
-    // product carries `ProjectId`).
-    let project_ids = phase0
-        .projects
-        .iter()
-        .map(|project| project.project_id.as_str().to_owned())
-        .collect::<Vec<_>>();
-    let (skip_identical, schemes) = database
+    // Step A — one read transaction: the `sync.skip_identical`
+    // setting alone. Everything per-project (scheme, name, base
+    // name) arrives on the by-value `projects` from the snapshot
+    // (T-635/D-624) — no `projects` row is re-read here.
+    let skip_identical = database
         .run(move |transaction| {
             // The typed read (D-537): the key→kind pairing is the
             // store's own rule, refused by the accessor — no caller
             // arm re-derives it.
-            let skip_identical = settings::get_bool(transaction, SettingKey::SyncSkipIdentical)
-                .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))?;
-            let mut schemes = Vec::with_capacity(project_ids.len());
-            for id in &project_ids {
-                let project = projects::get(transaction, id)
-                    .map_err(projects_store_to_app_error)?
-                    // The sync_run_projects rows reference this id
-                    // with ON DELETE RESTRICT, so a missing row is a
-                    // broken invariant, not a data state.
-                    .ok_or_else(project_missing_refusal)?;
-                schemes.push(project.scheme);
-            }
-            Ok((skip_identical, schemes))
+            settings::get_bool(transaction, SettingKey::SyncSkipIdentical)
+                .map_err(|error| storage_to_app_error(error, StorageFamily::SettingsReads))
         })
         .await?;
 
-    // Step B — the per-project preflight on the blocking pool, over
-    // owned copies of phase 0's built content (SYS-001: the probes
-    // are file I/O; nothing here may hold the database lock).
-    let prepared = phase0.projects.clone();
+    // Step B — the per-project preflight on the blocking pool,
+    // consuming the built projects by value (SYS-001: the probes
+    // are file I/O; nothing here may hold the database lock). Each
+    // project's `managed` moves into its write plan inside
+    // `preflight_one`; the store-facing row id (D-603: `ProjectId`
+    // in the build product, `String` across the store seam) is
+    // taken before the value is consumed.
     let verdicts = {
         let build_handle = spawn_blocking(move || {
-            prepared
-                .iter()
-                .zip(schemes)
-                .map(|(project, scheme)| {
-                    let verdict = preflight_one(project, scheme, skip_identical, now);
-                    // The store-facing row id (D-603: `ProjectId` in
-                    // the build product, `String` across the store
-                    // seam).
-                    (project.project_id.as_str().to_owned(), verdict)
+            projects
+                .into_iter()
+                .map(|project| {
+                    let project_id = project.project_id.as_str().to_owned();
+                    let verdict = preflight_one(project, skip_identical, now);
+                    (project_id, verdict)
                 })
                 .collect::<Vec<_>>()
         });
@@ -430,8 +436,10 @@ where
 
     // Step C — one write transaction: every `skipped` and `unchanged`
     // verdict lands in its row; `ready` rows stay `not_started`
-    // (phase 3 owns their transition).
-    let run_id = phase0.run.id.clone();
+    // (phase 3 owns their transition). The closure takes its own
+    // clone of the run id; the parameter stays for the abort tail
+    // and the outcome below.
+    let verdict_run_id = run_id.clone();
     let skipped_rows = verdicts
         .iter()
         .filter_map(|(project_id, verdict)| match verdict {
@@ -449,11 +457,11 @@ where
     database
         .run(move |transaction| {
             for (project_id, code, message) in &skipped_rows {
-                mark_project_skipped(transaction, &run_id, project_id, code, message)
+                mark_project_skipped(transaction, &verdict_run_id, project_id, code, message)
                     .map_err(sync_runs_to_app_error)?;
             }
             for project_id in &unchanged_ids {
-                mark_project_unchanged(transaction, &run_id, project_id)
+                mark_project_unchanged(transaction, &verdict_run_id, project_id)
                     .map_err(sync_runs_to_app_error)?;
             }
             Ok(())
@@ -495,7 +503,7 @@ where
         // before the verdict transaction, never derived from `now`.
         let numbers = format!("free {free} bytes, required {required} bytes");
         let finished_at = abort_clock();
-        let abort_run_id = phase0.run.id.clone();
+        let abort_run_id = run_id.clone();
         let abort_code = registry_code(ErrorCode::DiskFull);
         let abort_details = AbortDetails::FreeSpace { free, required };
         database
@@ -557,7 +565,7 @@ where
     }
 
     Ok(Phase1Outcome {
-        run_id: phase0.run.id.clone(),
+        run_id,
         projects: verdicts,
     })
 }
@@ -568,24 +576,31 @@ where
 /// decision is local, and a skip at any step exits before every later
 /// step (a refused project has no sweep to run).
 fn preflight_one(
-    project: &PreparedProject,
-    scheme: settings::Scheme,
+    project: PreparedProject,
     skip_identical: bool,
     now: SystemTime,
 ) -> PreflightVerdict {
+    // The value is consumed (T-635/D-624): `managed` MOVES into the
+    // write plan below instead of being cloned out of a borrowed
+    // project, and `name`/`settings` ride the ready verdict to
+    // phase 2. The build hash already landed in phase 0's run row.
+    let PreparedProject {
+        project_id,
+        name,
+        settings,
+        managed,
+        target_path,
+        build_hash: _,
+    } = project;
     // The built target path decomposes into §9.4 step 2's inputs: the
     // root (`<root>`) and the file name — the same spelling phase 0
     // joined (the stored root is canonical, the name one of four
     // static ASCII literals, so both are UTF-8 by construction; a
     // miss is the class-only broken-invariant refusal).
-    let Some(root) = project.target_path.parent() else {
+    let Some(root) = target_path.parent() else {
         return skip_unavailable(VerdictMessage::BuiltTargetNoRoot);
     };
-    let Some(file_name) = project
-        .target_path
-        .file_name()
-        .and_then(|name| name.to_str())
-    else {
+    let Some(file_name) = target_path.file_name().and_then(|name| name.to_str()) else {
         return skip_unavailable(VerdictMessage::BuiltTargetNoUtf8Name);
     };
 
@@ -648,8 +663,16 @@ fn preflight_one(
         }
     };
 
-    let (markerless, plan, existing_size) = match scheme {
-        settings::Scheme::B => {
+    // Step 6's fact, read before `managed` moves into the plan:
+    // D-25 on the ready path is an empty build over a file with
+    // more than zero bytes (the module docs' order ruling). The
+    // verdict is consumed only on the ready path below — the
+    // step-5 `unchanged` return precedes it, as §9.4 orders.
+    let needs_confirmation =
+        managed.is_empty() && existing.as_ref().is_some_and(|bytes| !bytes.is_empty());
+
+    let (markerless, plan, existing_size) = match settings.scheme {
+        Scheme::B => {
             // The scheme-B gates: UTF-8 first (upstream of the marker
             // parser, whose input is `&str`), then exactly one marker
             // pair in order (D-19/§7.5).
@@ -674,16 +697,16 @@ fn preflight_one(
                 }
             };
             (
-                markerless_block(&content, &span, &project.managed),
+                markerless_block(&content, &span, &managed),
                 WritePlan::Splice {
-                    managed: project.managed.clone(),
+                    managed,
                     content,
                     span,
                 },
                 existing.as_ref().map(|bytes| bytes.len() as u64),
             )
         }
-        settings::Scheme::A | settings::Scheme::C => {
+        Scheme::A | Scheme::C => {
             // The A/C comparison basis through the core seam that owns
             // the shape (D-550): the whole file's markerless form —
             // the tail `content_from_managed` writes, minus its
@@ -691,10 +714,8 @@ fn preflight_one(
             // target names already differ, and the scheme rides the
             // plan's variant, not this form).
             (
-                markerless_from_managed(&project.managed),
-                WritePlan::WholeFile {
-                    managed: project.managed.clone(),
-                },
+                markerless_from_managed(&managed),
+                WritePlan::WholeFile { managed },
                 existing.as_ref().map(|bytes| bytes.len() as u64),
             )
         }
@@ -715,20 +736,18 @@ fn preflight_one(
             WritePlan::WholeFile { .. } => bytes,
         };
         if contents_match(existing_side, &markerless) {
-            sweep_stale(&target, project.project_id.as_str(), now);
+            sweep_stale(&target, project_id.as_str(), now);
             return PreflightVerdict::Unchanged;
         }
     }
 
-    // Step 6 — D-25 on the ready path: an empty build over a file
-    // with more than zero bytes (the module docs' order ruling).
-    let needs_confirmation =
-        project.managed.is_empty() && existing_size.is_some_and(|size| size > 0);
-
     // Step 7 — the stale-tmp sweep (D-088) in the resolved folder,
-    // best-effort; then the ready product.
-    sweep_stale(&target, project.project_id.as_str(), now);
+    // best-effort; then the ready product (step 6's fact computed
+    // above, before `managed` moved).
+    sweep_stale(&target, project_id.as_str(), now);
     PreflightVerdict::Ready(ReadyProject {
+        name,
+        settings,
         resolved_path: target.path().to_owned(),
         plan,
         existing_size,
@@ -861,16 +880,6 @@ fn skip_unavailable(message: VerdictMessage) -> PreflightVerdict {
     skip_verdict(ErrorCode::ProjectUnavailable, message)
 }
 
-/// The class-only refusal for a project row phase 0 recorded that the
-/// projects table no longer backs (structurally unreachable through
-/// the FK; the reasoned-posture spelling as an error).
-fn project_missing_refusal() -> AppError {
-    d037_fallback(
-        "PreflightProjectMissing",
-        "a project recorded by the run is missing from the projects table",
-    )
-}
-
 #[cfg(test)]
 mod tests {
     //! The pure halves: the scheme-B markerless mirror against the
@@ -974,27 +983,6 @@ mod tests {
             };
             assert_eq!(code, expected, "error={shape}");
         }
-    }
-
-    /// The class-only refusals carry their family labels and fixed
-    /// sentences, never user content (SEC-008's shape check): each
-    /// label and sentence is an independent literal oracle (the
-    /// phase-4 twin's shape, with the sentences pinned too). The
-    /// `sync.skip_identical` shape refusal left with the typed
-    /// settings read (D-537) — its class now rides the store's typed
-    /// `SettingsError::Type` and the shared `SettingsCorrupt` mapper,
-    /// pinned at the wire level (`ipc_tests`).
-    #[test]
-    fn the_invariant_refusals_are_class_only() {
-        let error = project_missing_refusal();
-        assert_eq!(error.code, ErrorCode::DbLocked);
-        let details = error.details.expect("the refusal carries details");
-        assert_eq!(details.os_code, None);
-        assert_eq!(details.os_kind.as_deref(), Some("PreflightProjectMissing"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("a project recorded by the run is missing from the projects table")
-        );
     }
 
     // ---- the step-7 sweep's log wiring (T-619, D-541) ------------------

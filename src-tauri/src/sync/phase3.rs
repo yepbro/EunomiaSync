@@ -102,8 +102,9 @@
 //! the startup `interrupted` recovery's case. Cancellation is not
 //! consulted here either: after phase 2 succeeds the run cannot be
 //! canceled (§9.4 phase 2 step 3), so no token exists to check — the
-//! `sync_running` guard (D-123) stays up in the caller's
-//! [`Phase0Outcome`] through this phase and past phase 4's reset,
+//! `sync_running` guard (D-123) stays up in the pipeline caller's
+//! lease (unpacked from [`Phase0Outcome`] before phase 1,
+//! T-635/D-624) through this phase and past phase 4's reset,
 //! exactly as D-130 handed it over. And the D-25 confirmation gate
 //! is the caller's precondition, not this phase's: the loop writes
 //! EVERY `ready` project, including one whose empty build over a
@@ -539,7 +540,7 @@ fn db002_stamp(now: Timestamp) -> String {
 /// The class-only refusal for a `ready` project whose run row holds
 /// no DB-020 fingerprint: phase 0's writer records one per project
 /// and the FK keeps the row alive, so a miss names a broken invariant
-/// of that chain (the phase-1 `project_missing_refusal` family).
+/// of that chain (the D-037 class-only refusal family).
 fn fingerprint_missing_refusal() -> AppError {
     d037_fallback(
         "Phase3FingerprintMissing",

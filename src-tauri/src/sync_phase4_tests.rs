@@ -293,9 +293,15 @@ fn chain_through_phase3(
 ) -> (String, Phase1Outcome) {
     let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
+    let phase0::Phase0Outcome {
+        guard: _guard,
+        run,
+        projects,
+    } = phase0;
     let phase1 = tauri::async_runtime::block_on(phase1::run(
         &database_of(app),
-        &phase0,
+        run.id,
+        projects,
         || Ok(u64::MAX),
         SystemTime::now(),
     ))
@@ -324,7 +330,7 @@ fn chain_through_phase3(
     ))
     .expect("phase 3 must succeed over the healthy fixtures");
     let run_id = phase3.run_id.clone();
-    drop(phase0);
+    drop(_guard);
     (run_id, phase1)
 }
 
@@ -1187,9 +1193,15 @@ fn a_run_where_nobody_was_written_or_unchanged_fails() {
     // phase-3 seam answering the typed refusal every call.
     let phase0 =
         tauri::async_runtime::block_on(phase0::run(app.handle())).expect("phase 0 must run");
+    let phase0::Phase0Outcome {
+        guard: _guard,
+        run,
+        projects,
+    } = phase0;
     let phase1 = tauri::async_runtime::block_on(phase1::run(
         &database_of(&app),
-        &phase0,
+        run.id,
+        projects,
         || Ok(u64::MAX),
         SystemTime::now(),
     ))
@@ -1227,7 +1239,7 @@ fn a_run_where_nobody_was_written_or_unchanged_fails() {
         fixed_now(),
     ))
     .expect("phase 3 must walk past the refusals");
-    drop(phase0);
+    drop(_guard);
 
     let (_outcome, _dirty_calls, seam_saw) = run_phase4_counting(
         &app,

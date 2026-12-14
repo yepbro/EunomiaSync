@@ -33,7 +33,9 @@ use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
 use eunomia_core::hash::build_hash;
-use eunomia_core::project::{ExtraFile, ExtraFilePair, ExtraFilePosition, ProjectId, Scheme};
+use eunomia_core::project::{
+    BaseName, ExtraFile, ExtraFilePair, ExtraFilePosition, ProjectId, ProjectWriteSettings, Scheme,
+};
 use eunomia_store::projects::NewProject;
 use eunomia_store::storage::open_db;
 
@@ -501,12 +503,38 @@ fn run_takes_the_flag_records_the_run_and_builds_every_project() {
         vec![
             PreparedProject {
                 project_id: ProjectId::from(first.clone()),
+                name: "Project 1".to_owned(),
+                settings: ProjectWriteSettings {
+                    scheme: Scheme::A,
+                    base_name: BaseName::AgentsMd,
+                    extra_local: ExtraFile {
+                        enabled: false,
+                        position: ExtraFilePosition::End,
+                    },
+                    extra_project: ExtraFile {
+                        enabled: false,
+                        position: ExtraFilePosition::End,
+                    },
+                },
                 managed: "Main body.".to_owned(),
                 target_path: first_target.clone(),
                 build_hash: first_hash.clone(),
             },
             PreparedProject {
                 project_id: ProjectId::from(second.clone()),
+                name: "Project 2".to_owned(),
+                settings: ProjectWriteSettings {
+                    scheme: Scheme::B,
+                    base_name: BaseName::AgentsMd,
+                    extra_local: ExtraFile {
+                        enabled: false,
+                        position: ExtraFilePosition::End,
+                    },
+                    extra_project: ExtraFile {
+                        enabled: false,
+                        position: ExtraFilePosition::End,
+                    },
+                },
                 managed: "Compact body.".to_owned(),
                 target_path: second_target.clone(),
                 build_hash: second_hash.clone(),
@@ -636,12 +664,38 @@ fn scheme_c_claude_md_and_enabled_extras_build_over_their_own_shape() {
         vec![
             PreparedProject {
                 project_id: ProjectId::from(first),
+                name: "Project 1".to_owned(),
+                settings: ProjectWriteSettings {
+                    scheme: Scheme::A,
+                    base_name: BaseName::AgentsMd,
+                    extra_local: ExtraFile {
+                        enabled: true,
+                        position: ExtraFilePosition::Start,
+                    },
+                    extra_project: ExtraFile {
+                        enabled: true,
+                        position: ExtraFilePosition::Start,
+                    },
+                },
                 managed: first_managed,
                 target_path: first_target,
                 build_hash: first_hash,
             },
             PreparedProject {
                 project_id: ProjectId::from(second),
+                name: "Project 2".to_owned(),
+                settings: ProjectWriteSettings {
+                    scheme: Scheme::C,
+                    base_name: BaseName::ClaudeMd,
+                    extra_local: ExtraFile {
+                        enabled: true,
+                        position: ExtraFilePosition::Start,
+                    },
+                    extra_project: ExtraFile {
+                        enabled: true,
+                        position: ExtraFilePosition::End,
+                    },
+                },
                 managed: "Be brief.".to_owned(),
                 target_path: second_target,
                 build_hash: second_hash,

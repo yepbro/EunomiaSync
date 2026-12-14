@@ -51,10 +51,12 @@
 //! **The composition, D-130-shaped** (two transactions around a
 //! blocking pass — the phase 0/1 pattern):
 //!
-//! 1. ONE read transaction: each eligible project's name, scheme and
-//!    base name (the projects table — the D-131 "second home" ruling:
-//!    the run holds `sync_running`, so the read cannot observe an
-//!    app-driven change) and the pair's last checked digest. The
+//! 1. ONE read transaction: each eligible pair's last checked
+//!    digest. The project facts (name, scheme, base name) ride
+//!    phase 1's ready verdicts from the snapshot (T-635/D-624) —
+//!    no `projects` row is re-read here, so a mutation committing
+//!    after the snapshot cannot rename this run's backups under
+//!    content built with the old name/scheme. The
 //!    `source_path` spelling stored in every record is the RESOLVED
 //!    path's text — D-122's one-stable-spelling contract; a resolved
 //!    path that is not UTF-8 is the class-only refusal (the phase-0
@@ -174,7 +176,7 @@ use eunomia_store::backup_records::{
 };
 use eunomia_store::sync_runs::{AbortDetails, abort_run, reset_projects_not_started};
 
-use crate::app_support::{projects_store_to_app_error, registry_code};
+use crate::app_support::registry_code;
 use crate::db::{
     Db, backup_records_to_app_error, join_failure_to_app_error, sync_runs_to_app_error,
 };
@@ -191,8 +193,8 @@ struct EligibleBackup {
     project_id: ProjectId,
     /// The raw project name — the builders clean it into the slug.
     project_name: String,
-    /// The project's scheme, mapped onto core's enum (the backup
-    /// file name's first input, SEC-006).
+    /// The snapshot project's scheme, verbatim from phase 1's
+    /// ready verdict (the backup file name's first input, SEC-006).
     scheme: Scheme,
     /// The target's base name (the enum file name's other half).
     base_name: BaseName,
@@ -253,7 +255,8 @@ struct NewRecordInput {
 /// `NoDatabase` refusal belongs to the callers; phase 0's entry owns
 /// it for the pipeline).
 ///
-/// One read transaction (project facts + dedup digests), the copy
+/// One read transaction (the dedup digests; the project facts ride
+/// phase 1's ready verdicts), the copy
 /// loop on the blocking pool through the injected `backup`
 /// operation, and one write transaction for the records — or, on any
 /// copy error, the §9.4 phase 2 step 2 abort (delete this run's
@@ -330,32 +333,44 @@ where
     let created_at = db002_stamp(now);
     let backup_time = BackupTime::from_timestamp(now);
 
-    // Step B — ONE read transaction: the project facts (the D-131
-    // second-home ruling) and the dedup digests. The inputs are owned
-    // (`Db::run`'s executor closure is `'static`): the id and the
-    // resolved source path per eligible project.
+    // Step B — ONE read transaction: the dedup digests. The
+    // project facts (name, scheme, base name) come from phase 1's
+    // ready verdicts — the snapshot's own values (T-635/D-624), no
+    // `projects` re-read. The inputs are owned (`Db::run`'s
+    // executor closure is `'static`): the id, the resolved source
+    // path, the snapshot name and settings per eligible project.
     let prepared = eligible
         .iter()
-        .map(|(project_id, ready)| (project_id.clone(), ready.resolved_path.clone()))
+        .map(|(project_id, ready)| {
+            (
+                project_id.clone(),
+                ready.resolved_path.clone(),
+                ready.name.clone(),
+                ready.settings,
+            )
+        })
         .collect::<Vec<_>>();
+    // The loop borrows `prepared` (round-1 P3-2 declined, round-2
+    // wording): by-value consumption inside the closure is not
+    // retry-safe — `Db::run`'s closure is `FnMut` and a busy retry
+    // re-invokes it (`db.rs`), so a literal move of the capture
+    // fails to compile, and a `mem::take`/`drain` variant that does
+    // compile would empty the captured inputs on a retry and
+    // silently skip every backup. The per-attempt clones into the
+    // returned facts are forced by that contract. The copies are
+    // the short id/name and the path, never the managed text.
     let facts = database
         .run(move |transaction| {
             let mut facts = Vec::with_capacity(prepared.len());
-            for (project_id, resolved) in &prepared {
-                let project = eunomia_store::projects::get(transaction, project_id)
-                    .map_err(projects_store_to_app_error)?
-                    // The sync_run_projects rows reference this id
-                    // with ON DELETE RESTRICT — the phase-1 reasoning
-                    // verbatim: a missing row is a broken invariant.
-                    .ok_or_else(project_missing_refusal)?;
+            for (project_id, resolved, name, settings) in &prepared {
                 let source_text = path_text(resolved)?;
                 let last = last_checked(transaction, project_id, &source_text)
                     .map_err(backup_records_to_app_error)?;
                 facts.push(EligibleBackup {
                     project_id: ProjectId::new(project_id.clone()),
-                    project_name: project.name,
-                    scheme: core_scheme(project.scheme),
-                    base_name: core_base_name(project.base_name),
+                    project_name: name.clone(),
+                    scheme: settings.scheme,
+                    base_name: settings.base_name,
                     source: resolved.clone(),
                     source_text,
                     last_checked: last,
@@ -881,36 +896,6 @@ fn path_text(path: &Path) -> Result<String, AppError> {
     })
 }
 
-/// The store's scheme onto core's (the backup name's enum input):
-/// two spellings of the same three members, mapped arm by arm so a
-/// fourth member on either side is a compile error, not a silent
-/// default.
-fn core_scheme(scheme: eunomia_store::settings::Scheme) -> Scheme {
-    match scheme {
-        eunomia_store::settings::Scheme::A => Scheme::A,
-        eunomia_store::settings::Scheme::B => Scheme::B,
-        eunomia_store::settings::Scheme::C => Scheme::C,
-    }
-}
-
-/// The store's base name onto core's, the same arm-by-arm mapping.
-fn core_base_name(base_name: eunomia_store::settings::BaseName) -> BaseName {
-    match base_name {
-        eunomia_store::settings::BaseName::AgentsMd => BaseName::AgentsMd,
-        eunomia_store::settings::BaseName::ClaudeMd => BaseName::ClaudeMd,
-    }
-}
-
-/// The class-only refusal for a project row phase 1 recorded that the
-/// projects table no longer backs (the phase-1 refusal family, each
-/// phase naming its own refusal).
-fn project_missing_refusal() -> AppError {
-    d037_fallback(
-        "Phase2ProjectMissing",
-        "a project recorded by the run is missing from the projects table",
-    )
-}
-
 /// The typed `E_BACKUP_FAILED` envelope with BKP-005's field list,
 /// split across the two surfaces the frozen error UI renders: the
 /// user-visible half is `params` (`project`, `path` — UI-011's
@@ -1218,21 +1203,5 @@ mod tests {
                 )
             );
         }
-    }
-
-    /// The missing-project refusal: the D-037 envelope with the
-    /// phase-2 family label and its fixed sentence (the phase-1
-    /// twin's oracle shape).
-    #[test]
-    fn the_project_missing_refusal_is_the_d037_envelope_with_its_own_label() {
-        let error = project_missing_refusal();
-        assert_eq!(error.code, ErrorCode::DbLocked);
-        let details = error.details.expect("the refusal carries details");
-        assert_eq!(details.os_code, None);
-        assert_eq!(details.os_kind.as_deref(), Some("Phase2ProjectMissing"));
-        assert_eq!(
-            details.os_message.as_deref(),
-            Some("a project recorded by the run is missing from the projects table")
-        );
     }
 }

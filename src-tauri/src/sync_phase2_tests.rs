@@ -343,14 +343,20 @@ fn seed_assigned_instruction(
 fn preflight_ok(app: &tauri::App<tauri::test::MockRuntime>) -> Phase1Outcome {
     let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
         .expect("phase 0 must run over the seeded database");
+    let phase0::Phase0Outcome {
+        guard: _guard,
+        run,
+        projects,
+    } = phase0;
     let outcome = tauri::async_runtime::block_on(phase1::run(
         &database_of(app),
-        &phase0,
+        run.id,
+        projects,
         || Ok(u64::MAX),
         SystemTime::now(),
     ))
     .expect("phase 1 must pass");
-    drop(phase0);
+    drop(_guard);
     outcome
 }
 
@@ -938,6 +944,95 @@ fn a_climbing_corrupt_cell_neither_probes_outside_nor_false_dedups() {
     assert_eq!(
         fs::read(&target).expect("reading the target back must work"),
         b"abc"
+    );
+}
+
+// ---- the snapshot-carried facts (T-635/D-624) ---------------------------
+
+#[test]
+fn a_project_row_mutated_after_phase1_does_not_rename_the_backup() {
+    // T-635/D-624's phase-2 N+1 pin: the backup's §5.5 name is
+    // built from phase 1's ready-verdict facts (the snapshot's
+    // name/scheme/base name), never from a `projects` re-read.
+    // The row is mutated between phase 1 and phase 2 (name,
+    // scheme A→B, base name AGENTS.md→CLAUDE.md); under a re-read
+    // the copy would land under the mutated slug with a
+    // `CLAUDE.md.…` file name. The read-back asserts the mutation
+    // really landed, so the pin cannot pass vacuously.
+    let (temp, app, repos) = phase2_app();
+    let (project, repo) = seed_repo_project(
+        &app,
+        &repos,
+        1,
+        eunomia_store::settings::Scheme::A,
+        BaseName::AgentsMd,
+    );
+    seed_assigned_instruction(&app, &project, "Be brief.");
+    fs::write(repo.join("AGENTS.md"), b"abc").expect("writing the fixture target must work");
+
+    let phase0 = tauri::async_runtime::block_on(phase0::run(app.handle()))
+        .expect("phase 0 must run over the seeded database");
+    let phase0::Phase0Outcome {
+        guard: _guard,
+        run,
+        projects,
+    } = phase0;
+    let phase1 = tauri::async_runtime::block_on(phase1::run(
+        &database_of(&app),
+        run.id,
+        projects,
+        || Ok(u64::MAX),
+        SystemTime::now(),
+    ))
+    .expect("phase 1 must pass");
+
+    let mutated_id = project.clone();
+    tauri::async_runtime::block_on(database_of(&app).run(move |tx| {
+        tx.execute(
+            "UPDATE projects SET scheme = 'B', base_name = 'CLAUDE.md', \
+             name = 'Mutated Name' WHERE id = ?1",
+            rusqlite::params![mutated_id],
+        )
+        .map_err(crate::db::sqlite_error_to_app_error)?;
+        Ok(())
+    }))
+    .expect("mutating the project row must work");
+    let readback_id = project.clone();
+    let mutated = tauri::async_runtime::block_on(database_of(&app).run(move |tx| {
+        eunomia_store::projects::get(tx, &readback_id)
+            .map_err(crate::app_support::projects_store_to_app_error)
+    }))
+    .expect("reading the mutated row must work")
+    .expect("the seeded project row must persist");
+    assert_eq!(mutated.name, "Mutated Name");
+    assert_eq!(mutated.scheme, eunomia_store::settings::Scheme::B);
+    assert_eq!(mutated.base_name, BaseName::ClaudeMd);
+
+    run_phase2(&app, &phase1, temp.path()).expect("phase 2 must succeed");
+
+    let records = records_of(&app, &phase1.run_id);
+    assert_eq!(records.len(), 1, "one copy made");
+    let snapshot_dir = backup_dir_name(&ProjectId::new(project.clone()), "Project 1")
+        .expect("the snapshot name passes the builders");
+    let mutated_dir = backup_dir_name(&ProjectId::new(project.clone()), "Mutated Name")
+        .expect("the mutated name passes the builders");
+    assert_ne!(snapshot_dir, mutated_dir, "the two slugs really differ");
+    assert!(
+        records[0].backup_path.contains(&snapshot_dir),
+        "the copy lands under the SNAPSHOT name's folder, got {}",
+        records[0].backup_path
+    );
+    assert!(
+        !records[0].backup_path.contains(&mutated_dir),
+        "the mutated name never enters the backup path, got {}",
+        records[0].backup_path
+    );
+    assert!(
+        records[0]
+            .backup_path
+            .ends_with("AGENTS.md.20261121T103000123Z.ba7816bf.bak"),
+        "the snapshot scheme/base name spell the file name, got {}",
+        records[0].backup_path
     );
 }
 

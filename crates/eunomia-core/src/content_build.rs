@@ -4,9 +4,10 @@
 //! share; consolidated here from their three mirrored spellings
 //! (T-265/D-145).
 //!
-//! One snapshot, many projects, one shape per project: the §9.2 body
-//! (`build_body_from` over the project's own assignments), the ALG-030
-//! managed text around it
+//! One snapshot, many projects, one shape per project: the snapshot
+//! project's own name and write settings carried forward (T-635/D-624),
+//! the §9.2 body (`build_body_from` over the project's own assignments),
+//! the ALG-030 managed text around it
 //! ([`managed_text`](crate::target_file::managed_text) — scheme A's
 //! reading lines spliced in), the §9.4 phase-1-step-2 target path, and
 //! the DB-020 build hash of it all
@@ -133,7 +134,7 @@ use crate::dirty::{ProjectState, is_dirty};
 use crate::extra_files::extra_file_lines;
 use crate::hash::build_hash;
 use crate::library::ItemId;
-use crate::project::{ProjectId, target_file_name};
+use crate::project::{ProjectId, ProjectWriteSettings, target_file_name};
 use crate::snapshot::{BuildSnapshot, SnapshotProject};
 use crate::target_file::managed_text;
 
@@ -164,7 +165,10 @@ pub type StoredHashes = HashMap<ProjectId, Option<String>>;
 
 /// One active project's built content — the product of every
 /// consumer's pass: what the pipeline will write, where, and under
-/// which fingerprint.
+/// which fingerprint, under the name and write settings the
+/// snapshot carried (T-635/D-624: the facts phases 1–2 used to
+/// buy back per project with a `projects` re-read now travel with
+/// the build, from the same snapshot moment as the content).
 ///
 /// The managed text is the markerless form (ALG-033's comparison
 /// basis, the DB-020 hash input): the marker is a per-run wall-clock
@@ -175,6 +179,14 @@ pub struct BuiltProject {
     /// The project's identifier (DB-002's UUIDv7 TEXT, D-603) — the
     /// snapshot project's own [`ProjectId`], not its raw string.
     pub project_id: ProjectId,
+    /// The snapshot project's display name (the backup slug's and
+    /// the `E_BACKUP_FAILED` envelope's input, verbatim from
+    /// [`SnapshotProject::name`]).
+    pub name: String,
+    /// The snapshot project's write settings, verbatim (scheme,
+    /// base name, both extra-file options — one `Copy` value, so
+    /// no field can be crossed against a sibling).
+    pub settings: ProjectWriteSettings,
     /// The ALG-030 managed text, marker excluded: scheme A's reading
     /// lines spliced around the §9.2 body, B and C the body alone.
     pub managed: String,
@@ -330,6 +342,8 @@ pub fn build_one(project: &SnapshotProject, body: String) -> BuiltProject {
     );
     BuiltProject {
         project_id: project.id.clone(),
+        name: project.name.clone(),
+        settings: project.settings,
         managed,
         target_path,
         build_hash,
@@ -673,6 +687,8 @@ mod tests {
                     .join(target_file_name(settings.scheme, settings.base_name));
                 BuiltProject {
                     project_id: project.id.clone(),
+                    name: project.name.clone(),
+                    settings: project.settings,
                     build_hash: build_hash(
                         settings.scheme,
                         &target_path,
@@ -689,6 +705,86 @@ mod tests {
             "every project's chunked bytes, paths and hashes"
         );
         assert_eq!(chunked.len(), 26, "both chunks' projects are built");
+    }
+
+    /// T-635/D-624's carrier pin: each built project carries its OWN
+    /// snapshot row's name and write settings — two projects with
+    /// distinct names and distinct settings shapes (scheme, base
+    /// name and both extras all differ), so carrying a neighbour's
+    /// facts, or crossing the settings' fields, reddens the literal
+    /// expectations. This is the pin that lets the sync phases drop
+    /// their per-project `projects` re-reads: the facts must be the
+    /// snapshot's, per project, verbatim.
+    #[test]
+    fn built_projects_carry_their_own_snapshot_name_and_settings() {
+        let mut first = project("p1");
+        first.settings = ProjectWriteSettings {
+            scheme: Scheme::B,
+            base_name: BaseName::ClaudeMd,
+            extra_local: ExtraFile {
+                enabled: true,
+                position: ExtraFilePosition::Start,
+            },
+            extra_project: ExtraFile {
+                enabled: false,
+                position: ExtraFilePosition::End,
+            },
+        };
+        let mut second = project("p2");
+        second.settings = ProjectWriteSettings {
+            scheme: Scheme::C,
+            base_name: BaseName::AgentsMd,
+            extra_local: ExtraFile {
+                enabled: false,
+                position: ExtraFilePosition::End,
+            },
+            extra_project: ExtraFile {
+                enabled: true,
+                position: ExtraFilePosition::Start,
+            },
+        };
+        let built = Arc::new(snapshot(
+            vec![first, second],
+            vec![instruction("i1", "Be brief.")],
+            vec![assigned("p1", "i1"), assigned("p2", "i1")],
+        ))
+        .group_assignments()
+        .build_projects();
+        assert_eq!(built.len(), 2);
+        assert_eq!(built[0].name, "project p1");
+        assert_eq!(
+            built[0].settings,
+            ProjectWriteSettings {
+                scheme: Scheme::B,
+                base_name: BaseName::ClaudeMd,
+                extra_local: ExtraFile {
+                    enabled: true,
+                    position: ExtraFilePosition::Start,
+                },
+                extra_project: ExtraFile {
+                    enabled: false,
+                    position: ExtraFilePosition::End,
+                },
+            },
+            "the first project carries its own settings verbatim"
+        );
+        assert_eq!(built[1].name, "project p2");
+        assert_eq!(
+            built[1].settings,
+            ProjectWriteSettings {
+                scheme: Scheme::C,
+                base_name: BaseName::AgentsMd,
+                extra_local: ExtraFile {
+                    enabled: false,
+                    position: ExtraFilePosition::End,
+                },
+                extra_project: ExtraFile {
+                    enabled: true,
+                    position: ExtraFilePosition::Start,
+                },
+            },
+            "the second project carries its own settings verbatim"
+        );
     }
 
     /// The bodies seam's own equivalence pin: over the same
