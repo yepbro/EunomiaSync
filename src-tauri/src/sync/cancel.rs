@@ -25,10 +25,11 @@
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime};
 
-use crate::errors::{AppError, d037_fallback};
+use crate::errors::AppError;
 use crate::logging;
+use crate::session_state::SessionState;
 use crate::sync::state::SyncCancelSlot;
 
 /// The `sync_cancel` command's wire answer (§7.10 Sync module, §9.4
@@ -127,14 +128,16 @@ pub(crate) async fn sync_cancel<R: Runtime>(
 /// missing-state fallback alone: the command owns no database access,
 /// so no store refusal can reach the wire through it.
 async fn sync_cancel_impl<R: Runtime>(app: AppHandle<R>) -> Result<SyncCancelOutcome, AppError> {
-    // The missing-state fallback (the `managed_session` shape): the
+    // The missing-state fallback (`SessionState::missing`): the
     // state is managed by `setup` before anything that could fail,
     // so its absence is an uninitialized-app bug — the recorded
     // D-037 fallback with a diagnostic naming it, not a panic, and
     // not a silent Ok that would hide the wiring gap.
-    let Some(slot) = app.try_state::<SyncCancelSlot>() else {
-        return Err(sync_cancel_slot_missing());
-    };
+    let slot = SessionState::missing::<SyncCancelSlot, _>(
+        &app,
+        "SyncCancelSlotMissing",
+        "the sync cancel slot was not managed at startup",
+    )?;
     // The pinned path (T-284): the token the slot publishes — the
     // same latched `Arc` the pipeline consults at its ONE check
     // point. With no run live there is nothing to latch: the
@@ -156,14 +159,4 @@ async fn sync_cancel_impl<R: Runtime>(app: AppHandle<R>) -> Result<SyncCancelOut
     } else {
         SyncCancelOutcome::Cancelled
     })
-}
-
-/// The honest missing-state answer of [`sync_cancel`] (the
-/// `scan_cancel` shape): the D-037 fallback with the class-only
-/// diagnostic naming the state.
-fn sync_cancel_slot_missing() -> AppError {
-    d037_fallback(
-        "SyncCancelSlotMissing",
-        "the sync cancel slot was not managed at startup",
-    )
 }

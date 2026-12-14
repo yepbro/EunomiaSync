@@ -68,6 +68,14 @@ pub(crate) mod recovery;
 // surface.
 pub(crate) mod app_support;
 
+// The one session-state access home (T-633, D-628): the
+// error-answering managed-state lookup and the one std-mutex
+// poison policy every session-state consumer routes through
+// (`SessionState::missing`, `SessionState::lock_recovering`) —
+// the types the hook manages stay individual; the access
+// policies are consolidated here.
+pub(crate) mod session_state;
+
 // The IPC commands (spec §7.10): the recovery-screen group of the
 // System module (D-009) and the History module's `activity_list`
 // (T-027) — the first registered commands since `greet` was removed
@@ -656,194 +664,15 @@ pub fn run() {
             // D-027).
             let data_dir = app.path().app_local_data_dir()?;
             data_dirs::ensure_data_layout(&data_dir)?;
-            // The resolved root, published for the recovery commands
-            // (T-024): they run exactly when the database step below
-            // fails, so the one path fact they need must be managed
-            // before it can fail — and being a plain value (not a
-            // resolver call) is what keeps the IPC tests on temp
-            // roots instead of the real user data directory.
-            app.manage(data_dirs::DataRoot(data_dir.clone()));
-
-            // The SEC-003 session allowlist (§5.6, T-073): the folders
-            // the user picks in the system dialog this session. Also
-            // managed before anything that could fail — the state is
-            // infallible, and `dialog_pick_folder` must answer in any
-            // mode (recovery included: no database is involved in
-            // opening a picker).
-            app.manage(session_paths::SessionPaths::new());
-
-            // The updater plugin's liveness witness (UPD-001's startup
-            // half, T-134): the plugin was registered by this same
-            // builder chain above and initialized during the app build
-            // — BEFORE this hook — so by the time this line runs the
-            // plugin's state exists and `app.updater()` cannot panic.
-            // The marker is managed because that state is PRIVATE to
-            // the plugin (2.14.1 `lib.rs`): app code cannot
-            // `try_state` it, while `UpdaterExt` PANICS on its
-            // absence — and mock-runtime test harnesses genuinely run
-            // without the plugin (a `mock_context` app cannot
-            // initialize it at all; see `updater::PluginLive`'s docs).
-            // The startup check and both updater commands probe this
-            // marker first and answer the typed refusal instead of
-            // panicking. Infallible, needed in every mode: the
-            // marker exists in recovery mode too — on the corrupt
-            // launch the hook returns before the tail runs (no
-            // startup check happens there), and the marker's consumer
-            // arrives when a recovery command reopens the database
-            // and runs the shared tail, whose startup check finds it.
-            app.manage(updater::PluginLive);
-
-            // T-372's updater cancellation and observability state. Both
-            // are infallible and managed in every mode before anything
-            // can fail: `update_cancel` must find an empty slot in
-            // recovery, and `update_startup_status` must answer
-            // `notStarted` there rather than panic or contact the feed.
-            app.manage(updater::UpdateCancelSlot::new());
-            app.manage(updater::UpdateStartupState::new());
-
-            // The global sync-running flag (SYS-004/MAIN-030, T-105):
-            // taken atomically by the sync pipeline's start
-            // (§9.4 phase 0 step 1), released by the guard's RAII drop
-            // at its finish (phase 4 step 5), and read by the
-            // project-changing commands' SYS-005 gate. Managed here
-            // for the same reason as the allowlist — infallible,
-            // needed in every mode: the gate runs before the
-            // `managed_db` honest-recovery answer, so the flag state
-            // must exist even in recovery mode, where no sync can run
-            // (no database) and the flag simply stays down.
-            app.manage(sync::running::SyncRunning::new());
-
-            // The live run's published cancel token (§7.10's
-            // `sync_cancel`, §9.4's one cancel point; T-258, D-138's
-            // recorded follow-up): `sync_run` publishes the token it
-            // drives the pipeline with for the run's lifetime and
-            // clears it on every exit (the RAII lease inside
-            // `sync_run_with`). Managed beside the flag for the same
-            // reason — infallible, needed in every mode: the cancel
-            // command (T-120) must FIND the state, and in recovery
-            // mode the slot simply stays empty (a sync refuses at
-            // phase 0, so there is never a live run to cancel).
-            app.manage(sync::state::SyncCancelSlot::new());
-
-            // The write-in-flight gate (§9.4's closing paragraph,
-            // T-123/D-219): phase 3's per-project guard announces each
-            // §9.5 write unit (the write AND its verdict/stamp
-            // transaction) on it, and the `sync_confirm_exit` command
-            // waits on it before the exit. Managed beside the slot
-            // for the same reason — infallible, needed in every mode:
-            // the phase and the command must FIND the state, and in
-            // recovery mode it simply stays quiet (no sync can run).
-            app.manage(sync::state::SyncWriteGate::new());
-
-            // The close-confirmation flow's one-way latch (T-123,
-            // D-219): set by the first `sync_confirm_exit`, read by
-            // the close interception. Managed beside the gate for
-            // the same reason — infallible, needed in every mode (the
-            // interception must FIND the state before the event loop
-            // can serve a close; in recovery mode it simply stays
-            // down — no dialog exists to confirm).
-            app.manage(sync::close::SyncCloseState::new());
-
-            // The custom macOS Quit menu item (T-402, D-380 — D-275's
-            // owner ruling (i) of 2026-11-30): the default menu's app
-            // submenu, whose tail item is the predefined Quit (the
-            // NATIVE `terminate:` that bypasses every §9.4 seam), is
-            // replaced by a rebuilt submenu carrying OUR item with
-            // the Cmd+Q accelerator, so the menubar's Quit and its
-            // key equivalent route through the run call's
-            // `MenuEvent` arm into `sync::close::on_quit_menu_item`
-            // and the shared §9.4 machine. Installed here — after the
-            // machine's states are managed above (the item's handler
-            // reads them at click time) and before the corrupt-
-            // database recovery return below, so every mode keeps the
-            // same menubar (in recovery mode no sync can run, so the
-            // item's answer is always the immediate exit — the flag
-            // is down by construction). macOS only (rule 3): Windows
-            // and Linux carry no app menu at all — tauri installs
-            // its default menu on macOS alone (tauri 2.12.6
-            // `app.rs:2409-2414`, and this app never sets
-            // `Builder::menu`) — so the custom item is absent there a
-            // fortiori, and their quit roads are unchanged (the
-            // window close's last-window `ExitRequested { code:
-            // None }`). A construction refusal
-            // aborts the launch through this hook's `Err` — the same
-            // failure class tauri's own build treats as fatal (the
-            // documented "the app menu ... cannot be created" build
-            // error, tauri 2.12.6 `app.rs:2389-2390`).
-            #[cfg(target_os = "macos")]
-            install_macos_quit_menu(app)?;
-
-            // The live scan's published cancel token (§7.10's
-            // `scan_cancel`, T-076): `scan_start` publishes the token
-            // it drives the walk with for the scan's lifetime and
-            // clears it on every exit (the RAII lease inside
-            // `scan_start_with`) — the D-147 slot shape, one step (the
-            // slot IS the guard). Managed beside the sync slot for
-            // the same reason — infallible, needed in every mode: the
-            // cancel command must FIND the state, and in recovery
-            // mode the slot simply stays empty (a scan refuses at the
-            // settings read — no database).
-            app.manage(scan::ScanCancelSlot::new());
-
-            // The session's discovered set (§7.10's `scan_commit`,
-            // T-077/D-179): every COMPLETED scan publishes the keys of
-            // the repositories it reported here, and the commit admits
-            // only those paths — SEC-003's rule for a path the UI
-            // sends back from a scan answer (D-100 reserved it). An
-            // in-memory set, never persisted; the commit's transaction
-            // is the only writer. Managed beside the cancel slot for
-            // the same reason — infallible, needed in every mode: the
-            // commit and the completed scan must FIND the state, and in
-            // recovery mode it simply stays empty (a scan refuses at
-            // the settings read — no database — before it could
-            // publish, and the commit refuses at the database).
-            app.manage(scan::ScanFindings::new());
-
-            // The availability session cache (D-09/DB-032, T-079):
-            // the last D-084 verdicts per active project, plus the
-            // in-flight slot that coalesces overlapping rechecks.
-            // Managed here for the same reason as the allowlist —
-            // infallible, needed in every mode (window events start
-            // only after this hook, and in recovery mode the recheck
-            // answers the honest `NoDatabase` error over it instead
-            // of panicking on a missing lookup).
-            app.manage(availability::AvailabilityState::new());
-
-            // The dirty-flag session cache (DB-021/DB-022, T-101):
-            // the last known dirty verdicts per active project, the
-            // capacity-1 trigger bus behind the 150 ms debounce, and
-            // the pass counter. Managed here for the same reason as
-            // the availability cache — infallible, needed in every
-            // mode (the commit hook reads it through the managed
-            // state at fire time, and in recovery mode it exists
-            // unused until the recovery arms it). The bus's
-            // receiving half is parked in `StateServices` (below)
-            // for the shared tail — the pair travels together
-            // because the channel is the state's own coalescing
-            // seam.
-            let (dirty_state, dirty_triggers) = dirty_recalc::DirtyState::new();
-            app.manage(dirty_state);
-
-            // The file-watch session cache (§5.7, T-102): the last
-            // externally-changed/target-deleted verdicts per project
-            // and the command bus's sending half. Managed here for
-            // the same reason as the dirty cache — infallible, needed
-            // in every mode (the availability listener and the pump
-            // thread clone the sending half through the managed
-            // state, and in recovery mode it exists unused until the
-            // recovery arms it). The bus's receiving half is parked
-            // with the dirty one.
-            let (file_watch_state, file_watch_commands) = file_watch::FileWatchState::new();
-            app.manage(file_watch_state);
-            // The parked start of the state services (T-322): both
-            // receiving halves wait here as managed state until a
-            // database is published — on the healthy path a few steps
-            // below, in recovery mode until `db_recreate`/
-            // `db_restore_backup` reopens one. Managed with the
-            // states that own the buses, before anything that can
-            // fail: the tail reads it, and a hook returning early must
-            // not drop it.
-            app.manage(StateServices::parked(dirty_triggers, file_watch_commands));
+            // The infallible session states, published before
+            // anything that can fail (the resolved root, the
+            // SEC-003 allowlist, the updater/sync/scan slots
+            // and caches, the parked service start): one helper
+            // below, `manage_parked_states`, keeps the setup
+            // hook's own sequence (layout, then this, then
+            // config, logging, open — T-633/D-628; the
+            // per-state reasons travel with the helper).
+            manage_parked_states(app, &data_dir)?;
 
             // Machine-level config (spec §5.8, SYS-011…013): read or
             // create `config.toml` from the data directory — before
@@ -1078,6 +907,212 @@ pub fn run() {
                 api.prevent_exit();
             }
         });
+}
+
+/// Publishes the infallible session states before anything
+/// that can fail (T-633, D-628) — the setup hook's pre-open
+/// half, extracted so the hook itself reads as the spec
+/// sequence (layout, config, logging, open, tail). The
+/// order and each state's reason are unchanged from the
+/// inline block this helper replaced (the per-state comments
+/// travel with their `manage` calls below); the macOS Quit
+/// menu keeps its position after the close machine's states
+/// are managed and before the scan states. A failure aborts
+/// the launch through the hook's `Err` (the menu install is
+/// the only fallible step — its doc below).
+fn manage_parked_states<R: Runtime>(
+    app: &tauri::App<R>,
+    data_dir: &std::path::Path,
+) -> tauri::Result<()> {
+    // The resolved root, published for the recovery commands
+    // (T-024): they run exactly when the database step below
+    // fails, so the one path fact they need must be managed
+    // before it can fail — and being a plain value (not a
+    // resolver call) is what keeps the IPC tests on temp
+    // roots instead of the real user data directory.
+    app.manage(data_dirs::DataRoot(data_dir.to_path_buf()));
+
+    // The SEC-003 session allowlist (§5.6, T-073): the folders
+    // the user picks in the system dialog this session. Also
+    // managed before anything that could fail — the state is
+    // infallible, and `dialog_pick_folder` must answer in any
+    // mode (recovery included: no database is involved in
+    // opening a picker).
+    app.manage(session_paths::SessionPaths::new());
+
+    // The updater plugin's liveness witness (UPD-001's startup
+    // half, T-134): the plugin was registered by this same
+    // builder chain above and initialized during the app build
+    // — BEFORE this hook — so by the time this line runs the
+    // plugin's state exists and `app.updater()` cannot panic.
+    // The marker is managed because that state is PRIVATE to
+    // the plugin (2.14.1 `lib.rs`): app code cannot
+    // `try_state` it, while `UpdaterExt` PANICS on its
+    // absence — and mock-runtime test harnesses genuinely run
+    // without the plugin (a `mock_context` app cannot
+    // initialize it at all; see `updater::PluginLive`'s docs).
+    // The startup check and both updater commands probe this
+    // marker first and answer the typed refusal instead of
+    // panicking. Infallible, needed in every mode: the
+    // marker exists in recovery mode too — on the corrupt
+    // launch the hook returns before the tail runs (no
+    // startup check happens there), and the marker's consumer
+    // arrives when a recovery command reopens the database
+    // and runs the shared tail, whose startup check finds it.
+    app.manage(updater::PluginLive);
+
+    // T-372's updater cancellation and observability state. Both
+    // are infallible and managed in every mode before anything
+    // can fail: `update_cancel` must find an empty slot in
+    // recovery, and `update_startup_status` must answer
+    // `notStarted` there rather than panic or contact the feed.
+    app.manage(updater::UpdateCancelSlot::new());
+    app.manage(updater::UpdateStartupState::new());
+
+    // The global sync-running flag (SYS-004/MAIN-030, T-105):
+    // taken atomically by the sync pipeline's start
+    // (§9.4 phase 0 step 1), released by the guard's RAII drop
+    // at its finish (phase 4 step 5), and read by the
+    // project-changing commands' SYS-005 gate. Managed here
+    // for the same reason as the allowlist — infallible,
+    // needed in every mode: the gate runs before the
+    // `managed_db` honest-recovery answer, so the flag state
+    // must exist even in recovery mode, where no sync can run
+    // (no database) and the flag simply stays down.
+    app.manage(sync::running::SyncRunning::new());
+
+    // The live run's published cancel token (§7.10's
+    // `sync_cancel`, §9.4's one cancel point; T-258, D-138's
+    // recorded follow-up): `sync_run` publishes the token it
+    // drives the pipeline with for the run's lifetime and
+    // clears it on every exit (the RAII lease inside
+    // `sync_run_with`). Managed beside the flag for the same
+    // reason — infallible, needed in every mode: the cancel
+    // command (T-120) must FIND the state, and in recovery
+    // mode the slot simply stays empty (a sync refuses at
+    // phase 0, so there is never a live run to cancel).
+    app.manage(sync::state::SyncCancelSlot::new());
+
+    // The write-in-flight gate (§9.4's closing paragraph,
+    // T-123/D-219): phase 3's per-project guard announces each
+    // §9.5 write unit (the write AND its verdict/stamp
+    // transaction) on it, and the `sync_confirm_exit` command
+    // waits on it before the exit. Managed beside the slot
+    // for the same reason — infallible, needed in every mode:
+    // the phase and the command must FIND the state, and in
+    // recovery mode it simply stays quiet (no sync can run).
+    app.manage(sync::state::SyncWriteGate::new());
+
+    // The close-confirmation flow's one-way latch (T-123,
+    // D-219): set by the first `sync_confirm_exit`, read by
+    // the close interception. Managed beside the gate for
+    // the same reason — infallible, needed in every mode (the
+    // interception must FIND the state before the event loop
+    // can serve a close; in recovery mode it simply stays
+    // down — no dialog exists to confirm).
+    app.manage(sync::close::SyncCloseState::new());
+
+    // The custom macOS Quit menu item (T-402, D-380 — D-275's
+    // owner ruling (i) of 2026-11-30): the default menu's app
+    // submenu, whose tail item is the predefined Quit (the
+    // NATIVE `terminate:` that bypasses every §9.4 seam), is
+    // replaced by a rebuilt submenu carrying OUR item with
+    // the Cmd+Q accelerator, so the menubar's Quit and its
+    // key equivalent route through the run call's
+    // `MenuEvent` arm into `sync::close::on_quit_menu_item`
+    // and the shared §9.4 machine. Installed here — after the
+    // machine's states are managed above (the item's handler
+    // reads them at click time) and before the corrupt-
+    // database recovery return below, so every mode keeps the
+    // same menubar (in recovery mode no sync can run, so the
+    // item's answer is always the immediate exit — the flag
+    // is down by construction). macOS only (rule 3): Windows
+    // and Linux carry no app menu at all — tauri installs
+    // its default menu on macOS alone (tauri 2.12.6
+    // `app.rs:2409-2414`, and this app never sets
+    // `Builder::menu`) — so the custom item is absent there a
+    // fortiori, and their quit roads are unchanged (the
+    // window close's last-window `ExitRequested { code:
+    // None }`). A construction refusal
+    // aborts the launch through this hook's `Err` — the same
+    // failure class tauri's own build treats as fatal (the
+    // documented "the app menu ... cannot be created" build
+    // error, tauri 2.12.6 `app.rs:2389-2390`).
+    #[cfg(target_os = "macos")]
+    install_macos_quit_menu(app)?;
+
+    // The live scan's published cancel token (§7.10's
+    // `scan_cancel`, T-076): `scan_start` publishes the token
+    // it drives the walk with for the scan's lifetime and
+    // clears it on every exit (the RAII lease inside
+    // `scan_start_with`) — the D-147 slot shape, one step (the
+    // slot IS the guard). Managed beside the sync slot for
+    // the same reason — infallible, needed in every mode: the
+    // cancel command must FIND the state, and in recovery
+    // mode the slot simply stays empty (a scan refuses at the
+    // settings read — no database).
+    app.manage(scan::ScanCancelSlot::new());
+
+    // The session's discovered set (§7.10's `scan_commit`,
+    // T-077/D-179): every COMPLETED scan publishes the keys of
+    // the repositories it reported here, and the commit admits
+    // only those paths — SEC-003's rule for a path the UI
+    // sends back from a scan answer (D-100 reserved it). An
+    // in-memory set, never persisted; the commit's transaction
+    // is the only writer. Managed beside the cancel slot for
+    // the same reason — infallible, needed in every mode: the
+    // commit and the completed scan must FIND the state, and in
+    // recovery mode it simply stays empty (a scan refuses at
+    // the settings read — no database — before it could
+    // publish, and the commit refuses at the database).
+    app.manage(scan::ScanFindings::new());
+
+    // The availability session cache (D-09/DB-032, T-079):
+    // the last D-084 verdicts per active project, plus the
+    // in-flight slot that coalesces overlapping rechecks.
+    // Managed here for the same reason as the allowlist —
+    // infallible, needed in every mode (window events start
+    // only after this hook, and in recovery mode the recheck
+    // answers the honest `NoDatabase` error over it instead
+    // of panicking on a missing lookup).
+    app.manage(availability::AvailabilityState::new());
+
+    // The dirty-flag session cache (DB-021/DB-022, T-101):
+    // the last known dirty verdicts per active project, the
+    // capacity-1 trigger bus behind the 150 ms debounce, and
+    // the pass counter. Managed here for the same reason as
+    // the availability cache — infallible, needed in every
+    // mode (the commit hook reads it through the managed
+    // state at fire time, and in recovery mode it exists
+    // unused until the recovery arms it). The bus's
+    // receiving half is parked in `StateServices` (below)
+    // for the shared tail — the pair travels together
+    // because the channel is the state's own coalescing
+    // seam.
+    let (dirty_state, dirty_triggers) = dirty_recalc::DirtyState::new();
+    app.manage(dirty_state);
+
+    // The file-watch session cache (§5.7, T-102): the last
+    // externally-changed/target-deleted verdicts per project
+    // and the command bus's sending half. Managed here for
+    // the same reason as the dirty cache — infallible, needed
+    // in every mode (the availability listener and the pump
+    // thread clone the sending half through the managed
+    // state, and in recovery mode it exists unused until the
+    // recovery arms it). The bus's receiving half is parked
+    // with the dirty one.
+    let (file_watch_state, file_watch_commands) = file_watch::FileWatchState::new();
+    app.manage(file_watch_state);
+    // The parked start of the state services (T-322): both
+    // receiving halves wait here as managed state until a
+    // database is published — on the healthy path a few steps
+    // below, in recovery mode until `db_recreate`/
+    // `db_restore_backup` reopens one. Managed with the
+    // states that own the buses, before anything that can
+    // fail: the tail reads it, and a hook returning early must
+    // not drop it.
+    app.manage(StateServices::parked(dirty_triggers, file_watch_commands));
+    Ok(())
 }
 
 /// Installs the custom macOS Quit menu item (T-402, D-380) — D-275's
@@ -1373,10 +1408,7 @@ impl StateServices {
         tauri::async_runtime::Receiver<dirty_recalc::Trigger>,
         tauri::async_runtime::Receiver<file_watch::Command>,
     )> {
-        self.parked
-            .lock()
-            .expect("the parked service start is locked only inside this short synchronous section")
-            .take()
+        session_state::SessionState::lock_recovering(&self.parked, "StateServicesParked").take()
     }
 }
 

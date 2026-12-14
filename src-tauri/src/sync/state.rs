@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use crate::app_support::{managed_sync_flag, sync_running_refusal};
 use crate::errors::AppError;
+use crate::session_state::SessionState;
 use crate::sync::running;
 
 /// The SYS-004 start seam: what the `sync_run` command (T-118/D-138)
@@ -200,10 +201,7 @@ impl SyncCancelSlot {
     /// `E_SYNC_RUNNING` path) publishes nothing — it never evicts the
     /// running run's token.
     pub(crate) fn publish(&self, token: &CancelToken) {
-        let mut slot = self
-            .token
-            .lock()
-            .expect("the cancel slot must not be poisoned");
+        let mut slot = SessionState::lock_recovering(&self.token, "SyncCancelSlot");
         if slot.is_none() {
             *slot = Some(token.clone());
         }
@@ -227,20 +225,14 @@ impl SyncCancelSlot {
     /// reconcile in one await-free span and the loser's exit can
     /// never empty the slot mid-run.
     pub(crate) fn publish_owned(&self, token: &CancelToken) {
-        *self
-            .token
-            .lock()
-            .expect("the cancel slot must not be poisoned") = Some(token.clone());
+        *SessionState::lock_recovering(&self.token, "SyncCancelSlot") = Some(token.clone());
     }
 
     /// The live run's token, if one is published — the `sync_cancel`
     /// command's (T-120) read; cancelling the clone is cancelling the
     /// run's (one `Arc` latches both spellings).
     pub(crate) fn token(&self) -> Option<CancelToken> {
-        self.token
-            .lock()
-            .expect("the cancel slot must not be poisoned")
-            .clone()
+        SessionState::lock_recovering(&self.token, "SyncCancelSlot").clone()
     }
 
     /// The pipeline's single knowledge mark (T-120, D-210): called
@@ -278,10 +270,7 @@ impl SyncCancelSlot {
     /// field's own doc): the next run starts with the point of no
     /// return unmarked.
     fn clear_if_current(&self, token: &CancelToken) {
-        let mut slot = self
-            .token
-            .lock()
-            .expect("the cancel slot must not be poisoned");
+        let mut slot = SessionState::lock_recovering(&self.token, "SyncCancelSlot");
         let current = slot.as_ref();
         if current.is_some_and(|current| Arc::ptr_eq(&current.cancelled, &token.cancelled)) {
             *slot = None;
@@ -381,11 +370,7 @@ impl SyncWriteGate {
     /// lives across the `spawn_blocking` write AND the verdict
     /// transaction's `.await`).
     pub(crate) fn enter(&self) -> WriteInFlightGuard {
-        let mut in_flight = self
-            .inner
-            .in_flight
-            .lock()
-            .expect("the write gate must not be poisoned");
+        let mut in_flight = SessionState::lock_recovering(&self.inner.in_flight, "SyncWriteGate");
         *in_flight += 1;
         WriteInFlightGuard {
             inner: std::sync::Arc::clone(&self.inner),
@@ -405,17 +390,20 @@ impl SyncWriteGate {
     /// arms its budget around this wait (T-605,
     /// `crate::sync::close::CONFIRM_EXIT_WAIT_BUDGET`).
     pub(crate) fn wait_quiet(&self) {
-        let mut in_flight = self
-            .inner
-            .in_flight
-            .lock()
-            .expect("the write gate must not be poisoned");
+        let mut in_flight = SessionState::lock_recovering(&self.inner.in_flight, "SyncWriteGate");
         while *in_flight > 0 {
-            in_flight = self
-                .inner
-                .write_finished
-                .wait(in_flight)
-                .expect("the write gate must not be poisoned");
+            // The condvar's `wait` re-acquires the same mutex, so it
+            // can meet the same poison — and answers through the same
+            // one policy (recover + clear + log): the count is plain
+            // data whose guards drop on unwind (the RAII half below),
+            // so the recovered count is exact, never a phantom unit
+            // that would park this wait forever.
+            in_flight = match self.inner.write_finished.wait(in_flight) {
+                Ok(guard) => guard,
+                Err(poisoned) => {
+                    SessionState::recover_poisoned(&self.inner.in_flight, "SyncWriteGate", poisoned)
+                }
+            };
         }
     }
 
@@ -449,11 +437,7 @@ pub(crate) struct WriteInFlightGuard {
 
 impl Drop for WriteInFlightGuard {
     fn drop(&mut self) {
-        let mut in_flight = self
-            .inner
-            .in_flight
-            .lock()
-            .expect("the write gate must not be poisoned");
+        let mut in_flight = SessionState::lock_recovering(&self.inner.in_flight, "SyncWriteGate");
         *in_flight = in_flight
             .checked_sub(1)
             .expect("a write guard only ever drops on a counted unit");

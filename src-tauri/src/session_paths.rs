@@ -44,17 +44,19 @@
 //! D-037's async-mutex reasoning: the guard is held for a vector
 //! lookup/insert and nothing else — no I/O, no `await` — so an async
 //! mutex's `Send` guard (the property D-037's use case needed) would
-//! buy nothing. A poisoned lock is recovered
-//! (`unwrap_or_else(...into_inner())`): the list is plain data that
-//! survives a panicking caller, and refusing every later pick over a
-//! diagnostic detail would trade a working picker for a clean flag.
+//! buy nothing. A poisoned lock is recovered through the one
+//! poison policy ([`SessionState::lock_recovering`], T-633/
+//! D-628): the list is plain data that survives a panicking
+//! caller, and refusing every later pick over a diagnostic
+//! detail would trade a working picker for a clean flag.
 
 use std::path::{Path, PathBuf};
 
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime};
 
 use crate::app_support::managed_db;
-use crate::errors::{AppError, d037_fallback};
+use crate::errors::AppError;
+use crate::session_state::SessionState;
 
 /// The "picked in this session" half of SEC-003: the canonical forms
 /// of the folders the user chose in the system dialog during this app
@@ -121,9 +123,7 @@ impl SessionPaths {
 
     /// The poison-recovery lock of the helpers above (module docs).
     fn locked(&self) -> std::sync::MutexGuard<'_, Vec<PathBuf>> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        SessionState::lock_recovering(&self.0, "SessionPaths")
     }
 }
 
@@ -195,7 +195,13 @@ pub(crate) async fn validate_ui_path<R: Runtime>(
             .map_err(|source| rejected_unresolvable_ui_path(path, &source))?;
     // The session half first (no database involved — see the module
     // docs for why that order matters in recovery mode).
-    if managed_session(app)?.contains(&canonical) {
+    if SessionState::missing::<SessionPaths, _>(
+        app,
+        "SessionPathsMissing",
+        "the session path allowlist was not managed at startup",
+    )?
+    .contains(&canonical)
+    {
         return Ok(canonical);
     }
     // The registered-project half: the repository's own identity
@@ -222,31 +228,24 @@ pub(crate) async fn validate_ui_path<R: Runtime>(
 /// Remembers one canonical picked folder in the managed session
 /// allowlist — the write side of SEC-003, called by
 /// [`crate::commands::dialog_pick_folder`] only. The missing-state
-/// answer is the [`managed_session`] fallback (the `data_root` shape).
+/// answer is the [`SessionState::missing`] fallback: the state is
+/// managed by `setup` before anything that could fail, so its
+/// absence is an uninitialized-app bug — the recorded D-037
+/// fallback with a diagnostic naming it, not a panic, and not an
+/// empty allowlist silently rejecting (or, worse, accepting)
+/// everything. The returned [`tauri::State`] derefs to
+/// `&SessionPaths`, so callers use the helpers directly.
 pub(crate) fn remember_pick<R: Runtime>(
     app: &AppHandle<R>,
     canonical: PathBuf,
 ) -> Result<(), AppError> {
-    managed_session(app)?.remember(canonical);
+    SessionState::missing::<SessionPaths, _>(
+        app,
+        "SessionPathsMissing",
+        "the session path allowlist was not managed at startup",
+    )?
+    .remember(canonical);
     Ok(())
-}
-
-/// The session-allowlist state, with the honest missing-state answer
-/// (the `data_root` pattern): the state is managed by `setup` before
-/// anything that could fail, so its absence is an uninitialized-app
-/// bug — the recorded D-037 fallback with a diagnostic naming it, not
-/// a panic, and not an empty allowlist silently rejecting (or, worse,
-/// accepting) everything. The returned [`tauri::State`] derefs to
-/// `&SessionPaths`, so callers use the helpers directly.
-fn managed_session<'a, R: Runtime>(
-    app: &'a AppHandle<R>,
-) -> Result<tauri::State<'a, SessionPaths>, AppError> {
-    app.try_state::<SessionPaths>().ok_or_else(|| {
-        d037_fallback(
-            "SessionPathsMissing",
-            "the session path allowlist was not managed at startup",
-        )
-    })
 }
 
 /// A SEC-003 rejection: `E_VALIDATION` with the path field, the sent

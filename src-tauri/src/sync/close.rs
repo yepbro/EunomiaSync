@@ -155,8 +155,9 @@ use specta::Type;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_specta::Event;
 
-use crate::errors::{AppError, d037_fallback};
+use crate::errors::AppError;
 use crate::logging;
+use crate::session_state::SessionState;
 use crate::sync::running::SyncRunning;
 use crate::sync::state::SyncWriteGate;
 
@@ -640,13 +641,15 @@ pub(crate) async fn sync_confirm_exit_with<R: Runtime>(
     app: AppHandle<R>,
     seams: ConfirmExitSeams<R>,
 ) -> Result<(), AppError> {
-    // The missing-state fallback (the `sync_cancel` shape): the state
-    // is managed by `setup` before anything that could fail, so its
-    // absence is an uninitialized-app bug — the recorded D-037
-    // fallback with a diagnostic naming it.
-    let Some(close_state) = app.try_state::<SyncCloseState>() else {
-        return Err(sync_close_state_missing());
-    };
+    // The missing-state fallback (`SessionState::missing`): the
+    // state is managed by `setup` before anything that could
+    // fail, so its absence is an uninitialized-app bug — the
+    // recorded D-037 fallback with a diagnostic naming it.
+    let close_state = SessionState::missing::<SyncCloseState, _>(
+        &app,
+        "SyncCloseStateMissing",
+        "the sync close state was not managed at startup",
+    )?;
     // The latch: only the FIRST confirm proceeds (a repeat converges
     // — one exit, the double-click race's protection).
     if !close_state.confirm_exit() {
@@ -694,16 +697,6 @@ pub(crate) async fn sync_confirm_exit_with<R: Runtime>(
     // path; the tests: the recorder the DoD's ordering assert reads).
     (seams.exit)(&app);
     Ok(())
-}
-
-/// The honest missing-state answer of [`sync_confirm_exit`] (the
-/// `sync_cancel` shape): the D-037 fallback with the class-only
-/// diagnostic naming the state.
-fn sync_close_state_missing() -> AppError {
-    d037_fallback(
-        "SyncCloseStateMissing",
-        "the sync close state was not managed at startup",
-    )
 }
 
 #[cfg(test)]

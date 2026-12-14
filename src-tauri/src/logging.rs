@@ -407,6 +407,27 @@ pub(crate) fn config_load_warning(message: &str) {
     tracing::warn!(target: "eunomia::config", "{message}");
 }
 
+/// A managed-state mutex was poisoned by an earlier panic and
+/// the lock recovered it (T-633, D-628 reading B2): the one
+/// poison policy's log line, emitted by
+/// [`SessionState::lock_recovering`](crate::session_state::SessionState::lock_recovering)
+/// at the recover point — the only place that can see the
+/// poisoning. `warn`, not `error`: the operation that
+/// recovered continues with its data, so an `error` line would
+/// read as a failure the caller did not have; the panic that
+/// caused it already surfaced through its own path (the
+/// executor's join failure, the command's refusal). The
+/// payload is the caller's static class label only — a
+/// `&'static str` literal at every site (the mutex's class
+/// name), never stored text (SEC-008).
+pub(crate) fn mutex_poison_recovered(label: &'static str) {
+    tracing::warn!(
+        target: "eunomia::state",
+        lock = label,
+        "a mutex was poisoned by an earlier panic; recovered its guard"
+    );
+}
+
 /// The startup database open rejected the file as created by a newer
 /// app version (spec DB-004, NFR-010): §10's `E_DB_TOO_NEW` row —
 /// "The app does not change the database", user action "Update the
@@ -4014,6 +4035,37 @@ mod tests {
         assert!(
             log.contains("the app_info command failed"),
             "the line must say what failed, got: {log}"
+        );
+        drop(temp);
+    }
+
+    #[test]
+    fn a_recovered_poison_logs_its_class_label_and_the_recovery() {
+        // The one poison policy's line (T-633, D-628): the
+        // recovery itself is the event — the class label the
+        // recovering site passed and the recovery sentence, at
+        // WARN with the `eunomia::state` target (round-1 P3-2:
+        // the needle carries the level and the target, so an
+        // error-level emission or a target drift reddens it — the
+        // level filter here only bounds what reaches the file).
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Warn)
+            .expect("building the subscriber must work");
+
+        tracing::subscriber::with_default(subscriber, || {
+            mutex_poison_recovered("DbConnection");
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains(
+                " WARN eunomia::state: a mutex was poisoned by an earlier \
+                 panic; recovered its guard lock=\"DbConnection\""
+            ),
+            "the line must be the policy's own: WARN at eunomia::state, \
+             the recovery sentence, and the recovering site's class label, \
+             got: {log}"
         );
         drop(temp);
     }

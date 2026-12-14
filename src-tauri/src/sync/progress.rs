@@ -11,6 +11,7 @@ use tauri::{AppHandle, Runtime};
 use tauri_specta::Event;
 
 use crate::logging;
+use crate::session_state::SessionState;
 
 // ---------------------------------------------------------------------------
 // The `sync://progress` event (T-119, §7.10's events line, SYS-003,
@@ -141,10 +142,7 @@ impl SyncProgressReporter {
         // panics on reversed instants. The shipped pipeline never
         // overlaps the two callers (phase 3 awaits each write), but
         // the invariant is structural here, not incidental.
-        let mut state = self
-            .state
-            .lock()
-            .expect("the sync progress reporter must not be poisoned");
+        let mut state = SessionState::lock_recovering(&self.state, "SyncProgressReporter");
         let now = (self.clock)();
         let may_emit = match state.last_emit {
             None => true,

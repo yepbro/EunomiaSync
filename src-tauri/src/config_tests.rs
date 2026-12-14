@@ -551,7 +551,7 @@ const FREE_TEXT_PARAM_TYPES: [&str; 7] = [
 /// parameter NOT on this list, and on a list entry that no longer
 /// matches a live signature (a removed sanction must be deleted
 /// here, so the list cannot rot).
-const SANCTIONED_FREE_TEXT_PARAMS: [(&str, &str); 5] = [
+const SANCTIONED_FREE_TEXT_PARAMS: [(&str, &str); 6] = [
     // D-028: the config loader's own diagnostic text — the one
     // recorded exception to "no file content in logs".
     ("config_load_warning", "message"),
@@ -570,6 +570,11 @@ const SANCTIONED_FREE_TEXT_PARAMS: [(&str, &str); 5] = [
     // wrapping it in the `ProjectId` newtype at the warn boundary
     // would fabricate the typing, not add a guarantee.
     ("file_watch_target_over_cap", "project"),
+    // T-633/D-628 B2: the poison-recovery line's class label — a
+    // `&'static str` literal naming the mutex's class (the same
+    // class-only shape as `os_kind` above); the policy's caller
+    // sites pass literals, never stored or user text.
+    ("mutex_poison_recovered", "label"),
 ];
 
 #[test]
@@ -2163,6 +2168,277 @@ pub(crate) fn strip_comments(source: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Removes `#[cfg(test)]` items from comment-stripped source (T-633,
+/// D-628's unity-pin reader): a structural pin over production code
+/// must not count the test seams that live inside production files —
+/// `mod tests` / `test_support` modules, item-level `#[cfg(test)]`
+/// functions, statement-level cfg branches, cfg'd enum variants and
+/// match arms. A `#[cfg(test)]` attribute marks test-only code
+/// whatever item kind follows, so every cut is sound in the safe
+/// direction: the reader never decides what is "test-like", it only
+/// removes what the attribute itself excludes from production builds.
+///
+/// Runs over the [`strip_comments`] output, so no comment text
+/// remains — but string and char literal CONTENTS remain verbatim
+/// (the D-263 contract), and the scanner below is literal-aware for
+/// exactly that reason: a `{` inside a message literal (`"got: {log}"`)
+/// or a char escape (`'\u{FFFD}'`) must not unbalance a cut, or the
+/// cut would swallow LIVE code after the item — the silent
+/// over-exemption direction the logging-anchor rule guards against
+/// (round-1 P3-2's fail-loud posture: any shape the reader cannot
+/// cut panics, reddening the pin, instead of cutting on anyway).
+///
+/// Each cut spans the attribute, any attributes that follow it, and
+/// the item's own extent: to the first `;` for brace-less items
+/// (`use`, `let`, a cfg'd statement), or to the brace-balanced end of
+/// the first `{` — an enum variant's fields, a function's or module's
+/// body, a match-arm pattern. A pattern cut continues through the
+/// arm's `=>` body (a braced body balanced, an expression body to
+/// its `,`), so an arm leaves no orphan half behind. The `_tests.rs`
+/// FILE-name rule covers this file's own needles; the reader never
+/// sees them.
+///
+/// Shared with `errors_tests.rs`'s unity pins the way
+/// [`strip_comments`] is (this module is the readers' home; the
+/// pins compose: `strip_comments` → `strip_cfg_test_items` →
+/// needle scan).
+pub(crate) fn strip_cfg_test_items(source: &str) -> String {
+    const NEEDLE: &str = "#[cfg(test)]";
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    loop {
+        let Some(at) = rest.find(NEEDLE) else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..at]);
+        // The attribute itself, then any whitespace and further
+        // attributes, then the item.
+        let head = skip_attribute(&rest[at..]);
+        let mut next = item_end(head).unwrap_or_else(|| {
+            panic!(
+                "strip_cfg_test_items: a `#[cfg(test)]` item with no \
+                 `{{` or `;` before its container closes — the reader \
+                 cannot cut it; extend it consciously, do not widen \
+                 the exemption silently"
+            )
+        });
+        // A match-arm pattern cut continues into the arm's body, so
+        // no orphan `=> { … }` stays behind for the needle scans.
+        if next.trim_start().starts_with("=>") {
+            let body = next.trim_start()["=>".len()..].trim_start();
+            next = arm_body_end(body).unwrap_or_else(|| {
+                panic!(
+                    "strip_cfg_test_items: a cfg(test) match arm whose \
+                     body shape the reader cannot cut — extend it \
+                     consciously, do not widen the exemption silently"
+                )
+            });
+        }
+        rest = next;
+    }
+}
+
+/// Skips one `#[…]` attribute (the slice starts at its `#[`) plus any
+/// whitespace and attributes that follow, returning the slice at the
+/// item's head. Bracket-balanced so an attribute carrying brackets
+/// still ends at its own `]`.
+fn skip_attribute(start: &str) -> &str {
+    debug_assert!(start.starts_with("#["));
+    let bytes = start.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    let mut rest = &start[i + 1..];
+                    loop {
+                        let trimmed = rest.trim_start();
+                        if trimmed.starts_with("#[") {
+                            rest = skip_attribute(trimmed);
+                        } else {
+                            return trimmed;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    panic!("strip_cfg_test_items: an attribute with no closing `]`");
+}
+
+/// The item's extent: everything from its head to the first `;`
+/// (a brace-less item), to the end of the first `{`-opened block
+/// (brace-balanced, literal-aware) — and past a trailing `;` when
+/// one follows the block (a use-tree's own separator, round-1
+/// P3-3: no orphan `;` stays behind; a `let` with a struct literal
+/// cuts whole the same way) — or, for a match arm with an
+/// EXPRESSION body, past the arm's `,`: an arm's comma always
+/// follows its `=>`, while a comma inside an item head (generic
+/// bounds, fn parameters) never does, so the `=>` test tells the
+/// two apart and a head comma keeps the scan running. `None` when
+/// the shape has neither before the container's `}` closes — the
+/// caller panics (fail loud, never a silent over-exemption).
+fn item_end(head: &str) -> Option<&str> {
+    let bytes = head.as_bytes();
+    let mut from = 0;
+    loop {
+        let stop = scan_item_bytes(bytes, from, |b| matches!(b, b';' | b'{' | b'}' | b','))?;
+        let end = match bytes[stop] {
+            b';' => stop + 1,
+            b'{' => scan_balanced(bytes, stop)?,
+            b',' if head[..stop].contains("=>") => return Some(&head[stop + 1..]),
+            b',' => {
+                from = stop + 1;
+                continue;
+            }
+            _ => return None,
+        };
+        let rest = head[end..].trim_start();
+        return Some(if let Some(stripped) = rest.strip_prefix(';') {
+            stripped
+        } else {
+            &head[end..]
+        });
+    }
+}
+
+/// A match arm's body extent after `=>`: a braced body to its
+/// balanced end, an expression body to the arm's `,`. The comma scan
+/// is literal-aware but not paren-aware — a comma inside the body's
+/// own parentheses would end the cut early, leaving orphan text in
+/// the scan (the safe direction: over-counting needles reddens,
+/// never silences).
+fn arm_body_end(body: &str) -> Option<&str> {
+    let bytes = body.as_bytes();
+    let stop = scan_item_bytes(bytes, 0, |b| matches!(b, b',' | b'{' | b'}'))?;
+    let end = match bytes[stop] {
+        b',' => stop + 1,
+        b'{' => scan_balanced(bytes, stop)?,
+        _ => return None,
+    };
+    Some(&body[end..])
+}
+
+/// Scans forward from `start`, skipping string/char/raw literals
+/// whole, until `stop_at` accepts the next code byte; returns its
+/// index, or `None` at EOF. Byte-wise: literal contents may be any
+/// UTF-8, and every delimiter the scanner tracks is ASCII.
+fn scan_item_bytes(bytes: &[u8], start: usize, stop_at: impl Fn(u8) -> bool) -> Option<usize> {
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => i = skip_string(bytes, i),
+            b'\'' if is_char_literal_at(bytes, i) => i = skip_char(bytes, i),
+            b'r' if is_raw_open_at(bytes, i) => i = skip_raw(bytes, i),
+            b => {
+                if stop_at(b) {
+                    return Some(i);
+                }
+                i += 1;
+            }
+        }
+    }
+    None
+}
+
+/// The index just past the `}` closing the `{` at `open`
+/// (literal-aware; `None` at EOF).
+fn scan_balanced(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = open;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => i = skip_string(bytes, i),
+            b'\'' if is_char_literal_at(bytes, i) => i = skip_char(bytes, i),
+            b'r' if is_raw_open_at(bytes, i) => i = skip_raw(bytes, i),
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// A `"` at `i` opens a normal string; returns the index past its
+/// closing quote (backslash escapes the next byte).
+fn skip_string(bytes: &[u8], i: usize) -> usize {
+    let mut k = i + 1;
+    while k < bytes.len() {
+        match bytes[k] {
+            b'\\' => k += 2,
+            b'"' => return k + 1,
+            _ => k += 1,
+        }
+    }
+    bytes.len()
+}
+
+/// A `'` at `i` opens a char literal (the caller classified it);
+/// returns the index past its closing quote.
+fn skip_char(bytes: &[u8], i: usize) -> usize {
+    let mut k = i + 1;
+    while k < bytes.len() && bytes[k] != b'\'' {
+        k += if bytes[k] == b'\\' { 2 } else { 1 };
+    }
+    (k + 1).min(bytes.len())
+}
+
+/// An `r` at `i` opens a raw string (`r"…"`, `r#"…"#`); returns the
+/// index past its closing quote and hashes.
+fn skip_raw(bytes: &[u8], i: usize) -> usize {
+    let mut j = i + 1;
+    let mut hashes = 0usize;
+    while bytes.get(j) == Some(&b'#') {
+        hashes += 1;
+        j += 1;
+    }
+    let mut k = j + 1;
+    while k < bytes.len() {
+        if bytes[k] == b'"' && bytes[k + 1..k + 1 + hashes].iter().all(|&b| b == b'#') {
+            return k + 1 + hashes;
+        }
+        k += 1;
+    }
+    bytes.len()
+}
+
+/// Whether the `r` at `i` starts a raw string: at an identifier
+/// boundary (so `bar`, `for` are not) and followed by `"` or `#`.
+fn is_raw_open_at(bytes: &[u8], i: usize) -> bool {
+    let boundary = i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
+    boundary && (bytes.get(i + 1) == Some(&b'"') || bytes.get(i + 1) == Some(&b'#'))
+}
+
+/// A `'` at `i` opens a char literal (vs a lifetime) when its closing
+/// `'` sits within the escape/scalar bound — the stripper's own
+/// classification, applied at the bytes the balancer walks.
+fn is_char_literal_at(bytes: &[u8], i: usize) -> bool {
+    let Some(closing) = bytes[i + 1..].iter().position(|b| *b == b'\'') else {
+        return false;
+    };
+    let j = i + 1 + closing;
+    if bytes[i + 1] == b'\\' {
+        j - i <= 12
+    } else {
+        j - i <= 5
+    }
+}
+
 #[test]
 fn a_url_literal_does_not_blind_comment_stripping() {
     // Arrange & Act: the exact P2-1 shape — live code on the same line
@@ -2361,6 +2637,222 @@ fn the_real_updater_needles_match_a_crlf_checkout() {
 }
 
 #[test]
+fn cfg_test_items_of_every_landed_shape_are_removed() {
+    // Arrange & Act: one synthetic source carrying every cfg(test)
+    // shape the workspace's production files actually use (inventoried
+    // for T-633/D-628 and re-inventoried at round-1 review P3-3:
+    // `mod tests`, item-level fns, statement-level lets and calls,
+    // enum variants, match arms with braced AND expression bodies,
+    // stacked following attributes, cfg'd impl blocks, cfg'd `if`
+    // statements, and cfg'd `use`s in both the plain and the
+    // use-tree form), read through the pin composition the unity
+    // pins use — strip_comments, then strip_cfg_test_items.
+    let source = r#"use production_path::fact;
+fn production_one() -> u32 { 1 }
+#[cfg(test)]
+mod tests {
+    fn helper() -> u32 { production_one() + 1 }
+}
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn stacked_attributes() -> u32 { 2 }
+#[cfg(test)]
+use std::collections::HashMap;
+#[cfg(test)]
+use eunomia_store::{library, settings};
+impl Thing {
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.items
+            .lock()
+            .expect("the items must not be poisoned")
+            .len()
+    }
+    fn production_two(&self) -> u32 { 2 }
+}
+#[cfg(test)]
+impl Probe for Thing {
+    fn probed(&self) -> bool { true }
+}
+enum Command {
+    #[cfg(test)]
+    Shutdown { done: Sender<()> },
+    Reload,
+}
+fn service_loop(command: Command) {
+    #[cfg(test)]
+    let mut stop_ack: Option<Sender<()>> = None;
+    #[cfg(test)]
+    probe_park::hold_if_parked(Path::new("x"));
+    match command {
+        #[cfg(test)]
+        Command::Shutdown { done } => {
+            stop_ack = Some(done);
+            return;
+        }
+        #[cfg(test)]
+        Command::Reload => reload_for_test(),
+        Command::Reload => production_three(),
+    }
+    #[cfg(test)]
+    if stop_ack.is_some() {
+        production_never();
+    }
+}
+fn production_three() -> u32 { 3 }"#;
+    let cut = strip_cfg_test_items(&strip_comments(source));
+
+    // Assert: every test-only fragment is gone — including the arm's
+    // whole body (no orphan `=> { … }` half), the use-tree's own `;`
+    // (no orphan separator), and the statement-level lets — while
+    // every production fragment stays. A reader that over-cuts drops
+    // a production marker; one that under-cuts keeps a test marker:
+    // both directions redden here.
+    for gone in [
+        "mod tests",
+        "fn helper()",
+        "stacked_attributes",
+        "use std::collections::HashMap;",
+        "use eunomia_store::{library, settings};",
+        "impl Probe for Thing",
+        "fn probed",
+        "fn len(&self)",
+        "must not be poisoned",
+        "Shutdown",
+        "stop_ack",
+        "hold_if_parked",
+        "return;",
+        "reload_for_test",
+        "production_never",
+    ] {
+        assert!(
+            !cut.contains(gone),
+            "a cfg(test) fragment must not survive the cut: `{gone}` — {cut}"
+        );
+    }
+    for live in [
+        "fn production_one()",
+        "fn production_two(&self)",
+        "enum Command",
+        "Command::Reload => production_three(),",
+        "fn production_three()",
+    ] {
+        assert!(
+            cut.contains(live),
+            "a production fragment must survive the cut: `{live}` — {cut}"
+        );
+    }
+    // The use-tree cut consumed its own `;`: the production `use`
+    // below (added here) must be the only use left, and no orphan
+    // separator may trail the cut.
+    assert!(
+        cut.matches("use ").count() == 1 && cut.contains("use production_path::fact;"),
+        "the cfg'd uses (plain and tree) are cut whole — separators \
+         included — and production uses stay: {cut}"
+    );
+}
+
+#[test]
+fn a_brace_inside_a_string_literal_does_not_extend_a_cut() {
+    // Arrange & Act: a cfg(test) fn whose body carries `{` and `}`
+    // inside message literals — the exact live-code-swallowing hazard
+    // the balancer exists to prevent: a literal-blind cut would run
+    // past the fn's real `}` and eat the production fn below it
+    // (the silent over-exemption direction).
+    let source = r#"#[cfg(test)]
+fn helper(log: &str) {
+    assert!(log.contains("got: {log}"), "the {log} shape");
+    assert!(log.contains("}"), "the close-brace half");
+}
+fn production_after_the_literals() -> u32 { 7 }"#;
+    let cut = strip_cfg_test_items(&strip_comments(source));
+
+    // Assert: the helper is gone and the production fn after it stays
+    // — a literal-blind balancer answers the opposite here.
+    assert!(
+        !cut.contains("fn helper"),
+        "the cfg(test) helper must be cut: {cut}"
+    );
+    assert!(
+        cut.contains("fn production_after_the_literals() -> u32 { 7 }"),
+        "the production fn after a brace-carrying literal must survive \
+         the cut: {cut}"
+    );
+}
+
+#[test]
+fn a_char_literal_with_braces_does_not_unbalance_a_cut() {
+    // Arrange & Act: `'\u{FFFD}'` (the replacement scalar) inside a
+    // cfg(test) fn and in the production fn after it — the char escape
+    // carries real braces the balancer must not count.
+    let source = r#"#[cfg(test)]
+fn probe() {
+    let text = "a".contains('\u{FFFD}');
+}
+fn production_char_half(text: &str) -> bool {
+    text.contains('\u{FFFD}')
+}"#;
+    let cut = strip_cfg_test_items(&strip_comments(source));
+
+    // Assert: the cfg fn is cut, the production fn (with its own
+    // braced char escape) survives intact.
+    assert!(
+        !cut.contains("fn probe"),
+        "the cfg probe must be cut: {cut}"
+    );
+    assert!(
+        cut.contains("fn production_char_half(text: &str) -> bool {"),
+        "the production fn around a braced char escape must survive: {cut}"
+    );
+    assert!(
+        cut.contains(r"'\u{FFFD}'"),
+        "the production char literal itself must survive: {cut}"
+    );
+}
+
+#[test]
+fn a_lifetime_is_not_swallowed_as_a_char_literal() {
+    // Arrange & Act: lifetimes (`'a`, `'static`) in the production
+    // code around a cfg(test) item — a `'` misread as a char-literal
+    // opening would swallow text up to some distant quote and push
+    // the cut's end deep into live code.
+    let source = r#"fn borrow<'a>(text: &'a str) -> &'a str { text }
+#[cfg(test)]
+fn only_under_test() {
+    let owned = String::from("owned");
+    let _ = borrowed(&owned);
+}
+fn production_lifetime_half(text: &'static str) -> &'static str { text }"#;
+    let cut = strip_cfg_test_items(&strip_comments(source));
+
+    // Assert: both lifetime-carrying production fns survive whole.
+    assert!(
+        cut.contains("fn borrow<'a>(text: &'a str) -> &'a str { text }"),
+        "the production fn before the cut must survive: {cut}"
+    );
+    assert!(
+        cut.contains("fn production_lifetime_half(text: &'static str) -> &'static str { text }"),
+        "the production fn after the cut must survive: {cut}"
+    );
+    assert!(
+        !cut.contains("fn only_under_test"),
+        "the cfg(test) fn must be cut: {cut}"
+    );
+}
+
+#[test]
+#[should_panic(expected = "cannot cut it")]
+fn an_uncuttable_shape_fails_loud_instead_of_over_exempting() {
+    // The fail-loud contract (the logging-anchor rule, round-1 P3-2):
+    // a `#[cfg(test)]` with no item behind it — the container's `}`
+    // closes first — must panic, never cut into the code after the
+    // container (which would silently exempt live text from every
+    // pin built on this reader).
+    let source = "fn broken() {\n    let _ = 1;\n    #[cfg(test)]\n}\nfn after() {}";
+    strip_cfg_test_items(&strip_comments(source));
+}
+
+#[test]
 fn single_instance_plugin_registers_before_the_others() {
     // Arrange & Act: `lib.rs`, compile-time constant, with line and
     // block comments stripped so prose mentioning a registration cannot
@@ -2426,14 +2918,19 @@ fn updater_config_carries_the_stable_feed_and_a_well_formed_public_key() {
 
     // Assert: the section deserializes into the real plugin config with
     // the live update feed — UPD-003's embedded public key and exactly
-    // one endpoint, the stable channel's (REL-004). The endpoint is
-    // pinned against the `updater` module's `STABLE_ENDPOINT` constant
-    // (T-133, D-229): the plugin reads the endpoint from the config, the
-    // module owns the typed truth the updater commands build on
-    // (`update_check` landed T-134; `update_install` landed T-135),
-    // and this pin keeps the two from drifting apart. The
-    // config type stores `url::Url`s; stringifying them keeps this test
-    // free of any direct `url` dependency.
+    // one endpoint, the stable channel's (REL-004). Since T-633/D-628
+    // deleted the `updater` module's never-read `STABLE_ENDPOINT`
+    // constant, the endpoint is pinned against the REL-004 URL literal
+    // itself — an independent oracle (the spec text), not a mirror of
+    // the module. Exact equality carries the NFR-013 guard the deleted
+    // updater_tests shape pins used to hold: a placeholder, a query
+    // string or a fragment appended to the URL reddens equality
+    // exactly as it reddened those pins. One endpoint in the list is
+    // the closed-channel fact (REL-004: "There is one update channel
+    // (stable)") — a second entry is a feed change and must land in
+    // the spec together with this pin. The config type stores
+    // `url::Url`s; stringifying them keeps this test free of any
+    // direct `url` dependency.
     let parsed: tauri_plugin_updater::Config = serde_json::from_value(section).expect(
         "`plugins.updater` must deserialize into the plugin config: \
          without a valid section the app fails to start (the plugin \
@@ -2442,11 +2939,14 @@ fn updater_config_carries_the_stable_feed_and_a_well_formed_public_key() {
     let endpoints: Vec<String> = parsed.endpoints.iter().map(|url| url.to_string()).collect();
     assert_eq!(
         endpoints,
-        [crate::updater::STABLE_ENDPOINT.to_string()],
+        [
+            "https://github.com/yepbro/EunomiaSync/releases/latest/download/latest.json"
+                .to_string()
+        ],
         "`plugins.updater` must carry exactly one endpoint — the stable \
-         channel's GitHub Releases manifest (REL-004, D-229): a second \
+         channel's GitHub Releases manifest (REL-004): a second \
          endpoint or a different URL is a channel/feed change and must \
-         land in the `updater` module's constant together with this pin"
+         land in the spec together with this pin"
     );
 
     // Assert: the public key is well-formed through the plugin's own

@@ -213,6 +213,7 @@ use crate::project_register::{
     write_access_warning,
 };
 use crate::session_paths;
+use crate::session_state::SessionState;
 use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// The minimum spacing between two `scan://progress` emissions
@@ -595,10 +596,7 @@ impl ScanCancelSlot {
     /// by the caller, and nothing here can evict a live scan's
     /// token (D-147's set-if-empty law, the sync slot's `publish`).
     pub(crate) fn try_publish(&self, token: &Arc<CancelToken>) -> bool {
-        let mut slot = self
-            .token
-            .lock()
-            .expect("the scan cancel slot must not be poisoned");
+        let mut slot = SessionState::lock_recovering(&self.token, "ScanCancelSlot");
         if slot.is_none() {
             *slot = Some(Arc::clone(token));
             true
@@ -613,10 +611,7 @@ impl ScanCancelSlot {
     /// both spellings); `None` answers the command's idempotent
     /// no-op.
     pub(crate) fn token(&self) -> Option<Arc<CancelToken>> {
-        self.token
-            .lock()
-            .expect("the scan cancel slot must not be poisoned")
-            .clone()
+        SessionState::lock_recovering(&self.token, "ScanCancelSlot").clone()
     }
 
     /// Clears the slot only while it still holds exactly `token` —
@@ -624,10 +619,7 @@ impl ScanCancelSlot {
     /// scan's exit unpublishes another's (the `Arc::ptr_eq` identity
     /// rule of D-147's `clear_if_current`).
     fn clear_if_current(&self, token: &Arc<CancelToken>) {
-        let mut slot = self
-            .token
-            .lock()
-            .expect("the scan cancel slot must not be poisoned");
+        let mut slot = SessionState::lock_recovering(&self.token, "ScanCancelSlot");
         if slot
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current, token))
@@ -729,9 +721,7 @@ impl ScanFindings {
 
     /// The poison-recovering lock of the methods above.
     fn locked(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
-        self.keys
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        SessionState::lock_recovering(&self.keys, "ScanFindings")
     }
 }
 
@@ -808,9 +798,7 @@ pub(crate) async fn scan_start_with<R: Runtime>(
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         eunomia_fs::scan::scan_repositories(&root, &options, &cancel, |event| {
             let classified = scan_classify::classify_entry(event, &callback_registry);
-            let mut state = callback_state
-                .lock()
-                .expect("the scan walk state must not be poisoned");
+            let mut state = SessionState::lock_recovering(&callback_state, "ScanWalkState");
             let payload = match &classified {
                 Ok(ClassifiedScanEvent::Repository(found)) => {
                     state.repositories.push(ScannedRepository {
@@ -861,9 +849,7 @@ pub(crate) async fn scan_start_with<R: Runtime>(
     // and publishes their keys as the discovered set `scan_commit`
     // admits against (the module docs' rule) — after the walk lock
     // is released, so the state lookup never runs under it.
-    let mut walk = walk_state
-        .lock()
-        .expect("the scan walk state must not be poisoned");
+    let mut walk = SessionState::lock_recovering(&walk_state, "ScanWalkState");
     let answer = match outcome {
         eunomia_fs::scan::ScanOutcome::Completed => ScanRunOutcome::Completed {
             checked: walk.progress.checked,
@@ -884,7 +870,7 @@ pub(crate) async fn scan_start_with<R: Runtime>(
 
 /// The discovered-set publication of a completed scan (D-179): the
 /// reported repositories' keys replace [`ScanFindings`]. The missing
-/// state is the honest fallback (the `scan_slot_missing` shape): the
+/// state is the honest fallback (`SessionState::missing`): the
 /// state is managed by `setup` before anything that could fail, so its
 /// absence is an uninitialized-app bug — a refusal naming it, not a
 /// completed scan whose commit could only ever answer "not reported".
@@ -893,7 +879,12 @@ fn publish_findings<R: Runtime>(
     answer: &ScanRunOutcome,
 ) -> Result<(), AppError> {
     if let ScanRunOutcome::Completed { repositories, .. } = answer {
-        managed_findings(app)?.publish(repositories.iter().map(|repo| repo.path_key.clone()));
+        SessionState::missing::<ScanFindings, _>(
+            app,
+            "ScanFindingsMissing",
+            "the scan findings set was not managed at startup",
+        )?
+        .publish(repositories.iter().map(|repo| repo.path_key.clone()));
     }
     Ok(())
 }
@@ -911,28 +902,20 @@ fn publish_findings<R: Runtime>(
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn scan_cancel<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
-    // The missing-state fallback (the `managed_session` shape): the
+    // The missing-state fallback (`SessionState::missing`): the
     // state is managed by `setup` before anything that could fail,
     // so its absence is an uninitialized-app bug — the recorded
     // D-037 fallback with a diagnostic naming it, not a panic, and
     // not a silent Ok that would hide the wiring gap.
-    let Some(slot) = app.try_state::<ScanCancelSlot>() else {
-        return Err(scan_slot_missing());
-    };
+    let slot = SessionState::missing::<ScanCancelSlot, _>(
+        &app,
+        "ScanCancelSlotMissing",
+        "the scan cancel slot was not managed at startup",
+    )?;
     if let Some(token) = slot.token() {
         token.cancel();
     }
     Ok(())
-}
-
-/// The honest missing-state answer of [`scan_cancel`] (the
-/// `managed_session` shape): the D-037 fallback with the class-only
-/// diagnostic naming the state.
-fn scan_slot_missing() -> AppError {
-    d037_fallback(
-        "ScanCancelSlotMissing",
-        "the scan cancel slot was not managed at startup",
-    )
 }
 
 /// Serves PRJ-002's "Add selected" (§7.10 `scan_commit`, T-077, D-179):
@@ -1067,7 +1050,11 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
     // webview sent (N): every admitted key is in the findings, so at
     // most |findings| paths survive. A text that cannot key matches
     // nothing (the D-086 addendum's rule at this seam).
-    let findings = managed_findings(&app)?;
+    let findings = SessionState::missing::<ScanFindings, _>(
+        &app,
+        "ScanFindingsMissing",
+        "the scan findings set was not managed at startup",
+    )?;
     let mut admitted: Vec<String> = Vec::with_capacity(paths.len());
     let mut seen_text: HashSet<String> = HashSet::with_capacity(paths.len());
     for path in &paths {
@@ -1441,22 +1428,6 @@ fn field_rejection_of(root: &Path, mut error: AppError) -> AppError {
             .insert("path".to_owned(), root.to_string_lossy().into_owned());
     }
     error
-}
-
-/// The discovered-set state, with the honest missing-state answer (the
-/// `scan_slot_missing` shape): managed by `setup` before anything that
-/// could fail, so its absence is an uninitialized-app bug — a refusal
-/// naming it, never a commit that admits everything or nothing
-/// silently.
-fn managed_findings<'a, R: Runtime>(
-    app: &'a AppHandle<R>,
-) -> Result<tauri::State<'a, ScanFindings>, AppError> {
-    app.try_state::<ScanFindings>().ok_or_else(|| {
-        d037_fallback(
-            "ScanFindingsMissing",
-            "the scan findings set was not managed at startup",
-        )
-    })
 }
 
 /// The per-scan snapshot of step 3: the §6.5 scan settings and the
@@ -1916,13 +1887,22 @@ mod tests {
     }
 
     /// The cancel-slot refusal (the honest missing-state answer of
-    /// `scan_cancel`, the `managed_session` shape): the recorded
+    /// `scan_cancel`, through `SessionState::missing`): the recorded
     /// D-037 fallback envelope with its own class-only label —
     /// every oracle a literal, never derived from the code (the
-    /// suite's mutation honesty).
+    /// suite's mutation honesty). Driven through the PRODUCTION
+    /// command over a stateless mock app (T-633's round-1 P2-1:
+    /// the command's own lookup and literals are the seam under
+    /// test — a wrong label or message at the call site reddens
+    /// here, where a direct accessor call would only duplicate the
+    /// accessor's own suite).
     #[test]
     fn the_cancel_slot_refusal_is_the_d037_envelope_with_its_own_label() {
-        let error = scan_slot_missing();
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("the mock app must build");
+        let error = tauri::async_runtime::block_on(scan_cancel(app.handle().clone()))
+            .expect_err("a stateless app cannot answer the cancel slot");
         assert_eq!(error.code, ErrorCode::DbLocked);
         let details = error.details.expect("the refusal carries details");
         assert_eq!(details.os_code, None);

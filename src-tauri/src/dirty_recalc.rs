@@ -184,6 +184,7 @@ use crate::app_support::{managed_db, projects_store_to_app_error};
 use crate::db::join_failure_to_app_error;
 use crate::errors::AppError;
 use crate::logging;
+use crate::session_state::SessionState;
 use crate::store_errors::build_snapshot_to_app_error;
 
 /// DB-022's window: a committed transaction's recalculation runs no
@@ -368,10 +369,7 @@ impl DirtyState {
     /// [`Self::record`], called after a successful emit; the module
     /// docs explain the at-least-once ordering).
     fn diff_against_last(&self, verdicts: &[(ProjectId, bool)]) -> Vec<ProjectDirtyChange> {
-        let last = self
-            .last
-            .lock()
-            .expect("the dirty cache is locked only inside this short synchronous section");
+        let last = SessionState::lock_recovering(&self.last, "DirtyCache");
         verdicts
             .iter()
             .filter_map(|(id, dirty)| {
@@ -404,10 +402,7 @@ impl DirtyState {
     /// pairs speak [`ProjectId`] (D-603); the cache keys convert to
     /// the row-id string here, the one boundary the wire edge reads.
     fn record(&self, verdicts: &[(ProjectId, bool)], ticket: u64) {
-        let mut last = self
-            .last
-            .lock()
-            .expect("the dirty cache is locked only inside this short synchronous section");
+        let mut last = SessionState::lock_recovering(&self.last, "DirtyCache");
         if ticket < last.applied {
             return;
         }
@@ -433,10 +428,7 @@ impl DirtyState {
     /// reading ([`Self::diff_against_last`]), not a separate default
     /// the two halves could disagree on.
     pub(crate) fn last_verdict(&self, project_id: &str) -> bool {
-        let last = self
-            .last
-            .lock()
-            .expect("the dirty cache is locked only inside this short synchronous section");
+        let last = SessionState::lock_recovering(&self.last, "DirtyCache");
         last.verdicts.get(project_id).copied().unwrap_or(false)
     }
 

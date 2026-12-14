@@ -380,3 +380,307 @@ fn no_inline_d037_envelope_construction_outside_the_recorded_homes() {
          `d037_fallback` instead"
     );
 }
+
+/// The two D-628 unity pins' shared arrangement (T-633): every
+/// workspace `.rs` source with its PRODUCTION text — `*_tests.rs`
+/// files skipped (the house FILE rule: cfg(test) code never ships,
+/// and the pins' own needles live there), files under a `tests/`
+/// path component skipped (integration suites never ship either —
+/// the FILE rule's directory twin; `crates/eunomia-fs/tests/`
+/// carries lock-expects that are test-side by location), and each
+/// remaining file read through the D-263 comment strip and the
+/// cfg(test) item cutter (`strip_cfg_test_items`) — so a needle hit
+/// in the result is production text by construction.
+fn production_sources() -> Vec<(std::path::PathBuf, String)> {
+    let files = crate::config_tests::workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+    let mut sources = Vec::new();
+    for file in files {
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("file names must be UTF-8");
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        if file
+            .components()
+            .any(|component| component.as_os_str() == "tests")
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).expect("a listed source file must be readable");
+        let scanned =
+            crate::config_tests::strip_cfg_test_items(&crate::config_tests::strip_comments(&text));
+        sources.push((file, scanned));
+    }
+    sources
+}
+
+/// The `d037_fallback(` constructions whose label literal ends in
+/// `Missing` — the state-missing diagnostic family. The accessor
+/// home itself is invisible on purpose: `SessionState::missing`
+/// passes its label as a parameter (`d037_fallback(label, message)`),
+/// so the one sanctioned spelling never matches the needle, while
+/// any INLINE state-missing construction does.
+fn missing_labels_in(text: &str) -> Vec<String> {
+    const CALL: &str = "d037_fallback(";
+    let mut labels = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(CALL) {
+        let after = rest[at + CALL.len()..].trim_start();
+        if let Some(quoted) = after.strip_prefix('"')
+            && let Some(close) = quoted.find('"')
+            && quoted[..close].ends_with("Missing")
+        {
+            labels.push(quoted[..close].to_owned());
+        }
+        rest = &rest[at + 1..];
+    }
+    labels
+}
+
+/// The panicking lock-spelling count — `.lock()` followed by
+/// `.expect(…)` OR `.unwrap(` (round-1 P3-5: both panic on poison),
+/// multiline-tolerant: the house spelling chains across lines
+/// (`.lock()` then `.expect(…)` beneath), so the counter bridges
+/// whitespace between them (the stripper already removed comments,
+/// which would otherwise hide the chain behind an intervening
+/// comment line). Fully-qualified lock spellings
+/// (`Mutex::lock(&m)`) are the message needle's half of the pin,
+/// stated below as its recorded blind spot.
+fn count_lock_expects(text: &str) -> usize {
+    const CALL: &str = ".lock()";
+    let mut count = 0;
+    let mut rest = text;
+    while let Some(at) = rest.find(CALL) {
+        let after = rest[at + CALL.len()..].trim_start();
+        if after.starts_with(".expect(") || after.starts_with(".unwrap(") {
+            count += 1;
+        }
+        rest = &rest[at + 1..];
+    }
+    count
+}
+
+#[test]
+fn the_missing_state_construction_has_one_home() {
+    // The structural unity pin (T-633, D-628 reading B1): with the
+    // nine-site family folded into `SessionState::missing`, an
+    // inline missing-state construction — `d037_fallback(` opening
+    // on a `*Missing` label — exists only where D-628 keeps it by
+    // RULING, not by drift:
+    //
+    // - the three DB-row invariant refusals (`SyncRunRowMissing`,
+    //   `Phase3FingerprintMissing`, `Phase4FingerprintMissing`) —
+    //   not managed-state lookups (the run row's FK keeps it alive;
+    //   a miss is a broken invariant of the pipeline chain), so
+    //   they keep their wrappers;
+    // - the exempted, parallel-owned `app_support.rs`: its
+    //   `DataRootMissing`/`SyncRunningMissing` constructions stay
+    //   until the follow-up re-points them at the accessor — the
+    //   exemption asserts their count, so that migration (or a new
+    //   construction there) fails this pin loudly and forces a
+    //   conscious re-point instead of a silently widening exemption.
+    //
+    // Everything else that answers "the state was not managed" must
+    // route through the accessor (its label literal travels
+    // verbatim, so the landed label/message pins stay the oracle).
+    // Reintroducing a second spelling — a fresh
+    // `d037_fallback("…Missing", …)` anywhere — reddens this pin:
+    // that is the drift class the audit's "spelled ×9" named.
+    //
+    // The needle text lives HERE (an exempt `*_tests.rs` file),
+    // never in a scanned one (the D-274 rule).
+    let sources = production_sources();
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let exempt = src.join("app_support.rs");
+    let expected: Vec<(std::path::PathBuf, Vec<String>)> = [
+        (
+            src.join("sync").join("phase3.rs"),
+            vec!["Phase3FingerprintMissing".to_owned()],
+        ),
+        (
+            src.join("sync").join("phase4.rs"),
+            vec!["Phase4FingerprintMissing".to_owned()],
+        ),
+        (
+            src.join("sync").join("run.rs"),
+            vec!["SyncRunRowMissing".to_owned()],
+        ),
+    ]
+    .into();
+    let mut homes = Vec::new();
+    let mut seen_exempt = false;
+    for (file, scanned) in &sources {
+        let labels = missing_labels_in(scanned);
+        if *file == exempt {
+            seen_exempt = true;
+            // The empty case reddens too (round-1 P3-1): migrating
+            // the constructions away must fail this pin loudly and
+            // force deleting the exemption — never a stale,
+            // silently-widening one.
+            assert_eq!(
+                labels,
+                [
+                    "DataRootMissing".to_owned(),
+                    "SyncRunningMissing".to_owned()
+                ],
+                "app_support.rs's exempted missing-state constructions \
+                 are the recorded two (the follow-up migrates them to \
+                 `SessionState::missing` and re-points this pin) — a \
+                 third construction there is new drift, and an emptied \
+                 file means the migration landed: {file:?}"
+            );
+            continue;
+        }
+        if labels.is_empty() {
+            continue;
+        }
+        homes.push((file.clone(), labels));
+    }
+    // The exempt file must be present at all (a rename or removal
+    // re-points this pin consciously — the poison pin's seen-rule).
+    assert!(
+        seen_exempt,
+        "the exempted app_support.rs is not in the walked sources — a \
+         rename or removal moved it; re-point this pin's exemption \
+         consciously"
+    );
+
+    // Assert: exactly the three recorded homes, one label each, in
+    // the walker's sorted order (compared as `PathBuf`s — the
+    // Windows-separator rule the D-274 pin records).
+    assert_eq!(
+        homes, expected,
+        "an inline missing-state construction (`d037_fallback` on a \
+         `*Missing` label) lives only in the three recorded DB-row \
+         invariant refusals — a state-missing answer anywhere else \
+         routes through `SessionState::missing` (T-633, D-628 B1)"
+    );
+}
+
+#[test]
+fn the_std_mutex_poison_policy_has_one_home() {
+    // The structural unity pin (T-633, D-628 reading B2): with the
+    // two-and-a-dozen spellings folded into
+    // `SessionState::lock_recovering`, production code holds NO
+    // `.lock().expect(…)` and NO `must not be poisoned` message —
+    // the expect-lock family the audit counted (28 sites at this
+    // base) is gone, and a reintroduced spelling reddens here.
+    // `clear_poison` exists exactly once (`session_state.rs`, the
+    // policy's home) and the pre-T-633 ad-hoc recover spelling
+    // (`unwrap_or_else(|poisoned| …)`) is zero: one policy, one
+    // form, recover + clear + log.
+    //
+    // Two exempted paths, each asserted loudly (the exemption counts
+    // what it exempts, so a migration or a new site forces a
+    // conscious pin edit, and a MISSING exempt file — a rename, a
+    // split into a directory — fails the seen-assertion below
+    // instead of silently narrowing the scan):
+    //
+    // - `src-tauri/src/file_watch/{mod,pass}.rs` — parallel-owned in
+    //   T-633's window (rule 10): the production expect-locks stay;
+    //   the migration is a reported follow-up. (T-633's window held
+    //   the single `file_watch.rs` with six sites; T-641's split,
+    //   merged before this branch, moved them into the directory —
+    //   the merge-time re-base re-pointed the exemption, and the
+    //   per-file counts are re-calibrated by this pin's own
+    //   assertions);
+    // - `crates/eunomia-fs/src/watcher.rs` — the fs crate's own
+    //   watcher, a module outside T-633's file ownership (and
+    //   outside the audit's src-tauri scope): four production
+    //   `.lock().expect(LOCK_BROKEN)` sites over its local constant.
+    //   D-628's reading did not record it; the completion addendum
+    //   does — the correction this pin's first run surfaced.
+    //
+    // Recorded blind spots (stated, not hidden): the lock needle is
+    // the METHOD spelling — a fully-qualified `Mutex::lock(&m)`
+    // slips it (the `must not be poisoned` message needle narrows
+    // that to spellings that also change their message), and the
+    // condvar `wait` family is covered only through its message (a
+    // wait-expect with a different message slips both needles).
+    // The panicking family itself is covered whole: `.expect(` and
+    // `.unwrap(` both count (round-1 P3-5). The needles live HERE
+    // (an exempt `*_tests.rs` file), never in a scanned one (the
+    // D-274 rule).
+    let sources = production_sources();
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let exemptions: [(std::path::PathBuf, (usize, usize)); 3] = [
+        (
+            src.join("file_watch").join("mod.rs"),
+            (5, 0), // the parallel-owned cache/watcher locks
+        ),
+        (
+            src.join("file_watch").join("pass.rs"),
+            (1, 0), // the parallel-owned pass-plan lock
+        ),
+        (
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../crates")
+                .join("eunomia-fs")
+                .join("src")
+                .join("watcher.rs"),
+            (4, 0), // the fs crate's own module (D-628 addendum)
+        ),
+    ];
+    let mut seen_exemptions = [false; 3];
+    let mut clear_poison_homes = Vec::new();
+    for (file, scanned) in &sources {
+        let counts = (
+            count_lock_expects(scanned),
+            scanned.matches("must not be poisoned").count(),
+        );
+        if let Some(index) = exemptions.iter().position(|(path, _)| path == file) {
+            seen_exemptions[index] = true;
+            assert_eq!(
+                counts, exemptions[index].1,
+                "{:?}'s exempted poison sites are the recorded count — \
+                 a change there (a migration, a new expect-lock) must \
+                 re-point or migrate this pin consciously",
+                file
+            );
+        } else {
+            assert_eq!(
+                counts,
+                (0, 0),
+                "a production `.lock().expect(…)` or `must not be \
+                 poisoned` spelling outside the three exempted files is \
+                 the drift class T-633 closed — route the lock through \
+                 `SessionState::lock_recovering` (D-628 B2): {file:?}"
+            );
+        }
+        let clear_poison = scanned.matches("clear_poison").count();
+        if clear_poison > 0 {
+            clear_poison_homes.push((file.clone(), clear_poison));
+        }
+        assert_eq!(
+            scanned.matches("unwrap_or_else(|poisoned|").count(),
+            0,
+            "the ad-hoc poison-recover spelling is gone — the one \
+             policy is `SessionState::lock_recovering` \
+             (recover + clear + log): {file:?}"
+        );
+    }
+
+    // Assert: every exemption actually saw its file (a renamed or
+    // split-away exempt path reddens instead of silently narrowing
+    // the scan), and `clear_poison` lives exactly once — in the
+    // policy's own home.
+    assert!(
+        seen_exemptions.iter().all(|seen| *seen),
+        "an exempted file (file_watch/{{mod,pass}}.rs / watcher.rs) is not in the \
+         walked sources — a rename or split moved it; re-point the \
+         pin's exemptions consciously"
+    );
+    assert_eq!(
+        clear_poison_homes,
+        vec![(src.join("session_state.rs"), 1)],
+        "`clear_poison` exists exactly once, in the one poison \
+         policy's home (session_state.rs) — a second spelling of the \
+         recover is the drift class T-633 closed"
+    );
+}

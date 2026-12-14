@@ -33,11 +33,13 @@
 //! against the installed sources), so "one channel" is expressed the
 //! only way the plugin supports: exactly one endpoint — the stable
 //! channel's manifest URL — and nothing that could ever select a second
-//! feed. [`UpdateChannel`] is the typed form of that fact; the endpoint
-//! itself is carried by `tauri.conf.json` `plugins > updater` (the
-//! plugin reads it there at initialization), and this module's
-//! [`STABLE_ENDPOINT`] is the single source of truth that the config is
-//! pinned to (`updater_tests.rs`).
+//! feed. The endpoint itself is carried by `tauri.conf.json`
+//! `plugins > updater` (the plugin reads it there at initialization);
+//! `config_tests.rs` pins that list against the REL-004 URL literal,
+//! so the config cannot drift to a second feed. (A former Rust-side
+//! `UpdateChannel`/`STABLE_ENDPOINT` pair carried this fact with no
+//! production reader — only test pins consumed it — and was deleted
+//! in T-633/D-628; the config literal pin is the surviving oracle.)
 //!
 //! The public key (UPD-003): `tauri.conf.json`'s `pubkey` is the
 //! base64-encoded two-line minisign public key (the exact content of
@@ -85,53 +87,11 @@
 //! the SEC-012 exception the owner accepted on 2026-12-13; the
 //! AppImage path needs no privilege.
 
-/// The app's single update channel (REL-004: "There is one update
-/// channel (stable)").
-///
-/// One variant on purpose: the channel set is closed at one, and the
-/// type says so. The plugin's 2.14.1 API has no channel mechanism (see
-/// the module docs), so this type is the app-side truth — when
-/// channel-aware logic arrives, it reads the fact from here instead
-/// of a bare string. Nothing reads it today: UPD-005's About channel
-/// line landed as static catalog text (T-212/D-326 reading 2) and
-/// renders a bare locale string, so the only consumers are the test
-/// pins.
-#[allow(dead_code)]
-// constructed only by updater_tests today (the_only_channel_is_stable pin): UPD-005's About channel line landed as static catalog text (T-212/D-326 reading 2) and reads this module not, so no production reader exists — the live pin over the closed one-variant shape is the justification
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UpdateChannel {
-    /// The one channel this app ships: `stable` (REL-004). Its feed is
-    /// [`STABLE_ENDPOINT`].
-    Stable,
-}
-
-impl UpdateChannel {
-    /// The channel's name as spec text spells it (UPD-005's "Update
-    /// channel: stable" About line; REL-004's channel table row).
-    #[allow(dead_code)] // no production caller: pinned by updater_tests.rs (the_only_channel_is_stable); the About channel line landed as static catalog text (T-212/D-326), never a reader of this type
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Stable => "stable",
-        }
-    }
-}
-
-/// The stable channel's update-manifest endpoint (REL-004: repository,
-/// releases and updates live at `https://github.com/yepbro/EunomiaSync`).
-///
-/// `releases/latest/download/latest.json` is GitHub's stable redirect to
-/// the newest non-prerelease release's `latest.json` asset — the
-/// manifest the T-234 release workflow will publish. The URL carries no
-/// placeholders, so the request the plugin sends is exactly this string
-/// (no version, target, or arch leaks into it — see the module docs).
-///
-/// `tauri.conf.json`'s `plugins > updater > endpoints` must list exactly
-/// this URL (the plugin reads its endpoints from there, not from here);
-/// `config_tests.rs` pins the two against each other, so they cannot
-/// drift apart.
-#[allow(dead_code)] // the plugin reads the endpoint from tauri.conf.json and no production code reads this constant — it is the module-owned truth the config pin (config_tests.rs) checks the conf's endpoints against; the About line (UPD-005) landed as static catalog text (T-212/D-326) and is not a reader (the pin's dependence is mutation-proven: deleting this constant fails the tests' compilation)
-pub(crate) const STABLE_ENDPOINT: &str =
-    "https://github.com/yepbro/EunomiaSync/releases/latest/download/latest.json";
+// (T-633/D-628: the former `UpdateChannel` enum and `STABLE_ENDPOINT`
+// constant stood here with no production reader — every consumer was
+// a test pin. Deleted; the endpoint's oracle is now the literal in
+// `config_tests.rs`'s conf pin, the channel word's the `stable`
+// literal in the About spec. See the module docs' channel paragraph.)
 
 // ---- the check half (T-134, UPD-001/UPD-002, §7.10 `update_check`) ----
 
@@ -149,8 +109,9 @@ use eunomia_store::settings::{self, SettingKey};
 
 use crate::app_support::{bounded_echo, clamp_code_points, managed_db, reject_during_sync};
 use crate::db::join_failure_to_app_error;
-use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
+use crate::errors::{AppError, ErrorCode, ErrorDetails};
 use crate::logging;
+use crate::session_state::SessionState;
 use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// One completed check's verdict against the stable feed (§7.10 System
@@ -317,10 +278,7 @@ impl UpdateCheckToken {
         let abort = handle.inner().abort_handle();
         let callback: Arc<dyn Fn() + Send + Sync> = Arc::new(move || abort.abort());
         let cancel_now = {
-            let mut slot = self
-                .abort
-                .lock()
-                .expect("the update check abort slot must not be poisoned");
+            let mut slot = SessionState::lock_recovering(&self.abort, "UpdateCheckAbortSlot");
             if self.cancelled.load(AtomicOrdering::Acquire) {
                 true
             } else {
@@ -342,11 +300,7 @@ impl UpdateCheckToken {
 
     /// The effect half, invoked only after the slot lock is released.
     fn abort(&self) {
-        let callback = self
-            .abort
-            .lock()
-            .expect("the update check abort slot must not be poisoned")
-            .clone();
+        let callback = SessionState::lock_recovering(&self.abort, "UpdateCheckAbortSlot").clone();
         if let Some(callback) = callback {
             callback();
         }
@@ -394,19 +348,14 @@ impl UpdateCancelSlot {
     /// stays latched on the token and is honored by [`UpdateCheckToken::attach`].
     fn publish(&self, kind: UpdateCheckKind) -> Arc<UpdateCheckToken> {
         let token = Arc::new(UpdateCheckToken::new(kind));
-        self.tokens
-            .lock()
-            .expect("the update cancel slot must not be poisoned")
-            .push(Arc::clone(&token));
+        SessionState::lock_recovering(&self.tokens, "UpdateCancelSlot").push(Arc::clone(&token));
         token
     }
 
     /// The check's linearization point: after this returns, a cancel sees
     /// no token and is the no-op for an already-finished check.
     fn finish(&self, token: &Arc<UpdateCheckToken>) {
-        self.tokens
-            .lock()
-            .expect("the update cancel slot must not be poisoned")
+        SessionState::lock_recovering(&self.tokens, "UpdateCancelSlot")
             .retain(|current| !Arc::ptr_eq(current, token));
     }
 
@@ -417,10 +366,7 @@ impl UpdateCancelSlot {
     /// which decides the startup status.
     fn cancel_all(&self) -> bool {
         let tokens = {
-            let mut slot = self
-                .tokens
-                .lock()
-                .expect("the update cancel slot must not be poisoned");
+            let mut slot = SessionState::lock_recovering(&self.tokens, "UpdateCancelSlot");
             let tokens = std::mem::take(&mut *slot);
             for token in &tokens {
                 token.latch();
@@ -475,17 +421,11 @@ impl UpdateStartupState {
     }
 
     pub(crate) fn set(&self, status: UpdateStartupStatus) {
-        *self
-            .status
-            .lock()
-            .expect("the update startup status must not be poisoned") = status;
+        *SessionState::lock_recovering(&self.status, "UpdateStartupStatus") = status;
     }
 
     fn status(&self) -> UpdateStartupStatus {
-        self.status
-            .lock()
-            .expect("the update startup status must not be poisoned")
-            .clone()
+        SessionState::lock_recovering(&self.status, "UpdateStartupStatus").clone()
     }
 }
 
@@ -523,13 +463,6 @@ fn plugin_not_live() -> AppError {
         os_message: Some("the updater plugin is not live on this app".to_owned()),
     });
     error
-}
-
-/// The house missing-managed-state refusal (D-037): setup manages both
-/// updater states before anything can fail, so absence is a wiring bug,
-/// not a user-facing "nothing to cancel" state.
-fn updater_state_missing(os_kind: &str, message: &'static str) -> AppError {
-    d037_fallback(os_kind, message)
 }
 
 /// A spawned check whose response channel closed without a cancel request
@@ -799,15 +732,12 @@ where
     R: Runtime,
     F: Future<Output = Result<UpdateCheckResult, AppError>> + Send + 'static,
 {
-    let token = match app.try_state::<UpdateCancelSlot>() {
-        Some(slot) => slot.publish(UpdateCheckKind::OnDemand),
-        None => {
-            return Err(updater_state_missing(
-                "UpdateCancelSlotMissing",
-                "the update cancel slot was not managed at startup",
-            ));
-        }
-    };
+    let slot = SessionState::missing::<UpdateCancelSlot, _>(
+        app,
+        "UpdateCancelSlotMissing",
+        "the update cancel slot was not managed at startup",
+    )?;
+    let token = slot.publish(UpdateCheckKind::OnDemand);
     let (answer_tx, mut answer_rx) = tokio::sync::mpsc::channel(1);
     let task_app = app.clone();
     let task_token = Arc::clone(&token);
@@ -853,18 +783,16 @@ where
 #[specta::specta]
 pub(crate) async fn update_cancel<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
     async {
-        let startup = app.try_state::<UpdateStartupState>().ok_or_else(|| {
-            updater_state_missing(
-                "UpdateStartupStateMissing",
-                "the update startup status was not managed at startup",
-            )
-        })?;
-        let slot = app.try_state::<UpdateCancelSlot>().ok_or_else(|| {
-            updater_state_missing(
-                "UpdateCancelSlotMissing",
-                "the update cancel slot was not managed at startup",
-            )
-        })?;
+        let startup = SessionState::missing::<UpdateStartupState, _>(
+            &app,
+            "UpdateStartupStateMissing",
+            "the update startup status was not managed at startup",
+        )?;
+        let slot = SessionState::missing::<UpdateCancelSlot, _>(
+            &app,
+            "UpdateCancelSlotMissing",
+            "the update cancel slot was not managed at startup",
+        )?;
         if slot.cancel_all() {
             startup.set(UpdateStartupStatus::Cancelled);
         }
@@ -884,12 +812,11 @@ pub(crate) async fn update_startup_status<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<UpdateStartupStatus, AppError> {
     async {
-        let state = app.try_state::<UpdateStartupState>().ok_or_else(|| {
-            updater_state_missing(
-                "UpdateStartupStateMissing",
-                "the update startup status was not managed at startup",
-            )
-        })?;
+        let state = SessionState::missing::<UpdateStartupState, _>(
+            &app,
+            "UpdateStartupStateMissing",
+            "the update startup status was not managed at startup",
+        )?;
         Ok(state.status())
     }
     .await
@@ -1041,24 +968,24 @@ where
     R: Runtime,
     F: Future<Output = Result<Option<UpdateCheckResult>, AppError>> + Send + 'static,
 {
-    let startup = match app.try_state::<UpdateStartupState>() {
-        Some(state) => state,
-        None => {
-            let error = updater_state_missing(
-                "UpdateStartupStateMissing",
-                "the update startup status was not managed at startup",
-            );
+    let startup = match SessionState::missing::<UpdateStartupState, _>(
+        &app,
+        "UpdateStartupStateMissing",
+        "the update startup status was not managed at startup",
+    ) {
+        Ok(state) => state,
+        Err(error) => {
             logging::update_check_failed(&error);
             return tauri::async_runtime::spawn(async {});
         }
     };
-    let token = match app.try_state::<UpdateCancelSlot>() {
-        Some(slot) => slot.publish(UpdateCheckKind::Startup),
-        None => {
-            let error = updater_state_missing(
-                "UpdateCancelSlotMissing",
-                "the update cancel slot was not managed at startup",
-            );
+    let token = match SessionState::missing::<UpdateCancelSlot, _>(
+        &app,
+        "UpdateCancelSlotMissing",
+        "the update cancel slot was not managed at startup",
+    ) {
+        Ok(slot) => slot.publish(UpdateCheckKind::Startup),
+        Err(error) => {
             startup.set(UpdateStartupStatus::Failed {
                 error: error.clone(),
             });

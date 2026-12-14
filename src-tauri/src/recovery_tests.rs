@@ -1068,11 +1068,19 @@ fn the_restored_database_file_is_owner_only() {
 fn setup_manages_the_data_root_before_the_database_step() {
     // The recovery commands depend on the managed `DataRoot`; the
     // database open is the step that can fail into recovery mode, so
-    // the root must be managed before it.
+    // the root must be managed before it. Since T-633/D-628 the
+    // pre-open publications live in `manage_parked_states` (the
+    // setup hook calls it between the layout and the config/open
+    // steps), so the order is pinned on the CALL site and the
+    // `DataRoot` publication is pinned exactly-once inside the
+    // helper — same guarantee, the shape the hook now has: a
+    // regression that moves the call after the open reddens the
+    // positions, one that drops the root from the helper reddens
+    // the count.
     let lib = crate::config_tests::strip_comments(include_str!("lib.rs"));
     let markers = [
         "data_dirs::ensure_data_layout(&data_dir)?;",
-        "app.manage(data_dirs::DataRoot(data_dir.clone()));",
+        "manage_parked_states(app, &data_dir)?;",
         "db::Db::open(&data_dir)",
     ];
     let positions: Vec<usize> = markers
@@ -1089,8 +1097,17 @@ fn setup_manages_the_data_root_before_the_database_step() {
         .collect();
     assert!(
         positions[0] < positions[1] && positions[1] < positions[2],
-        "the data root must be managed after the layout and before the \
-         database open (T-024); marker positions: {positions:?}"
+        "the parked states (the data root among them) must be managed \
+         after the layout and before the database open (T-024; the \
+         helper call carries the order since T-633/D-628); marker \
+         positions: {positions:?}"
+    );
+    assert_eq!(
+        lib.matches("app.manage(data_dirs::DataRoot(data_dir.to_path_buf()));")
+            .count(),
+        1,
+        "the data root must be published exactly once, inside the \
+         pre-open helper that receives `data_dir` (T-024, T-633/D-628)"
     );
 }
 

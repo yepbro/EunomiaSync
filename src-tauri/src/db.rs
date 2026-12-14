@@ -171,7 +171,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -554,7 +554,8 @@ impl Db {
         &self,
         now: Timestamp,
     ) -> Result<DailyBackupOutcome, StorageError> {
-        let connection = lock_recovering_poison(&self.connection);
+        let connection =
+            crate::session_state::SessionState::lock_recovering(&self.connection, "DbConnection");
         eunomia_store::storage::daily_backup(&connection, &self.backups_dir, now)
     }
 
@@ -595,7 +596,8 @@ impl Db {
     /// same statement-failure classification — the never-produced
     /// `Journal` envelope that used to carry it is gone.
     pub(crate) fn mark_interrupted_runs(&self, finished_at: &str) -> Result<usize, AppError> {
-        let mut connection = lock_recovering_poison(&self.connection);
+        let mut connection =
+            crate::session_state::SessionState::lock_recovering(&self.connection, "DbConnection");
         let transaction = connection
             .transaction()
             .map_err(sqlite_error_to_app_error)?;
@@ -842,7 +844,7 @@ fn attempt_once<T, F>(
 where
     F: FnMut(&Transaction<'_>, &mut crate::logging::MirrorBuffer) -> Result<T, AppError>,
 {
-    let guard = lock_recovering_poison(connection);
+    let guard = crate::session_state::SessionState::lock_recovering(connection, "DbConnection");
     // The build-input baseline of this attempt (T-637/D-625): the
     // connection's update hook raises `build_input_touched` per
     // changed row in a build-input table, so clearing it here —
@@ -979,7 +981,8 @@ impl Db {
     /// caller can reach it. Call before the operations under test
     /// (like any operation, this takes the connection lock).
     pub(crate) fn set_busy_timeout_for_tests(&self, timeout: Duration) {
-        let connection = lock_recovering_poison(&self.connection);
+        let connection =
+            crate::session_state::SessionState::lock_recovering(&self.connection, "DbConnection");
         connection
             .busy_timeout(timeout)
             .expect("the test busy timeout must be settable");
@@ -1235,24 +1238,15 @@ pub(crate) fn classify_migration_failure(
     }
 }
 
-/// Locks the connection, recovering from a poisoned mutex and
-/// clearing the poison.
-///
-/// A poisoned guard means an earlier operation panicked — and by the
-/// time the guard poisoned, the unwinding had already dropped the
-/// open `Transaction`, whose `Drop` sent the `ROLLBACK`. The
-/// connection therefore carries no half-applied state, and the honest
-/// response is to keep using it instead of failing every later
-/// operation for the rest of the process lifetime. The poison is
-/// cleared as well (`clear_poison`): the failure it described has
-/// been fully handled, so a future `lock()` (here or in a second
-/// consumer of `Db`) must not keep seeing it.
-fn lock_recovering_poison(connection: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
-    connection.lock().unwrap_or_else(|poisoned| {
-        connection.clear_poison();
-        poisoned.into_inner()
-    })
-}
+// The connection lock routes through the one poison policy
+// (`SessionState::lock_recovering`, T-633/D-628 — this module's
+// former local `lock_recovering_poison` spelling, recover +
+// clear, plus its log line). A poisoned guard here means an
+// earlier operation panicked — and by the time the guard
+// poisoned, the unwinding had already dropped the open
+// `Transaction`, whose `Drop` sent the `ROLLBACK`, so the
+// connection carries no half-applied state and recovery is the
+// honest answer (the module docs' poisoning paragraph above).
 
 /// Maps a blocking-pool join failure to the §7.10 wire value,
 /// separating the two failure shapes the join can report.
@@ -1263,7 +1257,8 @@ fn lock_recovering_poison(connection: &Mutex<Connection>) -> MutexGuard<'_, Conn
 /// runtime's prose about it. A **cancellation** (the task aborted at
 /// runtime shutdown) is reported as cancelled, not panicked. The
 /// rollback already ran during the unwinding in the panic case (see
-/// [`lock_recovering_poison`]); what is left is not losing the
+/// [`SessionState::lock_recovering`](crate::session_state::SessionState::lock_recovering));
+/// what is left is not losing the
 /// failure silently. The registry has no "internal error" code
 /// (D-037's gap), so both land on the same fallback as unclassifiable
 /// storage failures. Consumed by the executor and the recovery

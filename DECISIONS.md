@@ -101016,6 +101016,293 @@ this branch edits `ipc_tests.rs` and `dirty_recalc_tests.rs` at
 base `fa53830`, which T-637/T-641 also edited on main after the
 base — the merge rebase resolves the overlap.
 
+### D-628 — T-633: one session-state access home — `SessionState::missing` the only error-answering lookup, `SessionState::lock_recovering` the only std-mutex poison policy (recover + clear + log), the dead `UpdateChannel`/`STABLE_ENDPOINT` deleted; the managed-once aggregate deferred behind the parallel window — 2026-12-14
+
+Problem: the 2026-12-10 audit (REPORT.md part-4 P3, taken as
+T-633). Anchors re-verified at this worktree's HEAD (`df0a216`,
+which includes T-637/D-625's `db.rs` rewrite): the `setup` hook
+is `lib.rs:608-1011` with eighteen `app.manage(...)` publications
+(hook body lines 665-884 for the pre-database half); the
+missing-managed-state answer is spelled at `app_support.rs:60-69`
+(`data_root`), `:92-103` (`managed_db`, a two-step lookup with
+the parked `StartupDbRefusal`), `:128-138` (`managed_sync_flag`),
+`session_paths.rs:241-250` (`managed_session`), `scan.rs:916-921`
+(`scan_slot_missing`) and `:1438-1448` (`managed_findings`),
+`sync/cancel.rs:164-169`, `sync/close.rs:702-707`, and six inline
+`updater_state_missing` sites (`updater.rs:802-810, 854-896,
+1044-1068` over the wrapper at `:531-533`). The card's "×9" is
+that nine-site family (D-388 kept the named wrappers as
+one-line delegations; the constructions themselves are the
+drift surface). Two poison policies coexist: recover at
+`db.rs:1250-1255` (`lock_recovering_poison`, recover +
+`clear_poison`, four call sites — and, correcting the card's
+shorthand, _no log line_: the executor does not log, D-037)
+and `session_paths.rs:122-127` / `scan.rs:718` (recover, no
+clear, no log), against production `.lock().expect(...)` sites
+across availability (3), dirty_recalc (3), scan (5),
+sync/state (7 + one condvar-wait expect), sync/progress (1),
+updater (7 — the eighth site, `UpdateCancelSlot::len`, is
+cfg(test)-only; the count corrected at round-1 review P3-4)
+and lib.rs (1) — 27 lock expects plus the condvar-wait expect
+(28 expect-on-poisonable sites) in production
+code (the card's ×19 at the audit base; cfg(test)-only sites
+excluded). `UpdateChannel` (`updater.rs:99-117`, two
+`#[allow(dead_code)]`) and `STABLE_ENDPOINT` (`:132-134`, one)
+have no production consumer: every consumer is a test —
+`config_tests.rs:2445` (the conf-endpoint pin), three pins in
+`updater_tests.rs`, and the cross-stack channel pin in
+`src/locales/en/about.spec.ts` which parses the enum's
+`as_str` arm out of this file's text (T-708).
+
+Readings (rule 1, decided before code; verified at HEAD):
+
+- (A) REJECTED for this window — one Tauri-managed aggregate
+  `SessionState` struct, published once, every consumer reading
+  fields. Tauri keys managed state by concrete type, so the
+  aggregate breaks all 68 production explicit-state lookup
+  sites (`state::<`/`try_state::<` outside `*_tests.rs`), 22 of
+  them inside files this cycle's parallel window owns
+  (`file_watch.rs` ×16, `commands.rs`/`app_support.rs` ×6) —
+  editing those is forbidden here (rule 10), and the 224
+  `app.manage(...)` calls in the test harnesses would re-plant
+  the same types individually anyway. The aggregate also
+  cannot hold `Db`/`StartupDbRefusal` (published conditionally,
+  after the open, in the shared tail / the typed-refusal arms)
+  without `Option` fields — recreating the missing-state
+  problem inside the struct. (B) CHOSEN — the individual
+  managed types are preserved (the card's own parenthetical),
+  and `SessionState` becomes the one access home: a unit
+  struct in the new `session_state.rs` module carrying the two
+  associated functions every session-state consumer routes
+  through — `missing` (below) and `lock_recovering` (below) —
+  plus, in `lib.rs`, the setup hook's pre-database publication
+  extracted to one `manage_parked_states` helper (same order,
+  same macos-menu position, so `startup_tests`' order pin and
+  the tail-call pin are untouched). The aggregate migration is
+  a follow-up for when the parallel window's files are free;
+  it is reported to the orchestrator, not done here.
+- (B1) `SessionState::missing<'a, R: Runtime, T>(app, label,
+message) -> Result<State<'a, T>, AppError>` — `try_state`
+  answered with the recorded D-037 fallback
+  (`d037_fallback(label, message)`, the §10 discipline of
+  D-274/D-388: `E_DB_LOCKED`, class-only label and message,
+  `os_code: None`). Both literals stay at each call site
+  byte-identical to today, so every landed label/message pin
+  stays the oracle; only the construction moves. Rejected:
+  a label-only accessor deriving the message (changes the
+  diagnostics every site pinned, and loses the per-state
+  sentence); an error-only constructor (callers would still
+  spell `try_state` at ×9 sites — the drift class itself).
+  Migrated: `session_paths` (both callers inlined, the
+  `managed_session` fn deleted), `scan` (`scan_slot_missing`
+  and `managed_findings` inlined at their callers),
+  `sync/cancel`, `sync/close`, and all six updater sites
+  (`updater_state_missing` deleted). Kept by ruling, not by
+  drift: the _optional_ probes — `PluginLive` liveness
+  predicates, RAII-drop cleanups (`try_state` in `Drop`), the
+  dirty commit hook's background read — answer by option, not
+  by error, and have no wire to answer on; the panicking
+  internal lookups (`app.state::<T>()` in the services, where
+  setup managed the type before anything could fail and the
+  sites document the broken-fixture panic) keep their posture;
+  the DB-row invariant refusals (`SyncRunRowMissing`,
+  `Phase3/4FingerprintMissing`) are not managed-state lookups
+  and keep their wrappers. `app_support.rs`'s three
+  constructions (`DataRootMissing`, `NoDatabase`,
+  `SyncRunningMissing`, `managed_db`'s two-step) sit in a
+  parallel-owned file: untouched here, the unity pin exempts
+  that one path by name, and the migration is a reported
+  follow-up.
+- (B2) One poison policy: `SessionState::lock_recovering(
+mutex, label) -> MutexGuard` — lock; on poison, log through
+  the new facade edge `logging::mutex_poison_recovered(label:
+&'static str)` (warn, target `eunomia::state`; the label is
+  a static class name, rule 8 — no stored text can ride it),
+  `clear_poison`, and return `into_inner()`. This is db.rs's
+  recover+clear form plus the card's log line (the card's
+  "recover+лог, как db.rs" corrected against `db.rs:1250-1255`:
+  the log is new, routed through the logging family because
+  the SEC-008 pin keeps tracing macros there). Every
+  production `.lock().expect(...)` outside the frozen
+  `file_watch.rs` migrates — availability cache + parked-probe
+  registry, dirty cache, scan slot/findings/walk state,
+  session allowlist, sync cancel slot + write gate (the
+  condvar `wait` expect in `wait_quiet` migrates to the same
+  recover+clear+log form inline — the one wait site), sync
+  progress reporter, the three updater mutexes, lib.rs's
+  `StateServices` parked swap, and db.rs's own helper (deleted;
+  its four callers route through `SessionState`). The ruling
+  per mutex class: every migrated lock guards a short
+  synchronous section over plain data (sets, maps, slots,
+  counters, one status enum — the sites' own docs), never
+  across `.await`/I/O (rule 7), so a panic inside the section
+  can only strand plain data at most one step stale; that is
+  strictly better than poisoning the rest of the process, and
+  is the reasoning `session_paths`/`scan` findings already
+  recorded. cfg(test)-only lock sites (the probe-park
+  harness, `is_quiet`, `probe_unfinished`, test clocks, the
+  emission recorder) keep `expect` — they are test code, and
+  the pin below excludes cfg(test) regions by construction.
+  `file_watch.rs`'s seven expects are parallel-owned:
+  residual follow-up.
+- (B3) `UpdateChannel`/`STABLE_ENDPOINT` DELETED, not kept
+  under `allow(dead_code)` and not given fabricated production
+  consumers (a runtime conf check or a dead wire field would
+  be behavior invented to justify constants). The protections
+  their test consumers carried move to independent literals:
+  `config_tests.rs` pins `plugins.updater.endpoints` against
+  the REL-004 literal URL itself (the exact-equality shape
+  already there — a placeholder, query or fragment added to
+  the URL reddens equality exactly as it reddened the deleted
+  shape pins, so `the_endpoint_carries_no_request_shaping`'s
+  NFR-013 guard survives inside it); exactly-one-endpoint
+  keeps the closed-channel fact; `about.spec.ts` pins the
+  catalog's channel word against the `stable` literal (the
+  T-708 cross-stack tie to a Rust enum is given up
+  deliberately: the enum had no production reader, and the
+  word's oracle is now the spec literal on each side,
+  independently). The three updater pins over the deleted
+  items are removed with their items; the conf pin and the
+  catalog pin are the surviving oracles, stated here so the
+  deletions are not "green at any cost".
+
+Tests (the falsifiable oracles; numbers land with the
+implementation in this entry's completion addendum):
+`session_state.rs` behavior pins — `missing` on a stateless
+mock app answers the D-037 envelope with the caller's
+label/message verbatim; `missing` on a managed type returns
+the state; `lock_recovering` on a mutex poisoned by a
+panicking holder returns the guard with the pre-panic value
+and clears the poison (a following plain `lock()` succeeds —
+dropping `clear_poison` reddens it). Two structural unity
+pins in `errors_tests.rs` (beside the D-274 pin, the D-263
+reader over stripped comments with cfg(test) items removed
+by a balance-skipping reader — the needles must not live in
+a scanned file): the missing-state
+construction pin (every production `d037_fallback(` opening
+on a `*Missing` literal, outside the exempted owned
+`app_support.rs`, is recorded; the surviving set is exactly
+the three DB-row invariant labels — reintroducing a
+state-missing construction reddens it) and the poison pin
+(zero production `.lock().expect(`, zero `must not be
+poisoned`, exactly one `clear_poison` and one
+`unwrap_or_else(|poisoned|` — in `session_state.rs` —
+outside the exempted owned `file_watch.rs`; reintroducing an
+expect-lock or deleting the recover reddens it).
+`startup_tests` stay green unmodified (behavior identity:
+same publication order, same answers); the wrapper pins
+that drove deleted helpers (`scan_slot_missing`'s envelope
+pin) are re-pointed at the accessor over a stateless mock
+app with the same literals.
+
+Frozen zones untouched (`commands.rs`, `app_support.rs`,
+`db_verify.rs`, `src/bindings.ts`, the frontend types,
+`file_watch*`); their residuals are reported as follow-ups:
+the `app_support` constructions, and `file_watch`'s locks
+and internal lookups.
+
+Completion addendum (2026-12-14, landing with the
+implementation; every number below is what the landed pins hold,
+and every mutation named was run red before being reverted):
+
+- Three reading details are corrected by the landed form (rule 2,
+  each verified by a compile check or the pin's own first run):
+  (1) `SessionState::missing`'s signature is `<'a, T, R>` with `T`
+  FIRST — the reading's `<'a, R: Runtime, T>` order makes the
+  one-type turbofish the call sites spell (`missing::<T>`) an E0107
+  (rustc rejects partial generic-argument lists; verified with a
+  rustc probe), so every site spells `missing::<T, _>` and the
+  runtime `R` is inferred from the app handle. (2) The poison
+  pin's exemption set carries a second entry the reading missed:
+  `crates/eunomia-fs/src/watcher.rs` keeps four production
+  `.lock().expect(LOCK_BROKEN)` sites over its local constant —
+  a different crate's module, outside T-633's file ownership and
+  outside the audit's src-tauri scope; the pin exempts it by path
+  with its count asserted, and its migration is a reported
+  follow-up. (3) `unwrap_or_else(|poisoned|` is ZERO, not one:
+  the landed helper spells the recover through `match` +
+  `recover_poisoned` (shared with the one condvar-wait site), so
+  the needle's expected count is zero — any ad-hoc recover
+  spelling reddens.
+
+  Merge-time re-point (orchestrator, rebasing onto main after
+  T-641's `file_watch` split): the poison pin's exemption moved
+  from the single `src-tauri/src/file_watch.rs` (6 sites) to the
+  split files `src-tauri/src/file_watch/mod.rs` (5) and
+  `file_watch/pass.rs` (1) — the same six production sites,
+  recalibrated by the pin's own assertions; the migration
+  follow-up below is unchanged.
+
+- The numbers: the missing-construction pin holds, outside the
+  exempted `app_support.rs` (exactly `DataRootMissing` and
+  `SyncRunningMissing`, asserted), the three DB-row invariant
+  labels — `Phase3FingerprintMissing` (sync/phase3.rs),
+  `Phase4FingerprintMissing` (sync/phase4.rs),
+  `SyncRunRowMissing` (sync/run.rs), one each. The poison pin
+  holds zero production `.lock().expect(` (multiline-tolerant
+  count) and zero `must not be poisoned` outside the two exempted
+  paths (file_watch.rs: 6 sites; watcher.rs: 4), exactly one
+  `clear_poison` (session_state.rs) and zero
+  `unwrap_or_else(|poisoned|`. The pins' shared reader also skips
+  integration-test files under a `tests/` path component — the
+  `*_tests.rs` FILE rule's directory twin
+  (crates/eunomia-fs/tests/scan_platform.rs carries two test-side
+  lock-expects); the cfg(test) cut itself is the new shared
+  `config_tests::strip_cfg_test_items` (balance-skipping,
+  literal-aware; five behavior tests of its own, including the
+  fail-loud contract on an uncuttable shape).
+- Mutation checks, each run red then reverted: a planted second
+  state-missing spelling (`d037_fallback("ProbeSlotMissing", …)`
+  in scan.rs) reddened the missing-construction pin; one
+  expect-lock spelling restored in `sync/state.rs` reddened the
+  poison pin (both needles fired: count (1, 1)); removing
+  `clear_poison` from `recover_poisoned` reddened BOTH the
+  behavior pin (a following plain `lock()` meets the poison) and
+  the poison pin (the `clear_poison` count). The session-state
+  accessor's own pins (the D-037 envelope arms, the poisoned-guard
+  recovery) and `logging::mutex_poison_recovered`'s line pin are
+  the behavior halves; `startup_tests` run green unmodified in the
+  full chain.
+- Two landed re-points beside the extraction, both behavior-
+  preserving: `recovery_tests.rs`'s wiring pin
+  `setup_manages_the_data_root_before_the_database_step` now pins
+  the order on the `manage_parked_states(app, &data_dir)?;` CALL
+  site (layout → call → open) plus the exactly-once
+  `DataRoot(data_dir.to_path_buf())` publication inside the helper
+  — the same T-024 guarantee over the hook's new shape; and the
+  SEC-008 facade pin's sanctioned list gained
+  `("mutex_poison_recovered", "label")` (this entry's recorded
+  reason: a `&'static str` class literal at every caller, the
+  `os_kind` shape — D-628 B2's ruling).
+- Round-1 review (deepseek-v4.1-flash, REQUEST CHANGES — all six
+  findings landed): P2-1 — `scan.rs`'s re-pointed cancel-refusal
+  test drove the ACCESSOR instead of the production `scan_cancel`
+  command (duplicating the accessor's own suite and leaving the
+  command's literals untested): it now drives
+  `block_on(scan_cancel(...))` over the stateless mock app. P3-1 —
+  the missing pin's `app_support` exemption only asserted the
+  non-empty case (a completed migration would leave a stale,
+  silent exemption): the exempt file is now seen-asserted and its
+  label count asserted in both directions. P3-2 — the
+  `mutex_poison_recovered` line test now pins the level and target
+  in one golden needle (` WARN eunomia::state: …`), not just two
+  fragments a `LogLevel::Warn` filter cannot discriminate. P3-3 —
+  the cfg-cutter's unit test now carries the shapes it claimed
+  (stacked attributes, cfg'd impl/if/use — plain and use-tree —
+  and an expression-body match arm), and `item_end` consumes a
+  use-tree's trailing `;` (no orphan separator). P3-4 — the
+  problem paragraph's inventory corrected: updater's production
+  expects are 7 (the eighth is the cfg(test) `len`), 27 lock
+  expects plus the condvar-wait expect in all. P3-5 — the poison
+  pin's counter now panics on `.lock().unwrap(` too (both
+  spellings panic on poison).
+- Round-2 review (hy4-flash, APPROVE — the one finding landed):
+  P3 — the accessor's doc showed the one-argument turbofish
+  (`missing::<ScanCancelSlot>`) as the call shape, the exact
+  E0107 spelling the corrected signature exists to avoid (rule
+  11); the doc now shows `missing::<ScanCancelSlot, _>` with
+  the E0107 note.
+
 ### D-629 — T-640: a target deleted between preflight and backup is a creation, not a run abort — `SourceFailed` + `NotFound` in phase 2's copy loop continues the run with no copy and no record — 2026-12-14
 
 Problem: the 2026-12-10 backend audit (REPORT.md part-5 P3, taken as

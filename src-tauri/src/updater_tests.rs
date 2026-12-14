@@ -12,9 +12,16 @@
 //!
 //! Honest boundary, stated per test:
 //!
-//! - The endpoint/constant tests pin literals the spec fixes (REL-004's
-//!   repository URL, the `stable` channel name) — an independent oracle
-//!   (the spec text), not a mirror of the module.
+//! - The endpoint and channel literals have no test in this file
+//!   since T-633/D-628 deleted the module's unused
+//!   `UpdateChannel`/`STABLE_ENDPOINT` pair (no production reader
+//!   ever existed — only these pins consumed it). The surviving
+//!   oracles: the endpoint is pinned in `config_tests.rs` against
+//!   the REL-004 URL literal itself (the conf's `endpoints` list,
+//!   exact equality — a placeholder, query or fragment appended to
+//!   the URL reddens that equality), and the About catalog's
+//!   channel word is pinned in `src/locales/en/about.spec.ts`
+//!   against the `stable` literal.
 //! - The end-to-end test builds a mock-runtime app from the *real*
 //!   `tauri.conf.json` (`tauri::generate_context!(test = true)` —
 //!   the same config the app runs with) and exercises the plugin
@@ -91,96 +98,9 @@ use tauri_plugin_updater::UpdaterExt;
 use eunomia_store::settings::{SettingKey, SettingValue};
 
 use crate::updater::{
-    STABLE_ENDPOINT, UpdateChannel, UpdateInstallOutcome, check_release, install_release,
-    install_release_with, install_update_with, live_updater, run_startup_check,
+    UpdateInstallOutcome, check_release, install_release, install_release_with,
+    install_update_with, live_updater, run_startup_check,
 };
-
-/// The repository host and transport REL-004 fixes: https (the plugin's
-/// endpoint validation rejects non-https in release builds) on
-/// GitHub's release host.
-const EXPECTED_ENDPOINT_PREFIX: &str = "https://github.com";
-
-/// The stable manifest path under the REL-004 repository: GitHub's
-/// `releases/latest/download/latest.json` redirect to the newest
-/// non-prerelease release's manifest asset.
-const EXPECTED_ENDPOINT_SUFFIX: &str = "/yepbro/EunomiaSync/releases/latest/download/latest.json";
-
-#[test]
-fn the_stable_endpoint_is_the_rel004_repository_release_feed() {
-    // Arrange & Act: the module's endpoint constant.
-    let endpoint = STABLE_ENDPOINT;
-
-    // Assert: pinned against the spec text (REL-004), piece by piece —
-    // scheme and host (https + github.com, the plugin's transport
-    // requirement and the repo's host), the repository, and GitHub's
-    // stable-redirect path to the latest release's manifest. A host,
-    // repository or path drift (the endpoint moved, a channel suffix
-    // appeared) turns this red.
-    assert_eq!(
-        endpoint,
-        format!("{EXPECTED_ENDPOINT_PREFIX}{EXPECTED_ENDPOINT_SUFFIX}"),
-        "the stable endpoint must be REL-004's repository release feed: \
-         https host, the yepbro/EunomiaSync repository, GitHub's \
-         latest-release manifest redirect"
-    );
-}
-
-#[test]
-fn the_endpoint_carries_no_request_shaping() {
-    // Arrange & Act: the module's endpoint constant.
-    //
-    // Assert: NFR-013 — neither request contains project or instruction
-    // data. The request is a plain GET of this URL; the plugin would
-    // only append data through its `{{current_version}}`/`{{target}}`/
-    // `{{arch}}`/`{{bundle_type}}` placeholders (in BOTH spellings —
-    // literal and the percent-encoded `%7B%7B…%7D%7D` form the plugin
-    // substitutes first, 2.14.1 `check`) or a query string. The URL
-    // must carry neither: no placeholders in either spelling, no query,
-    // no fragment. A future "helpful" tracking parameter added to the
-    // URL turns this red.
-    assert!(
-        !STABLE_ENDPOINT.contains("{{"),
-        "the endpoint must not carry plugin placeholders: the request \
-         URL is sent verbatim (NFR-013)"
-    );
-    let encoded = STABLE_ENDPOINT.to_ascii_lowercase();
-    assert!(
-        !encoded.contains("%7b%7b") && !encoded.contains("%7d%7d"),
-        "the endpoint must not carry the percent-encoded placeholder \
-         spellings the plugin substitutes (`%7B%7Btarget%7D%7D` etc.): \
-         the request URL is sent verbatim (NFR-013, round-1 P3-2)"
-    );
-    assert!(
-        !STABLE_ENDPOINT.contains('?') && !STABLE_ENDPOINT.contains('#'),
-        "the endpoint must carry no query or fragment: nothing of the \
-         app's may enter the request (NFR-013)"
-    );
-}
-
-#[test]
-fn the_only_channel_is_stable() {
-    // Arrange & Act: the channel type — a closed enum with one variant
-    // by construction; `as_str` is the spec's spelling of it.
-    //
-    // Assert: REL-004 — one update channel, named `stable` (UPD-005's
-    // About line spells it the same way). Two halves, stated honestly:
-    // the enum having exactly one variant is a compile-time shape (a
-    // second variant cannot appear without editing this file's imports
-    // and the match inside `as_str` — a conscious diff this test
-    // reviews), and this assertion pins the runtime half (the name).
-    // The set staying CLOSED at one is not provable by an in-crate
-    // assertion over the enum itself (any such check over the enum's
-    // own variants is true by construction); its real guards are the
-    // single-endpoint config pin in `config_tests.rs` and review —
-    // stated here so nobody trusts a vacuous check later
-    // (round-1 P3-1).
-    assert_eq!(
-        UpdateChannel::Stable.as_str(),
-        "stable",
-        "the channel name must be REL-004's `stable` (UPD-005's About \
-         line shows the same string)"
-    );
-}
 
 #[test]
 fn the_updater_initializes_from_the_real_config() {

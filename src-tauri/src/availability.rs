@@ -125,6 +125,7 @@ use crate::app_support::{managed_db, projects_store_to_app_error};
 use crate::db::join_failure_to_app_error;
 use crate::errors::AppError;
 use crate::logging;
+use crate::session_state::SessionState;
 
 /// The per-project probe budget (T-606, D-576): a POLICY constant in
 /// D-575's sense, not a proven bound over every healthy probe. It
@@ -406,10 +407,8 @@ impl AvailabilityState {
     /// never replaced, and the replaced flag's already-set value is
     /// simply discarded. A refusal only ever defers.
     fn begin_probe(&self, id: &str) -> Option<Arc<AtomicBool>> {
-        let mut parked = self
-            .parked_probes
-            .lock()
-            .expect("the parked-probe registry is locked only inside short synchronous sections");
+        let mut parked =
+            SessionState::lock_recovering(&self.parked_probes, "AvailabilityParkedProbes");
         if parked
             .get(id)
             .is_some_and(|finished| !finished.load(Ordering::Acquire))
@@ -445,10 +444,7 @@ impl AvailabilityState {
     /// [`Self::record`], called after a successful emit; the module
     /// docs explain the at-least-once ordering).
     fn diff_against_last(&self, probes: &[(String, Verdict)]) -> Vec<ProjectAvailabilityChange> {
-        let last = self
-            .last
-            .lock()
-            .expect("the availability cache is locked only inside this short synchronous section");
+        let last = SessionState::lock_recovering(&self.last, "AvailabilityCache");
         probes
             .iter()
             .filter_map(|(id, verdict)| {
@@ -474,10 +470,7 @@ impl AvailabilityState {
     /// would only resurface as a phantom change if the project is
     /// restored later.
     fn record(&self, probes: &[(String, Verdict)]) {
-        let mut last = self
-            .last
-            .lock()
-            .expect("the availability cache is locked only inside this short synchronous section");
+        let mut last = SessionState::lock_recovering(&self.last, "AvailabilityCache");
         let live: HashSet<&str> = probes.iter().map(|(id, _)| id.as_str()).collect();
         last.retain(|id, _| live.contains(id.as_str()));
         for (id, verdict) in probes {
