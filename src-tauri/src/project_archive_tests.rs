@@ -786,9 +786,9 @@ fn the_archived_project_leaves_the_sync_set_and_the_dirty_count() {
     };
     let entry = columns
         .iter()
-        .find(|column| column.id == project.id)
+        .find(|column| column.project.id == project.id)
         .expect("the archived row is served by the widened read");
-    assert_eq!(entry.state, "archived");
+    assert_eq!(entry.project.state, "archived");
     assert!(
         !entry.dirty,
         "DB-014: an archived project is never counted as dirty"

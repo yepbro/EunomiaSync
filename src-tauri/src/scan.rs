@@ -203,7 +203,7 @@ use crate::app_support::{
     journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync,
     rejected_field, sync_running_refusal,
 };
-use crate::commands::{AddedProject, ExistingProject};
+use crate::commands::{AddedProject, ProjectDto};
 use crate::db;
 use crate::errors::{AppError, d037_fallback};
 use crate::file_watch;
@@ -396,27 +396,42 @@ pub(crate) struct ScanCommitResult {
     pub(crate) probe_failed: bool,
 }
 
-/// One selected repository's verdict — the `ProjectAddResult`
-/// discriminant shape: a closed outcome string plus the one payload
-/// arm it carries (the house form for "one response, several
-/// meanings").
+/// One selected repository's verdict (T-632, D-627 reading B): an
+/// internally tagged outcome enum in the [`SyncRunOutcome`] house
+/// shape (`scan.rs`'s own [`ScanRunOutcome`] included) — the tag
+/// is `outcome`, the spellings are camelCase (`added`,
+/// `alreadyAdded`, `archived`), and each variant carries the
+/// repository's path plus exactly the payload its outcome means.
+/// A commit over an excluded path lifts the exclusion and answers
+/// `Added` (D-196), so no `Excluded` variant can occur.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub(crate) struct ScanCommitEntry {
-    /// The repository's canonical path (DB-030) — for `"added"`, the
-    /// stored `projects.path`.
-    pub(crate) path: String,
-    /// What became of the repository, one of `"added"`,
-    /// `"already_added"`, `"archived"` — a commit over an excluded
-    /// path lifts the exclusion and answers `"added"` (D-196), so
-    /// `"excluded"` can no longer occur.
-    pub(crate) outcome: String,
-    /// The created row with its §6.9 write-access warning — the
-    /// `"added"` outcome only.
-    pub(crate) project: Option<AddedProject>,
-    /// The project row that already holds the path (DB-015) — the
-    /// `"already_added"` and `"archived"` outcomes; for the latter the
-    /// id is what the restore offer calls back with (PRJ-013…018).
-    pub(crate) existing: Option<ExistingProject>,
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub(crate) enum ScanCommitEntry {
+    /// The repository was registered: the created row with its
+    /// §6.9 write-access warning.
+    Added {
+        /// The repository's canonical path (DB-030) — the stored
+        /// `projects.path`.
+        path: String,
+        /// The created project.
+        project: AddedProject,
+    },
+    /// The path already belongs to an active project (DB-015).
+    AlreadyAdded {
+        /// The repository's canonical path (DB-030).
+        path: String,
+        /// The project row that already holds the path.
+        existing: ProjectDto,
+    },
+    /// The path belongs to an archived project (DB-015): the
+    /// restore offer — `existing.id` is what the offer calls back
+    /// with (PRJ-013…018).
+    Archived {
+        /// The repository's canonical path (DB-030).
+        path: String,
+        /// The archived project row that holds the path.
+        existing: ProjectDto,
+    },
 }
 
 /// The `scan://progress` event payload (§7.10, SYS-003, PRJ-002's
@@ -965,7 +980,7 @@ fn scan_slot_missing() -> AppError {
 /// 5. **One transaction** (D-037, §6.9 "the whole operation runs in
 ///    one transaction"), each candidate in sent order: the DB-015
 ///    duplicate check (`find_by_path_key` — an active row answers the
-///    typed `"already_added"` entry, an archived row the `"archived"`
+///    typed `AlreadyAdded` entry, an archived row the `Archived`
 ///    one carrying the id of the DB-015 restore offer); the exclusion
 ///    check (a `project_exclusions` row with no project has its
 ///    exclusion LIFTED — `delete_exclusion` plus ONE `exclusion.removed`
@@ -1361,29 +1376,27 @@ enum CommitSlot {
     Created(Project),
 }
 
-/// The `"added"` entry around a created row and its §6.9 warning.
+/// The `Added` entry around a created row and its §6.9 warning.
 fn added_entry(project: &Project, warning: Option<String>) -> ScanCommitEntry {
-    ScanCommitEntry {
+    ScanCommitEntry::Added {
         path: project.path.clone(),
-        outcome: "added".to_owned(),
-        project: Some(AddedProject::from_store(project, warning)),
-        existing: None,
+        project: AddedProject::from_store(project, warning),
     }
 }
 
-/// The duplicate entry: the outcome is the existing row's own state —
-/// `"already_added"` for an active row, `"archived"` for the DB-015
+/// The duplicate entry: the variant is the existing row's own state
+/// — `AlreadyAdded` for an active row, `Archived` for the DB-015
 /// restore offer.
 fn duplicate_entry(path: &str, existing: &Project) -> ScanCommitEntry {
-    ScanCommitEntry {
-        path: path.to_owned(),
-        outcome: match existing.state {
-            ProjectState::Active => "already_added",
-            ProjectState::Archived => "archived",
-        }
-        .to_owned(),
-        project: None,
-        existing: Some(ExistingProject::of(existing)),
+    match existing.state {
+        ProjectState::Active => ScanCommitEntry::AlreadyAdded {
+            path: path.to_owned(),
+            existing: ProjectDto::from_store(existing),
+        },
+        ProjectState::Archived => ScanCommitEntry::Archived {
+            path: path.to_owned(),
+            existing: ProjectDto::from_store(existing),
+        },
     }
 }
 
@@ -1721,11 +1734,9 @@ mod tests {
         };
         let slots = vec![
             CommitSlot::Created(project("first")),
-            CommitSlot::Entry(ScanCommitEntry {
+            CommitSlot::Entry(ScanCommitEntry::AlreadyAdded {
                 path: "/repos/known".to_owned(),
-                outcome: "already_added".to_owned(),
-                project: None,
-                existing: None,
+                existing: ProjectDto::from_store(&project("known")),
             }),
             CommitSlot::Created(project("second")),
         ];
@@ -1733,20 +1744,26 @@ mod tests {
         let result = commit_result(slots, warnings, false);
         assert!(!result.probe_failed);
         assert_eq!(result.entries.len(), 3);
-        let first = result.entries[0]
-            .project
-            .as_ref()
-            .expect("the first created row answers added");
+        // The middle entry rides through untouched (the tagged
+        // shape: an `AlreadyAdded` cannot carry a created payload).
+        match &result.entries[1] {
+            ScanCommitEntry::AlreadyAdded { path, existing } => {
+                assert_eq!(path, "/repos/known");
+                assert_eq!(existing.id, "known");
+            }
+            other => panic!("the known row answers alreadyAdded, got {other:?}"),
+        }
+        let added_warning = |entry: &ScanCommitEntry| match entry {
+            ScanCommitEntry::Added { project, .. } => project.write_access_warning.clone(),
+            other => panic!("a created row answers added, got {other:?}"),
+        };
         assert_eq!(
-            first.write_access_warning, None,
+            added_warning(&result.entries[0]),
+            None,
             "the writable row's own verdict"
         );
-        let second = result.entries[2]
-            .project
-            .as_ref()
-            .expect("the second created row answers added");
         assert_eq!(
-            second.write_access_warning.as_deref(),
+            added_warning(&result.entries[2]).as_deref(),
             Some("folder_not_writable"),
             "the warning lands on ITS row, not on the earlier one"
         );
@@ -1757,11 +1774,7 @@ mod tests {
         let result = commit_result(slots, Vec::new(), true);
         assert!(result.probe_failed);
         assert_eq!(
-            result.entries[0]
-                .project
-                .as_ref()
-                .expect("the committed row still answers added")
-                .write_access_warning,
+            added_warning(&result.entries[0]),
             None,
             "unchecked is not writable — the marker is the distinguishing fact"
         );

@@ -24,7 +24,7 @@
 // reading-4 posture.
 
 import { DateFormatError, formatDate, type FormatDateOptions } from '../../date'
-import type { ProjectGetResultWire } from '../../ipc/contract'
+import type { ProjectDtoWire } from '../../ipc/contract'
 
 /** One archived row's display facts: the per-row `project_get`
  * answer in the window's render form. */
@@ -46,7 +46,7 @@ export type ArchivedRowFacts = {
  * and excluded mappers; production omits it (the system locale/zone).
  */
 export function archivedRowFacts(
-  answer: ProjectGetResultWire,
+  answer: ProjectDtoWire,
   formatOptions?: FormatDateOptions,
 ): ArchivedRowFacts {
   return {

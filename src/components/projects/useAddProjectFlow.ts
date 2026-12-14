@@ -6,7 +6,7 @@
 // contract (bindings.ts `projectAddManual`'s four typed outcomes plus
 // the `Err` arm; the mock layer answers the same arms in tests).
 //
-// The arms (the wire outcome → the UI answer, recorded in DECISIONS.md):
+// The arms (the wire variant → the UI answer, recorded in DECISIONS.md):
 //
 // - `"added"` — the columns refresh through the projects store's own
 //   read (`load()` — the T-153 dependency; a failed refresh stays the
@@ -19,16 +19,16 @@
 //   (./settings-facts — the D-285 readings) and opens the
 //   app-registry window. Without a passed opener the flow still
 //   completes without it (the tests drive both halves).
-// - `"repo_root_offered"` — PRJ-003/D-08's offer dialog (the shared
+// - `"repoRootOffered"` — PRJ-003/D-08's offer dialog (the shared
 //   ConfirmDialog renderer). Confirming re-sends the SAME picked path
 //   with `accept_repo_root: true` (never the app-derived root — the
 //   wire contract's D-100 rule) back into `attempt`, so the answer's
 //   other arms stay reachable on the retry; cancelling ends the flow
 //   with nothing written (the command's own guarantee).
-// - `"duplicate_active"` — the spec's "a message is shown": the
+// - `"duplicateActive"` — the spec's "a message is shown": the
 //   shared renderer as a message window (OK / Close — two dismissals
 //   of the same fact; recorded reading). Nothing follows.
-// - `"archived_duplicate"` — DB-015's restore offer through the
+// - `"archivedDuplicate"` — DB-015's restore offer through the
 //   LANDED RestoreProjectDialog (the T-166 idiom, exactly its payload:
 //   the project name). Only the confirmed 'restore' sends
 //   `project_restore(existing.id)` and refreshes the columns; a
@@ -143,15 +143,12 @@ export function useAddProjectFlow(options: AddProjectFlowOptions = {}): AddProje
   }
 
   /**
-   * One `project_add_manual` attempt with its answer arms. The empty
-   * payload arms (a null row/existing/root on an outcome that carries
-   * one) are backend contract breaches like an unknown outcome: the
-   * closed outcome vocabulary is the backend's own documented
-   * contract (bindings.ts's ProjectAddResult docs), while the
-   * generated TS types leave all of them legal — `outcome` travels as
-   * a plain string, the arms as nullable fields — so the guards STAY:
-   * they end the flow silently here, where acting would crash the
-   * shell, and the tests drive every real arm.
+   * One `project_add_manual` attempt with its answer arms. Since
+   * T-632 the answer is the tagged union: each outcome carries its
+   * payload by construction (the generated TS narrows them), so no
+   * null-arm guards remain — an unknown outcome (a backend contract
+   * drift the types cannot express) still throws in the default arm
+   * below rather than ending the flow silently.
    */
   async function attempt(path: string, acceptRepoRoot: boolean | null): Promise<void> {
     let answer: ProjectAddResultWire
@@ -164,7 +161,6 @@ export function useAddProjectFlow(options: AddProjectFlowOptions = {}): AddProje
     switch (answer.outcome) {
       case 'added': {
         const added = answer.project
-        if (added === null) return
         await refreshColumns()
         // §6.9's warning: the class arrives or nothing shows (null
         // covers writable AND could-not-check, D-090 — the sync
@@ -173,9 +169,8 @@ export function useAddProjectFlow(options: AddProjectFlowOptions = {}): AddProje
         options.openSettings?.(added)
         return
       }
-      case 'repo_root_offered': {
+      case 'repoRootOffered': {
         const root = answer.offered_root
-        if (root === null) return
         offeredPick = path
         rootOffer.show({
           title: t('projects.add.rootOffer.title'),
@@ -186,9 +181,8 @@ export function useAddProjectFlow(options: AddProjectFlowOptions = {}): AddProje
         })
         return
       }
-      case 'duplicate_active': {
+      case 'duplicateActive': {
         const existing = answer.existing
-        if (existing === null) return
         duplicateNotice.show({
           title: t('projects.add.duplicate.title'),
           message: t('projects.add.duplicate.text', { name: existing.name, path: existing.path }),
@@ -198,20 +192,23 @@ export function useAddProjectFlow(options: AddProjectFlowOptions = {}): AddProje
         })
         return
       }
-      case 'archived_duplicate': {
+      case 'archivedDuplicate': {
         const existing = answer.existing
-        if (existing === null) return
         offeredRestoreId = existing.id
         restoreOffer.show({ projectName: existing.name })
         return
       }
-      default:
+      default: {
         // The four-outcome vocabulary is the wire contract (bindings.ts
         // ProjectAddResult): anything else is a contract drift, and a
         // silent no-op would hide it — the store's mapper-throw posture.
         // Class-only message: the raw wire text never interpolates
-        // (rule 8, D-452).
+        // (rule 8, D-452). The never-check keeps the switch exhaustive
+        // at compile time; the throw covers a drifted runtime answer.
+        const exhaustive: never = answer
+        void exhaustive
         throw new Error('project_add_manual answered an unknown outcome')
+      }
     }
   }
 

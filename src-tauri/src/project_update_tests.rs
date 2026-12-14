@@ -469,7 +469,7 @@ fn dirty_column_of(
     };
     let entry = columns
         .iter()
-        .find(|column| column.id == project_id)
+        .find(|column| column.project.id == project_id)
         .expect("the project's column is served");
     entry.dirty
 }

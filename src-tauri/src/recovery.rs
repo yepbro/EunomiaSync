@@ -346,7 +346,7 @@ pub(crate) fn list_backups(backups_dir: &Path) -> Result<Vec<DbBackupInfo>, Reco
         .into_iter()
         .map(|(modified, name, size_bytes)| DbBackupInfo {
             name,
-            size_bytes: u32::try_from(size_bytes).unwrap_or(u32::MAX),
+            size_bytes: crate::app_support::narrow_u32(size_bytes),
             modified_utc: iso_utc(modified),
         })
         .collect())

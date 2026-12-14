@@ -208,6 +208,22 @@ where
     i32::try_from(count).expect(domain)
 }
 
+/// The one saturating narrowing to the wire's `u32` (T-632, D-627):
+/// specta forbids 64-bit integers on the TS wire (D-049), so a store
+/// count/position beyond `u32::MAX` (or below zero) saturates to
+/// `u32::MAX` and the row stays on the wire — the shape
+/// `db_verify`'s local helper carried before T-632 consolidated
+/// every production `try_from(..).unwrap_or(u32::MAX)` spelling
+/// here. Generic over the source integer (`i64` store cells,
+/// `usize` counts alike); the bound is the plain `TryFrom` failure
+/// mode the saturation absorbs.
+pub(crate) fn narrow_u32<T>(value: T) -> u32
+where
+    u32: TryFrom<T>,
+{
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
 /// The D-115 bounded echo: caller input echoed into an error envelope
 /// is capped at 64 code points, with the truncation named — a §6.9
 /// VIOLATING value is unbounded by definition (a 300 000-character
@@ -547,6 +563,21 @@ mod tests {
                 "no stored identifier travels in the diagnostic, got: {message}"
             );
         }
+    }
+
+    #[test]
+    fn the_narrow_u32_saturates_out_of_range_and_passes_in_range() {
+        // T-632/D-627 reading D: the one wire narrowing — in-range
+        // values pass through (both source shapes), an overflow
+        // saturates to u32::MAX, and a negative store cell (absurd
+        // data) saturates the same way instead of wrapping.
+        assert_eq!(narrow_u32(0i64), 0);
+        assert_eq!(narrow_u32(42i64), 42);
+        assert_eq!(narrow_u32(i64::from(u32::MAX)), u32::MAX);
+        assert_eq!(narrow_u32(i64::from(u32::MAX) + 1), u32::MAX);
+        assert_eq!(narrow_u32(-1i64), u32::MAX);
+        assert_eq!(narrow_u32(7usize), 7);
+        assert_eq!(narrow_u32(usize::MAX), u32::MAX);
     }
 
     #[test]

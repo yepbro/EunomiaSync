@@ -290,6 +290,20 @@ export function generateFixtures(profile: FixtureProfile): FixtureBundle {
       name,
       label: defaultLabel(name),
       color: PALETTE[i % PALETTE.length],
+      // The ProjectDto row fields (T-632): deterministic stand-ins
+      // mirroring the mock row derivations in mock/state.ts.
+      description: '',
+      path: `/home/dev/src/${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      added_via: 'scan',
+      scheme: 'A',
+      base_name: 'AGENTS.md',
+      extra_local: { enabled: false, position: 'end' },
+      extra_project: { enabled: false, position: 'end' },
+      archived_at:
+        i >= profile.projects - profile.archivedProjects
+          ? isoUtc(BASE_TS_MS - (i + 1) * DAY_MS)
+          : null,
+      sort_order: i + 1,
       state: i >= profile.projects - profile.archivedProjects ? 'archived' : 'active',
       available,
       unavailable_reason: unavailable ? UNAVAILABLE_REASONS[i % UNAVAILABLE_REASONS.length] : null,

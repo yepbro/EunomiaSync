@@ -30,7 +30,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { formatDateTime } from '../../date'
-import type { AddedProjectWire, ProjectGetResultWire } from '../../ipc/contract'
+import type { AddedProjectWire, ProjectDtoWire } from '../../ipc/contract'
 import {
   DESCRIPTION_LIMIT,
   LABEL_LIMIT,
@@ -57,14 +57,16 @@ function addedWire(overrides: Partial<AddedProjectWire> = {}): AddedProjectWire 
     name: 'fresh',
     label: 'FRESH',
     color: 'teal',
+    description: '',
     added_via: 'manual',
     sort_order: 5,
     scheme: 'A',
     base_name: 'AGENTS.md',
-    extra_local_enabled: true,
-    extra_local_position: 'end',
-    extra_project_enabled: false,
-    extra_project_position: 'end',
+    extra_local: { enabled: true, position: 'end' },
+    extra_project: { enabled: false, position: 'end' },
+    state: 'active',
+    archived_at: null,
+    last_synced_at: null,
     write_access_warning: null,
     ...overrides,
   }
@@ -117,13 +119,13 @@ describe('settingsFactsFromAdded (the opener payload, D-285)', () => {
       /^the added-project answer carries an unknown added_via$/,
     )
     expect(() =>
-      settingsFactsFromAdded(addedWire({ extra_project_position: 'middle' })),
+      settingsFactsFromAdded(addedWire({ extra_project: { enabled: false, position: 'middle' } })),
     ).toThrowError(/^the added-project answer carries an unknown extra_project_position$/)
   })
 })
 
 /** A `project_get` answer in the mock's own shape, overridden per test. */
-function getWire(overrides: Partial<ProjectGetResultWire> = {}): ProjectGetResultWire {
+function getWire(overrides: Partial<ProjectDtoWire> = {}): ProjectDtoWire {
   return {
     id: '01a1f640-bc00-7a62-9b1c-47018753cec8',
     name: 'parser-core',
@@ -139,6 +141,7 @@ function getWire(overrides: Partial<ProjectGetResultWire> = {}): ProjectGetResul
     state: 'active',
     archived_at: null,
     last_synced_at: '2026-11-20T09:14:00.000Z',
+    sort_order: 3,
     ...overrides,
   }
 }

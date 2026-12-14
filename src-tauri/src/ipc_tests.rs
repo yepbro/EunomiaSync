@@ -3451,7 +3451,7 @@ fn projects_list_serves_active_columns_in_sort_order_over_ipc() {
     assert_eq!(
         columns
             .iter()
-            .map(|entry| entry.id.as_str())
+            .map(|entry| entry.project.id.as_str())
             .collect::<Vec<_>>(),
         [
             alpha_id.as_str(),
@@ -3462,11 +3462,11 @@ fn projects_list_serves_active_columns_in_sort_order_over_ipc() {
         "the columns follow sort_order (ALG-001's read order), not insertion order"
     );
     let first = &columns[0];
-    assert_eq!(first.id, alpha_id);
-    assert_eq!(first.name, "Alpha");
-    assert_eq!(first.label, "ALP");
-    assert_eq!(first.color, "red");
-    assert_eq!(first.state, "active");
+    assert_eq!(first.project.id, alpha_id);
+    assert_eq!(first.project.name, "Alpha");
+    assert_eq!(first.project.label, "ALP");
+    assert_eq!(first.project.color, "red");
+    assert_eq!(first.project.state, "active");
     assert!(first.available, "a real repository folder is available");
     assert_eq!(first.unavailable_reason, None);
     assert!(!first.dirty);
@@ -3484,7 +3484,7 @@ fn projects_list_serves_active_columns_in_sort_order_over_ipc() {
         "without a watch service no file reads as lost from observation — \
          the notice's cold baseline, the same absent ≡ clean rule"
     );
-    assert_eq!(first.last_synced_at, None);
+    assert_eq!(first.project.last_synced_at, None);
     let vanished_column = &columns[3];
     assert!(!vanished_column.available, "the missing folder is a flag");
     assert_eq!(
@@ -3494,7 +3494,7 @@ fn projects_list_serves_active_columns_in_sort_order_over_ipc() {
     );
     assert!(!vanished_column.dirty);
     assert_eq!(
-        vanished_column.last_synced_at.as_deref(),
+        vanished_column.project.last_synced_at.as_deref(),
         Some("2026-11-19T10:30:00.000Z")
     );
     // Windows teardown rule: the app's managed `Db` closes first.
@@ -3549,7 +3549,7 @@ fn projects_list_widens_to_archived_rows_by_the_wire_flag() {
     assert_eq!(
         active
             .iter()
-            .map(|entry| entry.id.as_str())
+            .map(|entry| entry.project.id.as_str())
             .collect::<Vec<_>>(),
         [alpha.as_str(), gamma.as_str()],
         "the default read is the active subset in sort_order"
@@ -3562,13 +3562,13 @@ fn projects_list_widens_to_archived_rows_by_the_wire_flag() {
         .expect("the widened read must succeed");
     assert_eq!(
         all.iter()
-            .map(|entry| entry.id.as_str())
+            .map(|entry| entry.project.id.as_str())
             .collect::<Vec<_>>(),
         [alpha.as_str(), beta.as_str(), gamma.as_str()],
         "include_archived keeps the table-wide sort_order (archive keeps the position)"
     );
     let archived_entry = &all[1];
-    assert_eq!(archived_entry.state, "archived");
+    assert_eq!(archived_entry.project.state, "archived");
     assert!(
         !archived_entry.dirty,
         "DB-014: an archived project is never dirty"
@@ -3580,7 +3580,7 @@ fn projects_list_widens_to_archived_rows_by_the_wire_flag() {
     assert_eq!(
         explicit
             .iter()
-            .map(|entry| entry.id.as_str())
+            .map(|entry| entry.project.id.as_str())
             .collect::<Vec<_>>(),
         [alpha.as_str(), gamma.as_str()],
         "an explicit false is the default active read"
@@ -3708,7 +3708,12 @@ fn a_hung_mount_degrades_the_projects_list_read_within_the_budget() {
         })
         .expect("the healthy read must answer within the ceiling, not hang")
         .expect("the baseline read must succeed");
-        let by_id = |id: &str| baseline.iter().find(|entry| entry.id == id).unwrap();
+        let by_id = |id: &str| {
+            baseline
+                .iter()
+                .find(|entry| entry.project.id == id)
+                .unwrap()
+        };
         assert!(
             by_id(&alpha_id).available,
             "a real repository folder is available"
@@ -3771,7 +3776,12 @@ fn a_hung_mount_degrades_the_projects_list_read_within_the_budget() {
              hang — the probe budget regressed",
         )
         .expect("the read must succeed — an expired probe is a verdict, not a failure");
-        let by_id = |id: &str| degraded.iter().find(|entry| entry.id == id).unwrap();
+        let by_id = |id: &str| {
+            degraded
+                .iter()
+                .find(|entry| entry.project.id == id)
+                .unwrap()
+        };
         for id in [&alpha_id, &beta_id, &delta_id] {
             let entry = by_id(id);
             assert!(
@@ -3810,7 +3820,7 @@ fn a_hung_mount_degrades_the_projects_list_read_within_the_budget() {
         assert_eq!(
             degraded
                 .iter()
-                .map(|entry| entry.id.as_str())
+                .map(|entry| entry.project.id.as_str())
                 .collect::<Vec<_>>(),
             [
                 alpha_id.as_str(),
@@ -4327,7 +4337,7 @@ fn project_get_app_without_db() -> tauri::App<tauri::test::MockRuntime> {
 fn invoke_project_get(
     webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     project_id: &str,
-) -> Result<crate::commands::ProjectGetResult, serde_json::Value> {
+) -> Result<crate::commands::ProjectDto, serde_json::Value> {
     let response = tauri::test::get_ipc_response(
         webview,
         invoke_request(
@@ -4337,7 +4347,7 @@ fn invoke_project_get(
     );
     match response {
         Ok(payload) => Ok(payload
-            .deserialize::<crate::commands::ProjectGetResult>()
+            .deserialize::<crate::commands::ProjectDto>()
             .expect("the success payload must deserialize into the `project_get` DTO")),
         Err(error) => Err(error),
     }
@@ -4538,9 +4548,12 @@ fn project_get_answers_the_stored_row_field_by_field() {
             "name",
             "path",
             "scheme",
+            "sort_order",
             "state",
         ],
-        "the answer carries the PRJ-008 prefill field set plus archived_at (D-446)"
+        "the answer carries the PRJ-008 prefill field set plus archived_at (D-446) \
+         and — since T-632/D-627 W1, the one-DTO unification — sort_order, \
+         the row fact the old ProjectGetResult deliberately scoped out"
     );
 
     // The read is pure: nothing journaled (D-051), the row
@@ -4554,6 +4567,200 @@ fn project_get_answers_the_stored_row_field_by_field() {
         after.updated_at, stored.updated_at,
         "the read wrote nothing"
     );
+}
+
+#[test]
+fn the_project_dto_flattens_and_the_add_outcomes_are_tagged() {
+    // T-632/D-627 W2–W4, the wire-shape pin: the DTO's fields ride
+    // at the TOP level of every project answer (no nested
+    // `project`/`dto` object), the extra-file options use the ONE
+    // nested shape, and the add/scan-commit outcomes are tagged
+    // unions whose JSON carries the tag + that arm's payload ONLY
+    // (no null sibling arms). Mutation check: dropping the
+    // flatten or the tag attribute reddens this test.
+    let row = eunomia_store::projects::Project {
+        id: "0193a2bb-1111-7222-9c6d-1a2b3c4d5e6f".to_owned(),
+        path: "/repos/alpha".to_owned(),
+        path_key: "/repos/alpha".to_owned(),
+        name: "Alpha".to_owned(),
+        label: "ALP".to_owned(),
+        color: "red".to_owned(),
+        description: "the alpha project".to_owned(),
+        state: eunomia_store::projects::ProjectState::Active,
+        added_via: eunomia_store::projects::AddedVia::Manual,
+        sort_order: 7,
+        scheme: eunomia_store::settings::Scheme::B,
+        base_name: eunomia_store::settings::BaseName::ClaudeMd,
+        extra_local: eunomia_store::settings::ExtraFile {
+            enabled: true,
+            position: eunomia_store::settings::Position::Start,
+        },
+        extra_project: eunomia_store::settings::ExtraFile {
+            enabled: false,
+            position: eunomia_store::settings::Position::End,
+        },
+        last_synced_at: Some("2026-11-21T04:05:06.000Z".to_owned()),
+        last_synced_hash: Some("deadbeef".to_owned()),
+        created_at: "2026-11-20T04:05:06.000Z".to_owned(),
+        updated_at: "2026-11-20T04:05:06.000Z".to_owned(),
+        archived_at: None,
+    };
+    let dto = crate::commands::ProjectDto::from_store(&row);
+    assert_eq!(dto.sort_order, 7);
+    assert_eq!(dto.extra_local.position, "start", "the nested extras shape");
+    assert!(!dto.extra_project.enabled);
+
+    // The column entry: DTO fields at the top level, verdicts
+    // beside them, and NO nested carrier object.
+    let column = crate::commands::ProjectColumnEntry {
+        project: dto.clone(),
+        available: true,
+        unavailable_reason: None,
+        dirty: false,
+        external_changed: false,
+        file_deleted: false,
+        unwatched_reason: None,
+    };
+    let column_json = serde_json::to_value(&column).expect("the column entry serializes");
+    let column_obj = column_json.as_object().expect("a wire object");
+    assert!(
+        !column_obj.contains_key("project"),
+        "flattened, not nested: {column_json}"
+    );
+    for key in [
+        "id",
+        "name",
+        "description",
+        "path",
+        "added_via",
+        "scheme",
+        "base_name",
+        "extra_local",
+        "extra_project",
+        "state",
+        "sort_order",
+        "available",
+        "dirty",
+    ] {
+        assert!(
+            column_obj.contains_key(key),
+            "the entry carries {key}: {column_json}"
+        );
+    }
+    assert_eq!(
+        column_json["extra_local"]["enabled"],
+        serde_json::json!(true)
+    );
+    assert_eq!(column_json["sort_order"], serde_json::json!(7));
+
+    // The added arm: tag + payload only; the payload flattens the
+    // DTO and adds the warning beside it.
+    let added = crate::commands::ProjectAddResult::Added {
+        project: crate::commands::AddedProject::from_store(&row, Some("file_read_only".to_owned())),
+    };
+    let added_json = serde_json::to_value(&added).expect("the added arm serializes");
+    assert_eq!(added_json["outcome"], serde_json::json!("added"));
+    assert_eq!(
+        added_json["project"]["write_access_warning"],
+        serde_json::json!("file_read_only")
+    );
+    assert_eq!(
+        added_json["project"]["extra_local"]["position"],
+        serde_json::json!("start")
+    );
+    assert!(
+        added_json["project"].get("dto").is_none(),
+        "flattened: {added_json}"
+    );
+    assert!(added_json.get("existing").is_none() && added_json.get("offered_root").is_none());
+
+    // The other arms: camelCase tags, payload keys only.
+    let offered = crate::commands::ProjectAddResult::RepoRootOffered {
+        offered_root: "/repos".to_owned(),
+    };
+    let offered_json = serde_json::to_value(&offered).expect("the offer arm serializes");
+    assert_eq!(
+        offered_json["outcome"],
+        serde_json::json!("repoRootOffered")
+    );
+    assert_eq!(offered_json["offered_root"], serde_json::json!("/repos"));
+    assert!(offered_json.get("project").is_none() && offered_json.get("existing").is_none());
+
+    let duplicate = crate::commands::ProjectAddResult::DuplicateActive {
+        existing: dto.clone(),
+    };
+    let duplicate_json = serde_json::to_value(&duplicate).expect("the duplicate arm serializes");
+    assert_eq!(
+        duplicate_json["outcome"],
+        serde_json::json!("duplicateActive")
+    );
+    assert_eq!(duplicate_json["existing"]["id"], serde_json::json!(row.id));
+    assert!(duplicate_json.get("project").is_none());
+
+    // The scan-commit twin carries the same tag discipline (and
+    // its path beside the payload).
+    let entry = crate::scan::ScanCommitEntry::AlreadyAdded {
+        path: "/repos/alpha".to_owned(),
+        existing: dto.clone(),
+    };
+    let entry_json = serde_json::to_value(&entry).expect("the scan entry serializes");
+    assert_eq!(entry_json["outcome"], serde_json::json!("alreadyAdded"));
+    assert_eq!(entry_json["path"], serde_json::json!("/repos/alpha"));
+    assert_eq!(entry_json["existing"]["name"], serde_json::json!("Alpha"));
+    assert!(entry_json.get("project").is_none());
+
+    // Round 1's P2-4: the spellings the pin above left unpinned —
+    // the add union's fourth arm and the scan twin's other two arms
+    // carry the same tag + own-payload-only discipline.
+    let archived_duplicate = crate::commands::ProjectAddResult::ArchivedDuplicate {
+        existing: dto.clone(),
+    };
+    let archived_json =
+        serde_json::to_value(&archived_duplicate).expect("the archived-duplicate arm serializes");
+    assert_eq!(
+        archived_json["outcome"],
+        serde_json::json!("archivedDuplicate")
+    );
+    assert_eq!(archived_json["existing"]["id"], serde_json::json!(row.id));
+    assert!(archived_json.get("project").is_none() && archived_json.get("offered_root").is_none());
+
+    let scan_added = crate::scan::ScanCommitEntry::Added {
+        path: "/repos/alpha".to_owned(),
+        project: crate::commands::AddedProject::from_store(
+            &row,
+            Some("folder_not_writable".to_owned()),
+        ),
+    };
+    let scan_added_json =
+        serde_json::to_value(&scan_added).expect("the scan added entry serializes");
+    assert_eq!(scan_added_json["outcome"], serde_json::json!("added"));
+    assert_eq!(scan_added_json["path"], serde_json::json!("/repos/alpha"));
+    assert_eq!(
+        scan_added_json["project"]["write_access_warning"],
+        serde_json::json!("folder_not_writable")
+    );
+    assert_eq!(
+        scan_added_json["project"]["extra_local"]["position"],
+        serde_json::json!("start")
+    );
+    assert!(
+        scan_added_json["project"].get("dto").is_none(),
+        "flattened: {scan_added_json}"
+    );
+    assert!(scan_added_json.get("existing").is_none());
+
+    let scan_archived = crate::scan::ScanCommitEntry::Archived {
+        path: "/repos/alpha".to_owned(),
+        existing: dto,
+    };
+    let scan_archived_json =
+        serde_json::to_value(&scan_archived).expect("the scan archived entry serializes");
+    assert_eq!(scan_archived_json["outcome"], serde_json::json!("archived"));
+    assert_eq!(
+        scan_archived_json["existing"]["name"],
+        serde_json::json!("Alpha")
+    );
+    assert!(scan_archived_json.get("project").is_none());
 }
 
 #[test]
@@ -6281,6 +6488,26 @@ fn invoke_project_add_manual(
     }
 }
 
+/// The `Added` arm's payload (T-632: the tagged shape — the match
+/// here pins BOTH the variant and the payload; a wrong arm panics
+/// with the answer named).
+fn added_of(result: crate::commands::ProjectAddResult) -> crate::commands::AddedProject {
+    match result {
+        crate::commands::ProjectAddResult::Added { project } => project,
+        other => panic!("the added arm carries the created row, got {other:?}"),
+    }
+}
+
+/// A duplicate arm's payload (either spelling — the caller asserts
+/// which one via `existing_of`'s sibling match or the stored state).
+fn existing_of(result: crate::commands::ProjectAddResult) -> crate::commands::ProjectDto {
+    match result {
+        crate::commands::ProjectAddResult::DuplicateActive { existing }
+        | crate::commands::ProjectAddResult::ArchivedDuplicate { existing } => existing,
+        other => panic!("a duplicate arm names the existing row, got {other:?}"),
+    }
+}
+
 /// The pick half of every add test: the folder goes through the real
 /// dialog seam (`dialog_pick_folder_with`), so the session allowlist
 /// holds exactly what a production pick would leave — the canonical
@@ -6355,33 +6582,38 @@ fn project_add_manual_registers_a_repository_root_with_all_fields_and_the_journa
 
     let result = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
         .expect("adding a repository root must succeed");
-    assert_eq!(result.outcome, "added");
-    assert!(result.offered_root.is_none() && result.existing.is_none());
-    let first = result.project.expect("the added arm carries the project");
+    let first = added_of(result);
     assert_eq!(
-        first.path,
+        first.dto.path,
         eunomia_fs::paths::canonicalize(&repo)
             .unwrap()
             .display()
             .to_string()
     );
-    assert_eq!(first.name, "eunomia-repo");
-    assert_eq!(first.label, "EUNOMI", "DB-042: the first six upper-cased");
+    assert_eq!(first.dto.name, "eunomia-repo");
+    assert_eq!(
+        first.dto.label, "EUNOMI",
+        "DB-042: the first six upper-cased"
+    );
     let palette: Vec<&str> = eunomia_core::project::Color::ALL
         .iter()
         .map(|color| color.as_str())
         .collect();
-    assert!(palette.contains(&first.color.as_str()), "{}", first.color);
-    assert_eq!(first.added_via, "manual");
-    assert_eq!(first.sort_order, 1, "the first row appends at 1");
+    assert!(
+        palette.contains(&first.dto.color.as_str()),
+        "{}",
+        first.dto.color
+    );
+    assert_eq!(first.dto.added_via, "manual");
+    assert_eq!(first.dto.sort_order, 1, "the first row appends at 1");
     // PRJ-012/§6.5: the four write settings, straight from the
     // untouched defaults.
-    assert_eq!(first.scheme, "A");
-    assert_eq!(first.base_name, "AGENTS.md");
-    assert!(!first.extra_local_enabled);
-    assert_eq!(first.extra_local_position, "end");
-    assert!(!first.extra_project_enabled);
-    assert_eq!(first.extra_project_position, "end");
+    assert_eq!(first.dto.scheme, "A");
+    assert_eq!(first.dto.base_name, "AGENTS.md");
+    assert!(!first.dto.extra_local.enabled);
+    assert_eq!(first.dto.extra_local.position, "end");
+    assert!(!first.dto.extra_project.enabled);
+    assert_eq!(first.dto.extra_project.position, "end");
     // The writable fixture carries no §6.9 warning.
     assert_eq!(first.write_access_warning, None);
 
@@ -6397,20 +6629,26 @@ fn project_add_manual_registers_a_repository_root_with_all_fields_and_the_journa
             .entity
             .as_ref()
             .map(|(kind, id)| (kind.as_str(), id.as_str())),
-        Some(("project", first.id.as_str()))
+        Some(("project", first.dto.id.as_str()))
     );
-    assert_eq!(entries[0].project_id.as_deref(), Some(first.id.as_str()));
+    assert_eq!(
+        entries[0].project_id.as_deref(),
+        Some(first.dto.id.as_str())
+    );
 
     // A second repository appends and takes a different color (the
     // count-0 candidates are every color but the first one's).
     let second_repo = repo_dir(temp.path(), "beta");
     let second_picked = pick_folder(&app, &second_repo);
-    let second = invoke_project_add_manual(&webview, &second_picked, serde_json::json!(null))
-        .expect("the second add must succeed")
-        .project
-        .expect("the added arm carries the project");
-    assert_eq!(second.sort_order, 2);
-    assert_ne!(second.color, first.color, "D-29: a still-unused color wins");
+    let second = added_of(
+        invoke_project_add_manual(&webview, &second_picked, serde_json::json!(null))
+            .expect("the second add must succeed"),
+    );
+    assert_eq!(second.dto.sort_order, 2);
+    assert_ne!(
+        second.dto.color, first.dto.color,
+        "D-29: a still-unused color wins"
+    );
     assert_eq!(journal_entries(&database).len(), 2);
 
     // Windows teardown rule: the app's managed `Db` closes first.
@@ -6458,17 +6696,18 @@ fn the_new_project_copies_its_write_settings_from_the_changed_defaults() {
 
     let repo = repo_dir(temp.path(), "custom-defaults");
     let picked = pick_folder(&app, &repo);
-    let project = invoke_project_add_manual(&main_webview(&app), &picked, serde_json::json!(null))
-        .expect("the add must succeed")
-        .project
-        .expect("the added arm carries the project");
+    let project = added_of(
+        invoke_project_add_manual(&main_webview(&app), &picked, serde_json::json!(null))
+            .expect("the add must succeed"),
+    )
+    .dto;
 
     assert_eq!(project.scheme, "B");
     assert_eq!(project.base_name, "CLAUDE.md");
-    assert!(project.extra_local_enabled);
-    assert_eq!(project.extra_local_position, "start");
-    assert!(project.extra_project_enabled);
-    assert_eq!(project.extra_project_position, "end");
+    assert!(project.extra_local.enabled);
+    assert_eq!(project.extra_local.position, "start");
+    assert!(project.extra_project.enabled);
+    assert_eq!(project.extra_project.position, "end");
 
     // PRJ-012's second clause (AC = DEF-005's): changing the defaults
     // does NOT change existing projects — the row keeps its copied
@@ -6513,18 +6752,16 @@ fn project_add_manual_offers_the_repository_root_for_a_picked_subfolder() {
 
     let offered = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
         .expect("the subfolder call is a typed answer, not an error");
-    assert_eq!(offered.outcome, "repo_root_offered");
+    let crate::commands::ProjectAddResult::RepoRootOffered { offered_root } = offered else {
+        panic!("the subfolder call answers the root offer");
+    };
     assert_eq!(
-        offered.offered_root.as_deref(),
-        Some(
-            eunomia_fs::paths::canonicalize(&repo)
-                .unwrap()
-                .display()
-                .to_string()
-                .as_str()
-        )
+        offered_root,
+        eunomia_fs::paths::canonicalize(&repo)
+            .unwrap()
+            .display()
+            .to_string()
     );
-    assert!(offered.project.is_none() && offered.existing.is_none());
     // The offer wrote nothing: no row, no journal entry.
     assert_eq!(stored_projects(&database).len(), 0);
     assert_eq!(journal_entries(&database).len(), 0);
@@ -6533,26 +6770,28 @@ fn project_add_manual_offers_the_repository_root_for_a_picked_subfolder() {
     // re-derived and registered.
     let confirmed = invoke_project_add_manual(&webview, &picked, serde_json::json!(true))
         .expect("the confirmed add must succeed");
-    assert_eq!(confirmed.outcome, "added");
-    assert_eq!(
-        confirmed.project.as_ref().expect("the added arm").path,
-        eunomia_fs::paths::canonicalize(&repo)
-            .unwrap()
-            .display()
-            .to_string()
-    );
-    assert_eq!(confirmed.project.as_ref().unwrap().name, "monorepo");
+    let confirmed_id = {
+        let confirmed = added_of(confirmed);
+        assert_eq!(
+            confirmed.dto.path,
+            eunomia_fs::paths::canonicalize(&repo)
+                .unwrap()
+                .display()
+                .to_string()
+        );
+        assert_eq!(confirmed.dto.name, "monorepo");
+        confirmed.dto.id.clone()
+    };
 
     // The confirm is idempotent (D-103's claim, pinned): a replayed
     // confirm converges on the typed duplicate answer, not a second
     // row — the root the replay re-derives is already registered.
     let replayed = invoke_project_add_manual(&webview, &picked, serde_json::json!(true))
         .expect("a replayed confirm is a typed answer");
-    assert_eq!(replayed.outcome, "duplicate_active");
-    assert_eq!(
-        replayed.existing.expect("the duplicate names the row").id,
-        confirmed.project.as_ref().unwrap().id
-    );
+    let crate::commands::ProjectAddResult::DuplicateActive { existing } = replayed else {
+        panic!("a replayed confirm converges on the duplicate answer");
+    };
+    assert_eq!(existing.id, confirmed_id);
     assert_eq!(stored_projects(&database).len(), 1);
 
     // Windows teardown rule: the app's managed `Db` closes first.
@@ -6579,15 +6818,15 @@ fn the_root_offer_targets_the_nearest_repository() {
 
     let offered = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
         .expect("the deep subfolder is a typed offer");
+    let crate::commands::ProjectAddResult::RepoRootOffered { offered_root } = offered else {
+        panic!("the deep subfolder answers the root offer");
+    };
     assert_eq!(
-        offered.offered_root.as_deref(),
-        Some(
-            eunomia_fs::paths::canonicalize(&inner)
-                .unwrap()
-                .display()
-                .to_string()
-                .as_str()
-        ),
+        offered_root,
+        eunomia_fs::paths::canonicalize(&inner)
+            .unwrap()
+            .display()
+            .to_string(),
         "the nearest .git wins, not the outer repository's"
     );
 
@@ -6597,9 +6836,8 @@ fn the_root_offer_targets_the_nearest_repository() {
     let inner_picked = pick_folder(&app, &inner);
     let added = invoke_project_add_manual(&webview, &inner_picked, serde_json::json!(null))
         .expect("a repository root picked at itself is added directly");
-    assert_eq!(added.outcome, "added");
     assert_eq!(
-        added.project.as_ref().expect("the added arm").path,
+        added_of(added).dto.path,
         eunomia_fs::paths::canonicalize(&inner)
             .unwrap()
             .display()
@@ -6624,11 +6862,12 @@ fn project_add_manual_answers_the_duplicate_message_and_the_archive_offer() {
     let webview = main_webview(&app);
     let repo = repo_dir(temp.path(), "twice");
     let picked = pick_folder(&app, &repo);
-    let first = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
-        .expect("the first add must succeed")
-        .project
-        .expect("the added arm carries the project")
-        .id;
+    let first = added_of(
+        invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
+            .expect("the first add must succeed"),
+    )
+    .dto
+    .id;
     let rows_after_add = stored_projects(&database).len();
     let journal_after_add = journal_entries(&database).len();
 
@@ -6636,8 +6875,9 @@ fn project_add_manual_answers_the_duplicate_message_and_the_archive_offer() {
     // nothing changed.
     let duplicate = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
         .expect("a duplicate is a typed answer, not an error");
-    assert_eq!(duplicate.outcome, "duplicate_active");
-    let existing = duplicate.existing.expect("the duplicate arm names the row");
+    let crate::commands::ProjectAddResult::DuplicateActive { existing } = duplicate else {
+        panic!("an active duplicate answers the duplicate arm");
+    };
     assert_eq!(existing.id, first);
     assert_eq!(existing.state, "active");
     assert_eq!(
@@ -6647,7 +6887,6 @@ fn project_add_manual_answers_the_duplicate_message_and_the_archive_offer() {
             .display()
             .to_string()
     );
-    assert!(duplicate.project.is_none() && duplicate.offered_root.is_none());
     assert_eq!(stored_projects(&database).len(), rows_after_add);
     assert_eq!(journal_entries(&database).len(), journal_after_add);
 
@@ -6656,8 +6895,9 @@ fn project_add_manual_answers_the_duplicate_message_and_the_archive_offer() {
     archive_project(&database, first.clone());
     let archived = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
         .expect("an archived duplicate is a typed offer, not an error");
-    assert_eq!(archived.outcome, "archived_duplicate");
-    let existing = archived.existing.expect("the offer names the row");
+    let crate::commands::ProjectAddResult::ArchivedDuplicate { existing } = archived else {
+        panic!("an archived duplicate answers the restore offer");
+    };
     assert_eq!(existing.id, first);
     assert_eq!(existing.state, "archived");
     assert_eq!(stored_projects(&database).len(), rows_after_add);
@@ -6908,14 +7148,14 @@ fn a_non_utf8_folder_is_refused_at_the_dialog_and_add_boundaries() {
     // Valid paths are untouched: the sibling picks and adds exactly
     // as before the addendum.
     let picked = pick_folder(&app, &sibling);
-    let added = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
-        .expect("a valid repository still adds")
-        .project
-        .expect("the added answer carries the project");
+    let added = added_of(
+        invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
+            .expect("a valid repository still adds"),
+    );
     let canonical =
         eunomia_fs::paths::canonicalize(&sibling).expect("the valid fixture must canonicalize");
     assert_eq!(
-        added.path,
+        added.dto.path,
         canonical.display().to_string(),
         "the stored path is the lossless canonical form"
     );
@@ -6947,10 +7187,10 @@ fn a_read_only_repository_is_added_with_the_write_access_warning() {
     std::fs::set_permissions(file_repo.join("AGENTS.md"), perms)
         .expect("marking the fixture read-only must work");
     let picked = pick_folder(&app, &file_repo);
-    let project = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
-        .expect("a read-only target file is a warning, not a rejection")
-        .project
-        .expect("the added arm carries the project");
+    let project = added_of(
+        invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
+            .expect("a read-only target file is a warning, not a rejection"),
+    );
     assert_eq!(
         project.write_access_warning.as_deref(),
         Some("file_read_only")
@@ -6980,10 +7220,8 @@ fn a_read_only_repository_is_added_with_the_write_access_warning() {
             // TempDir's teardown can remove the directory.
             std::fs::set_permissions(&folder_repo, std::fs::Permissions::from_mode(0o755))
                 .expect("restoring mode bits must work");
-            let project = result
-                .expect("an unwritable folder is a warning, not a rejection")
-                .project
-                .expect("the added arm carries the project");
+            let project =
+                added_of(result.expect("an unwritable folder is a warning, not a rejection"));
             assert_eq!(
                 project.write_access_warning.as_deref(),
                 Some("folder_not_writable")
@@ -7025,10 +7263,10 @@ fn a_read_only_repository_is_added_with_the_write_access_warning() {
         std::fs::set_permissions(scheme_c_repo.join("AGENTS.project.md"), perms)
             .expect("marking the target read-only must work");
         let picked = pick_folder(&app, &scheme_c_repo);
-        let project = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
-            .expect("the scheme-C add must succeed")
-            .project
-            .expect("the added arm carries the project");
+        let project = added_of(
+            invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
+                .expect("the scheme-C add must succeed"),
+        );
         assert_eq!(
             project.write_access_warning.as_deref(),
             Some("file_read_only"),
@@ -7047,10 +7285,10 @@ fn a_read_only_repository_is_added_with_the_write_access_warning() {
         std::fs::set_permissions(quiet_repo.join("AGENTS.md"), perms)
             .expect("marking the main file read-only must work");
         let picked = pick_folder(&app, &quiet_repo);
-        let project = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
-            .expect("the scheme-C add must succeed")
-            .project
-            .expect("the added arm carries the project");
+        let project = added_of(
+            invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
+                .expect("the scheme-C add must succeed"),
+        );
         assert_eq!(
             project.write_access_warning, None,
             "a read-only main file is not scheme C's target"
@@ -9266,6 +9504,18 @@ fn every_reorder_refusal_form_leaves_the_table_and_the_journal_untouched() {
         )
     );
 
+    // An over-long unknown id: the per-id echo is the shared
+    // bounded_echo (T-632, D-627 W5) — first 64 code points with
+    // the cut NAMED, never the old silent chars().take(64).
+    let long_ghost = "x".repeat(100);
+    let error = invoke_projects_reorder(&webview, &[&alpha, &long_ghost])
+        .expect_err("an over-long unknown id must be rejected");
+    assert_eq!(
+        error["params"]["value"],
+        serde_json::json!(format!("{} (+36 more code points)", "x".repeat(64))),
+        "the echo names its cut (the bounded_echo spelling)"
+    );
+
     // A repeated id: counted on its own.
     let error = invoke_projects_reorder(&webview, &[&alpha, &beta, &beta])
         .expect_err("a repeated id must be rejected");
@@ -9749,10 +9999,8 @@ fn project_add_manual_is_refused_during_a_sync_before_the_sec003_gate() {
     drop(guard);
     let added = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
         .expect("the add must work once the sync has ended");
-    assert_eq!(
-        added.outcome, "added",
-        "the retried add after the run ended succeeded"
-    );
+    let _ = added_of(added); // the retried add after the run ended succeeded
+
     // Windows teardown rule: the app's managed `Db` closes first.
     drop(app);
     drop(temp);
@@ -10490,7 +10738,7 @@ fn projects_list_carries_the_watch_service_verdicts_from_its_snapshot() {
     assert_eq!(
         columns
             .iter()
-            .map(|entry| entry.id.as_str())
+            .map(|entry| entry.project.id.as_str())
             .collect::<Vec<_>>(),
         [alpha_id.as_str(), bravo_id.as_str(), charlie_id.as_str()],
         "sort_order, as every projects_list pin holds"
@@ -10626,8 +10874,8 @@ fn an_archived_row_never_carries_watch_flags_even_from_a_stale_cache_entry() {
 
     // Assert: the archived column is clean whatever the cache says.
     assert_eq!(columns.len(), 1, "the archived screen sees its row");
-    assert_eq!(columns[0].id, project_id);
-    assert_eq!(columns[0].state, "archived");
+    assert_eq!(columns[0].project.id, project_id);
+    assert_eq!(columns[0].project.state, "archived");
     assert!(
         !columns[0].external_changed && !columns[0].file_deleted,
         "an archived row is outside SYS-007's watch set — the stale \
@@ -10888,7 +11136,7 @@ fn the_lost_watch_notice_serves_the_class_and_respects_the_row_rules() {
     let by_id = |id: &str| {
         columns
             .iter()
-            .find(|entry| entry.id == id)
+            .find(|entry| entry.project.id == id)
             .unwrap_or_else(|| panic!("the row must be served: {id}"))
     };
     // Assert: the class reaches the row it describes; every rule
@@ -10914,7 +11162,7 @@ fn the_lost_watch_notice_serves_the_class_and_respects_the_row_rules() {
          recording must not leak a lost-watch notice"
     );
     assert_eq!(
-        by_id(&archived_id).state,
+        by_id(&archived_id).project.state,
         "archived",
         "the archive took the row"
     );
@@ -11674,11 +11922,7 @@ fn project_add_manual_refreshes_the_watch_set_through_the_bounded_mutation_seam(
         .expect("the add must succeed — the refresh is never-fatal aftermath");
 
     // The answer first: the add committed and carries the new row.
-    assert_eq!(added.outcome, "added");
-    let new_id = added
-        .project
-        .expect("the added arm carries the created row")
-        .id;
+    let new_id = added_of(added).dto.id;
 
     // The wiring's proof: the service's cache holds the new
     // project's verdict — recordable only by a full pass that
@@ -11729,17 +11973,13 @@ fn a_refused_add_runs_no_watch_pass() {
     let webview = main_webview(&app);
     let added = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
         .expect("the first add must succeed");
-    assert_eq!(added.outcome, "added");
+    let _ = added_of(added);
     wait_for_watch_passes(&app, 2); // the seam's pass, awaited in the add
 
     // Act: the duplicate add — a typed refusal, nothing written.
     let duplicate = invoke_project_add_manual(&webview, &picked, serde_json::json!(null))
         .expect("the duplicate is a typed answer, not an error");
-    assert_eq!(duplicate.outcome, "duplicate_active");
-    assert!(
-        duplicate.project.is_none() && duplicate.existing.is_some(),
-        "the refusal arm answers about the existing row"
-    );
+    let _existing = existing_of(duplicate); // the refusal arm answers about the existing row
 
     // Assert: settled silence, deterministically — one awaited FULL
     // pass fired AFTER the refusal, through the same seam the
@@ -11952,11 +12192,8 @@ fn project_add_manual_answers_within_the_refresh_budget_when_the_watch_pass_hang
         .recv_timeout(DEGRADE_CEILING)
         .expect("the add must answer within the ceiling, not hang — the bound regressed")
         .expect("the add must succeed — the expired refresh is never-fatal aftermath");
-    assert_eq!(added.outcome, "added");
-    let new_id = added
-        .project
-        .expect("the added arm carries the created row")
-        .id;
+    let new_id = added_of(added).dto.id;
+
     assert!(
         started.elapsed() < DEGRADE_CEILING,
         "the interactive answer returns near the budget even while \
@@ -12080,7 +12317,7 @@ fn a_committed_add_whose_refresh_times_out_warns_the_degrade_once() {
         })
         .expect("the add must answer within the ceiling, not hang — the bound regressed")
         .expect("the add must succeed — the expired refresh is never-fatal aftermath");
-        assert_eq!(result.outcome, "added");
+        let _ = added_of(result);
     });
 
     let log = capture.text();
@@ -12133,7 +12370,7 @@ fn a_committed_add_whose_watch_service_is_gone_warns_the_degrade_once() {
                 None,
             ))
             .expect("each add must succeed — the refused refresh is never-fatal aftermath");
-            assert_eq!(result.outcome, "added");
+            let _ = added_of(result);
         }
     });
 
@@ -12195,7 +12432,7 @@ fn a_healthy_add_logs_no_degrade_line() {
         .expect("a healthy pass must answer within the budget-plus-slack ceiling")
         .expect("the healthy add must succeed")
     });
-    assert_eq!(answer.outcome, "added");
+    let _ = added_of(answer);
 
     let log = capture.text();
     assert!(
@@ -12806,7 +13043,7 @@ fn an_archived_projects_edits_no_longer_reach_the_wire_while_its_active_sibling_
     let columns = invoke_projects_list(&webview, serde_json::Value::Null)
         .expect("the carrier read must succeed");
     assert_eq!(columns.len(), 1, "the archived row left the default read");
-    assert_eq!(columns[0].id, bravo);
+    assert_eq!(columns[0].project.id, bravo);
     assert!(
         columns[0].external_changed,
         "the active sibling's column shows the edit — got {:?}",

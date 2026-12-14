@@ -12,7 +12,7 @@ use tauri::{AppHandle, Runtime};
 use eunomia_core::gaps::heading_level_gaps;
 use eunomia_core::library::LibraryItem as CoreLibraryItem;
 
-use crate::app_support::{managed_db, projects_store_to_app_error};
+use crate::app_support::{managed_db, narrow_u32, projects_store_to_app_error};
 use crate::errors::{AppError, d037_fallback};
 use crate::markdown;
 use crate::store_errors::{LibraryFamily, library_to_app_error};
@@ -301,7 +301,7 @@ pub(crate) async fn library_get_impl<R: Runtime>(
         tree,
         // The wire bound's saturation (the `variant_count`
         // precedent): the COUNT is i64, the wire is u32.
-        hidden_count: u32::try_from(hidden_count).unwrap_or(u32::MAX),
+        hidden_count: narrow_u32(hidden_count),
     })
 }
 
@@ -458,7 +458,7 @@ pub(crate) fn assemble_library_tree(read: LibraryRead) -> Result<Vec<LibraryTree
                     id: item.id.clone(),
                     title: item.title.clone(),
                     state: item.state.as_str().to_owned(),
-                    variant_count: u32::try_from(variant_count).unwrap_or(u32::MAX),
+                    variant_count: narrow_u32(variant_count),
                     created_at: item.created_at.clone(),
                     updated_at: item.updated_at.clone(),
                     variants: variants

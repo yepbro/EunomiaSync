@@ -424,7 +424,7 @@ fn column_entry_of(
     };
     columns
         .into_iter()
-        .find(|column| column.id == project_id)
+        .find(|column| column.project.id == project_id)
         .unwrap_or_else(|| panic!("the row must be served: {project_id}"))
 }
 

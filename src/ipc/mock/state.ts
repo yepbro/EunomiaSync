@@ -2,10 +2,11 @@
 // read and mutate. Initialized lazily from the fixture generator, reset by
 // tests through `resetMockState`.
 //
-// One row type (`MockProjectRow`) is the single source of truth; the two
-// project DTOs the wire actually serves (`ProjectColumnEntry` from
-// `projects_list`, `AddedProject` from the two add commands) are mapped from
-// it, exactly like the Rust side maps one `projects` row onto both.
+// One row type (`MockProjectRow`) is the single source of truth; the one
+// row DTO the wire serves (`ProjectDto`, T-632) is mapped from it once
+// (`toProjectDto`), and the per-command shapes (`ProjectColumnEntry`'s
+// verdicts, `AddedProject`'s warning) compose over it — exactly like the
+// Rust side maps one `projects` row onto the DTO.
 
 import type {
   ActivityEntryWire,
@@ -20,6 +21,7 @@ import type {
   FileChangedEventWire,
   ProjectAvailabilityEventWire,
   ProjectColumnEntryWire,
+  ProjectDtoWire,
   RevisionRecordWire,
   SettingItem,
   UpdateCheckResultWire,
@@ -58,10 +60,8 @@ export type MockProjectRow = {
   /**
    * §6.2's `description` column (PRJ-008's editable field, T-106):
    * fixture rows seed the column default `''`; `projectUpdate` writes
-   * it and `projectGet` serves it (T-382 — the modal's per-entity
-   * prefill read). `projectsList`'s column entry carries no
-   * description either (the matrix's fact set), so column tests read
-   * the row directly, the §5.7-marking posture.
+   * it and every project read serves it (T-382's per-entity prefill
+   * read; since T-632 the one DTO rides `projectsList` too).
    */
   description: string
   state: MockProjectState
@@ -420,41 +420,50 @@ export function toAssignmentRecord(row: MockAssignmentRow): AssignmentRecordWire
  * remain the test-driven world state the mock watch passes classify
  * (watch-set rows only).
  */
-export function toColumnEntry(row: MockProjectRow): ProjectColumnEntryWire {
-  const archived = row.state === 'archived'
-  const watched = !archived && row.available
+/** Maps a store row to the one `ProjectDto` (T-632): every project
+ * answer's row fields, nested extras — the mock twin of the Rust
+ * `ProjectDto::from_store`. */
+export function toProjectDto(row: MockProjectRow): ProjectDtoWire {
   return {
     id: row.id,
     name: row.name,
     label: row.label,
     color: row.color,
+    description: row.description,
+    path: row.path,
+    added_via: row.addedVia,
+    scheme: row.scheme,
+    base_name: row.baseName,
+    extra_local: { enabled: row.extraLocalEnabled, position: row.extraLocalPosition },
+    extra_project: {
+      enabled: row.extraProjectEnabled,
+      position: row.extraProjectPosition,
+    },
     state: row.state,
+    archived_at: row.archivedAt,
+    last_synced_at: row.lastSyncedAt,
+    sort_order: row.sortOrder,
+  }
+}
+
+export function toColumnEntry(row: MockProjectRow): ProjectColumnEntryWire {
+  const archived = row.state === 'archived'
+  const watched = !archived && row.available
+  return {
+    ...toProjectDto(row),
     available: row.available,
     unavailable_reason: row.unavailableReason,
     dirty: archived ? false : row.dirty,
     external_changed: watched ? row.externalChanged : false,
     file_deleted: watched ? row.fileDeleted : false,
     unwatched_reason: watched ? row.unwatchedReason : null,
-    last_synced_at: row.lastSyncedAt,
   }
 }
 
-/** Maps a store row to the `"added"` payload of `project_add_manual`. */
+/** Maps a store row to the `added` payload of `project_add_manual`. */
 export function toAddedProject(row: MockProjectRow): AddedProjectWire {
   return {
-    id: row.id,
-    path: row.path,
-    name: row.name,
-    label: row.label,
-    color: row.color,
-    added_via: row.addedVia,
-    sort_order: row.sortOrder,
-    scheme: row.scheme,
-    base_name: row.baseName,
-    extra_local_enabled: row.extraLocalEnabled,
-    extra_local_position: row.extraLocalPosition,
-    extra_project_enabled: row.extraProjectEnabled,
-    extra_project_position: row.extraProjectPosition,
+    ...toProjectDto(row),
     // The mock has no filesystem, so the write-access probe always answers
     // "writable" (`null`); the warning arms stay reachable in tests by
     // editing the row directly.

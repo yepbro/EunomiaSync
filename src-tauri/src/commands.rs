@@ -107,7 +107,7 @@ use jiff::Timestamp;
 
 use crate::app_support::{
     bounded_echo, bounded_param, data_root, dirty_verdict, journal_and_record, managed_db,
-    projects_store_to_app_error, reject_during_sync, rejected_field,
+    narrow_u32, projects_store_to_app_error, reject_during_sync, rejected_field,
 };
 use crate::data_dirs;
 use crate::db::{self, Db};
@@ -497,7 +497,7 @@ impl ActivityPage {
                 .records
                 .into_iter()
                 .map(|record| ActivityEntry {
-                    id: u32::try_from(record.id).unwrap_or(u32::MAX),
+                    id: narrow_u32(record.id),
                     ts: record.ts,
                     level: record.level.as_str().to_owned(),
                     visibility: record.visibility.as_str().to_owned(),
@@ -516,7 +516,7 @@ impl ActivityPage {
                     }),
                 })
                 .collect(),
-            total: u32::try_from(page.total).unwrap_or(u32::MAX),
+            total: narrow_u32(page.total),
         }
     }
 }
@@ -957,30 +957,126 @@ fn rejected_setting(key: &str, value: &str, reason: &str) -> AppError {
 // DB-014/DB-021, D-09/DB-032, D-084)
 // ---------------------------------------------------------------------------
 
-/// One project column entry on the `projects_list` wire (§7.4 MAIN-028,
-/// §7.1): the facts the matrix column renders plus the identity the
-/// column's actions (archive, reorder, "Locate…") call back with, and
-/// the state the "Archived projects" screen filters on. The DB types
-/// never cross the boundary (the `ActivityEntry` rule): every field is
-/// a wire primitive, with the closed vocabularies in their stored
-/// spellings the way the settings/action-log DTOs carry them.
+/// The one project DTO (T-632, D-627): a stored `projects` row's
+/// wire fields, spelled exactly once — the identity every later
+/// project command addresses, the §6.9 editable fields, the
+/// read-only `path`/`added_via` facts, the PRJ-012 write
+/// configuration in the nested [`ProjectExtraFile`] shape, and the
+/// row's stamps. Every project read serves this DTO (flattened
+/// where a command adds its own non-row facts — the
+/// `projects_list` verdicts, the add flows'
+/// `write_access_warning`); the DB types never cross the boundary
+/// (the `ActivityEntry` rule): every field is a wire primitive,
+/// with the closed vocabularies in their stored spellings.
+/// `path_key` and `last_synced_hash` stay internal — no DTO ever
+/// carried them. The field set is the union of the four shapes
+/// this DTO replaced (`ProjectColumnEntry`, `ProjectGetResult`,
+/// `AddedProject`, `ExistingProject` — all deleted, D-627
+/// reading A); the write twin's patch vocabulary matches
+/// member-for-member, so the settings modal's prefill feeds its
+/// patch without a conversion.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub(crate) struct ProjectColumnEntry {
+pub(crate) struct ProjectDto {
     /// The row id (UUIDv7 TEXT, DB-002) — the identity every later
     /// project command (`project_archive`, `projects_reorder`, …)
     /// addresses.
     pub(crate) id: String,
-    /// The display name (§6.9) — DB-041/NFR-020: the label is always
-    /// shown and the name travels with it for the column's tooltip.
+    /// The display name (§6.9, 1–100 after trimming) — DB-041/NFR-020:
+    /// the label is always shown and the name travels with it for
+    /// the column's tooltip.
     pub(crate) name: String,
     /// The color-badge label, 1–6 visible characters (DB-042).
     pub(crate) label: String,
     /// The palette color (DB-040) as its stored member string.
     pub(crate) color: String,
-    /// `active` or `archived` (§6.2 CHECK vocabulary): the default
-    /// response carries actives only, so this is `"active"` there;
-    /// an `include_archived` read uses it to tell the screens apart.
+    /// The free-text description (§6.9, ≤1000 characters) — the
+    /// modal's textarea prefill (`project_get`); created rows carry
+    /// the empty constant.
+    pub(crate) description: String,
+    /// The canonical repository root (DB-030) — PRJ-008's read-only
+    /// fact ("the path cannot be changed": the write side has no
+    /// surface for it, the read serves it for display).
+    pub(crate) path: String,
+    /// How the project was registered (§6.2): `"manual"` or `"scan"`
+    /// — PRJ-008's other read-only fact, in its stored spelling.
+    pub(crate) added_via: String,
+    /// The project's own scheme (PRJ-012) — `"A"`, `"B"` or `"C"`.
+    pub(crate) scheme: String,
+    /// The project's own target file (PRJ-012) — `"AGENTS.md"` or
+    /// `"CLAUDE.md"`.
+    pub(crate) base_name: String,
+    /// The `AGENTS.local.md` hint option (PRJ-012), the write side's
+    /// object shape.
+    pub(crate) extra_local: ProjectExtraFile,
+    /// The `AGENTS.project.md` hint option (PRJ-012), the write
+    /// side's object shape.
+    pub(crate) extra_project: ProjectExtraFile,
+    /// `active` or `archived` (§6.2 CHECK vocabulary) — answered AS
+    /// STORED (D-293 reading 1, the D-198 analogy): an archived row
+    /// is served with its stored fields and this flag telling which.
+    /// The default `projects_list` response carries actives only,
+    /// so this is `"active"` there; an `include_archived` read uses
+    /// it to tell the screens apart.
     pub(crate) state: String,
+    /// When the row was archived (§6.4, the `archived_at` column),
+    /// DB-002 UTC shape; `None` while active — the stored invariant
+    /// served as-is (D-446: the archived-projects window's stamp
+    /// fact).
+    pub(crate) archived_at: Option<String>,
+    /// The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
+    /// shape; `None` until the first sync writes it.
+    pub(crate) last_synced_at: Option<String>,
+    /// The appended position (DB-005: `MAX(sort_order) + 1` over the
+    /// whole table, the repository's own append), saturated at
+    /// `u32::MAX` — specta forbids 64-bit integers on the TS wire
+    /// (the `ActivityEntry.id` decision, D-049).
+    pub(crate) sort_order: u32,
+}
+
+impl ProjectDto {
+    /// Shapes a stored row into its wire form: every field read
+    /// straight off the store's own row (nothing is derived or
+    /// defaulted — the DTO IS the row, minus the internal
+    /// `path_key`/`last_synced_hash`).
+    pub(crate) fn from_store(project: &eunomia_store::projects::Project) -> Self {
+        ProjectDto {
+            id: project.id.clone(),
+            name: project.name.clone(),
+            label: project.label.clone(),
+            color: project.color.clone(),
+            description: project.description.clone(),
+            path: project.path.clone(),
+            added_via: project.added_via.as_str().to_owned(),
+            scheme: project.scheme.as_str().to_owned(),
+            base_name: project.base_name.as_str().to_owned(),
+            extra_local: ProjectExtraFile {
+                enabled: project.extra_local.enabled,
+                position: project.extra_local.position.as_str().to_owned(),
+            },
+            extra_project: ProjectExtraFile {
+                enabled: project.extra_project.enabled,
+                position: project.extra_project.position.as_str().to_owned(),
+            },
+            state: project.state.as_str().to_owned(),
+            archived_at: project.archived_at.clone(),
+            last_synced_at: project.last_synced_at.clone(),
+            sort_order: narrow_u32(project.sort_order),
+        }
+    }
+}
+
+/// One project column entry on the `projects_list` wire (§7.4 MAIN-028,
+/// §7.1): the row's [`ProjectDto`] (flattened — the identity the
+/// column's actions (archive, reorder, "Locate…") call back with
+/// and the state the "Archived projects" screen filters on) plus
+/// the per-read verdicts this command alone computes. T-632
+/// (D-627 reading A): the DTO's fields ride at the top level;
+/// the verdicts below are NOT row facts and stay per-command.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub(crate) struct ProjectColumnEntry {
+    /// The stored row, flattened onto this entry's wire object.
+    #[serde(flatten)]
+    pub(crate) project: ProjectDto,
     /// Whether the project folder passed the D-084 availability
     /// check at this read (D-09/MAIN-028: the column's icon-and-text
     /// marking for a moved, deleted or unreadable folder).
@@ -1020,9 +1116,6 @@ pub(crate) struct ProjectColumnEntry {
     /// read, never an event (a refused watch is a persistent fact,
     /// D-137's P2-4 loop ruling).
     pub(crate) unwatched_reason: Option<String>,
-    /// The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
-    /// shape; `None` until the first sync writes it.
-    pub(crate) last_synced_at: Option<String>,
 }
 
 /// Lists the projects for the main window's columns and the "Archived
@@ -1279,8 +1372,6 @@ pub(crate) async fn projects_list_impl<R: Runtime>(
     let entries = probed
         .into_iter()
         .map(|(project, available, unavailable_reason)| {
-            // The verdict reads the row before the struct build moves
-            // its fields.
             let dirty = dirty_verdict(dirty_cache.as_deref(), &project);
             let (external_changed, file_deleted) = watch_verdict(&watch_flags, &project, available);
             let lost_watch = unwatched_reason(
@@ -1289,18 +1380,13 @@ pub(crate) async fn projects_list_impl<R: Runtime>(
                 available,
             );
             ProjectColumnEntry {
-                id: project.id,
-                name: project.name,
-                label: project.label,
-                color: project.color,
-                state: project.state.as_str().to_owned(),
+                project: ProjectDto::from_store(&project),
                 available,
                 unavailable_reason,
                 dirty,
                 external_changed,
                 file_deleted,
                 unwatched_reason: lost_watch,
-                last_synced_at: project.last_synced_at,
             }
         })
         .collect::<Vec<_>>();
@@ -1468,114 +1554,14 @@ pub(crate) struct ProjectExtraFile {
     pub(crate) position: String,
 }
 
-/// The `project_get` answer (§7.10, the readings D-293): the stored
-/// row's PRJ-008 prefill set — the §6.9 editable fields, the
-/// read-only `path`/`added_via` facts, the PRJ-012 write
-/// configuration in the [`crate::project_update::ExtraFilePatch`]
-/// member shape, and the PRJ-008 stamp — plus `state`, the stored
-/// row's own teller (the D-198 answer shape, not a rendered
-/// control). Exactly the fields the settings modal shows and nothing
-/// else: no `sort_order` (the matrix's fact, `projects_list` serves
-/// it), no `last_synced_hash` (the sync's internal state), no
-/// timestamps the modal does not render — ONE documented exception
-/// (D-446): `archived_at`, the archived-projects window's own stamp
-/// fact, rides this read the T-463 way (the read serves the ask that
-/// needs it; the window's per-row fan-out already runs here). The
-/// write twin's field set and the answer's are one vocabulary:
-/// prefill → patch without a conversion.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub(crate) struct ProjectGetResult {
-    /// The row id (UUIDv7 TEXT, DB-002) — the id the caller sent and
-    /// the identity [`crate::project_update`] patches through.
-    pub(crate) id: String,
-    /// The display name (§6.9, 1–100 after trimming).
-    pub(crate) name: String,
-    /// The color-badge label, 1–6 visible characters (DB-042).
-    pub(crate) label: String,
-    /// The palette color (DB-040) as its stored member string.
-    pub(crate) color: String,
-    /// The free-text description (§6.9, ≤1000 characters) — the one
-    /// §6.9 field no other project read serves (`projects_list`'s
-    /// column entry carries none; the modal's textarea prefills from
-    /// this).
-    pub(crate) description: String,
-    /// The canonical repository root (DB-030) — PRJ-008's read-only
-    /// fact ("the path cannot be changed": the write side has no
-    /// surface for it, the read serves it for display).
-    pub(crate) path: String,
-    /// How the project was registered (§6.2): `"manual"` or `"scan"`
-    /// — PRJ-008's other read-only fact, in its stored spelling.
-    pub(crate) added_via: String,
-    /// The project's own scheme (PRJ-012) — `"A"`, `"B"` or `"C"`.
-    pub(crate) scheme: String,
-    /// The project's own target file (PRJ-012) — `"AGENTS.md"` or
-    /// `"CLAUDE.md"`.
-    pub(crate) base_name: String,
-    /// The `AGENTS.local.md` hint option (PRJ-012), the write side's
-    /// object shape.
-    pub(crate) extra_local: ProjectExtraFile,
-    /// The `AGENTS.project.md` hint option (PRJ-012), the write
-    /// side's object shape.
-    pub(crate) extra_project: ProjectExtraFile,
-    /// `active` or `archived` (§6.2 CHECK vocabulary) — answered AS
-    /// STORED (D-293 reading 1, the D-198 analogy): an archived row
-    /// is served with its stored fields and this flag telling which,
-    /// so a stale modal re-reading a held id sees the truth instead
-    /// of a refusal.
-    pub(crate) state: String,
-    /// When the row was archived (§6.4, the `archived_at` column),
-    /// DB-002 UTC shape; `None` while active — the stored invariant
-    /// served as-is. The one field past the modal's set (D-446): the
-    /// archived-projects window renders PRJ-013…018's
-    /// "Archived <date>" stamp from it through its per-row facts
-    /// fan-out; the settings modal ignores it (the write twin's patch
-    /// never carried an archive stamp, and the prefill→patch seam
-    /// stays member-for-member).
-    pub(crate) archived_at: Option<String>,
-    /// The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
-    /// shape; `None` until the first sync writes it — the
-    /// [`ProjectColumnEntry::last_synced_at`] form (the card's "take
-    /// the same": one stamp shape on both project reads).
-    pub(crate) last_synced_at: Option<String>,
-}
-
-impl ProjectGetResult {
-    /// Shapes a stored row into its by-id answer: every field read
-    /// straight off the store's own row (the DB types never cross the
-    /// boundary — the [`ProjectColumnEntry`] rule — but nothing is
-    /// derived or defaulted either: the answer IS the row).
-    fn from_store(project: eunomia_store::projects::Project) -> Self {
-        ProjectGetResult {
-            id: project.id,
-            name: project.name,
-            label: project.label,
-            color: project.color,
-            description: project.description,
-            path: project.path,
-            added_via: project.added_via.as_str().to_owned(),
-            scheme: project.scheme.as_str().to_owned(),
-            base_name: project.base_name.as_str().to_owned(),
-            extra_local: ProjectExtraFile {
-                enabled: project.extra_local.enabled,
-                position: project.extra_local.position.as_str().to_owned(),
-            },
-            extra_project: ProjectExtraFile {
-                enabled: project.extra_project.enabled,
-                position: project.extra_project.position.as_str().to_owned(),
-            },
-            state: project.state.as_str().to_owned(),
-            archived_at: project.archived_at,
-            last_synced_at: project.last_synced_at,
-        }
-    }
-}
-
 /// Reads the project with this id for the settings modal's prefill
 /// (§7.10 Projects module `project_get`; PRJ-008/PRJ-012; the
 /// readings D-293): the per-entity read of the `variant_get` house
 /// pattern (D-198) — the caller names one id, the answer is exactly
-/// that row's modal-relevant truth, and the matrix's list read
-/// (`projects_list`) stays lean.
+/// that row's modal-relevant truth, as the one [`ProjectDto`]
+/// (T-632, D-627: the by-id shape and the list/read shapes are one
+/// DTO now; the modal ignores `sort_order`, which the DTO carries
+/// as a row fact).
 ///
 /// The answer mirrors the write side's field set
 /// (`project_update`'s §6.9 + PRJ-012 patch arguments) member for
@@ -1616,7 +1602,7 @@ impl ProjectGetResult {
 pub(crate) async fn project_get<R: Runtime>(
     app: AppHandle<R>,
     project_id: String,
-) -> Result<ProjectGetResult, AppError> {
+) -> Result<ProjectDto, AppError> {
     project_get_impl(app, project_id)
         .await
         .inspect_err(logging::project_get_failed)
@@ -1633,7 +1619,7 @@ pub(crate) async fn project_get<R: Runtime>(
 async fn project_get_impl<R: Runtime>(
     app: AppHandle<R>,
     project_id: String,
-) -> Result<ProjectGetResult, AppError> {
+) -> Result<ProjectDto, AppError> {
     let database = managed_db(&app)?;
     database
         .run(move |transaction| {
@@ -1652,7 +1638,7 @@ async fn project_get_impl<R: Runtime>(
                         "no project has this id",
                     )
                 })?;
-            Ok(ProjectGetResult::from_store(project))
+            Ok(ProjectDto::from_store(&project))
         })
         .await
 }
@@ -1663,58 +1649,68 @@ async fn project_get_impl<R: Runtime>(
 // DB-042, D-07/D-08/D-29, LOG-001…004, D-051)
 // ---------------------------------------------------------------------------
 
-/// The `project_add_manual` response: a typed outcome string plus the
-/// one payload arm that outcome carries — a struct with a
-/// discriminant (not a tagged enum) in the `ActivityEntry` house
-/// shape: closed vocabularies travel as strings, every field is a
-/// wire primitive, and the arms are `Option` fields the UI switches on
-/// with its outcome string (the `markdown_preview` DTO precedent for
-/// "one response, several meanings").
+/// The `project_add_manual` response (T-632, D-627 reading B): an
+/// internally tagged outcome enum in the [`SyncRunOutcome`] house
+/// shape — the tag is `outcome`, the variants' spellings are
+/// camelCase (`added`, `repoRootOffered`, `duplicateActive`,
+/// `archivedDuplicate`), and each variant carries exactly the
+/// payload its outcome means, so the impossible combinations the
+/// old string-plus-`Option`s shape allowed (an `added` answer
+/// naming an existing project, a null payload arm) cannot be
+/// represented. Only failures are `Err` — the three non-add
+/// outcomes are typed answers about the user's folder, not errors
+/// of the operation (§10 has no code for "already there"; the
+/// D-096 refusal-not-500 rule).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub(crate) struct ProjectAddResult {
-    /// What the flow answered, one of `"added"`, `"repo_root_offered"`,
-    /// `"duplicate_active"`, `"archived_duplicate"` (PRJ-001/003/004,
-    /// DB-015): only failures are `Err` — the three non-add outcomes
-    /// are typed answers about the user's folder, not errors of the
-    /// operation (§10 has no code for "already there"; the D-096
-    /// refusal-not-500 rule).
-    pub(crate) outcome: String,
-    /// The created row — the `"added"` arm only.
-    pub(crate) project: Option<AddedProject>,
-    /// The repository root the app offers instead of the picked
-    /// subfolder (PRJ-003/D-08), the `"repo_root_offered"` arm only.
-    /// The confirm call re-sends the SAME picked path with
-    /// `accept_repo_root: true`; the root is re-derived inside the
-    /// command, so SEC-003's letter (the picked folder is what the
-    /// dialog chose) is never widened by an app-derived path
-    /// (D-100's recorded rule).
-    pub(crate) offered_root: Option<String>,
-    /// The already-registered project the answer is about — the
-    /// `"duplicate_active"` and `"archived_duplicate"` arms (the
-    /// latter is the restore offer: the id is what the future
-    /// `project_restore` command takes, PRJ-013…018).
-    pub(crate) existing: Option<ExistingProject>,
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub(crate) enum ProjectAddResult {
+    /// The folder was registered (PRJ-001): the created row with
+    /// its §6.9 write-access warning (if any).
+    Added {
+        /// The created project — the row the "Project settings"
+        /// modal opens on (S1).
+        project: AddedProject,
+    },
+    /// The app offers the repository root instead of the picked
+    /// subfolder (PRJ-003): nothing was written. The confirm call
+    /// re-sends the SAME picked path with `accept_repo_root:
+    /// true`; the root is re-derived inside the command, so
+    /// SEC-003's letter (the picked folder is what the dialog
+    /// chose) is never widened by an app-derived path (D-100's
+    /// recorded rule).
+    RepoRootOffered {
+        /// The repository root offered instead of the pick.
+        offered_root: String,
+    },
+    /// The repository's key already belongs to an active project
+    /// (PRJ-001, DB-015): the "message is shown" case. Nothing was
+    /// written.
+    DuplicateActive {
+        /// The already-registered project the message names.
+        existing: ProjectDto,
+    },
+    /// The repository's key belongs to an archived project
+    /// (DB-015): the restore offer — `existing.id` is what
+    /// `project_restore` takes (PRJ-013…018). Nothing was written.
+    ArchivedDuplicate {
+        /// The archived project the offer is about.
+        existing: ProjectDto,
+    },
 }
 
 impl ProjectAddResult {
-    /// The `"added"` arm around a freshly created row and the §6.9
+    /// The `Added` arm around a freshly created row and the §6.9
     /// write-access warning the post-commit probe answered (if any).
     fn added(project: &eunomia_store::projects::Project, warning: Option<String>) -> Self {
-        ProjectAddResult {
-            outcome: "added".to_owned(),
-            project: Some(AddedProject::from_store(project, warning)),
-            offered_root: None,
-            existing: None,
+        ProjectAddResult::Added {
+            project: AddedProject::from_store(project, warning),
         }
     }
 
-    /// The `"repo_root_offered"` arm (PRJ-003): nothing was written.
+    /// The `RepoRootOffered` arm (PRJ-003): nothing was written.
     fn repo_root_offered(root: &Path) -> Self {
-        ProjectAddResult {
-            outcome: "repo_root_offered".to_owned(),
-            project: None,
-            offered_root: Some(root.display().to_string()),
-            existing: None,
+        ProjectAddResult::RepoRootOffered {
+            offered_root: root.display().to_string(),
         }
     }
 
@@ -1723,71 +1719,28 @@ impl ProjectAddResult {
     /// shown" case, archived is the "offer to restore" case; the
     /// stored `state` cell tells the two apart. Nothing was written.
     fn duplicate_of(existing: &eunomia_store::projects::Project) -> Self {
-        ProjectAddResult {
-            outcome: match existing.state {
-                ProjectState::Active => "duplicate_active",
-                ProjectState::Archived => "archived_duplicate",
-            }
-            .to_owned(),
-            project: None,
-            offered_root: None,
-            existing: Some(ExistingProject::of(existing)),
+        match existing.state {
+            ProjectState::Active => ProjectAddResult::DuplicateActive {
+                existing: ProjectDto::from_store(existing),
+            },
+            ProjectState::Archived => ProjectAddResult::ArchivedDuplicate {
+                existing: ProjectDto::from_store(existing),
+            },
         }
     }
 }
 
-/// The created project on the `"added"` arm of [`ProjectAddResult`]:
-/// the column fields `projects_list` serves plus the write settings
-/// the row copied from `default.*` (PRJ-012) — the "Project settings"
-/// modal (S1) opens on exactly these facts, and the path is included
-/// because PRJ-008 shows it read-only there. No store type crosses the
-/// boundary (the `ProjectColumnEntry` rule): the closed vocabularies
-/// travel in their stored spellings (`"A"`, `"AGENTS.md"`,
-/// `"manual"`). The same DTO is the `"added"` entry's payload of the
-/// scan commit (T-077, `scan.rs`) — one wire shape for one created row.
+/// The created project on the `Added` arm of [`ProjectAddResult`]:
+/// the row's [`ProjectDto`] (flattened) plus the one fact that is
+/// not a row fact — the §6.9 write-access warning. The "Project
+/// settings" modal (S1) opens on exactly these facts. The same
+/// payload is the `Added` entry's payload of the scan commit
+/// (T-077, `scan.rs`) — one wire shape for one created row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub(crate) struct AddedProject {
-    /// The row id — the identity every later project command
-    /// (`project_update`, `project_archive`, …) addresses.
-    pub(crate) id: String,
-    /// The canonical repository root (DB-030), the verbatim
-    /// canonicalize output stored in `projects.path`.
-    pub(crate) path: String,
-    /// The display name derived from the root's folder name (§6.9:
-    /// 1–100 after trimming; the modal lets the user edit it,
-    /// PRJ-008).
-    pub(crate) name: String,
-    /// The color-badge label, DB-042's derivation of the name (first
-    /// up to 6 characters, upper case).
-    pub(crate) label: String,
-    /// The palette member picked by D-29 (stored spelling).
-    pub(crate) color: String,
-    /// How the project was registered (§6.2): `"manual"` from
-    /// `project_add_manual`, `"scan"` from `scan_commit`.
-    pub(crate) added_via: String,
-    /// The appended position (DB-005: `MAX(sort_order) + 1` over the
-    /// whole table, the repository's own append), saturated at
-    /// `u32::MAX` — specta forbids 64-bit integers on the TS wire
-    /// (the `ActivityEntry.id` decision, D-049).
-    pub(crate) sort_order: u32,
-    /// The project's own scheme, copied from `default.scheme`
-    /// (PRJ-012/DEF-005: later default changes never reach it).
-    pub(crate) scheme: String,
-    /// The project's own target file, copied from
-    /// `default.base_name`.
-    pub(crate) base_name: String,
-    /// The `AGENTS.local.md` hint flag, copied from
-    /// `default.extra_local`.
-    pub(crate) extra_local_enabled: bool,
-    /// The `AGENTS.local.md` hint position, copied from
-    /// `default.extra_local`.
-    pub(crate) extra_local_position: String,
-    /// The `AGENTS.project.md` hint flag, copied from
-    /// `default.extra_project`.
-    pub(crate) extra_project_enabled: bool,
-    /// The `AGENTS.project.md` hint position, copied from
-    /// `default.extra_project`.
-    pub(crate) extra_project_position: String,
+    /// The created row, flattened onto this payload's wire object.
+    #[serde(flatten)]
+    pub(crate) dto: ProjectDto,
     /// The §6.9 write-access warning — "Write access is checked when
     /// adding (warning)": the project IS added; this carries the
     /// D-094 verdict class (`folder_not_writable`, `file_read_only`)
@@ -1800,58 +1753,15 @@ pub(crate) struct AddedProject {
 
 impl AddedProject {
     /// Shapes a stored row into its wire form around the probe's
-    /// warning. `pub(crate)` for the scan commit's `"added"` entries
+    /// warning. `pub(crate)` for the scan commit's `Added` entries
     /// (T-077): both add flows serve one created row the same way.
     pub(crate) fn from_store(
         project: &eunomia_store::projects::Project,
         warning: Option<String>,
     ) -> Self {
         AddedProject {
-            id: project.id.clone(),
-            path: project.path.clone(),
-            name: project.name.clone(),
-            label: project.label.clone(),
-            color: project.color.clone(),
-            added_via: project.added_via.as_str().to_owned(),
-            sort_order: u32::try_from(project.sort_order).unwrap_or(u32::MAX),
-            scheme: project.scheme.as_str().to_owned(),
-            base_name: project.base_name.as_str().to_owned(),
-            extra_local_enabled: project.extra_local.enabled,
-            extra_local_position: project.extra_local.position.as_str().to_owned(),
-            extra_project_enabled: project.extra_project.enabled,
-            extra_project_position: project.extra_project.position.as_str().to_owned(),
+            dto: ProjectDto::from_store(project),
             write_access_warning: warning,
-        }
-    }
-}
-
-/// The already-registered project of the two duplicate arms (PRJ-001,
-/// DB-015): what the message names, and the id the archived arm's
-/// restore offer (`project_restore`, T-109) calls back with. The scan
-/// commit's `"already_added"`/`"archived"` entries carry the same
-/// view (T-077).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-pub(crate) struct ExistingProject {
-    /// The existing row's id.
-    pub(crate) id: String,
-    /// Its display name (the duplicate message names the project).
-    pub(crate) name: String,
-    /// Its registered canonical path.
-    pub(crate) path: String,
-    /// `active` or `archived` — which duplicate arm this is.
-    pub(crate) state: String,
-}
-
-impl ExistingProject {
-    /// The wire view of one already-registered row — the constructor
-    /// behind both duplicate arms of the manual add and the scan
-    /// commit's non-add entries (T-077).
-    pub(crate) fn of(project: &eunomia_store::projects::Project) -> Self {
-        ExistingProject {
-            id: project.id.clone(),
-            name: project.name.clone(),
-            path: project.path.clone(),
-            state: project.state.as_str().to_owned(),
         }
     }
 }
@@ -1888,7 +1798,7 @@ impl ExistingProject {
 ///    session gates answer.
 /// 2. **The root offer** (PRJ-003): when the picked folder is a
 ///    subfolder and `accept_repo_root` is not `Some(true)`, the answer
-///    is the `"repo_root_offered"` arm — the app *offers* the root,
+///    is the `RepoRootOffered` arm — the app *offers* the root,
 ///    it does not silently register a different folder than the one
 ///    the user picked. Nothing is written. The UI's confirm re-sends
 ///    the same picked path with the flag; the root is re-derived
@@ -1909,8 +1819,8 @@ impl ExistingProject {
 /// 4. **One transaction** (D-037, D-051, §6.9 "the whole operation
 ///    runs in one transaction"): the DB-015 duplicate check
 ///    (`find_by_path_key`, either state — active answers the
-///    `"duplicate_active"` message, archived the
-///    `"archived_duplicate"` restore offer; both typed answers, no
+///    `DuplicateActive` message, archived the
+///    `ArchivedDuplicate` restore offer; both typed answers, no
 ///    error, nothing written); then the shared [`register_project`]
 ///    — the four write settings copied from `default.*`
 ///    (PRJ-012/DEF-005, read inside the transaction so a concurrent
@@ -2463,20 +2373,19 @@ fn composed_reorder<'a>(
 /// `params` and the log line are exactly what the localization and
 /// the diagnostics read).
 fn rejected_reorder(forms: &ReorderForms, sent: usize) -> AppError {
-    // The per-id bound (UTF-8 code points, so a multi-byte id cannot
-    // panic the cut): a real project id is a 36-char UUIDv7, which
-    // passes intact — only an absurdly long caller string is cut.
+    // The per-id bound is the shared [`bounded_echo`] (64 code
+    // points, cut NAMED — T-632, D-627 reading C): a real project
+    // id is a 36-char UUIDv7, which passes intact — only an
+    // absurdly long caller string is cut, and the cut says so.
+    // The list cap below bounds the COUNT of echoed ids, a
+    // different level than the per-value cap.
     const ECHO_LIMIT: usize = 5;
-    const ID_CHARS: usize = 64;
     let value = if forms.unknown.is_empty() {
         format!("{sent} ids sent")
     } else {
         let echo = forms.unknown[..forms.unknown.len().min(ECHO_LIMIT)]
             .iter()
-            .map(|id| {
-                let bounded: String = id.chars().take(ID_CHARS).collect();
-                bounded
-            })
+            .map(|id| bounded_echo(id))
             .collect::<Vec<_>>()
             .join(", ");
         if forms.unknown.len() > ECHO_LIMIT {
@@ -3519,14 +3428,15 @@ mod tests {
             Some("ghost-0, ghost-1, ghost-2, ghost-3, ghost-4 (+3 more)")
         );
         // …nor by a single arbitrarily long id (each is cut at 64 code
-        // points; a real UUIDv7 id passes intact).
+        // points by the shared bounded_echo, the cut NAMED since
+        // T-632/D-627 W5; a real UUIDv7 id passes intact).
         let forms = ReorderForms {
             unknown: vec!["x".repeat(100)],
             missing: 0,
             duplicates: 0,
         };
         let app_error = rejected_reorder(&forms, 1);
-        let expected = "x".repeat(64);
+        let expected = format!("{} (+36 more code points)", "x".repeat(64));
         assert_eq!(
             app_error.params.get("value").map(String::as_str),
             Some(expected.as_str())

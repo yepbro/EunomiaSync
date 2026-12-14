@@ -14,10 +14,10 @@
 import type { ProjectColumnEntryWire } from '../contract'
 
 /**
- * One project column on the wire — the exact shape `projects_list` returns
- * (T-072 + T-257 + T-262 fields: id, name, label, color, state, available,
- * unavailable_reason, dirty, external_changed, file_deleted,
- * unwatched_reason, last_synced_at).
+ * One project column on the wire — the exact shape `projects_list` returns:
+ * the one `ProjectDto` row fields (T-632/D-627) plus the verdict fields
+ * (available, unavailable_reason, dirty, external_changed, file_deleted,
+ * unwatched_reason).
  */
 export type ProjectFixture = ProjectColumnEntryWire
 

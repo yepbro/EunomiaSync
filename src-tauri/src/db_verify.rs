@@ -123,7 +123,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::app_support::managed_db;
+use crate::app_support::{managed_db, narrow_u32};
 use crate::db::sqlite_error_to_app_error;
 use crate::errors::AppError;
 use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
@@ -279,12 +279,9 @@ impl Violation {
     }
 }
 
-/// Narrows an SQLite count/position to the wire's `u32` (D-049: the
-/// TS side has no 64-bit integers; a count beyond `u32::MAX` is
-/// already absurd data, and saturating keeps the row on the wire).
-fn narrow_u32(value: i64) -> u32 {
-    u32::try_from(value).unwrap_or(u32::MAX)
-}
+// The saturating count narrowing is the shared
+// [`crate::app_support::narrow_u32`] (T-632, D-627 reading D) —
+// one spelling for every wire `u32` in the shell.
 
 // ---------------------------------------------------------------------------
 // The checks (§6.3, one function per invariant, id order)
@@ -534,26 +531,17 @@ fn db_015(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
 /// candidate rows cross the SQL/Rust boundary.
 fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Error> {
     use eunomia_core::block_markers::{BEGIN_MARKER, END_MARKER, MarkerLine};
-    use eunomia_core::normalize;
+    use eunomia_core::library_validators::reserved_line;
 
-    /// The exact reserved-line predicate, shared by both tables: the
-    /// first (1-based line, literal) the built form holds, or none.
-    fn reserved_line(text: &str) -> Option<(u32, &'static str)> {
-        normalize::variant_text(text)
-            .lines()
-            .enumerate()
-            .find_map(|(index, line)| {
-                classify(line).map(|marker| (narrow_u32(index as i64 + 1), marker))
-            })
-    }
-
-    // The `classify_line` half of the oracle, keeping the literal for
-    // the report (a D-19 constant, never stored text).
-    fn classify(line: &str) -> Option<&'static str> {
-        match eunomia_core::block_markers::classify_line(line) {
-            Some(MarkerLine::Begin) => Some(BEGIN_MARKER),
-            Some(MarkerLine::End) => Some(END_MARKER),
-            None => None,
+    // The exact reserved-line predicate is core's shared oracle
+    // (T-632, D-627 reading E) — the same built-form scan the save
+    // path's `validate_variant_text` reads, so verify and save
+    // cannot drift. The D-19 literal for the report (a constant,
+    // never stored text) is the only mapping left here.
+    fn marker_literal(marker: MarkerLine) -> &'static str {
+        match marker {
+            MarkerLine::Begin => BEGIN_MARKER,
+            MarkerLine::End => END_MARKER,
         }
     }
 
@@ -578,8 +566,8 @@ fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
                 row_id: id,
                 project_id: None,
                 detail: Some(DbViolationDetail::MarkerLine {
-                    line,
-                    marker: marker.to_owned(),
+                    line: narrow_u32(line),
+                    marker: marker_literal(marker).to_owned(),
                 }),
             });
         }
@@ -608,8 +596,8 @@ fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, rusqlite::Err
                 row_id: format!("{project_id}/{instruction_id}"),
                 project_id: Some(project_id),
                 detail: Some(DbViolationDetail::MarkerLine {
-                    line,
-                    marker: marker.to_owned(),
+                    line: narrow_u32(line),
+                    marker: marker_literal(marker).to_owned(),
                 }),
             });
         }

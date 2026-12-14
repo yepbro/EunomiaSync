@@ -59,9 +59,10 @@ use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri_specta::Event as _;
 
+use crate::commands::{AddedProject, ProjectDto};
 use crate::scan::{
-    ScanCancelSlot, ScanClassWire, ScanCommitResult, ScanFindings, ScanProgressEvent,
-    ScanRunOutcome, ScanSkipReason, ScannedRepository,
+    ScanCancelSlot, ScanClassWire, ScanCommitEntry, ScanCommitResult, ScanFindings,
+    ScanProgressEvent, ScanRunOutcome, ScanSkipReason, ScannedRepository,
 };
 
 // ---------------------------------------------------------------------------
@@ -941,22 +942,50 @@ fn scan_new_paths(
     paths
 }
 
-/// The outcomes of a commit's entries, in answer order.
+/// The outcomes of a commit's entries, in answer order (T-632:
+/// the tagged variants' camelCase wire spellings).
 fn outcomes_of(result: &ScanCommitResult) -> Vec<&str> {
     result
         .entries
         .iter()
-        .map(|entry| entry.outcome.as_str())
+        .map(|entry| match entry {
+            ScanCommitEntry::Added { .. } => "added",
+            ScanCommitEntry::AlreadyAdded { .. } => "alreadyAdded",
+            ScanCommitEntry::Archived { .. } => "archived",
+        })
         .collect()
 }
 
 /// The repository paths of a commit's entries, in answer order.
 fn paths_of(result: &ScanCommitResult) -> Vec<&str> {
-    result
-        .entries
-        .iter()
-        .map(|entry| entry.path.as_str())
-        .collect()
+    result.entries.iter().map(entry_path).collect()
+}
+
+/// The path every variant carries.
+fn entry_path(entry: &ScanCommitEntry) -> &str {
+    match entry {
+        ScanCommitEntry::Added { path, .. }
+        | ScanCommitEntry::AlreadyAdded { path, .. }
+        | ScanCommitEntry::Archived { path, .. } => path,
+    }
+}
+
+/// The created payload of an `Added` entry (panics otherwise — the
+/// test's own verdict spelling).
+fn added_of(entry: &ScanCommitEntry) -> &AddedProject {
+    match entry {
+        ScanCommitEntry::Added { project, .. } => project,
+        other => panic!("an added entry carries the created row, got {other:?}"),
+    }
+}
+
+/// The existing payload of a duplicate entry (panics otherwise).
+fn existing_of(entry: &ScanCommitEntry) -> &ProjectDto {
+    match entry {
+        ScanCommitEntry::AlreadyAdded { existing, .. }
+        | ScanCommitEntry::Archived { existing, .. } => existing,
+        other => panic!("a duplicate entry carries the existing row, got {other:?}"),
+    }
 }
 
 /// Every project row in `sort_order` order, through the repository the
@@ -1083,17 +1112,17 @@ fn a_repeated_scan_and_commit_create_no_duplicates() {
         invoke_scan_commit(&webview, &selection).expect("a re-sent selection converges, not errs");
     assert_eq!(
         outcomes_of(&resent),
-        ["already_added", "already_added", "already_added"]
+        ["alreadyAdded", "alreadyAdded", "alreadyAdded"]
     );
     let existing_ids: Vec<&str> = resent
         .entries
         .iter()
-        .filter_map(|entry| entry.existing.as_ref().map(|existing| existing.id.as_str()))
+        .map(|entry| existing_of(entry).id.as_str())
         .collect();
     let added_ids: Vec<&str> = committed
         .entries
         .iter()
-        .filter_map(|entry| entry.project.as_ref().map(|project| project.id.as_str()))
+        .map(|entry| added_of(entry).dto.id.as_str())
         .collect();
     assert_eq!(
         existing_ids, added_ids,
@@ -1348,11 +1377,13 @@ fn the_commit_registers_each_repository_with_the_manual_add_rules() {
         .map(|color| color.as_str())
         .collect();
     for (index, (entry, path)) in entries.iter().zip(&selection).enumerate() {
-        assert_eq!(entry.path, *path, "the entry is about the sent repository");
-        let project = entry
-            .project
-            .as_ref()
-            .expect("the added entry carries the row");
+        assert_eq!(
+            entry_path(entry),
+            path.as_str(),
+            "the entry is about the sent repository"
+        );
+        let added = added_of(entry);
+        let project = &added.dto;
         assert_eq!(
             project.path, *path,
             "the stored path is the canonical root (DB-030)"
@@ -1383,17 +1414,13 @@ fn the_commit_registers_each_repository_with_the_manual_add_rules() {
         );
         assert_eq!(project.scheme, "B");
         assert_eq!(project.base_name, "CLAUDE.md");
-        assert!(project.extra_local_enabled);
-        assert_eq!(project.extra_local_position, "start");
-        assert!(project.extra_project_enabled);
-        assert_eq!(project.extra_project_position, "end");
+        assert!(project.extra_local.enabled);
+        assert_eq!(project.extra_local.position, "start");
+        assert!(project.extra_project.enabled);
+        assert_eq!(project.extra_project.position, "end");
         assert_eq!(
-            project.write_access_warning, None,
+            added.write_access_warning, None,
             "a writable fixture carries no warning"
-        );
-        assert!(
-            entry.existing.is_none(),
-            "an added entry names no existing row"
         );
     }
 
@@ -1426,7 +1453,7 @@ fn the_commit_registers_each_repository_with_the_manual_add_rules() {
         "one add, one entry — three adds, three entries"
     );
     for (record, entry) in journal.iter().zip(&entries) {
-        let id = entry.project.as_ref().expect("added").id.as_str();
+        let id = added_of(entry).dto.id.as_str();
         assert_eq!(record.action.as_str(), "project.added");
         assert_eq!(record.level.as_str(), "info");
         assert_eq!(record.visibility.as_str(), "user");
@@ -1473,7 +1500,7 @@ fn twelve_rows_in_one_commit_take_twelve_distinct_colors() {
     let colors: Vec<&str> = committed
         .entries
         .iter()
-        .filter_map(|entry| entry.project.as_ref().map(|project| project.color.as_str()))
+        .map(|entry| added_of(entry).dto.color.as_str())
         .collect();
     assert_eq!(colors.len(), 13);
     let first_twelve: std::collections::HashSet<&str> = colors[..12].iter().copied().collect();
@@ -1495,7 +1522,7 @@ fn an_excluded_path_commits_by_lifting_its_exclusion_and_the_typed_outcomes_hold
     // way back into the registry, which the manual re-add never offers
     // (the store keeps the removal the caller's composition). The
     // still-typed outcomes (D-179) hold beside it: a path an ACTIVE
-    // project already holds answers `already_added` naming that row; one
+    // project already holds answers `alreadyAdded` naming that row; one
     // an ARCHIVED project holds answers `archived` with the same row —
     // the id DB-015's restore offer calls back with. Neither writes a
     // thing; the exclusion branch writes the row, journals the row's
@@ -1563,7 +1590,7 @@ fn an_excluded_path_commits_by_lifting_its_exclusion_and_the_typed_outcomes_hold
     let committed = invoke_scan_commit(&webview, &selection).expect("the commit must succeed");
     assert_eq!(
         outcomes_of(&committed),
-        ["archived", "added", "added", "already_added"]
+        ["archived", "added", "added", "alreadyAdded"]
     );
     assert_eq!(
         paths_of(&committed),
@@ -1571,22 +1598,18 @@ fn an_excluded_path_commits_by_lifting_its_exclusion_and_the_typed_outcomes_hold
     );
 
     let excluded_entry = &committed.entries[1];
-    let excluded_row = excluded_entry
-        .project
-        .as_ref()
-        .expect("the excluded path commits with its created row");
+    let excluded_row = &added_of(excluded_entry).dto;
     assert_eq!(excluded_row.added_via, "scan");
-    assert_eq!(excluded_entry.path, excluded.to_string_lossy());
+    assert_eq!(entry_path(excluded_entry), excluded.to_string_lossy());
     let archived_entry = &committed.entries[0];
+    let archived_existing = existing_of(archived_entry);
     assert_eq!(
-        archived_entry.existing.as_ref().map(|existing| {
-            (
-                existing.id.as_str(),
-                existing.state.as_str(),
-                existing.path.as_str(),
-            )
-        }),
-        Some((
+        (
+            archived_existing.id.as_str(),
+            archived_existing.state.as_str(),
+            archived_existing.path.as_str(),
+        ),
+        (
             stored_projects(&app)
                 .iter()
                 .find(|project| project.path == archived.to_string_lossy())
@@ -1595,10 +1618,9 @@ fn an_excluded_path_commits_by_lifting_its_exclusion_and_the_typed_outcomes_hold
                 .as_str(),
             "archived",
             archived.to_string_lossy().as_ref()
-        )),
+        ),
         "the archived entry carries the restore offer's row"
     );
-    assert!(archived_entry.project.is_none());
 
     // The stored census: four project rows (the two seeds, the lifted
     // path's new row, the fresh one), the exclusion row GONE, and three
@@ -1644,16 +1666,11 @@ fn an_excluded_path_commits_by_lifting_its_exclusion_and_the_typed_outcomes_hold
     );
 
     // Convergence: re-sending the same selection answers the lifted
-    // path as any registered row — `already_added` — and writes nothing.
+    // path as any registered row — `alreadyAdded` — and writes nothing.
     let second = invoke_scan_commit(&webview, &selection).expect("the re-send must succeed");
     assert_eq!(
         outcomes_of(&second),
-        [
-            "archived",
-            "already_added",
-            "already_added",
-            "already_added"
-        ]
+        ["archived", "alreadyAdded", "alreadyAdded", "alreadyAdded"]
     );
     assert_eq!(stored_counts(&app), (4, 0, 3), "the re-send writes nothing");
 }
@@ -1724,13 +1741,9 @@ fn an_exclusion_coexisting_with_a_project_row_is_untouched_by_the_commit() {
     let committed = invoke_scan_commit(&webview, &selection).expect("the commit must succeed");
     assert_eq!(outcomes_of(&committed), ["archived"]);
     let entry = &committed.entries[0];
-    assert!(entry.project.is_none());
     assert_eq!(
-        entry
-            .existing
-            .as_ref()
-            .map(|existing| existing.state.as_str()),
-        Some("archived"),
+        existing_of(entry).state.as_str(),
+        "archived",
         "the restore offer's row, not a lift"
     );
     assert_eq!(
@@ -1778,7 +1791,7 @@ fn one_repository_sent_twice_is_one_entry_and_one_row() {
     let orders: Vec<u32> = committed
         .entries
         .iter()
-        .filter_map(|entry| entry.project.as_ref().map(|project| project.sort_order))
+        .map(|entry| added_of(entry).dto.sort_order)
         .collect();
     assert_eq!(orders, [1, 2], "first occurrence wins the append order");
     assert_eq!(stored_counts(&app), (2, 0, 2));
@@ -1803,7 +1816,7 @@ fn two_reported_names_that_resolve_to_one_folder_are_one_entry_and_one_row() {
     // text gate, but since the scan `beta` was replaced by a symlink
     // onto `alpha`. They lead to ONE folder, and the commit registers
     // that folder once: one entry, one row — not an `added` followed
-    // by an `already_added` for the same repository, which is what a
+    // by an `alreadyAdded` for the same repository, which is what a
     // commit without the resolved-identity collapse answers (the
     // in-transaction duplicate check would still keep the store
     // clean, so only the answer's shape can tell the two apart).
@@ -2243,12 +2256,7 @@ fn the_write_access_warning_rides_its_own_added_entry() {
     let warnings: Vec<Option<&str>> = committed
         .entries
         .iter()
-        .map(|entry| {
-            entry
-                .project
-                .as_ref()
-                .and_then(|project| project.write_access_warning.as_deref())
-        })
+        .map(|entry| added_of(entry).write_access_warning.as_deref())
         .collect();
     assert_eq!(
         warnings,
@@ -2380,7 +2388,7 @@ fn a_commit_joins_its_created_rows_to_the_watched_set_through_one_pass() {
     let mut created_ids: Vec<String> = committed
         .entries
         .iter()
-        .filter_map(|entry| entry.project.as_ref().map(|project| project.id.clone()))
+        .map(|entry| added_of(entry).dto.id.clone())
         .collect();
     created_ids.sort();
 
@@ -2450,7 +2458,7 @@ fn a_commit_that_creates_no_row_runs_no_watch_pass() {
     );
     let typed = invoke_scan_commit(&webview, &[repos[0].to_string_lossy().into_owned()])
         .expect("the typed outcome is not an error");
-    assert_eq!(outcomes_of(&typed), ["already_added"]);
+    assert_eq!(outcomes_of(&typed), ["alreadyAdded"]);
     let empty = invoke_scan_commit(&webview, &[]).expect("the empty selection is the no-op");
     assert!(empty.entries.is_empty());
     assert_eq!(

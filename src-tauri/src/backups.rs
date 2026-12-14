@@ -66,7 +66,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::app_support::managed_db;
+use crate::app_support::{managed_db, narrow_u32};
 use crate::db;
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
 use crate::logging;
@@ -113,7 +113,7 @@ impl BackupCopyRecord {
             sync_run_id: record.sync_run_id,
             source_path: record.source_path,
             backup_path: record.backup_path,
-            size_bytes: u32::try_from(record.size_bytes).unwrap_or(u32::MAX),
+            size_bytes: narrow_u32(record.size_bytes),
             status: record.status.as_str().to_owned(),
             created_at: record.created_at,
         }
@@ -196,7 +196,7 @@ impl BackupCopyPage {
                 .into_iter()
                 .map(BackupCopyRecord::from_store)
                 .collect(),
-            total: u32::try_from(page.total).unwrap_or(u32::MAX),
+            total: narrow_u32(page.total),
         }
     }
 }

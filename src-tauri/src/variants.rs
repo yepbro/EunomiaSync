@@ -98,8 +98,8 @@ use crate::store_errors::{
 
 /// One `instruction_variants` row on the wire (§6.2 columns the UI
 /// reaches): every variant command's answer — the row as it stands
-/// after the operation, in the `ExistingProject` house shape (the
-/// closed vocabularies in their stored spellings, the DB-002 UTC
+/// after the operation, in the one-DTO house shape (the closed
+/// vocabularies in their stored spellings, the DB-002 UTC
 /// timestamps as text).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub(crate) struct VariantRecord {

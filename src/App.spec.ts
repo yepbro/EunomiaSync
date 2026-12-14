@@ -827,14 +827,32 @@ describe("App — the flows' region precedence (one region, both facts cleared p
       if (addCalls === 1)
         return Promise.reject(envelope('E_PROJECT_UNAVAILABLE', 'errors.project_unavailable'))
       // The second add SUCCEEDS — a quiet outcome that writes no
-      // region fact of its own (the wire's `added` with no row keeps
-      // the flow's arms silent) — so whatever the region renders next
-      // is a STALE fact that survived when it should not have.
+      // region fact of its own (a writable added row: no warning, no
+      // error) — so whatever the region renders next is a STALE
+      // fact that survived when it should not have. (Since T-632
+      // the added arm always carries its row; this payload keeps
+      // every vocabulary field inside its closed list so the
+      // settings opener's narrowing accepts it.)
       return Promise.resolve({
         outcome: 'added',
-        project: null,
-        offered_root: null,
-        existing: null,
+        project: {
+          id: '0195ae7e-8a10-7cc1-bc21-3f6d5a9e4ff0',
+          name: 'region-pin',
+          label: 'REGION',
+          color: 'teal',
+          description: '',
+          path: '/home/dev/repos/region-pin',
+          added_via: 'manual',
+          scheme: 'A',
+          base_name: 'AGENTS.md',
+          extra_local: { enabled: false, position: 'end' },
+          extra_project: { enabled: false, position: 'end' },
+          state: 'active',
+          archived_at: null,
+          last_synced_at: null,
+          sort_order: 99,
+          write_access_warning: null,
+        },
       })
     }
     let scanCalls = 0

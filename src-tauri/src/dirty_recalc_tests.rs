@@ -630,7 +630,7 @@ fn list_projects(
 fn dirty_of(entries: &[crate::commands::ProjectColumnEntry], project_id: &str) -> bool {
     entries
         .iter()
-        .find(|entry| entry.id == project_id)
+        .find(|entry| entry.project.id == project_id)
         .unwrap_or_else(|| panic!("the seeded project {project_id} must be listed"))
         .dirty
 }
@@ -743,16 +743,16 @@ fn an_archived_project_is_never_dirty_even_with_a_stale_cache_entry() {
 
     let active = list_projects(&app, false);
     assert!(
-        active.iter().all(|entry| entry.id != project_id),
+        active.iter().all(|entry| entry.project.id != project_id),
         "the archived row left the default active read"
     );
     let archived = list_projects(&app, true);
     let entry = archived
         .iter()
-        .find(|entry| entry.id == project_id)
+        .find(|entry| entry.project.id == project_id)
         .expect("the archived read must list the archived row");
     assert_eq!(
-        entry.state, "archived",
+        entry.project.state, "archived",
         "the listed row is the archived one — the dirty claim below is \
          about it"
     );

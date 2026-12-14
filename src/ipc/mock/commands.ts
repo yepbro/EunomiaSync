@@ -14,7 +14,7 @@
 //   synchronously.
 //
 // Known mock limits (deliberate, D-108): no filesystem or Git binary —
-// paths are trusted strings, the `repo_root_offered` arm of
+// paths are trusted strings, the `repoRootOffered` arm of
 // `project_add_manual` never triggers, and its SEC-003 session-allowlist
 // gate and §6.9 name-length validation are not modelled (an unpicked or
 // absurdly named folder is accepted); the write-access probe always
@@ -68,7 +68,6 @@ import type {
   AppInfo,
   DbVerifyViolationWire,
   ExclusionEntry,
-  ExistingProject,
   HeadingRecordWire,
   HeadingUpdate,
   IpcCommands,
@@ -77,7 +76,7 @@ import type {
   MarkdownPreview,
   MoveTarget,
   ProjectAddResultWire,
-  ProjectGetResultWire,
+  ProjectDtoWire,
   ProjectLabelEntry,
   RevisionRecordWire,
   ScanCommitEntryWire,
@@ -128,6 +127,7 @@ import {
   toAssignmentRecord,
   toBackupCopyRecord,
   toColumnEntry,
+  toProjectDto,
   toVariantRecord,
   type MockAssignmentRow,
   type MockHintPosition,
@@ -1640,28 +1640,7 @@ export const mockCommands: IpcCommands = {
         reason: 'no project has this id',
       })
     }
-    const answer: ProjectGetResultWire = {
-      id: row.id,
-      name: row.name,
-      label: row.label,
-      color: row.color,
-      description: row.description,
-      path: row.path,
-      added_via: row.addedVia,
-      scheme: row.scheme,
-      base_name: row.baseName,
-      extra_local: {
-        enabled: row.extraLocalEnabled,
-        position: row.extraLocalPosition,
-      },
-      extra_project: {
-        enabled: row.extraProjectEnabled,
-        position: row.extraProjectPosition,
-      },
-      state: row.state,
-      archived_at: row.archivedAt,
-      last_synced_at: row.lastSyncedAt,
-    }
+    const answer: ProjectDtoWire = toProjectDto(row)
     return answer
   },
 
@@ -2009,7 +1988,7 @@ export const mockCommands: IpcCommands = {
    * the add with fields derived exactly like the Rust command (name from
    * the folder, DB-042 label, D-29 color, appended `sort_order`, write
    * settings copied from `default.*`), and the `project.added` journal
-   * entry. The `repo_root_offered` arm needs a filesystem and never
+   * entry. The `repoRootOffered` arm needs a filesystem and never
    * triggers in the mock.
    */
   async projectAddManual(path, acceptRepoRoot) {
@@ -2035,18 +2014,14 @@ export const mockCommands: IpcCommands = {
     const key = pathKeyOf(trimmed)
     const existingRow = state.projects.find((row) => pathKeyOf(row.path) === key)
     if (existingRow) {
-      const existing: ExistingProject = {
-        id: existingRow.id,
-        name: existingRow.name,
-        path: existingRow.path,
-        state: existingRow.state,
-      }
-      const outcome = existingRow.state === 'active' ? 'duplicate_active' : 'archived_duplicate'
-      const result: ProjectAddResultWire = { outcome, project: null, offered_root: null, existing }
+      const result: ProjectAddResultWire =
+        existingRow.state === 'active'
+          ? { outcome: 'duplicateActive', existing: toProjectDto(existingRow) }
+          : { outcome: 'archivedDuplicate', existing: toProjectDto(existingRow) }
       return result
     }
     const row = appendProjectRow(state, key, 'manual')
-    return { outcome: 'added', project: toAddedProject(row), offered_root: null, existing: null }
+    return { outcome: 'added', project: toAddedProject(row) }
   },
 
   /**
@@ -3150,7 +3125,7 @@ export const mockCommands: IpcCommands = {
    * `E_VALIDATION` rejection of the `path` field (nothing is added); an
    * empty entry is the same field's rejection. Then one entry per
    * DISTINCT path in sent order: a path an ACTIVE project holds answers
-   * `already_added` naming that row, one an ARCHIVED project holds
+   * `alreadyAdded` naming that row, one an ARCHIVED project holds
    * `archived` with the same row (the restore offer's id); every other
    * path — an excluded one INCLUDED — is appended through the shared add
    * step with `added_via = 'scan'` and answers `added` (D-196: the
@@ -3187,18 +3162,11 @@ export const mockCommands: IpcCommands = {
       seen.add(key)
       const existingRow = state.projects.find((row) => pathKeyOf(row.path) === key)
       if (existingRow) {
-        const existing: ExistingProject = {
-          id: existingRow.id,
-          name: existingRow.name,
-          path: existingRow.path,
-          state: existingRow.state,
-        }
-        entries.push({
-          path: key,
-          outcome: existingRow.state === 'active' ? 'already_added' : 'archived',
-          project: null,
-          existing,
-        })
+        entries.push(
+          existingRow.state === 'active'
+            ? { outcome: 'alreadyAdded', path: key, existing: toProjectDto(existingRow) }
+            : { outcome: 'archived', path: key, existing: toProjectDto(existingRow) },
+        )
         continue
       }
       const exclusionIndex = state.exclusions.findIndex((row) => row.path_key === key)
@@ -3218,18 +3186,16 @@ export const mockCommands: IpcCommands = {
           details: JSON.stringify({ path: removed?.path }),
         })
         entries.push({
-          path: key,
           outcome: 'added',
+          path: key,
           project: toAddedProject(row),
-          existing: null,
         })
         continue
       }
       entries.push({
-        path: key,
         outcome: 'added',
+        path: key,
         project: toAddedProject(appendProjectRow(state, key, 'scan')),
-        existing: null,
       })
     }
     return { entries, probe_failed: false }

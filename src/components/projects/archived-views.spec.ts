@@ -5,11 +5,11 @@
 // mapper is pure — no Vue, no IPC.
 import { describe, expect, it } from 'vitest'
 import { archivedRowFacts, type ArchivedRowFacts } from './archived-views'
-import type { ProjectGetResultWire } from '../../ipc/contract'
+import type { ProjectDtoWire } from '../../ipc/contract'
 
 /** A hand-built wire answer: the `project_get` field set over one
  * archived row, the stamp in the DB-002 UTC shape. */
-function answerOf(overrides: Partial<ProjectGetResultWire>): ProjectGetResultWire {
+function answerOf(overrides: Partial<ProjectDtoWire>): ProjectDtoWire {
   return {
     id: '0195ae7e-8a10-7cc1-bc21-3f6d5a9e0001',
     name: 'Old CRM',
@@ -25,6 +25,7 @@ function answerOf(overrides: Partial<ProjectGetResultWire>): ProjectGetResultWir
     state: 'archived',
     archived_at: '2026-11-03T09:30:00.000Z',
     last_synced_at: '2026-11-01T04:05:06.000Z',
+    sort_order: 2,
     ...overrides,
   }
 }

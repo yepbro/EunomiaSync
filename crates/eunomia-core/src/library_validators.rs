@@ -711,15 +711,47 @@ pub fn validate_variant_text(text: &str) -> Result<&str, LibraryFieldError> {
     // the line structure a scheme-B parse will see, so the scan runs
     // there (module docs) — a marker behind a leading BOM or behind
     // a lone CR is as reserved as a plain one.
-    let built = normalize::variant_text(text);
-    let reserved = built
-        .lines()
-        .enumerate()
-        .find_map(|(index, line)| classify_line(line).map(|marker| (index + 1, marker)));
-    if let Some((line, marker)) = reserved {
+    if let Some((line, marker)) = reserved_line(text) {
         return Err(LibraryFieldError::ReservedContent { line, marker });
     }
     Ok(text)
+}
+
+/// The first reserved marker line of `text` as the build writes it
+/// (DB-016): one [`normalize::variant_text`] pass, then
+/// [`classify_line`] over the result's lines, answering the built
+/// form's 1-based line number and which D-19 marker that line
+/// equals (modulo padding) — or `None` when no line is reserved.
+///
+/// This is the one reserved-line oracle (T-632, D-627):
+/// [`validate_variant_text`] reads it for the save path, and the
+/// shell's DB-016 verify sweep reads it for stored rows, so the
+/// two judgments cannot drift. It is deliberately a plain scan,
+/// not a validating wrapper: a stored text may violate the
+/// length/`NUL` arms too, and a verify pass asking "which
+/// reserved line" must not inherit the save path's rejection
+/// precedence. Linear in the text (one fold, one line scan).
+///
+/// # Examples
+///
+/// ```
+/// use eunomia_core::block_markers::{MarkerLine, END_MARKER};
+/// use eunomia_core::library_validators::reserved_line;
+///
+/// assert_eq!(reserved_line("plain text"), None);
+/// assert_eq!(
+///     reserved_line(&format!("head\n{END_MARKER}")),
+///     Some((2, MarkerLine::End)),
+/// );
+/// // A marker inside a line is legal text, not a reserved line.
+/// assert_eq!(reserved_line(&format!("see {END_MARKER}")), None);
+/// ```
+pub fn reserved_line(text: &str) -> Option<(usize, MarkerLine)> {
+    let built = normalize::variant_text(text);
+    built
+        .lines()
+        .enumerate()
+        .find_map(|(index, line)| classify_line(line).map(|marker| (index + 1, marker)))
 }
 
 #[cfg(test)]

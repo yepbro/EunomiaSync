@@ -18,11 +18,38 @@ import { isoUtc } from '../fixtures/rng'
 import { pathKeyOf } from '../fixtures/domain'
 import type {
   ActivityEntryWire,
+  AddedProjectWire,
   AppErrorWire,
   LibraryTreeItemWire,
+  ProjectAddResultWire,
+  ProjectDtoWire,
+  ScanCommitEntryWire,
   SyncProgressEventWire,
   UpdateStartupStatusWire,
 } from '../contract'
+
+/** The `added` arm's payload (T-632 tagged shape) — throws on any
+ * other arm, so a wrong outcome fails the test by name. */
+function addedOf(result: ProjectAddResultWire): AddedProjectWire {
+  if (result.outcome !== 'added') throw new Error(`expected added, got ${result.outcome}`)
+  return result.project
+}
+
+/** A duplicate arm's existing DTO. */
+function existingOf(result: ProjectAddResultWire): ProjectDtoWire {
+  if (result.outcome !== 'duplicateActive' && result.outcome !== 'archivedDuplicate') {
+    throw new Error(`expected a duplicate arm, got ${result.outcome}`)
+  }
+  return result.existing
+}
+
+/** A scan-commit entry's created payload. */
+function scanAddedOf(entry: ScanCommitEntryWire | undefined): AddedProjectWire {
+  if (!entry || entry.outcome !== 'added') {
+    throw new Error(`expected an added scan entry, got ${entry?.outcome ?? 'none'}`)
+  }
+  return entry.project
+}
 
 /** A small pinned world: 4 projects (last one archived), 3 instructions. */
 const PROFILE: FixtureProfile = {
@@ -288,8 +315,9 @@ describe('projectsList', () => {
     const projects = await commands.projectsList(null)
     const rows = mockState().projects
     expect(projects).toHaveLength(rows.filter((r) => r.state === 'active').length)
-    // `sort_order` is not a wire field; the wire order itself is the
-    // contract (ALG-001), so the names must come back in row order.
+    // `sort_order` rides the wire as a row fact now (T-632's DTO), but
+    // the answer's ORDER is the contract (ALG-001), so the names must
+    // still come back in row order — never re-sorted off the values.
     const expected = [...rows]
       .filter((r) => r.state === 'active')
       .sort((a, b) => a.sortOrder - b.sortOrder)
@@ -317,19 +345,31 @@ describe('projectsList', () => {
     expect(idsByOrder.indexOf(archived?.id ?? '')).toBe(1)
   })
 
-  it('carries the full T-072 column shape', async () => {
+  it('carries the T-072 verdicts on the flattened ProjectDto (T-632)', async () => {
     const [first] = await commands.projectsList(null)
     expect(first).toBeDefined()
+    // D-627 W2: the row's DTO fields ride flattened at the top level
+    // beside the column's own verdicts — one shape per row, the
+    // verdicts the only per-command extras.
     expect(Object.keys(first ?? {}).sort()).toEqual([
+      'added_via',
+      'archived_at',
       'available',
+      'base_name',
       'color',
+      'description',
       'dirty',
       'external_changed',
+      'extra_local',
+      'extra_project',
       'file_deleted',
       'id',
       'label',
       'last_synced_at',
       'name',
+      'path',
+      'scheme',
+      'sort_order',
       'state',
       'unavailable_reason',
       'unwatched_reason',
@@ -790,7 +830,9 @@ describe('projectGet (T-382)', () => {
     // field (the write side's own member shapes: the extras as
     // enabled-plus-position objects, prefill feeds patch without a
     // conversion — D-293 reading 3). The active row's archive stamp
-    // is the invariant's null arm (D-446).
+    // is the invariant's null arm (D-446). `sort_order` is the one
+    // field the old shape lacked (D-627 W1: project_get answers the
+    // DTO; the modal ignores it).
     expect(answer).toEqual({
       id: row.id,
       name: row.name,
@@ -806,6 +848,7 @@ describe('projectGet (T-382)', () => {
       state: 'active',
       archived_at: null,
       last_synced_at: isoUtc(BASE_TS_MS - 2 * 60 * 1000),
+      sort_order: row.sortOrder,
     })
 
     // The archived arm answers AS STORED (D-293 reading 1, the
@@ -987,13 +1030,13 @@ describe('projectAddManual', () => {
     const maxOrder = mockState().projects.reduce((m, p) => Math.max(m, p.sortOrder), 0)
     const result = await commands.projectAddManual('/home/dev/src/new-repo', null)
     expect(result.outcome).toBe('added')
-    expect(result.project?.name).toBe('new-repo')
-    expect(result.project?.label).toBe('NEW-RE')
-    expect(result.project?.added_via).toBe('manual')
-    expect(result.project?.scheme).toBe('A')
-    expect(result.project?.base_name).toBe('AGENTS.md')
-    expect(result.project?.write_access_warning).toBeNull()
-    expect(result.project?.sort_order).toBe(maxOrder + 1)
+    expect(addedOf(result).name).toBe('new-repo')
+    expect(addedOf(result).label).toBe('NEW-RE')
+    expect(addedOf(result).added_via).toBe('manual')
+    expect(addedOf(result).scheme).toBe('A')
+    expect(addedOf(result).base_name).toBe('AGENTS.md')
+    expect(addedOf(result).write_access_warning).toBeNull()
+    expect(addedOf(result).sort_order).toBe(maxOrder + 1)
     const after = await commands.projectsList(true)
     expect(after.length).toBe(before.length + 1)
     expect(after.some((p) => p.name === 'new-repo')).toBe(true)
@@ -1005,8 +1048,8 @@ describe('projectAddManual', () => {
       { key: 'default.base_name', value: '"CLAUDE.md"' },
     ])
     const result = await commands.projectAddManual('/home/dev/src/defaults-repo', null)
-    expect(result.project?.scheme).toBe('C')
-    expect(result.project?.base_name).toBe('CLAUDE.md')
+    expect(addedOf(result).scheme).toBe('C')
+    expect(addedOf(result).base_name).toBe('CLAUDE.md')
     // Later default changes never reach it (DEF-005): the row keeps its own.
     await commands.settingsSet([{ key: 'default.scheme', value: '"B"' }])
     const reread = await commands.projectsList(true)
@@ -1015,8 +1058,8 @@ describe('projectAddManual', () => {
 
   it('derives the label with the DB-042 rule (upper-case first, 6 code points)', async () => {
     const result = await commands.projectAddManual('/home/dev/src/straße', null)
-    expect(result.project?.name).toBe('straße')
-    expect(result.project?.label).toBe('STRASS')
+    expect(addedOf(result).name).toBe('straße')
+    expect(addedOf(result).label).toBe('STRASS')
   })
 
   it('picks the least-used palette color among active projects (D-29)', async () => {
@@ -1026,7 +1069,7 @@ describe('projectAddManual', () => {
     const counts = new Map<string, number>()
     for (const row of before) counts.set(row.color, (counts.get(row.color) ?? 0) + 1)
     const result = await commands.projectAddManual('/home/dev/src/color-repo', null)
-    const chosen = result.project?.color
+    const chosen = addedOf(result).color
     expect(chosen).toBeDefined()
     const chosenCount = counts.get(chosen ?? '') ?? 0
     for (const [color, count] of counts) {
@@ -1048,22 +1091,21 @@ describe('projectAddManual', () => {
     expect(mockState().activity).toHaveLength(beforeJournal)
   })
 
-  it('answers duplicate_active for a path an active project already owns', async () => {
+  it('answers duplicateActive for a path an active project already owns', async () => {
     const [existing] = await commands.projectsList(null)
     const result = await commands.projectAddManual(pathOf(existing?.name ?? ''), null)
-    expect(result.outcome).toBe('duplicate_active')
-    expect(result.project).toBeNull()
-    expect(result.existing?.id).toBe(existing?.id)
-    expect(result.existing?.state).toBe('active')
+    expect(result.outcome).toBe('duplicateActive')
+    expect(existingOf(result).id).toBe(existing?.id)
+    expect(existingOf(result).state).toBe('active')
   })
 
-  it('answers archived_duplicate for a path an archived project owns', async () => {
+  it('answers archivedDuplicate for a path an archived project owns', async () => {
     const all = await commands.projectsList(true)
     const archived = all.find((p) => p.state === 'archived')
     expect(archived).toBeDefined()
     const result = await commands.projectAddManual(pathOf(archived?.name ?? ''), null)
-    expect(result.outcome).toBe('archived_duplicate')
-    expect(result.existing?.state).toBe('archived')
+    expect(result.outcome).toBe('archivedDuplicate')
+    expect(existingOf(result).state).toBe('archived')
   })
 
   it('rejects an empty path with the real SEC-003 envelope (the relink twin, T-394)', async () => {
@@ -1088,7 +1130,7 @@ describe('projectAddManual', () => {
     const added = await commands.projectAddManual('/home/dev/src/journaled-repo', null)
     const page = await commands.activityList({})
     const entry = page.entries.find(
-      (e) => e.action === 'project.added' && e.entity_id === added.project?.id,
+      (e) => e.action === 'project.added' && e.entity_id === addedOf(added).id,
     )
     expect(entry).toBeDefined()
     expect(entry?.visibility).toBe('user')
@@ -1136,11 +1178,11 @@ describe('projectArchive', () => {
     expect(added.outcome).toBe('added')
     const exclusionsBefore = (await commands.exclusionsList()).length
 
-    await expect(commands.projectArchive(added.project?.id ?? '')).resolves.toBeNull()
+    await expect(commands.projectArchive(addedOf(added).id)).resolves.toBeNull()
 
     expect(await commands.exclusionsList()).toHaveLength(exclusionsBefore)
     const columns = await commands.projectsList(true)
-    expect(columns.find((column) => column.id === added.project?.id)?.state).toBe('archived')
+    expect(columns.find((column) => column.id === addedOf(added).id)?.state).toBe('archived')
   })
 
   it('stamps the archive time — projectGet serves it, the row state agrees (D-446)', async () => {
@@ -1150,7 +1192,7 @@ describe('projectArchive', () => {
     // add command; the archive then flips both facts together.
     const before = new Date().toISOString()
     const added = await commands.projectAddManual('/home/dev/src/stamp-probe', null)
-    const id = added.project?.id ?? ''
+    const id = addedOf(added).id
     expect((await commands.projectGet(id)).archived_at).toBeNull()
 
     await expect(commands.projectArchive(id)).resolves.toBeNull()
@@ -4161,8 +4203,7 @@ describe('scanCommit', () => {
     const entry = result.entries[0]
     expect(entry?.outcome).toBe('added')
     expect(entry?.path).toBe(DISCOVERED)
-    expect(entry?.existing).toBeNull()
-    expect(entry?.project).toMatchObject({
+    expect(scanAddedOf(entry)).toMatchObject({
       path: DISCOVERED,
       name: 'discovered-repo',
       label: 'DISCOV',
@@ -4170,7 +4211,7 @@ describe('scanCommit', () => {
       sort_order: lastSortOrder + 1,
       write_access_warning: null,
     })
-    expect(PALETTE).toContain(entry?.project?.color)
+    expect(PALETTE).toContain(scanAddedOf(entry).color)
     expect(state.projects).toHaveLength(before + 1)
     expect(state.activity[state.activity.length - 1]).toMatchObject({
       action: 'project.added',
@@ -4178,7 +4219,7 @@ describe('scanCommit', () => {
       visibility: 'user',
       result: 'ok',
       entity_type: 'project',
-      project_id: entry?.project?.id,
+      project_id: scanAddedOf(entry).id,
     })
   })
 
@@ -4211,13 +4252,13 @@ describe('scanCommit', () => {
 
   it('answers typed outcomes, lifts an exclusion into an added row, and adds the rest', async () => {
     // The typed non-add outcomes mirror the real command: an active row is
-    // `already_added` naming that row, an archived one `archived` with the
+    // `alreadyAdded` naming that row, an archived one `archived` with the
     // restore offer's id; an excluded path commits (D-196) — the
     // exclusion row goes, the lift is journaled
     // `exclusion.removed` with the created row as its `project_id`, and
     // the path answers `added` like any other — and the discovery in the
     // same selection is still added. Re-sending the selection converges
-    // (the lifted path is `already_added` too, nothing new written).
+    // (the lifted path is `alreadyAdded` too, nothing new written).
     await scanWorld()
     const state = mockState()
     const known = state.projects.find((row) => row.state === 'active')
@@ -4239,15 +4280,13 @@ describe('scanCommit', () => {
     ])
     expect(byPath.get(archived.path)).toMatchObject({
       outcome: 'archived',
-      project: null,
       existing: { id: archived.id, state: 'archived', path: archived.path },
     })
     expect(byPath.get(excluded.path)?.outcome).toBe('added')
-    expect(byPath.get(excluded.path)?.project?.path).toBe(excluded.path)
+    expect(scanAddedOf(byPath.get(excluded.path)).path).toBe(excluded.path)
     expect(byPath.get(DISCOVERED)?.outcome).toBe('added')
     expect(byPath.get(known.path)).toMatchObject({
-      outcome: 'already_added',
-      project: null,
+      outcome: 'alreadyAdded',
       existing: { id: known.id, state: 'active' },
     })
     expect(state.projects).toHaveLength(before + 2)
@@ -4256,13 +4295,13 @@ describe('scanCommit', () => {
     expect(state.activity.slice(-3)).toEqual([
       expect.objectContaining({
         action: 'project.added',
-        project_id: byPath.get(excluded.path)?.project?.id,
+        project_id: scanAddedOf(byPath.get(excluded.path)).id,
       }),
       expect.objectContaining({
         action: 'exclusion.removed',
         entity_type: 'exclusion',
         entity_id: excluded.id,
-        project_id: byPath.get(excluded.path)?.project?.id,
+        project_id: scanAddedOf(byPath.get(excluded.path)).id,
       }),
       expect.objectContaining({
         action: 'project.added',
@@ -4273,9 +4312,9 @@ describe('scanCommit', () => {
     const second = await commands.scanCommit([archived.path, excluded.path, DISCOVERED, known.path])
     expect(second.entries.map((entry) => entry.outcome)).toEqual([
       'archived',
-      'already_added',
-      'already_added',
-      'already_added',
+      'alreadyAdded',
+      'alreadyAdded',
+      'alreadyAdded',
     ])
     expect(state.projects).toHaveLength(before + 2)
     expect(state.exclusions).toHaveLength(exclusionsBefore - 1)

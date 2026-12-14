@@ -25,7 +25,7 @@
 
 import type { CatalogKey } from '../../i18n'
 import { formatDateTime } from '../../date'
-import type { AddedProjectWire, ProjectGetResultWire } from '../../ipc/contract'
+import type { AddedProjectWire, ProjectDtoWire } from '../../ipc/contract'
 import { PROJECT_COLORS, type ProjectColor } from '../../lib/project-colors'
 import type { ExtraFilePosition, ProjectOrigin, ProjectScheme } from '../../stores/projects/types'
 
@@ -204,28 +204,18 @@ const POSITIONS: readonly ExtraFilePosition[] = ['start', 'end']
  * settings card). The wire answer IS the created row's stored truth:
  * the color arrives as the palette member, `added_via`/scheme/
  * `base_name`/the extra-file options carry the row's §6.2 defaults.
- * The description is the empty constant (the add flow collects none —
- * the bindings' `project_add_manual` contract), and the stamp is null:
- * a project added seconds ago has never synced (OUT-020) — the wire
- * answer carries no stamp to format.
+ * Since T-632 the payload is the one DTO plus the write warning, so
+ * this delegates to the per-entity mapper: a just-created row's
+ * description is the empty constant the add flow collects none of,
+ * and its stamp is null (a project added seconds ago has never
+ * synced, OUT-020) — the same values spelled here before.
  */
 export function settingsFactsFromAdded(added: AddedProjectWire): ProjectSettingsFacts {
-  return {
-    id: added.id,
-    name: added.name,
-    label: added.label,
-    color: narrow(added.color, PROJECT_COLORS, 'palette color'),
-    description: '',
-    path: added.path,
-    origin: narrow(added.added_via, ORIGINS, 'added_via'),
-    scheme: narrow(added.scheme, SCHEMES, 'scheme'),
-    baseFile: narrow(added.base_name, PROJECT_BASE_FILES, 'base_name'),
-    extraLocal: added.extra_local_enabled,
-    extraLocalPos: narrow(added.extra_local_position, POSITIONS, 'extra_local_position'),
-    extraProject: added.extra_project_enabled,
-    extraProjectPos: narrow(added.extra_project_position, POSITIONS, 'extra_project_position'),
-    syncedAt: null,
-  }
+  // T-632: the added payload IS the one DTO plus the warning —
+  // the same facts `settingsFactsFromGet` maps (a just-created row
+  // carries description `''` and a null stamp, so the values agree
+  // with the pre-unification constants this mapper used to spell).
+  return settingsFactsFromGet(added)
 }
 
 // ---------------------------------------------------------------------------
@@ -250,7 +240,7 @@ export function settingsFactsFromAdded(added: AddedProjectWire): ProjectSettings
  * ACTIVE row; a stale pencil on a since-archived column stays inert),
  * and `archived_at` is the archived window's own fact (D-446).
  */
-export function settingsFactsFromGet(answer: ProjectGetResultWire): ProjectSettingsFacts {
+export function settingsFactsFromGet(answer: ProjectDtoWire): ProjectSettingsFacts {
   return {
     id: answer.id,
     name: answer.name,

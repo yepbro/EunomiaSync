@@ -371,10 +371,8 @@ describe('the shell’s §11.3 rows through the real App (T-151)', () => {
       calls.push([path, acceptRepoRoot])
       if (acceptRepoRoot === null) {
         return Promise.resolve({
-          outcome: 'repo_root_offered',
-          project: null,
+          outcome: 'repoRootOffered',
           offered_root: '/home/dev/repos/the-real-root',
-          existing: null,
         })
       }
       return real(path, acceptRepoRoot)

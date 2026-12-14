@@ -100776,3 +100776,242 @@ correct, visibility minimal, frozen zones untouched, specta surface
 byte-identical. After this doc-only fix: fmt, clippy, the file_watch
 filtered suite (60/60) and prettier re-run green. The review phase
 is complete after this fix (no third round).
+
+### D-627 — T-632: one `ProjectDto` plus per-command extras, tagged add/scan-commit outcomes, `app_support` echo/narrow helpers, shared core reserved-line oracle — readings — 2026-12-14
+
+Problem: the 2026-12-10 backend audit's part-4 P3 residue after
+T-591/T-594 (REPORT.md; the card's "часть покрыта T-591/T-594 —
+здесь остальное"). Verified at HEAD `fa53830` (the card's anchors
+drifted through T-593/D-565's split; re-located by meaning):
+four wire DTOs describe one `projects` row —
+[`ProjectColumnEntry`] (`commands.rs:968`), [`ProjectGetResult`]
+(`commands.rs:1487`), [`AddedProject`] (`commands.rs:1749`) and
+[`ExistingProject`] (`commands.rs:1834`) — with the extra-file
+options spelled twice: flat
+(`extra_local_enabled`/`extra_local_position`…, `commands.rs:1781`)
+on `AddedProject`, nested [`ProjectExtraFile`] objects
+(`commands.rs:1464`, `1516`) on `ProjectGetResult`. Two answers
+carry a string `outcome` plus mutually exclusive `Option` arms —
+[`ProjectAddResult`] (`commands.rs:1674`) and
+[`ScanCommitEntry`] (`scan.rs:404`) — while the house tagged shape
+already exists: [`SyncRunOutcome`] (`sync/run.rs:55`,
+`#[serde(tag = "outcome", rename_all = "camelCase")]`) and its
+twin [`ScanRunOutcome`] (`scan.rs:351`). The per-value echo cap
+exists once (`bounded_echo`, `app_support.rs:221`, over
+`clamp_code_points`, `:233`) beside an inline silent
+`chars().take(64)` in `rejected_reorder` (`commands.rs:2469-2483`).
+The `u32` narrowing exists as `db_verify::narrow_u32`
+(`db_verify.rs:285`) beside open-coded
+`u32::try_from(..).unwrap_or(u32::MAX)` at the production sites in
+`commands.rs` (×3), `backups.rs` (×2), `library_tree.rs` (×2),
+`recovery.rs` (×1) and `markdown.rs` (×2). `db_verify`'s DB-016
+scan (`db_verify.rs:541-557`) copies core's reserved-line search,
+which core keeps inline inside the validating wrapper
+`validate_variant_text`
+(`crates/eunomia-core/src/library_validators.rs:702`, scan at
+`:715-719`), so the verify oracle and the save oracle can drift
+apart silently.
+
+Readings (rule 1, decided before code; verified at HEAD):
+
+- (A) One project DTO — CHOSEN: a single [`ProjectDto`] in
+  `commands.rs` carries the stored row's wire fields once — the
+  union of the four shapes' row facts (`id`, `name`, `label`,
+  `color`, `description`, `path`, `added_via`, `scheme`,
+  `base_name`, nested `extra_local`/`extra_project`
+  ([`ProjectExtraFile`], the one extras shape), `state`,
+  `archived_at`, `last_synced_at`, `sort_order: u32`) behind the
+  one constructor `ProjectDto::from_store`. `ProjectGetResult`
+  and `ExistingProject` are deleted as types;
+  `AddedProject`'s flat extras go with it. Per-command extras
+  stay per-command and are NOT row facts: `projects_list`
+  serves `#[serde(flatten)] ProjectDto` plus the verdict fields
+  (`available`, `unavailable_reason`, `dirty`,
+  `external_changed`, `file_deleted`, `unwatched_reason`) on
+  `ProjectColumnEntry`, and the add flows' payload is
+  `#[serde(flatten)] ProjectDto` plus `sort_order` already in
+  the DTO and the one non-row fact `write_access_warning`
+  (see (B) for where it lives). REJECTED: keeping four wire
+  structs and sharing only field definitions through embedded
+  sub-structs — the card asks for one DTO, and a subset-struct
+  lattice keeps four public shapes whose spellings can drift
+  again. REJECTED: one DTO with every verdict as `Option`
+  extras — an optional-field bag that makes the impossible
+  states (a column verdict on `project_get`) representable.
+  Specta flatten is verified supported at the pinned version
+  (`specta =2.0.0-rc.28`: `specta-macros` parses
+  `#[serde(flatten)]`, `specta-macros/src/type/serde.rs:288`;
+  `specta-serde` inlines flattened payloads) and pinned by a
+  serialization test (DTO fields at the top level, no nested
+  `project` key) plus the regenerated bindings. Cost accepted
+  and recorded: `projects_list` now also carries the row's
+  modal facts (description/path/settings) per entry — the IPC is
+  local, the rows are already read whole by the store list, and
+  no extra query is bought; D-293's lean-list scoping (the
+  `ProjectGetResult` doc's "no sort_order") is superseded by
+  this entry for the one-DTO shape. `path_key` and
+  `last_synced_hash` stay internal (never on any DTO today,
+  unchanged).
+- (B) Tagged outcomes — CHOSEN: [`ProjectAddResult`] and
+  [`ScanCommitEntry`] become internally tagged enums mirroring
+  [`SyncRunOutcome`]'s exact style
+  (`#[serde(tag = "outcome", rename_all = "camelCase")]`):
+  `ProjectAddResult::{Added { project }, RepoRootOffered {
+offered_root }, DuplicateActive { existing },
+ArchivedDuplicate { existing }}` with `project`/`existing`
+  carrying the [`ProjectDto`] (plus `write_access_warning` on
+  the added arm's payload struct), and `ScanCommitEntry::
+{Added { path, project }, AlreadyAdded { path, existing },
+Archived { path, existing }}`. The impossible combinations
+  (an `added` with `existing`, a null payload arm) become
+  unrepresentable in Rust and in the generated TS union.
+  REJECTED: `rename_all = "snake_case"` to keep today's outcome
+  strings — it would preserve three strings at the cost of
+  speaking a second outcome dialect beside `SyncRunOutcome`'s
+  camelCase; the card's "при наличии tagged-енумов
+  (SyncRunOutcome)" points at the house shape, strings included.
+  REJECTED: adjacently/externally tagged forms — the house
+  shape is internally tagged, and the frontend's
+  `switch (answer.outcome)` idiom carries over unchanged.
+- (C) Echo — CHOSEN: `rejected_reorder`'s per-id inline
+  `chars().take(64)` (silent cut) is replaced by the shared
+  [`bounded_echo`](64 code points, cut NAMED with
+  `(+N more code points)`); the list-level cap (first 5 ids,
+  `(+N more)`) stays — it bounds a COUNT of ids, a different
+  level than the per-value cap. REJECTED: routing the joined
+  list through `clamp_code_points` — it would cap the joined
+  string's code points and could cut mid-id, naming a code-point
+  count instead of the omitted ids.
+- (D) Narrow — CHOSEN: `narrow_u32` moves to `app_support.rs`
+  as the one generic helper
+  (`pub(crate) fn narrow_u32<T>(value: T) -> u32 where
+u32: TryFrom<T>` — saturating `u32::MAX` on overflow, the
+  current semantics at every site); `db_verify` deletes its
+  local copy and every production
+  `u32::try_from(..).unwrap_or(u32::MAX)` site routes through
+  it. Test-file mirrors (`*_tests.rs` oracles) stay independent
+  spellings (rule 4: an oracle must not call the code it
+  checks). REJECTED: keeping `db_verify`'s `i64`-only helper and
+  adding twins — one spelling, per the card.
+- (E) Reserved-line oracle — CHOSEN: core exports a plain
+  `reserved_line(text) -> Option<(usize, MarkerLine)>` in
+  `library_validators` (the built-form scan:
+  `normalize::variant_text` then `classify_line` per line —
+  today's inline body verbatim); `validate_variant_text`
+  calls it (one spelling inside core), and `db_verify`'s
+  DB-016 check calls it, mapping `MarkerLine` to its D-19
+  literal and narrowing the line via (D). REJECTED: db_verify
+  calling `validate_variant_text` and matching its error —
+  stored text may also violate the length/NUL arms, and a
+  verify pass that needs "which reserved line" must not
+  inherit the save path's rejection precedence; the plain
+  oracle is the shared truth both wrappers read. Behavior is
+  identical at both consumers (same built form, same first
+  match).
+
+Deliberate wire changes (each pinned by an updated test; the
+full set is the bindings diff's justification):
+W1. `project_get` answers [`ProjectDto`]: field set =
+`ProjectGetResult`'s plus `sort_order` (additive; the modal
+ignores it). Type name changes in bindings.
+W2. `projects_list` entries gain the DTO's row fields
+(`description`, `path`, `added_via`, `scheme`, `base_name`,
+`extra_local`, `extra_project`, `archived_at`, `sort_order`)
+beside the verdict fields (flattened, top level).
+W3. `project_add_manual` answers the tagged union: outcome
+strings `repo_root_offered`→`repoRootOffered`,
+`duplicate_active`→`duplicateActive`,
+`archived_duplicate`→`archivedDuplicate` (`added` unchanged);
+the null arms (`project`/`offered_root`/`existing` keys absent
+when not carried) disappear; the added/duplicate payloads
+carry the full [`ProjectDto`] (nested extras; added arm adds
+`write_access_warning`).
+W4. `scan_commit` entries answer the tagged union: `already_added`
+→`alreadyAdded` (`added`/`archived` unchanged); null arms
+disappear; payloads carry the full [`ProjectDto`] as in W3.
+W5. `projects_reorder`'s rejection value echoes over-long ids
+with `bounded_echo`'s named cut instead of a silent 64-char
+cut (only ids longer than 64 code points change spelling).
+Everything else on the wire is byte-identical: error envelopes,
+`db_verify` violations (same lines/literals), counters.
+
+Scope: `commands.rs`, `app_support.rs`, `db_verify.rs`,
+`scan.rs` (the `ScanCommitEntry` twin — not a parallel-owned
+file), `crates/eunomia-core/src/library_validators.rs`, the
+narrow call sites (`backups.rs`, `library_tree.rs`,
+`recovery.rs`, `markdown.rs`), regenerated `src/bindings.ts`
+(D-579 discipline), and the frontend consumers
+(`src/ipc/contract.ts`, mock commands/state, mappers,
+settings-facts, add/scan flows and their specs). Frozen zones
+untouched: `db.rs` and the dirty-recalc trigger (T-637),
+`file_watch*` (T-641). Docs naming the old shapes in owned
+files update in the same diff; stale mentions in frozen files
+are reported as follow-ups, not edited.
+
+Verification (rule 4): command tests updated to the tagged
+shapes (each outcome arm pinned on value AND payload absence);
+a serde-shape pin for the flattened DTO (top-level fields, no
+`project` nesting) and for the tagged unions' JSON; the
+echo pin extended to the reorder rejection's named cut; the
+core reserved-line pins unchanged in behavior (existing
+`validate_variant_text` suite) plus `db_verify`'s DB-016 pins
+green over the shared oracle. Every new/changed pin is
+mutation-checked (break the code — red — restore). Bindings:
+first `export_bindings_are_up_to_date` run regenerates (red by
+design), second green; frontend typecheck/lint/unit green.
+
+Review round 1 (`opencode-go/deepseek-v4.1-flash`,
+approve-with-fixes; no P0): P1 — the `useAddProjectFlow` module
+header still spelled the three renamed outcomes snake_case
+(`repo_root_offered`/`duplicate_active`/`archived_duplicate`)
+beside the already-migrated switch; reworded to the wire's
+camelCase. P2 ×3 — the same stale spellings in three more
+in-diff doc headers (`src/ipc/mock/commands.ts` — the module's
+known-limits note, `projectAddManual`'s doc, `scanCommit`'s doc —
+and `AddProjectFlow.spec.ts`'s header); reworded. P2 — the new
+serde pin covered 3 of the 4 add spellings and 1 of the 3 scan
+spellings; extended with `archivedDuplicate`,
+`ScanCommitEntry::Added` (payload + flatten + no `existing`) and
+`ScanCommitEntry::Archived` (payload + no `project`), each new
+assertion mutation-checked red then restored (variant-rename
+mutations and a flatten drop). P3 — a stray `)` in
+`AddedProject`'s doc radiating into bindings; removed and
+bindings regenerated (D-579: first run red by design, second
+green; the bindings diff is that one doc line across the type's
+three spellings). P3 — a stale "before the struct build moves
+its fields" comment in `projects_list`'s row map (the build now
+borrows through `ProjectDto::from_store`); deleted. P3 ×2
+DECLINED as same-commit edits, reason recorded: stale old-shape
+doc mentions in four files outside the task's ownership
+(`project_restore.rs:62`, `ArchiveProjectDialog.vue:16` —
+falsified by W2 — `App.vue:642`,
+`src/dev/showcases/AddProjectShowcase.vue:8`), and the fourth
+`MarkerLine`→D-19-literal mapping shell beside three older ones
+(core exposes no `MarkerLine::as_str()`); rule 10 (parallel
+executors' ownership) + the follow-up rule — reported to the
+orchestrator for board cards, not edited here.
+
+Review round 2 (`opencode-go/hy4-flash`, approve; no P0/P1/P2):
+all six round-1 fixes verified present and correct; both
+declines judged reasonable (rule-10 ownership; the shared part of
+reading E — the reserved-line scan — is genuinely shared, the
+literal mapping is deliberately retained). One P3 — round 1's
+declined `project_restore.rs:62` also ripples into an in-scope
+GENERATED file (the `projectRestore` doc in `bindings.ts` still
+names `archived_duplicate`); the reviewer's own disposition is
+the follow-up card, not an in-task edit — the production source
+is outside ownership and the generated file cannot be hand-edited
+(D-579), so the decline stands and the follow-up carries the
+note. The test audit passed all four checks (coverage, task
+match, no useless tests, no evasion — the two widened
+`commands.spec.ts` expectations judged additive with W1/W2, not
+loosenings).
+
+Follow-ups (board cards, to be filed by the orchestrator): (1)
+the four stale old-shape doc mentions above, the
+`project_restore.rs` one including its generated bindings ripple;
+(2) a `MarkerLine::as_str()` tidy in core collapsing the four
+literal-mapping spellings. Merge-time note for the orchestrator:
+this branch edits `ipc_tests.rs` and `dirty_recalc_tests.rs` at
+base `fa53830`, which T-637/T-641 also edited on main after the
+base — the merge rebase resolves the overlap.

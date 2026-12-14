@@ -1349,7 +1349,7 @@ fn dirty_column_of(
     };
     columns
         .iter()
-        .find(|column| column.id == project_id)
+        .find(|column| column.project.id == project_id)
         .unwrap_or_else(|| panic!("the restored row must be served: {project_id}"))
         .dirty
 }

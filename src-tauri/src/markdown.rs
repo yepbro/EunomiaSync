@@ -92,6 +92,8 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, html::p
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::app_support::narrow_u32;
+
 /// The Markdown extensions the preview renders. §5.3 pins the crate,
 /// not a dialect; these are the GitHub-flavored basics an instruction
 /// text plausibly uses — tables, strikethrough, task lists. Deliberately
@@ -312,8 +314,7 @@ impl<'a> FenceWarnings<'a> {
     fn line_of(&mut self, offset: usize) -> u32 {
         if offset >= self.counted_up_to {
             let tail = &self.text[self.counted_up_to..offset];
-            let newlines =
-                u32::try_from(tail.bytes().filter(|&b| b == b'\n').count()).unwrap_or(u32::MAX);
+            let newlines = narrow_u32(tail.bytes().filter(|&b| b == b'\n').count());
             self.line_at_counted = self.line_at_counted.saturating_add(newlines);
             self.counted_up_to = offset;
             self.line_at_counted
@@ -321,8 +322,7 @@ impl<'a> FenceWarnings<'a> {
             // Defensive: offsets arrive in source order, so this arm is
             // not reachable today; count the head without moving the
             // cursor backwards.
-            u32::try_from(self.text[..offset].bytes().filter(|&b| b == b'\n').count())
-                .unwrap_or(u32::MAX)
+            narrow_u32(self.text[..offset].bytes().filter(|&b| b == b'\n').count())
                 .saturating_add(1)
         }
     }

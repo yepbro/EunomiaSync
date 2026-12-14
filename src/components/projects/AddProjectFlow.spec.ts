@@ -9,9 +9,9 @@
 // The tests drive the REAL shell (mountApp: the toolbar entry, the
 // shortcut listener, the dialogs, the region) over the REAL mock
 // backend (VITE_IPC_MOCK is always on in Vitest): the mock answers the
-// arms it can produce (added, duplicate_active, archived_duplicate,
+// arms it can produce (added, duplicateActive, archivedDuplicate,
 // the SEC-003 empty-path refusal). Two arms need a filesystem the mock
-// does not model — `repo_root_offered` and `E_NOT_A_REPO` (the mock's
+// does not model — `repoRootOffered` and `E_NOT_A_REPO` (the mock's
 // own documented limits) — so those tests stub the facade's commands
 // object at runtime (the App.spec idiom: no module mocks), SYNTHESIZING
 // only the one arm under test and delegating everything else to the
@@ -150,10 +150,8 @@ describe('the manual-add flow through the shell (T-157, PRJ-001)', () => {
       calls.push([path, acceptRepoRoot])
       if (acceptRepoRoot === null) {
         return Promise.resolve({
-          outcome: 'repo_root_offered',
-          project: null,
+          outcome: 'repoRootOffered',
           offered_root: '/home/dev/repos/the-real-root',
-          existing: null,
         })
       }
       return real(path, acceptRepoRoot)
@@ -196,10 +194,8 @@ describe('the manual-add flow through the shell (T-157, PRJ-001)', () => {
       calls.push([path, acceptRepoRoot])
       if (acceptRepoRoot === null) {
         return Promise.resolve({
-          outcome: 'repo_root_offered',
-          project: null,
+          outcome: 'repoRootOffered',
           offered_root: '/home/dev/repos/the-real-root',
-          existing: null,
         })
       }
       return real(path, acceptRepoRoot)
@@ -364,7 +360,7 @@ describe('the manual-add flow through the shell (T-157, PRJ-001)', () => {
     // real add — the row exists, the answer carries the class.
     ipc.commands.projectAddManual = async (path, acceptRepoRoot) => {
       const answer = await real(path, acceptRepoRoot)
-      if (answer.project !== null) {
+      if (answer.outcome === 'added') {
         answer.project = { ...answer.project, write_access_warning: 'folder_not_writable' }
       }
       return answer
@@ -390,7 +386,7 @@ describe('the manual-add flow through the shell (T-157, PRJ-001)', () => {
     const real = ipc.commands.projectAddManual
     ipc.commands.projectAddManual = async (path, acceptRepoRoot) => {
       const answer = await real(path, acceptRepoRoot)
-      if (answer.project !== null) {
+      if (answer.outcome === 'added') {
         answer.project = { ...answer.project, write_access_warning: 'some_future_class' }
       }
       return answer
@@ -525,10 +521,8 @@ describe('the manual-add flow through the shell (T-157, PRJ-001)', () => {
     ipc.commands.projectAddManual = (_path, acceptRepoRoot) => {
       if (acceptRepoRoot === null) {
         return Promise.resolve({
-          outcome: 'repo_root_offered',
-          project: null,
+          outcome: 'repoRootOffered',
           offered_root: '/home/dev/repos/the-real-root',
-          existing: null,
         })
       }
       return new Promise(() => {})
@@ -600,10 +594,8 @@ describe('the §11.3 Add-project shortcut (T-157)', () => {
       calls.push([path, acceptRepoRoot])
       if (acceptRepoRoot === null) {
         return Promise.resolve({
-          outcome: 'repo_root_offered',
-          project: null,
+          outcome: 'repoRootOffered',
           offered_root: '/home/dev/repos/the-real-root',
-          existing: null,
         })
       }
       return real(path, acceptRepoRoot)

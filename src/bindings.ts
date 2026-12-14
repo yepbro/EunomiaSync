@@ -343,7 +343,7 @@ export const commands = {
 	 *     session gates answer.
 	 *  2. **The root offer** (PRJ-003): when the picked folder is a
 	 *     subfolder and `accept_repo_root` is not `Some(true)`, the answer
-	 *     is the `"repo_root_offered"` arm — the app *offers* the root,
+	 *     is the `RepoRootOffered` arm — the app *offers* the root,
 	 *     it does not silently register a different folder than the one
 	 *     the user picked. Nothing is written. The UI's confirm re-sends
 	 *     the same picked path with the flag; the root is re-derived
@@ -364,8 +364,8 @@ export const commands = {
 	 *  4. **One transaction** (D-037, D-051, §6.9 "the whole operation
 	 *     runs in one transaction"): the DB-015 duplicate check
 	 *     (`find_by_path_key`, either state — active answers the
-	 *     `"duplicate_active"` message, archived the
-	 *     `"archived_duplicate"` restore offer; both typed answers, no
+	 *     `DuplicateActive` message, archived the
+	 *     `ArchivedDuplicate` restore offer; both typed answers, no
 	 *     error, nothing written); then the shared [`register_project`]
 	 *     — the four write settings copied from `default.*`
 	 *     (PRJ-012/DEF-005, read inside the transaction so a concurrent
@@ -485,8 +485,10 @@ export const commands = {
 	 *  (§7.10 Projects module `project_get`; PRJ-008/PRJ-012; the
 	 *  readings D-293): the per-entity read of the `variant_get` house
 	 *  pattern (D-198) — the caller names one id, the answer is exactly
-	 *  that row's modal-relevant truth, and the matrix's list read
-	 *  (`projects_list`) stays lean.
+	 *  that row's modal-relevant truth, as the one [`ProjectDto`]
+	 *  (T-632, D-627: the by-id shape and the list/read shapes are one
+	 *  DTO now; the modal ignores `sort_order`, which the DTO carries
+	 *  as a row fact).
 	 * 
 	 *  The answer mirrors the write side's field set
 	 *  (`project_update`'s §6.9 + PRJ-012 patch arguments) member for
@@ -523,7 +525,7 @@ export const commands = {
 	 *  deviation); a successful read is never journaled and logs nothing
 	 *  (reading is not an event — the `activity_list` rationale).
 	 */
-	projectGet: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectGetResult_Serialize>("project_get", { projectId }, options),
+	projectGet: (projectId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectDto_Serialize>("project_get", { projectId }, options),
 	/**
 	 *  Re-points the project with this id at a newly picked folder (D-09's
 	 *  "Locate…": the action an unavailable column offers beside
@@ -945,7 +947,7 @@ export const commands = {
 	 *  5. **One transaction** (D-037, §6.9 "the whole operation runs in
 	 *     one transaction"), each candidate in sent order: the DB-015
 	 *     duplicate check (`find_by_path_key` — an active row answers the
-	 *     typed `"already_added"` entry, an archived row the `"archived"`
+	 *     typed `AlreadyAdded` entry, an archived row the `Archived`
 	 *     one carrying the id of the DB-015 restore offer); the exclusion
 	 *     check (a `project_exclusions` row with no project has its
 	 *     exclusion LIFTED — `delete_exclusion` plus ONE `exclusion.removed`
@@ -1797,95 +1799,24 @@ export type ActivityPage_Serialize = {
 };
 
 /**
- *  The created project on the `"added"` arm of [`ProjectAddResult`]:
- *  the column fields `projects_list` serves plus the write settings
- *  the row copied from `default.*` (PRJ-012) — the "Project settings"
- *  modal (S1) opens on exactly these facts, and the path is included
- *  because PRJ-008 shows it read-only there. No store type crosses the
- *  boundary (the `ProjectColumnEntry` rule): the closed vocabularies
- *  travel in their stored spellings (`"A"`, `"AGENTS.md"`,
- *  `"manual"`). The same DTO is the `"added"` entry's payload of the
- *  scan commit (T-077, `scan.rs`) — one wire shape for one created row.
+ *  The created project on the `Added` arm of [`ProjectAddResult`]:
+ *  the row's [`ProjectDto`] (flattened) plus the one fact that is
+ *  not a row fact — the §6.9 write-access warning. The "Project
+ *  settings" modal (S1) opens on exactly these facts. The same
+ *  payload is the `Added` entry's payload of the scan commit
+ *  (T-077, `scan.rs`) — one wire shape for one created row.
  */
 export type AddedProject = AddedProject_Serialize | AddedProject_Deserialize;
 
 /**
- *  The created project on the `"added"` arm of [`ProjectAddResult`]:
- *  the column fields `projects_list` serves plus the write settings
- *  the row copied from `default.*` (PRJ-012) — the "Project settings"
- *  modal (S1) opens on exactly these facts, and the path is included
- *  because PRJ-008 shows it read-only there. No store type crosses the
- *  boundary (the `ProjectColumnEntry` rule): the closed vocabularies
- *  travel in their stored spellings (`"A"`, `"AGENTS.md"`,
- *  `"manual"`). The same DTO is the `"added"` entry's payload of the
- *  scan commit (T-077, `scan.rs`) — one wire shape for one created row.
+ *  The created project on the `Added` arm of [`ProjectAddResult`]:
+ *  the row's [`ProjectDto`] (flattened) plus the one fact that is
+ *  not a row fact — the §6.9 write-access warning. The "Project
+ *  settings" modal (S1) opens on exactly these facts. The same
+ *  payload is the `Added` entry's payload of the scan commit
+ *  (T-077, `scan.rs`) — one wire shape for one created row.
  */
 export type AddedProject_Deserialize = {
-	/**
-	 *  The row id — the identity every later project command
-	 *  (`project_update`, `project_archive`, …) addresses.
-	 */
-	id: string,
-	/**
-	 *  The canonical repository root (DB-030), the verbatim
-	 *  canonicalize output stored in `projects.path`.
-	 */
-	path: string,
-	/**
-	 *  The display name derived from the root's folder name (§6.9:
-	 *  1–100 after trimming; the modal lets the user edit it,
-	 *  PRJ-008).
-	 */
-	name: string,
-	/**
-	 *  The color-badge label, DB-042's derivation of the name (first
-	 *  up to 6 characters, upper case).
-	 */
-	label: string,
-	/**  The palette member picked by D-29 (stored spelling). */
-	color: string,
-	/**
-	 *  How the project was registered (§6.2): `"manual"` from
-	 *  `project_add_manual`, `"scan"` from `scan_commit`.
-	 */
-	added_via: string,
-	/**
-	 *  The appended position (DB-005: `MAX(sort_order) + 1` over the
-	 *  whole table, the repository's own append), saturated at
-	 *  `u32::MAX` — specta forbids 64-bit integers on the TS wire
-	 *  (the `ActivityEntry.id` decision, D-049).
-	 */
-	sort_order: number,
-	/**
-	 *  The project's own scheme, copied from `default.scheme`
-	 *  (PRJ-012/DEF-005: later default changes never reach it).
-	 */
-	scheme: string,
-	/**
-	 *  The project's own target file, copied from
-	 *  `default.base_name`.
-	 */
-	base_name: string,
-	/**
-	 *  The `AGENTS.local.md` hint flag, copied from
-	 *  `default.extra_local`.
-	 */
-	extra_local_enabled: boolean,
-	/**
-	 *  The `AGENTS.local.md` hint position, copied from
-	 *  `default.extra_local`.
-	 */
-	extra_local_position: string,
-	/**
-	 *  The `AGENTS.project.md` hint flag, copied from
-	 *  `default.extra_project`.
-	 */
-	extra_project_enabled: boolean,
-	/**
-	 *  The `AGENTS.project.md` hint position, copied from
-	 *  `default.extra_project`.
-	 */
-	extra_project_position: string,
 	/**
 	 *  The §6.9 write-access warning — "Write access is checked when
 	 *  adding (warning)": the project IS added; this carries the
@@ -1896,85 +1827,17 @@ export type AddedProject_Deserialize = {
 	 *  before any write (§6.9, error there).
 	 */
 	write_access_warning?: string | null,
-};
+} & ProjectDto_Deserialize;
 
 /**
- *  The created project on the `"added"` arm of [`ProjectAddResult`]:
- *  the column fields `projects_list` serves plus the write settings
- *  the row copied from `default.*` (PRJ-012) — the "Project settings"
- *  modal (S1) opens on exactly these facts, and the path is included
- *  because PRJ-008 shows it read-only there. No store type crosses the
- *  boundary (the `ProjectColumnEntry` rule): the closed vocabularies
- *  travel in their stored spellings (`"A"`, `"AGENTS.md"`,
- *  `"manual"`). The same DTO is the `"added"` entry's payload of the
- *  scan commit (T-077, `scan.rs`) — one wire shape for one created row.
+ *  The created project on the `Added` arm of [`ProjectAddResult`]:
+ *  the row's [`ProjectDto`] (flattened) plus the one fact that is
+ *  not a row fact — the §6.9 write-access warning. The "Project
+ *  settings" modal (S1) opens on exactly these facts. The same
+ *  payload is the `Added` entry's payload of the scan commit
+ *  (T-077, `scan.rs`) — one wire shape for one created row.
  */
 export type AddedProject_Serialize = {
-	/**
-	 *  The row id — the identity every later project command
-	 *  (`project_update`, `project_archive`, …) addresses.
-	 */
-	id: string,
-	/**
-	 *  The canonical repository root (DB-030), the verbatim
-	 *  canonicalize output stored in `projects.path`.
-	 */
-	path: string,
-	/**
-	 *  The display name derived from the root's folder name (§6.9:
-	 *  1–100 after trimming; the modal lets the user edit it,
-	 *  PRJ-008).
-	 */
-	name: string,
-	/**
-	 *  The color-badge label, DB-042's derivation of the name (first
-	 *  up to 6 characters, upper case).
-	 */
-	label: string,
-	/**  The palette member picked by D-29 (stored spelling). */
-	color: string,
-	/**
-	 *  How the project was registered (§6.2): `"manual"` from
-	 *  `project_add_manual`, `"scan"` from `scan_commit`.
-	 */
-	added_via: string,
-	/**
-	 *  The appended position (DB-005: `MAX(sort_order) + 1` over the
-	 *  whole table, the repository's own append), saturated at
-	 *  `u32::MAX` — specta forbids 64-bit integers on the TS wire
-	 *  (the `ActivityEntry.id` decision, D-049).
-	 */
-	sort_order: number,
-	/**
-	 *  The project's own scheme, copied from `default.scheme`
-	 *  (PRJ-012/DEF-005: later default changes never reach it).
-	 */
-	scheme: string,
-	/**
-	 *  The project's own target file, copied from
-	 *  `default.base_name`.
-	 */
-	base_name: string,
-	/**
-	 *  The `AGENTS.local.md` hint flag, copied from
-	 *  `default.extra_local`.
-	 */
-	extra_local_enabled: boolean,
-	/**
-	 *  The `AGENTS.local.md` hint position, copied from
-	 *  `default.extra_local`.
-	 */
-	extra_local_position: string,
-	/**
-	 *  The `AGENTS.project.md` hint flag, copied from
-	 *  `default.extra_project`.
-	 */
-	extra_project_enabled: boolean,
-	/**
-	 *  The `AGENTS.project.md` hint position, copied from
-	 *  `default.extra_project`.
-	 */
-	extra_project_position: string,
 	/**
 	 *  The §6.9 write-access warning — "Write access is checked when
 	 *  adding (warning)": the project IS added; this carries the
@@ -1985,7 +1848,7 @@ export type AddedProject_Serialize = {
 	 *  before any write (§6.9, error there).
 	 */
 	write_access_warning: string | null,
-};
+} & ProjectDto_Serialize;
 
 /**
  *  The error every Tauri command returns in its `Result` (spec §7.10).
@@ -2869,24 +2732,6 @@ export type ExclusionEntry = {
 };
 
 /**
- *  The already-registered project of the two duplicate arms (PRJ-001,
- *  DB-015): what the message names, and the id the archived arm's
- *  restore offer (`project_restore`, T-109) calls back with. The scan
- *  commit's `"already_added"`/`"archived"` entries carry the same
- *  view (T-077).
- */
-export type ExistingProject = {
-	/**  The existing row's id. */
-	id: string,
-	/**  Its display name (the duplicate message names the project). */
-	name: string,
-	/**  Its registered canonical path. */
-	path: string,
-	/**  `active` or `archived` — which duplicate arm this is. */
-	state: string,
-};
-
-/**
  *  One extra-file option of the `project_update` patch (§7.5 scheme A,
  *  D-01): the include flag and where the "read this file" line goes,
  *  in the §6.5 JSON object shape `{"enabled": …, "position": …}` the
@@ -3455,95 +3300,128 @@ export type PreviewSource =
 "build_preview";
 
 /**
- *  The `project_add_manual` response: a typed outcome string plus the
- *  one payload arm that outcome carries — a struct with a
- *  discriminant (not a tagged enum) in the `ActivityEntry` house
- *  shape: closed vocabularies travel as strings, every field is a
- *  wire primitive, and the arms are `Option` fields the UI switches on
- *  with its outcome string (the `markdown_preview` DTO precedent for
- *  "one response, several meanings").
+ *  The `project_add_manual` response (T-632, D-627 reading B): an
+ *  internally tagged outcome enum in the [`SyncRunOutcome`] house
+ *  shape — the tag is `outcome`, the variants' spellings are
+ *  camelCase (`added`, `repoRootOffered`, `duplicateActive`,
+ *  `archivedDuplicate`), and each variant carries exactly the
+ *  payload its outcome means, so the impossible combinations the
+ *  old string-plus-`Option`s shape allowed (an `added` answer
+ *  naming an existing project, a null payload arm) cannot be
+ *  represented. Only failures are `Err` — the three non-add
+ *  outcomes are typed answers about the user's folder, not errors
+ *  of the operation (§10 has no code for "already there"; the
+ *  D-096 refusal-not-500 rule).
  */
 export type ProjectAddResult = ProjectAddResult_Serialize | ProjectAddResult_Deserialize;
 
 /**
- *  The `project_add_manual` response: a typed outcome string plus the
- *  one payload arm that outcome carries — a struct with a
- *  discriminant (not a tagged enum) in the `ActivityEntry` house
- *  shape: closed vocabularies travel as strings, every field is a
- *  wire primitive, and the arms are `Option` fields the UI switches on
- *  with its outcome string (the `markdown_preview` DTO precedent for
- *  "one response, several meanings").
+ *  The `project_add_manual` response (T-632, D-627 reading B): an
+ *  internally tagged outcome enum in the [`SyncRunOutcome`] house
+ *  shape — the tag is `outcome`, the variants' spellings are
+ *  camelCase (`added`, `repoRootOffered`, `duplicateActive`,
+ *  `archivedDuplicate`), and each variant carries exactly the
+ *  payload its outcome means, so the impossible combinations the
+ *  old string-plus-`Option`s shape allowed (an `added` answer
+ *  naming an existing project, a null payload arm) cannot be
+ *  represented. Only failures are `Err` — the three non-add
+ *  outcomes are typed answers about the user's folder, not errors
+ *  of the operation (§10 has no code for "already there"; the
+ *  D-096 refusal-not-500 rule).
  */
-export type ProjectAddResult_Deserialize = {
-	/**
-	 *  What the flow answered, one of `"added"`, `"repo_root_offered"`,
-	 *  `"duplicate_active"`, `"archived_duplicate"` (PRJ-001/003/004,
-	 *  DB-015): only failures are `Err` — the three non-add outcomes
-	 *  are typed answers about the user's folder, not errors of the
-	 *  operation (§10 has no code for "already there"; the D-096
-	 *  refusal-not-500 rule).
-	 */
-	outcome: string,
-	/**  The created row — the `"added"` arm only. */
-	project?: AddedProject_Deserialize | null,
-	/**
-	 *  The repository root the app offers instead of the picked
-	 *  subfolder (PRJ-003/D-08), the `"repo_root_offered"` arm only.
-	 *  The confirm call re-sends the SAME picked path with
-	 *  `accept_repo_root: true`; the root is re-derived inside the
-	 *  command, so SEC-003's letter (the picked folder is what the
-	 *  dialog chose) is never widened by an app-derived path
-	 *  (D-100's recorded rule).
-	 */
-	offered_root?: string | null,
-	/**
-	 *  The already-registered project the answer is about — the
-	 *  `"duplicate_active"` and `"archived_duplicate"` arms (the
-	 *  latter is the restore offer: the id is what the future
-	 *  `project_restore` command takes, PRJ-013…018).
-	 */
-	existing?: ExistingProject | null,
-};
+export type ProjectAddResult_Deserialize = 
+/**
+ *  The folder was registered (PRJ-001): the created row with
+ *  its §6.9 write-access warning (if any).
+ */
+{ outcome: "added"; 
+/**
+ *  The created project — the row the "Project settings"
+ *  modal opens on (S1).
+ */
+project: AddedProject_Deserialize } | 
+/**
+ *  The app offers the repository root instead of the picked
+ *  subfolder (PRJ-003): nothing was written. The confirm call
+ *  re-sends the SAME picked path with `accept_repo_root:
+ *  true`; the root is re-derived inside the command, so
+ *  SEC-003's letter (the picked folder is what the dialog
+ *  chose) is never widened by an app-derived path (D-100's
+ *  recorded rule).
+ */
+{ outcome: "repoRootOffered"; 
+/**  The repository root offered instead of the pick. */
+offered_root: string } | 
+/**
+ *  The repository's key already belongs to an active project
+ *  (PRJ-001, DB-015): the "message is shown" case. Nothing was
+ *  written.
+ */
+{ outcome: "duplicateActive"; 
+/**  The already-registered project the message names. */
+existing: ProjectDto_Deserialize } | 
+/**
+ *  The repository's key belongs to an archived project
+ *  (DB-015): the restore offer — `existing.id` is what
+ *  `project_restore` takes (PRJ-013…018). Nothing was written.
+ */
+{ outcome: "archivedDuplicate"; 
+/**  The archived project the offer is about. */
+existing: ProjectDto_Deserialize };
 
 /**
- *  The `project_add_manual` response: a typed outcome string plus the
- *  one payload arm that outcome carries — a struct with a
- *  discriminant (not a tagged enum) in the `ActivityEntry` house
- *  shape: closed vocabularies travel as strings, every field is a
- *  wire primitive, and the arms are `Option` fields the UI switches on
- *  with its outcome string (the `markdown_preview` DTO precedent for
- *  "one response, several meanings").
+ *  The `project_add_manual` response (T-632, D-627 reading B): an
+ *  internally tagged outcome enum in the [`SyncRunOutcome`] house
+ *  shape — the tag is `outcome`, the variants' spellings are
+ *  camelCase (`added`, `repoRootOffered`, `duplicateActive`,
+ *  `archivedDuplicate`), and each variant carries exactly the
+ *  payload its outcome means, so the impossible combinations the
+ *  old string-plus-`Option`s shape allowed (an `added` answer
+ *  naming an existing project, a null payload arm) cannot be
+ *  represented. Only failures are `Err` — the three non-add
+ *  outcomes are typed answers about the user's folder, not errors
+ *  of the operation (§10 has no code for "already there"; the
+ *  D-096 refusal-not-500 rule).
  */
-export type ProjectAddResult_Serialize = {
-	/**
-	 *  What the flow answered, one of `"added"`, `"repo_root_offered"`,
-	 *  `"duplicate_active"`, `"archived_duplicate"` (PRJ-001/003/004,
-	 *  DB-015): only failures are `Err` — the three non-add outcomes
-	 *  are typed answers about the user's folder, not errors of the
-	 *  operation (§10 has no code for "already there"; the D-096
-	 *  refusal-not-500 rule).
-	 */
-	outcome: string,
-	/**  The created row — the `"added"` arm only. */
-	project: AddedProject_Serialize | null,
-	/**
-	 *  The repository root the app offers instead of the picked
-	 *  subfolder (PRJ-003/D-08), the `"repo_root_offered"` arm only.
-	 *  The confirm call re-sends the SAME picked path with
-	 *  `accept_repo_root: true`; the root is re-derived inside the
-	 *  command, so SEC-003's letter (the picked folder is what the
-	 *  dialog chose) is never widened by an app-derived path
-	 *  (D-100's recorded rule).
-	 */
-	offered_root: string | null,
-	/**
-	 *  The already-registered project the answer is about — the
-	 *  `"duplicate_active"` and `"archived_duplicate"` arms (the
-	 *  latter is the restore offer: the id is what the future
-	 *  `project_restore` command takes, PRJ-013…018).
-	 */
-	existing: ExistingProject | null,
-};
+export type ProjectAddResult_Serialize = 
+/**
+ *  The folder was registered (PRJ-001): the created row with
+ *  its §6.9 write-access warning (if any).
+ */
+{ outcome: "added"; 
+/**
+ *  The created project — the row the "Project settings"
+ *  modal opens on (S1).
+ */
+project: AddedProject_Serialize } | 
+/**
+ *  The app offers the repository root instead of the picked
+ *  subfolder (PRJ-003): nothing was written. The confirm call
+ *  re-sends the SAME picked path with `accept_repo_root:
+ *  true`; the root is re-derived inside the command, so
+ *  SEC-003's letter (the picked folder is what the dialog
+ *  chose) is never widened by an app-derived path (D-100's
+ *  recorded rule).
+ */
+{ outcome: "repoRootOffered"; 
+/**  The repository root offered instead of the pick. */
+offered_root: string } | 
+/**
+ *  The repository's key already belongs to an active project
+ *  (PRJ-001, DB-015): the "message is shown" case. Nothing was
+ *  written.
+ */
+{ outcome: "duplicateActive"; 
+/**  The already-registered project the message names. */
+existing: ProjectDto_Serialize } | 
+/**
+ *  The repository's key belongs to an archived project
+ *  (DB-015): the restore offer — `existing.id` is what
+ *  `project_restore` takes (PRJ-013…018). Nothing was written.
+ */
+{ outcome: "archivedDuplicate"; 
+/**  The archived project the offer is about. */
+existing: ProjectDto_Serialize };
 
 /**
  *  One entry of the `state://project-availability` diff (§7.10): the
@@ -3668,46 +3546,25 @@ export type ProjectAvailabilityEvent_Serialize = {
 
 /**
  *  One project column entry on the `projects_list` wire (§7.4 MAIN-028,
- *  §7.1): the facts the matrix column renders plus the identity the
- *  column's actions (archive, reorder, "Locate…") call back with, and
- *  the state the "Archived projects" screen filters on. The DB types
- *  never cross the boundary (the `ActivityEntry` rule): every field is
- *  a wire primitive, with the closed vocabularies in their stored
- *  spellings the way the settings/action-log DTOs carry them.
+ *  §7.1): the row's [`ProjectDto`] (flattened — the identity the
+ *  column's actions (archive, reorder, "Locate…") call back with
+ *  and the state the "Archived projects" screen filters on) plus
+ *  the per-read verdicts this command alone computes. T-632
+ *  (D-627 reading A): the DTO's fields ride at the top level;
+ *  the verdicts below are NOT row facts and stay per-command.
  */
 export type ProjectColumnEntry = ProjectColumnEntry_Serialize | ProjectColumnEntry_Deserialize;
 
 /**
  *  One project column entry on the `projects_list` wire (§7.4 MAIN-028,
- *  §7.1): the facts the matrix column renders plus the identity the
- *  column's actions (archive, reorder, "Locate…") call back with, and
- *  the state the "Archived projects" screen filters on. The DB types
- *  never cross the boundary (the `ActivityEntry` rule): every field is
- *  a wire primitive, with the closed vocabularies in their stored
- *  spellings the way the settings/action-log DTOs carry them.
+ *  §7.1): the row's [`ProjectDto`] (flattened — the identity the
+ *  column's actions (archive, reorder, "Locate…") call back with
+ *  and the state the "Archived projects" screen filters on) plus
+ *  the per-read verdicts this command alone computes. T-632
+ *  (D-627 reading A): the DTO's fields ride at the top level;
+ *  the verdicts below are NOT row facts and stay per-command.
  */
 export type ProjectColumnEntry_Deserialize = {
-	/**
-	 *  The row id (UUIDv7 TEXT, DB-002) — the identity every later
-	 *  project command (`project_archive`, `projects_reorder`, …)
-	 *  addresses.
-	 */
-	id: string,
-	/**
-	 *  The display name (§6.9) — DB-041/NFR-020: the label is always
-	 *  shown and the name travels with it for the column's tooltip.
-	 */
-	name: string,
-	/**  The color-badge label, 1–6 visible characters (DB-042). */
-	label: string,
-	/**  The palette color (DB-040) as its stored member string. */
-	color: string,
-	/**
-	 *  `active` or `archived` (§6.2 CHECK vocabulary): the default
-	 *  response carries actives only, so this is `"active"` there;
-	 *  an `include_archived` read uses it to tell the screens apart.
-	 */
-	state: string,
 	/**
 	 *  Whether the project folder passed the D-084 availability
 	 *  check at this read (D-09/MAIN-028: the column's icon-and-text
@@ -3759,44 +3616,18 @@ export type ProjectColumnEntry_Deserialize = {
 	 *  D-137's P2-4 loop ruling).
 	 */
 	unwatched_reason?: string | null,
-	/**
-	 *  The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
-	 *  shape; `None` until the first sync writes it.
-	 */
-	last_synced_at?: string | null,
-};
+} & ProjectDto_Deserialize;
 
 /**
  *  One project column entry on the `projects_list` wire (§7.4 MAIN-028,
- *  §7.1): the facts the matrix column renders plus the identity the
- *  column's actions (archive, reorder, "Locate…") call back with, and
- *  the state the "Archived projects" screen filters on. The DB types
- *  never cross the boundary (the `ActivityEntry` rule): every field is
- *  a wire primitive, with the closed vocabularies in their stored
- *  spellings the way the settings/action-log DTOs carry them.
+ *  §7.1): the row's [`ProjectDto`] (flattened — the identity the
+ *  column's actions (archive, reorder, "Locate…") call back with
+ *  and the state the "Archived projects" screen filters on) plus
+ *  the per-read verdicts this command alone computes. T-632
+ *  (D-627 reading A): the DTO's fields ride at the top level;
+ *  the verdicts below are NOT row facts and stay per-command.
  */
 export type ProjectColumnEntry_Serialize = {
-	/**
-	 *  The row id (UUIDv7 TEXT, DB-002) — the identity every later
-	 *  project command (`project_archive`, `projects_reorder`, …)
-	 *  addresses.
-	 */
-	id: string,
-	/**
-	 *  The display name (§6.9) — DB-041/NFR-020: the label is always
-	 *  shown and the name travels with it for the column's tooltip.
-	 */
-	name: string,
-	/**  The color-badge label, 1–6 visible characters (DB-042). */
-	label: string,
-	/**  The palette color (DB-040) as its stored member string. */
-	color: string,
-	/**
-	 *  `active` or `archived` (§6.2 CHECK vocabulary): the default
-	 *  response carries actives only, so this is `"active"` there;
-	 *  an `include_archived` read uses it to tell the screens apart.
-	 */
-	state: string,
 	/**
 	 *  Whether the project folder passed the D-084 availability
 	 *  check at this read (D-09/MAIN-028: the column's icon-and-text
@@ -3848,12 +3679,7 @@ export type ProjectColumnEntry_Serialize = {
 	 *  D-137's P2-4 loop ruling).
 	 */
 	unwatched_reason: string | null,
-	/**
-	 *  The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
-	 *  shape; `None` until the first sync writes it.
-	 */
-	last_synced_at: string | null,
-};
+} & ProjectDto_Serialize;
 
 /**
  *  One entry of the `state://dirty` diff (§7.10): the project a
@@ -3873,6 +3699,230 @@ export type ProjectDirtyChange = {
 	 *  (DB-021) — the dot icon MAIN-028 marks the column with.
 	 */
 	dirty: boolean,
+};
+
+/**
+ *  The one project DTO (T-632, D-627): a stored `projects` row's
+ *  wire fields, spelled exactly once — the identity every later
+ *  project command addresses, the §6.9 editable fields, the
+ *  read-only `path`/`added_via` facts, the PRJ-012 write
+ *  configuration in the nested [`ProjectExtraFile`] shape, and the
+ *  row's stamps. Every project read serves this DTO (flattened
+ *  where a command adds its own non-row facts — the
+ *  `projects_list` verdicts, the add flows'
+ *  `write_access_warning`); the DB types never cross the boundary
+ *  (the `ActivityEntry` rule): every field is a wire primitive,
+ *  with the closed vocabularies in their stored spellings.
+ *  `path_key` and `last_synced_hash` stay internal — no DTO ever
+ *  carried them. The field set is the union of the four shapes
+ *  this DTO replaced (`ProjectColumnEntry`, `ProjectGetResult`,
+ *  `AddedProject`, `ExistingProject` — all deleted, D-627
+ *  reading A); the write twin's patch vocabulary matches
+ *  member-for-member, so the settings modal's prefill feeds its
+ *  patch without a conversion.
+ */
+export type ProjectDto = ProjectDto_Serialize | ProjectDto_Deserialize;
+
+/**
+ *  The one project DTO (T-632, D-627): a stored `projects` row's
+ *  wire fields, spelled exactly once — the identity every later
+ *  project command addresses, the §6.9 editable fields, the
+ *  read-only `path`/`added_via` facts, the PRJ-012 write
+ *  configuration in the nested [`ProjectExtraFile`] shape, and the
+ *  row's stamps. Every project read serves this DTO (flattened
+ *  where a command adds its own non-row facts — the
+ *  `projects_list` verdicts, the add flows'
+ *  `write_access_warning`); the DB types never cross the boundary
+ *  (the `ActivityEntry` rule): every field is a wire primitive,
+ *  with the closed vocabularies in their stored spellings.
+ *  `path_key` and `last_synced_hash` stay internal — no DTO ever
+ *  carried them. The field set is the union of the four shapes
+ *  this DTO replaced (`ProjectColumnEntry`, `ProjectGetResult`,
+ *  `AddedProject`, `ExistingProject` — all deleted, D-627
+ *  reading A); the write twin's patch vocabulary matches
+ *  member-for-member, so the settings modal's prefill feeds its
+ *  patch without a conversion.
+ */
+export type ProjectDto_Deserialize = {
+	/**
+	 *  The row id (UUIDv7 TEXT, DB-002) — the identity every later
+	 *  project command (`project_archive`, `projects_reorder`, …)
+	 *  addresses.
+	 */
+	id: string,
+	/**
+	 *  The display name (§6.9, 1–100 after trimming) — DB-041/NFR-020:
+	 *  the label is always shown and the name travels with it for
+	 *  the column's tooltip.
+	 */
+	name: string,
+	/**  The color-badge label, 1–6 visible characters (DB-042). */
+	label: string,
+	/**  The palette color (DB-040) as its stored member string. */
+	color: string,
+	/**
+	 *  The free-text description (§6.9, ≤1000 characters) — the
+	 *  modal's textarea prefill (`project_get`); created rows carry
+	 *  the empty constant.
+	 */
+	description: string,
+	/**
+	 *  The canonical repository root (DB-030) — PRJ-008's read-only
+	 *  fact ("the path cannot be changed": the write side has no
+	 *  surface for it, the read serves it for display).
+	 */
+	path: string,
+	/**
+	 *  How the project was registered (§6.2): `"manual"` or `"scan"`
+	 *  — PRJ-008's other read-only fact, in its stored spelling.
+	 */
+	added_via: string,
+	/**  The project's own scheme (PRJ-012) — `"A"`, `"B"` or `"C"`. */
+	scheme: string,
+	/**
+	 *  The project's own target file (PRJ-012) — `"AGENTS.md"` or
+	 *  `"CLAUDE.md"`.
+	 */
+	base_name: string,
+	/**
+	 *  The `AGENTS.local.md` hint option (PRJ-012), the write side's
+	 *  object shape.
+	 */
+	extra_local: ProjectExtraFile,
+	/**
+	 *  The `AGENTS.project.md` hint option (PRJ-012), the write
+	 *  side's object shape.
+	 */
+	extra_project: ProjectExtraFile,
+	/**
+	 *  `active` or `archived` (§6.2 CHECK vocabulary) — answered AS
+	 *  STORED (D-293 reading 1, the D-198 analogy): an archived row
+	 *  is served with its stored fields and this flag telling which.
+	 *  The default `projects_list` response carries actives only,
+	 *  so this is `"active"` there; an `include_archived` read uses
+	 *  it to tell the screens apart.
+	 */
+	state: string,
+	/**
+	 *  When the row was archived (§6.4, the `archived_at` column),
+	 *  DB-002 UTC shape; `None` while active — the stored invariant
+	 *  served as-is (D-446: the archived-projects window's stamp
+	 *  fact).
+	 */
+	archived_at?: string | null,
+	/**
+	 *  The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
+	 *  shape; `None` until the first sync writes it.
+	 */
+	last_synced_at?: string | null,
+	/**
+	 *  The appended position (DB-005: `MAX(sort_order) + 1` over the
+	 *  whole table, the repository's own append), saturated at
+	 *  `u32::MAX` — specta forbids 64-bit integers on the TS wire
+	 *  (the `ActivityEntry.id` decision, D-049).
+	 */
+	sort_order: number,
+};
+
+/**
+ *  The one project DTO (T-632, D-627): a stored `projects` row's
+ *  wire fields, spelled exactly once — the identity every later
+ *  project command addresses, the §6.9 editable fields, the
+ *  read-only `path`/`added_via` facts, the PRJ-012 write
+ *  configuration in the nested [`ProjectExtraFile`] shape, and the
+ *  row's stamps. Every project read serves this DTO (flattened
+ *  where a command adds its own non-row facts — the
+ *  `projects_list` verdicts, the add flows'
+ *  `write_access_warning`); the DB types never cross the boundary
+ *  (the `ActivityEntry` rule): every field is a wire primitive,
+ *  with the closed vocabularies in their stored spellings.
+ *  `path_key` and `last_synced_hash` stay internal — no DTO ever
+ *  carried them. The field set is the union of the four shapes
+ *  this DTO replaced (`ProjectColumnEntry`, `ProjectGetResult`,
+ *  `AddedProject`, `ExistingProject` — all deleted, D-627
+ *  reading A); the write twin's patch vocabulary matches
+ *  member-for-member, so the settings modal's prefill feeds its
+ *  patch without a conversion.
+ */
+export type ProjectDto_Serialize = {
+	/**
+	 *  The row id (UUIDv7 TEXT, DB-002) — the identity every later
+	 *  project command (`project_archive`, `projects_reorder`, …)
+	 *  addresses.
+	 */
+	id: string,
+	/**
+	 *  The display name (§6.9, 1–100 after trimming) — DB-041/NFR-020:
+	 *  the label is always shown and the name travels with it for
+	 *  the column's tooltip.
+	 */
+	name: string,
+	/**  The color-badge label, 1–6 visible characters (DB-042). */
+	label: string,
+	/**  The palette color (DB-040) as its stored member string. */
+	color: string,
+	/**
+	 *  The free-text description (§6.9, ≤1000 characters) — the
+	 *  modal's textarea prefill (`project_get`); created rows carry
+	 *  the empty constant.
+	 */
+	description: string,
+	/**
+	 *  The canonical repository root (DB-030) — PRJ-008's read-only
+	 *  fact ("the path cannot be changed": the write side has no
+	 *  surface for it, the read serves it for display).
+	 */
+	path: string,
+	/**
+	 *  How the project was registered (§6.2): `"manual"` or `"scan"`
+	 *  — PRJ-008's other read-only fact, in its stored spelling.
+	 */
+	added_via: string,
+	/**  The project's own scheme (PRJ-012) — `"A"`, `"B"` or `"C"`. */
+	scheme: string,
+	/**
+	 *  The project's own target file (PRJ-012) — `"AGENTS.md"` or
+	 *  `"CLAUDE.md"`.
+	 */
+	base_name: string,
+	/**
+	 *  The `AGENTS.local.md` hint option (PRJ-012), the write side's
+	 *  object shape.
+	 */
+	extra_local: ProjectExtraFile,
+	/**
+	 *  The `AGENTS.project.md` hint option (PRJ-012), the write
+	 *  side's object shape.
+	 */
+	extra_project: ProjectExtraFile,
+	/**
+	 *  `active` or `archived` (§6.2 CHECK vocabulary) — answered AS
+	 *  STORED (D-293 reading 1, the D-198 analogy): an archived row
+	 *  is served with its stored fields and this flag telling which.
+	 *  The default `projects_list` response carries actives only,
+	 *  so this is `"active"` there; an `include_archived` read uses
+	 *  it to tell the screens apart.
+	 */
+	state: string,
+	/**
+	 *  When the row was archived (§6.4, the `archived_at` column),
+	 *  DB-002 UTC shape; `None` while active — the stored invariant
+	 *  served as-is (D-446: the archived-projects window's stamp
+	 *  fact).
+	 */
+	archived_at: string | null,
+	/**
+	 *  The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
+	 *  shape; `None` until the first sync writes it.
+	 */
+	last_synced_at: string | null,
+	/**
+	 *  The appended position (DB-005: `MAX(sort_order) + 1` over the
+	 *  whole table, the repository's own append), saturated at
+	 *  `u32::MAX` — specta forbids 64-bit integers on the TS wire
+	 *  (the `ActivityEntry.id` decision, D-049).
+	 */
+	sort_order: number,
 };
 
 /**
@@ -3911,209 +3961,6 @@ export type ProjectFileChange = {
 	external_changed: boolean,
 	/**  SYS-009: the target file is gone after a recorded sync. */
 	file_deleted: boolean,
-};
-
-/**
- *  The `project_get` answer (§7.10, the readings D-293): the stored
- *  row's PRJ-008 prefill set — the §6.9 editable fields, the
- *  read-only `path`/`added_via` facts, the PRJ-012 write
- *  configuration in the [`crate::project_update::ExtraFilePatch`]
- *  member shape, and the PRJ-008 stamp — plus `state`, the stored
- *  row's own teller (the D-198 answer shape, not a rendered
- *  control). Exactly the fields the settings modal shows and nothing
- *  else: no `sort_order` (the matrix's fact, `projects_list` serves
- *  it), no `last_synced_hash` (the sync's internal state), no
- *  timestamps the modal does not render — ONE documented exception
- *  (D-446): `archived_at`, the archived-projects window's own stamp
- *  fact, rides this read the T-463 way (the read serves the ask that
- *  needs it; the window's per-row fan-out already runs here). The
- *  write twin's field set and the answer's are one vocabulary:
- *  prefill → patch without a conversion.
- */
-export type ProjectGetResult = ProjectGetResult_Serialize | ProjectGetResult_Deserialize;
-
-/**
- *  The `project_get` answer (§7.10, the readings D-293): the stored
- *  row's PRJ-008 prefill set — the §6.9 editable fields, the
- *  read-only `path`/`added_via` facts, the PRJ-012 write
- *  configuration in the [`crate::project_update::ExtraFilePatch`]
- *  member shape, and the PRJ-008 stamp — plus `state`, the stored
- *  row's own teller (the D-198 answer shape, not a rendered
- *  control). Exactly the fields the settings modal shows and nothing
- *  else: no `sort_order` (the matrix's fact, `projects_list` serves
- *  it), no `last_synced_hash` (the sync's internal state), no
- *  timestamps the modal does not render — ONE documented exception
- *  (D-446): `archived_at`, the archived-projects window's own stamp
- *  fact, rides this read the T-463 way (the read serves the ask that
- *  needs it; the window's per-row fan-out already runs here). The
- *  write twin's field set and the answer's are one vocabulary:
- *  prefill → patch without a conversion.
- */
-export type ProjectGetResult_Deserialize = {
-	/**
-	 *  The row id (UUIDv7 TEXT, DB-002) — the id the caller sent and
-	 *  the identity [`crate::project_update`] patches through.
-	 */
-	id: string,
-	/**  The display name (§6.9, 1–100 after trimming). */
-	name: string,
-	/**  The color-badge label, 1–6 visible characters (DB-042). */
-	label: string,
-	/**  The palette color (DB-040) as its stored member string. */
-	color: string,
-	/**
-	 *  The free-text description (§6.9, ≤1000 characters) — the one
-	 *  §6.9 field no other project read serves (`projects_list`'s
-	 *  column entry carries none; the modal's textarea prefills from
-	 *  this).
-	 */
-	description: string,
-	/**
-	 *  The canonical repository root (DB-030) — PRJ-008's read-only
-	 *  fact ("the path cannot be changed": the write side has no
-	 *  surface for it, the read serves it for display).
-	 */
-	path: string,
-	/**
-	 *  How the project was registered (§6.2): `"manual"` or `"scan"`
-	 *  — PRJ-008's other read-only fact, in its stored spelling.
-	 */
-	added_via: string,
-	/**  The project's own scheme (PRJ-012) — `"A"`, `"B"` or `"C"`. */
-	scheme: string,
-	/**
-	 *  The project's own target file (PRJ-012) — `"AGENTS.md"` or
-	 *  `"CLAUDE.md"`.
-	 */
-	base_name: string,
-	/**
-	 *  The `AGENTS.local.md` hint option (PRJ-012), the write side's
-	 *  object shape.
-	 */
-	extra_local: ProjectExtraFile,
-	/**
-	 *  The `AGENTS.project.md` hint option (PRJ-012), the write
-	 *  side's object shape.
-	 */
-	extra_project: ProjectExtraFile,
-	/**
-	 *  `active` or `archived` (§6.2 CHECK vocabulary) — answered AS
-	 *  STORED (D-293 reading 1, the D-198 analogy): an archived row
-	 *  is served with its stored fields and this flag telling which,
-	 *  so a stale modal re-reading a held id sees the truth instead
-	 *  of a refusal.
-	 */
-	state: string,
-	/**
-	 *  When the row was archived (§6.4, the `archived_at` column),
-	 *  DB-002 UTC shape; `None` while active — the stored invariant
-	 *  served as-is. The one field past the modal's set (D-446): the
-	 *  archived-projects window renders PRJ-013…018's
-	 *  "Archived <date>" stamp from it through its per-row facts
-	 *  fan-out; the settings modal ignores it (the write twin's patch
-	 *  never carried an archive stamp, and the prefill→patch seam
-	 *  stays member-for-member).
-	 */
-	archived_at?: string | null,
-	/**
-	 *  The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
-	 *  shape; `None` until the first sync writes it — the
-	 *  [`ProjectColumnEntry::last_synced_at`] form (the card's "take
-	 *  the same": one stamp shape on both project reads).
-	 */
-	last_synced_at?: string | null,
-};
-
-/**
- *  The `project_get` answer (§7.10, the readings D-293): the stored
- *  row's PRJ-008 prefill set — the §6.9 editable fields, the
- *  read-only `path`/`added_via` facts, the PRJ-012 write
- *  configuration in the [`crate::project_update::ExtraFilePatch`]
- *  member shape, and the PRJ-008 stamp — plus `state`, the stored
- *  row's own teller (the D-198 answer shape, not a rendered
- *  control). Exactly the fields the settings modal shows and nothing
- *  else: no `sort_order` (the matrix's fact, `projects_list` serves
- *  it), no `last_synced_hash` (the sync's internal state), no
- *  timestamps the modal does not render — ONE documented exception
- *  (D-446): `archived_at`, the archived-projects window's own stamp
- *  fact, rides this read the T-463 way (the read serves the ask that
- *  needs it; the window's per-row fan-out already runs here). The
- *  write twin's field set and the answer's are one vocabulary:
- *  prefill → patch without a conversion.
- */
-export type ProjectGetResult_Serialize = {
-	/**
-	 *  The row id (UUIDv7 TEXT, DB-002) — the id the caller sent and
-	 *  the identity [`crate::project_update`] patches through.
-	 */
-	id: string,
-	/**  The display name (§6.9, 1–100 after trimming). */
-	name: string,
-	/**  The color-badge label, 1–6 visible characters (DB-042). */
-	label: string,
-	/**  The palette color (DB-040) as its stored member string. */
-	color: string,
-	/**
-	 *  The free-text description (§6.9, ≤1000 characters) — the one
-	 *  §6.9 field no other project read serves (`projects_list`'s
-	 *  column entry carries none; the modal's textarea prefills from
-	 *  this).
-	 */
-	description: string,
-	/**
-	 *  The canonical repository root (DB-030) — PRJ-008's read-only
-	 *  fact ("the path cannot be changed": the write side has no
-	 *  surface for it, the read serves it for display).
-	 */
-	path: string,
-	/**
-	 *  How the project was registered (§6.2): `"manual"` or `"scan"`
-	 *  — PRJ-008's other read-only fact, in its stored spelling.
-	 */
-	added_via: string,
-	/**  The project's own scheme (PRJ-012) — `"A"`, `"B"` or `"C"`. */
-	scheme: string,
-	/**
-	 *  The project's own target file (PRJ-012) — `"AGENTS.md"` or
-	 *  `"CLAUDE.md"`.
-	 */
-	base_name: string,
-	/**
-	 *  The `AGENTS.local.md` hint option (PRJ-012), the write side's
-	 *  object shape.
-	 */
-	extra_local: ProjectExtraFile,
-	/**
-	 *  The `AGENTS.project.md` hint option (PRJ-012), the write
-	 *  side's object shape.
-	 */
-	extra_project: ProjectExtraFile,
-	/**
-	 *  `active` or `archived` (§6.2 CHECK vocabulary) — answered AS
-	 *  STORED (D-293 reading 1, the D-198 analogy): an archived row
-	 *  is served with its stored fields and this flag telling which,
-	 *  so a stale modal re-reading a held id sees the truth instead
-	 *  of a refusal.
-	 */
-	state: string,
-	/**
-	 *  When the row was archived (§6.4, the `archived_at` column),
-	 *  DB-002 UTC shape; `None` while active — the stored invariant
-	 *  served as-is. The one field past the modal's set (D-446): the
-	 *  archived-projects window renders PRJ-013…018's
-	 *  "Archived <date>" stamp from it through its per-row facts
-	 *  fan-out; the settings modal ignores it (the write twin's patch
-	 *  never carried an archive stamp, and the prefill→patch seam
-	 *  stays member-for-member).
-	 */
-	archived_at: string | null,
-	/**
-	 *  The last successful sync's time (LOG-007/OUT-020), DB-002 UTC
-	 *  shape; `None` until the first sync writes it — the
-	 *  [`ProjectColumnEntry::last_synced_at`] form (the card's "take
-	 *  the same": one stamp shape on both project reads).
-	 */
-	last_synced_at: string | null,
 };
 
 /**
@@ -4457,76 +4304,96 @@ export type ScanClassWire =
 "excluded";
 
 /**
- *  One selected repository's verdict — the `ProjectAddResult`
- *  discriminant shape: a closed outcome string plus the one payload
- *  arm it carries (the house form for "one response, several
- *  meanings").
+ *  One selected repository's verdict (T-632, D-627 reading B): an
+ *  internally tagged outcome enum in the [`SyncRunOutcome`] house
+ *  shape (`scan.rs`'s own [`ScanRunOutcome`] included) — the tag
+ *  is `outcome`, the spellings are camelCase (`added`,
+ *  `alreadyAdded`, `archived`), and each variant carries the
+ *  repository's path plus exactly the payload its outcome means.
+ *  A commit over an excluded path lifts the exclusion and answers
+ *  `Added` (D-196), so no `Excluded` variant can occur.
  */
 export type ScanCommitEntry = ScanCommitEntry_Serialize | ScanCommitEntry_Deserialize;
 
 /**
- *  One selected repository's verdict — the `ProjectAddResult`
- *  discriminant shape: a closed outcome string plus the one payload
- *  arm it carries (the house form for "one response, several
- *  meanings").
+ *  One selected repository's verdict (T-632, D-627 reading B): an
+ *  internally tagged outcome enum in the [`SyncRunOutcome`] house
+ *  shape (`scan.rs`'s own [`ScanRunOutcome`] included) — the tag
+ *  is `outcome`, the spellings are camelCase (`added`,
+ *  `alreadyAdded`, `archived`), and each variant carries the
+ *  repository's path plus exactly the payload its outcome means.
+ *  A commit over an excluded path lifts the exclusion and answers
+ *  `Added` (D-196), so no `Excluded` variant can occur.
  */
-export type ScanCommitEntry_Deserialize = {
-	/**
-	 *  The repository's canonical path (DB-030) — for `"added"`, the
-	 *  stored `projects.path`.
-	 */
-	path: string,
-	/**
-	 *  What became of the repository, one of `"added"`,
-	 *  `"already_added"`, `"archived"` — a commit over an excluded
-	 *  path lifts the exclusion and answers `"added"` (D-196), so
-	 *  `"excluded"` can no longer occur.
-	 */
-	outcome: string,
-	/**
-	 *  The created row with its §6.9 write-access warning — the
-	 *  `"added"` outcome only.
-	 */
-	project?: AddedProject_Deserialize | null,
-	/**
-	 *  The project row that already holds the path (DB-015) — the
-	 *  `"already_added"` and `"archived"` outcomes; for the latter the
-	 *  id is what the restore offer calls back with (PRJ-013…018).
-	 */
-	existing?: ExistingProject | null,
-};
+export type ScanCommitEntry_Deserialize = 
+/**
+ *  The repository was registered: the created row with its
+ *  §6.9 write-access warning.
+ */
+{ outcome: "added"; 
+/**
+ *  The repository's canonical path (DB-030) — the stored
+ *  `projects.path`.
+ */
+path: string; 
+/**  The created project. */
+project: AddedProject_Deserialize } | 
+/**  The path already belongs to an active project (DB-015). */
+{ outcome: "alreadyAdded"; 
+/**  The repository's canonical path (DB-030). */
+path: string; 
+/**  The project row that already holds the path. */
+existing: ProjectDto_Deserialize } | 
+/**
+ *  The path belongs to an archived project (DB-015): the
+ *  restore offer — `existing.id` is what the offer calls back
+ *  with (PRJ-013…018).
+ */
+{ outcome: "archived"; 
+/**  The repository's canonical path (DB-030). */
+path: string; 
+/**  The archived project row that holds the path. */
+existing: ProjectDto_Deserialize };
 
 /**
- *  One selected repository's verdict — the `ProjectAddResult`
- *  discriminant shape: a closed outcome string plus the one payload
- *  arm it carries (the house form for "one response, several
- *  meanings").
+ *  One selected repository's verdict (T-632, D-627 reading B): an
+ *  internally tagged outcome enum in the [`SyncRunOutcome`] house
+ *  shape (`scan.rs`'s own [`ScanRunOutcome`] included) — the tag
+ *  is `outcome`, the spellings are camelCase (`added`,
+ *  `alreadyAdded`, `archived`), and each variant carries the
+ *  repository's path plus exactly the payload its outcome means.
+ *  A commit over an excluded path lifts the exclusion and answers
+ *  `Added` (D-196), so no `Excluded` variant can occur.
  */
-export type ScanCommitEntry_Serialize = {
-	/**
-	 *  The repository's canonical path (DB-030) — for `"added"`, the
-	 *  stored `projects.path`.
-	 */
-	path: string,
-	/**
-	 *  What became of the repository, one of `"added"`,
-	 *  `"already_added"`, `"archived"` — a commit over an excluded
-	 *  path lifts the exclusion and answers `"added"` (D-196), so
-	 *  `"excluded"` can no longer occur.
-	 */
-	outcome: string,
-	/**
-	 *  The created row with its §6.9 write-access warning — the
-	 *  `"added"` outcome only.
-	 */
-	project: AddedProject_Serialize | null,
-	/**
-	 *  The project row that already holds the path (DB-015) — the
-	 *  `"already_added"` and `"archived"` outcomes; for the latter the
-	 *  id is what the restore offer calls back with (PRJ-013…018).
-	 */
-	existing: ExistingProject | null,
-};
+export type ScanCommitEntry_Serialize = 
+/**
+ *  The repository was registered: the created row with its
+ *  §6.9 write-access warning.
+ */
+{ outcome: "added"; 
+/**
+ *  The repository's canonical path (DB-030) — the stored
+ *  `projects.path`.
+ */
+path: string; 
+/**  The created project. */
+project: AddedProject_Serialize } | 
+/**  The path already belongs to an active project (DB-015). */
+{ outcome: "alreadyAdded"; 
+/**  The repository's canonical path (DB-030). */
+path: string; 
+/**  The project row that already holds the path. */
+existing: ProjectDto_Serialize } | 
+/**
+ *  The path belongs to an archived project (DB-015): the
+ *  restore offer — `existing.id` is what the offer calls back
+ *  with (PRJ-013…018).
+ */
+{ outcome: "archived"; 
+/**  The repository's canonical path (DB-030). */
+path: string; 
+/**  The archived project row that holds the path. */
+existing: ProjectDto_Serialize };
 
 /**
  *  The `scan_commit` answer (§7.10, PRJ-002's "Add selected"; T-077,
@@ -5857,8 +5724,8 @@ export type VariantGetResult_Serialize = {
 /**
  *  One `instruction_variants` row on the wire (§6.2 columns the UI
  *  reaches): every variant command's answer — the row as it stands
- *  after the operation, in the `ExistingProject` house shape (the
- *  closed vocabularies in their stored spellings, the DB-002 UTC
+ *  after the operation, in the one-DTO house shape (the closed
+ *  vocabularies in their stored spellings, the DB-002 UTC
  *  timestamps as text).
  */
 export type VariantRecord = VariantRecord_Serialize | VariantRecord_Deserialize;
@@ -5866,8 +5733,8 @@ export type VariantRecord = VariantRecord_Serialize | VariantRecord_Deserialize;
 /**
  *  One `instruction_variants` row on the wire (§6.2 columns the UI
  *  reaches): every variant command's answer — the row as it stands
- *  after the operation, in the `ExistingProject` house shape (the
- *  closed vocabularies in their stored spellings, the DB-002 UTC
+ *  after the operation, in the one-DTO house shape (the closed
+ *  vocabularies in their stored spellings, the DB-002 UTC
  *  timestamps as text).
  */
 export type VariantRecord_Deserialize = {
@@ -5900,8 +5767,8 @@ export type VariantRecord_Deserialize = {
 /**
  *  One `instruction_variants` row on the wire (§6.2 columns the UI
  *  reaches): every variant command's answer — the row as it stands
- *  after the operation, in the `ExistingProject` house shape (the
- *  closed vocabularies in their stored spellings, the DB-002 UTC
+ *  after the operation, in the one-DTO house shape (the closed
+ *  vocabularies in their stored spellings, the DB-002 UTC
  *  timestamps as text).
  */
 export type VariantRecord_Serialize = {
