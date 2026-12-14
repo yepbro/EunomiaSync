@@ -323,11 +323,12 @@ pub(crate) async fn library_get_impl<R: Runtime>(
 /// The two stored-data invariants the assembly leans on answer the
 /// D-037 corrupt fallback (D-560): an assignment whose project is
 /// missing from the same snapshot's active list, and a stored heading
-/// level outside the core range. The first is unreachable through the
-/// API (the same-transaction INNER JOIN); the second is unreachable
-/// even past a constraint bypass (the store's row decoder mirrors the
-/// §6.2 CHECK matrix and refuses the cell first) — a damaged database
-/// refuses at the store decoder or here, and neither aborts the read.
+/// level outside its §6.2 matrix (a NULL or out-of-range cell). The
+/// first is unreachable through the API (the same-transaction INNER
+/// JOIN); the second is unreachable even past a constraint bypass (the
+/// store's row decoder mirrors the §6.2 CHECK matrix and refuses the
+/// cell first) — a damaged database refuses at the store decoder or
+/// here, and neither aborts the read.
 pub(crate) fn assemble_library_tree(read: LibraryRead) -> Result<Vec<LibraryTreeItem>, AppError> {
     // The active variants grouped per instruction — the read's own
     // order (`instruction_id, created_at, id`) already groups them,
@@ -407,19 +408,20 @@ pub(crate) fn assemble_library_tree(read: LibraryRead) -> Result<Vec<LibraryTree
     // row→core mapping (D-543) turns the rows into the domain values
     // the gaps module reads (instructions with an empty variant
     // vector — the walk reads headings only), and the reports'
-    // `to_index` addresses this very collection. The mapping's level
-    // refusal (a stored heading level outside the core range) is the
-    // SECOND belt: the store's row decoder already mirrors the §6.2
-    // CHECK matrix on the read and refuses the cell first, so this
-    // arm is unreachable through the API — and it answers the D-037
-    // corrupt fallback like every other stored-data arm in the module
-    // (D-560): a damaged database that bypassed both belts refuses,
-    // it does not abort the read. The one decode this pass performs
-    // is reused by the tree pass below through the zip.
+    // `to_index` addresses this very collection. The mapping's
+    // core-items refusal (a stored heading level outside its §6.2
+    // matrix — the NULL arm or the range arm) is the SECOND belt: the
+    // store's row decoder already mirrors the §6.2 CHECK matrix on the
+    // read and refuses the cell first, so this arm is unreachable
+    // through the API — and it answers the D-037 corrupt fallback like
+    // every other stored-data arm in the module (D-560): a damaged
+    // database that bypassed both belts refuses, it does not abort the
+    // read. The one decode this pass performs is reused by the tree
+    // pass below through the zip.
     let core_items = eunomia_store::library::core_items(&read.items).map_err(|_| {
         d037_fallback(
             "LibraryCorrupt",
-            "a stored heading level is outside the core range (6.2)",
+            "a stored heading level is outside its §6.2 matrix",
         )
     })?;
     // One gaps pass, one fact container (D-199): the map is keyed by
@@ -587,8 +589,8 @@ mod tests {
 
     /// One heading row with the given stored level — the fixture's
     /// poison rides the level cell (`Some(9)` is outside the §6.2
-    /// core range; `None` is the decoder-drift cell — the store's
-    /// `expect` belt answers it, never a valid heading row).
+    /// matrix's range; `None` is its NULL arm — the mapping's typed
+    /// refusal answers both, never a valid heading row).
     fn heading_item(level: Option<u8>) -> eunomia_store::library::LibraryItem {
         eunomia_store::library::LibraryItem {
             id: "item-heading".to_owned(),
@@ -631,23 +633,28 @@ mod tests {
     }
 
     #[test]
-    fn a_level_outside_the_core_range_maps_to_the_library_corrupt_fallback() {
-        // The level arm's seam oracle (D-560): the §6.2 CHECK matrix
-        // keeps the stored level inside 2..=6, so the arm answers only
-        // a database that bypassed the constraints — the typed refusal,
-        // never the aborting panic (the full-stack twin rides the
-        // `ignore_check_constraints` tamper seam in `library_tests.rs`).
-        let read = corrupt_arm_read(vec![heading_item(Some(9))], Vec::new());
+    fn a_level_outside_the_six_two_matrix_maps_to_the_library_corrupt_fallback() {
+        // The core-items arm's seam oracle (D-560, T-682): the §6.2
+        // CHECK matrix keeps a heading's stored level in 2..=6 and
+        // non-NULL, so the arm answers only a database that bypassed
+        // the constraints — the typed refusal, never the aborting panic
+        // (the full-stack twin rides the `ignore_check_constraints`
+        // tamper seam in `library_tests.rs`). Both classes of the one
+        // sentence are driven: the range arm (Some(9)) and the NULL arm
+        // (None).
+        for level in [Some(9), None] {
+            let read = corrupt_arm_read(vec![heading_item(level)], Vec::new());
 
-        // Act
-        let error = assemble_library_tree(read)
-            .expect_err("a heading level outside the core range must refuse the assembly");
+            // Act
+            let error = assemble_library_tree(read)
+                .expect_err("a heading level outside its §6.2 matrix must refuse the assembly");
 
-        // Assert
-        assert_library_corrupt_envelope(
-            &error,
-            "a stored heading level is outside the core range (6.2)",
-        );
+            // Assert
+            assert_library_corrupt_envelope(
+                &error,
+                "a stored heading level is outside its §6.2 matrix",
+            );
+        }
     }
 
     #[test]

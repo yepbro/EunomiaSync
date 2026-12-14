@@ -103694,3 +103694,203 @@ error/Display mappings, the scan's strip/skip/exact-path/non-vacuity
 discipline, the belt seam and mutation C's reddening, and the
 four-check test audit (all pass). No findings; review phase complete
 after two rounds on two different models.
+
+### D-640 — T-682: the heading commands' eight stored-heading-level expects become typed `LibraryCorrupt` refusals and the tree sentence names the §6.2 matrix — the readings taken before the code — 2026-12-14
+
+Source: T-682, the follow-up of D-569 (T-659, commit `8396245`; its
+review P3-4/P3-6) — the store side landed the typed
+`CoreItemsError` (`crates/eunomia-store/src/library.rs`, variants
+`Level(InvalidHeadingLevel)` and `Missing(LibraryError)`), while the
+app layer stayed on expects because `src-tauri` was frozen by the
+t-593 split (merged long before this base). Re-verified on HEAD
+`db63ffe` (anchors drifted from the card's older HEAD; the store
+enums and texts were reworked by T-660/D-634):
+
+- `src-tauri/src/headings.rs` still carries three
+  `item.heading_level.expect("a store heading row always carries its
+decoded level")` sites — `HeadingRecord::from_store` (`:71`),
+  `apply_core_items`' old-level read (`:394`) and `items_move`'s
+  target-level read (`:841`) — and five `core_items(&rows).expect("the
+store decoder mirrors the §6.2 heading-level matrix on the read")`
+  sites: `heading_create`'s parent-branch arm (`:497`),
+  `heading_update`'s `change_level` (`:616`) and `shift_branch`
+  (`:663`) arms, `heading_delete`'s root-section arm (`:736`) and
+  `items_move` (`:807`). Under `panic = "abort"` a damaged database
+  that bypassed the first belt (the store's row decoder, which mirrors
+  the §6.2 CHECK matrix on every read) aborts the process from a
+  command instead of answering the D-037 `LibraryCorrupt` envelope
+  (D-560's pose).
+- `src-tauri/src/library_tree.rs:419-424` maps `core_items` with
+  `|_|` to the `LibraryCorrupt` fallback whose sentence says "a
+  stored heading level is outside the core range (6.2)" — naming
+  only the range class while the one arm covers both `Level` (range)
+  and `Missing` (NULL). Its in-file pin at `:649` repeats the phrase.
+- `src-tauri/src/store_errors.rs:693` carries only
+  `BuildSnapshotError::HeadingLevel` (the range class) and its phrase
+  "a stored heading level is outside 2..=6: {source}" is exact — out
+  of scope for this task.
+
+Readings recorded before the code (rule 1):
+
+1. **Refusal form at each of the eight sites — typed `LibraryCorrupt`,
+   class-split by D-569 reading 2.** Every site answers the D-037
+   fallback (`E_DB_LOCKED`, `errors.db_locked`, empty `params`,
+   class-only `os_kind`/`os_message`, rule 8; D-560 clause 1's
+   envelope). A converted `core_items` refusal keeps the two classes
+   D-569 reading 2 fixed: `CoreItemsError::Level` answers the range
+   sentence `store_errors.rs:693` spells — byte-identical
+   `"a stored heading level is outside 2..=6: {source}"`; the
+   `Missing` arm rides `library_to_app_error`'s family-independent
+   `Member` arm, whose store Display is the class-only
+   `"a stored heading_level cell is outside its vocabulary"`
+   (T-660/D-634). One mapper for the store enum,
+   `store_errors::core_items_to_app_error`, is the shared helper the
+   five `core_items` sites call; its `Level` arm and the snapshot
+   arm share one private range-text helper so the wire sentence has
+   one spelling (the snapshot arm's behavior and its existing pin
+   are unchanged).
+2. **The three `heading_level: Option<u8>` sites split on the §6.2
+   matrix too.** A heading row whose cell is `None` is the NULL arm
+   (the decoder's `Member` class above); a cell outside `2..=6` is the
+   range arm (core's `InvalidHeadingLevel` through the same range
+   sentence). One helper, `stored_heading_level(&LibraryItem) ->
+Result<u8, AppError>`, decodes both classes, so a hand-built row
+   carrying `None` or `Some(9)` refuses — never fabricates a level and
+   never aborts. All eight conversions refuse; the "expects because
+   the decoder mirrors the matrix" posture is superseded (the
+   decoder's first belt remains the reason the arms are unreachable
+   through the API, not a reason to panic).
+3. **Comments state belt two honestly.** The `core_items` doc claim in
+   `crates/eunomia-store/src/library.rs` ("the heading operations, the
+   tree walk) expect it away") becomes the typed-refusal truth (rule
+   11; docs-only, no store behavior change — the store side itself
+   stays closed by D-569). `library_tree.rs`'s doc/comment prose
+   names the §6.2 matrix rather than the range alone.
+4. **The tree phrase covers both classes.** `library_tree.rs:422`
+   becomes "a stored heading level is outside its §6.2 matrix",
+   honestly naming the NULL and range classes the `|_|` arm answers;
+   the in-file pin at `:649` updates in the same diff and gains the
+   `None` fixture beside `Some(9)` so both classes of the phrase are
+   pinned.
+5. **Test seam: pure mapping/planning functions with hand-built row
+   sets (D-569 reading 4's mapping-seam precedent; D-560 clause 5).**
+   The eight sites sit inside `run_with_mirror` closures whose rows
+   come from `list_items`, whose decoder refuses a tampered heading
+   level first (belt one) — a real-DB tamper seam would pin the
+   decoder, not these arms. Each site's computation moves to a pure
+   helper over `&[LibraryItem]` (plus `heading_branch` where the
+   original had it): `stored_heading_level`, `from_store`,
+   `changed_heading_levels` (the level-update half of
+   `apply_core_items`), `parent_branch_end`, `planned_level_change`,
+   `planned_branch_shift`, `root_section_len`, `resolve_move_target`
+   and `plan_move`; the command closures stay the persistence and
+   journal shells. In-file `#[cfg(test)]` tests drive each site with a
+   hand-built heading row carrying `None` (NULL arm) and `Some(9)`
+   (range arm), asserting the literal envelope and sentence, plus a
+   valid-row positive control. Mutation: restoring the expect at any
+   converted site reddens its seam test (panic caught by the test);
+   the phrase pin reddens on swapping "§6.2 matrix".
+6. **Out of scope (board/next-touch):** `CoreItemsError::Missing`'s
+   broad `LibraryError` payload (P3-7), the build-snapshot routing pin
+   (P3-3), the store side (closed D-569), and the `store_errors.rs:693`
+   sentence (accurate for its Level-only arm).
+
+Solution:
+
+- `src-tauri/src/store_errors.rs` gains
+  `core_items_to_app_error(CoreItemsError) -> AppError`: the `Level`
+  arm shares one private range-text helper with the snapshot mapper
+  (the `"a stored heading level is outside 2..=6: {source}"` sentence
+  unchanged, `store_errors.rs:693`'s phrase kept byte-identical and
+  its existing pin green), the `Missing` arm routes through
+  `library_to_app_error(source, LibraryFamily::Headings)` (the
+  family-independent `Member` arm).
+- `src-tauri/src/headings.rs` converts the eight expects:
+  `stored_heading_level` (the `Option<u8>` matrix decode used by
+  `HeadingRecord::from_store`, the old-level read in
+  `changed_heading_levels` and `resolve_move_target`'s target level)
+  answers the `Member` class for `None` and core's range refusal for a
+  value outside `2..=6`; `core_items_or_refuse` is the shared
+  `core_items` conversion. The pure planning seams extracted from the
+  `run_with_mirror` closures are `changed_heading_levels`,
+  `parent_branch_end`, `planned_level_change`, `planned_branch_shift`,
+  `root_section_len`, `resolve_move_target` and `plan_move`; the
+  command closures keep only the transaction, writes and journal. No
+  heading-command expect on the stored heading-level cell remains.
+- `src-tauri/src/library_tree.rs`: the `|_|` sentence becomes
+  "a stored heading level is outside its §6.2 matrix"; its doc and
+  comment prose name the matrix (NULL and range arms), and the in-file
+  test pins the literal across both `Some(9)` and `None`.
+- `crates/eunomia-store/src/library.rs`: the `core_items` doc sentence
+  that claimed the heading operations and the tree walk expect the
+  range refusal away now states they answer the typed `LibraryCorrupt`
+  refusal (doc-only, D-569's store behavior untouched).
+
+Tests (rule 4): `headings.rs`'s in-file suite drives every converted
+site with hand-built rows carrying `None` (NULL arm) and `Some(9)`
+(range arm) plus valid-row controls — `stored_heading_level`,
+`HeadingRecord::from_store`, `changed_heading_levels`,
+`parent_branch_end`, `planned_level_change`, `planned_branch_shift`,
+`root_section_len`, `resolve_move_target`, `plan_move` — asserting
+the literal `LibraryCorrupt` envelope and sentence per class.
+`library_tree::tests::a_level_outside_the_six_two_matrix_maps_to_the_library_corrupt_fallback`
+pins the new phrase across both classes.
+`store_errors_tests::the_core_items_mapper_pins_both_level_refusal_arms`
+pins the mapper's two literal wire sentences.
+
+Mutation evidence (each mutation applied in place, red run observed,
+byte-identical restore verified; nextest exit codes):
+replacing each converted site's refusal with the original expect
+reddens that site's pin (all eight exit 100 — the expect panics or
+returns the corrupt level): `from_store`, `changed_heading_levels`,
+`stored_heading_level` (via `resolve_move_target`),
+`parent_branch_end`, `planned_level_change`, `planned_branch_shift`,
+`root_section_len`, `plan_move`; swapping the tree sentence "§6.2
+matrix" back to "outside the core range (6.2)" reddens the phrase pin
+(exit 100). The restored tree is byte-identical.
+
+Checks (all real exit 0, pre-review tree): `CARGO_BUILD_JOBS=2 cargo
+fmt --all --check`; `CARGO_BUILD_JOBS=2 cargo clippy --workspace
+--all-targets -- -D warnings`; `CARGO_BUILD_JOBS=2 cargo nextest run
+--no-fail-fast --test-threads=4` (2558 passed); `CARGO_BUILD_JOBS=2
+cargo test --doc --workspace`; `cargo deny check`; `pnpm run
+format:check`.
+
+Round-1 review (`zai-coding-plan/glm-5.3#max`, REQUEST CHANGES — 0×P0,
+0×P1, 1×P2, 1×P3; report `/tmp/opencode/t-682/review-r1-report.md`).
+The reviewer re-ran the full check chain green (2558 nextest passed),
+re-ran mutations in a scratch copy (stored-heading-level expect → 4
+tests red exit 100; core-items expect → 5 tests red exit 100; exact
+old `from_store` form → 4 tests red exit 100; phrase swap → phrase pin
+red exit 100), verified the wire texts from sources and the closure
+extraction's behavior preservation, checked frozen zones and the
+four-check test audit (all PASS). Taken, folded into the same commit:
+P2-1 — `library_tests.rs:1136`'s comment still named the old seam
+test after the rename; it now names
+`a_level_outside_the_six_two_matrix_maps_to_the_library_corrupt_fallback`
+and its prose says "§6.2 matrix" (rule 11). This is a comment-only
+cross-reference: no behavioral pin can redden on reverting a comment;
+verified by the grep oracle instead — the old test name occurs zero
+times, the new name occurs exactly at the test definition
+(`library_tree.rs:636`) and the comment pointer
+(`library_tests.rs:1136`). P3-1 (the shell's `heading_level` `Member`
+literal duplicates the store's private single-spelling helper) is
+recorded as information and already fenced by reading 6 / P3-7; not
+taken. The amended commit remains the single task commit.
+
+Round-2 review (`opencode-go/hy4-flash`, APPROVE — 0×P0, 0×P1,
+0×P2, 1×P3 informational; report
+`/tmp/opencode/t-682/review-r2-report.md`). The reviewer independently
+verified the amended round-1 comment fix (old name gone; new name at
+the definition and the pointer), re-ran the full check chain green
+(2558 nextest passed, 0 skipped), re-derived the wire literals and
+the §6.2 CHECK matrix from sources, compared the extracted helpers
+against the original closure bodies (error ordering, identity
+return, journaling and rollback preserved), confirmed all eight sites
+carry their pins and the frozen zones are untouched, and audited the
+added/modified tests (all four AGENTS.local.md checks PASS). The one
+P3 (the shell `Member` construction duplicates the store's private
+`heading_level_member` literal) is informational and covered by P3-7
+/ reading 6; not taken. No fixes were required after round 2; the
+review phase is complete (two rounds on two different models) and the
+single amended task commit is final.

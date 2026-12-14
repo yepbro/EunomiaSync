@@ -1122,18 +1122,18 @@ fn a_corrupt_library_cell_answers_the_fallback_envelope_not_validation() {
 #[test]
 fn a_corrupt_heading_level_answers_the_fallback_envelope() {
     // A WIRE-CONTRACT pin, not the fix's own regression witness (D-560):
-    // a tampered heading level outside the core range (6.2) is
-    // corruption, NOT caller input — the read fails with the D-037
-    // fallback, a `LibraryCorrupt` diagnostic, empty params, and a
-    // class-only `os_message`; the release profile runs
-    // `panic = "abort"`, so the former panic here aborted the process
-    // from a pure read. The store's row decoder mirrors the §6.2
-    // matrix on the read and refuses the cell first (the `Member`
-    // arm — "a stored heading_level cell is outside its vocabulary"),
-    // so the assembly's own level arm is the second belt; this test
+    // a tampered heading level outside its §6.2 matrix is corruption,
+    // NOT caller input — the read fails with the D-037 fallback, a
+    // `LibraryCorrupt` diagnostic, empty params, and a class-only
+    // `os_message`; the release profile runs `panic = "abort"`, so
+    // the former panic here aborted the process from a pure read. The
+    // store's row decoder mirrors the §6.2 matrix on the read and
+    // refuses the cell first (the `Member` arm — "a stored
+    // heading_level cell is outside its vocabulary"), so the
+    // assembly's own core-items arm is the second belt; this test
     // pins the WIRE answer the tampered database gets either way, and
     // the arm itself is witnessed by the seam test
-    // `a_level_outside_the_core_range_maps_to_the_library_corrupt_fallback`
+    // `a_level_outside_the_six_two_matrix_maps_to_the_library_corrupt_fallback`
     // (its arm mutation reddens that test, not this one).
     // Written through the `ignore_check_constraints` seam — the
     // schema CHECKs make such a cell unreachable through the API.

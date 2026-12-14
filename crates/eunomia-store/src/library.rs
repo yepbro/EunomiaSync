@@ -504,9 +504,9 @@ impl std::error::Error for CoreItemsError {
 /// answers the callers the decoder cannot see (D-569). A level
 /// outside core's `2..=6` rides the typed [`InvalidHeadingLevel`]
 /// through [`CoreItemsError::Level`]: the caller that can surface it
-/// (`build_snapshot`) propagates, the callers that cannot (the
-/// heading operations, the tree walk) expect it away with the same
-/// reasoning.
+/// (`build_snapshot`) propagates, the callers that cannot (the heading
+/// operations, the tree walk) answer the typed D-037 `LibraryCorrupt`
+/// refusal (D-569, D-640).
 ///
 /// One pass over `rows`, linear (rule 6); the only allocation is the
 /// output vector (ids and titles are cloned into it).

@@ -19,6 +19,7 @@
 //! deltas, counts and indexes only; stored titles stay in the library.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use eunomia_core::heading_range::{HeadingBranchError, heading_branch};
 use eunomia_core::levels::{
@@ -29,8 +30,9 @@ use eunomia_core::library_validators::{LibraryFieldError, validate_heading_title
 use eunomia_core::reorder::{ReorderError, move_branch, move_range};
 use eunomia_store::action_log::{Action, Details, Entity, EntityType};
 use eunomia_store::library::{
-    ItemKind, ItemScope, ItemUpdate, LibraryItem, NewLibraryItem, core_items, create_item,
-    delete_heading, get_item, list_items, move_item, set_item_order, update_item,
+    CoreItemsError, ItemKind, ItemScope, ItemUpdate, LibraryError, LibraryItem, NewLibraryItem,
+    core_items, create_item, delete_heading, get_item, list_items, move_item, set_item_order,
+    update_item,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -39,7 +41,9 @@ use tauri::{AppHandle, Runtime};
 use crate::app_support::{managed_db, wire_i32};
 use crate::errors::{AppError, d037_fallback};
 use crate::logging;
-use crate::store_errors::{LibraryFamily, field_refusal, library_to_app_error};
+use crate::store_errors::{
+    LibraryFamily, core_items_to_app_error, field_refusal, library_to_app_error,
+};
 
 // ---------------------------------------------------------------------------
 // Wire DTOs
@@ -65,11 +69,15 @@ pub(crate) struct HeadingRecord {
 
 impl HeadingRecord {
     /// Shapes a store heading row into its wire form.
-    fn from_store(item: LibraryItem) -> Self {
-        let level = item
-            .heading_level
-            .expect("a store heading row always carries its decoded level");
-        HeadingRecord {
+    ///
+    /// # Errors
+    ///
+    /// Returns the typed `LibraryCorrupt` refusal when the stored
+    /// heading row's level cell is absent or outside the §6.2 matrix
+    /// ([`stored_heading_level`], belt two behind the store decoder).
+    fn from_store(item: LibraryItem) -> Result<Self, AppError> {
+        let level = stored_heading_level(&item)?;
+        Ok(HeadingRecord {
             id: item.id,
             title: item.title,
             level,
@@ -80,7 +88,7 @@ impl HeadingRecord {
             position: wire_i32(item.position, "the library's row count fits the wire's i32"),
             created_at: item.created_at,
             updated_at: item.updated_at,
-        }
+        })
     }
 }
 
@@ -359,6 +367,72 @@ fn index_of(rows: &[LibraryItem], id: &str, field: &str) -> Result<usize, AppErr
         .ok_or_else(|| field_refusal(field, "no library row has this id"))
 }
 
+/// The typed `LibraryCorrupt` refusal for a heading row whose stored
+/// level cell is absent: the decoder's own corrupt-cell class for the
+/// `heading_level` column, passed through the library store mapper
+/// (D-569 reading 2, D-634). Belt two: the store's row decoder refuses
+/// the NULL cell first on every read path; under `panic = "abort"` the
+/// refusal answers the callers the decoder cannot see (hand-built
+/// rows, a future read path, decoder drift) instead of aborting.
+fn missing_heading_level() -> AppError {
+    library_to_app_error(
+        LibraryError::Member {
+            column: "heading_level",
+        },
+        LibraryFamily::Headings,
+    )
+}
+
+/// Decodes one stored heading row's level against its §6.2 matrix:
+/// `None` answers the decoder's `Member` class, a level outside core's
+/// `2..=6` the range refusal — never a fabricated level, never an
+/// aborting expect (D-569 reading 2). The caller has already
+/// established the row is a heading. Linear, one copy.
+fn stored_heading_level(row: &LibraryItem) -> Result<u8, AppError> {
+    let level = row.heading_level.ok_or_else(missing_heading_level)?;
+    HeadingLevel::try_from(level)
+        .map(HeadingLevel::as_u8)
+        .map_err(|source| core_items_to_app_error(CoreItemsError::Level(source)))
+}
+
+/// Converts the ordered store rows to core items, refusing a corrupt
+/// stored heading level through the typed `LibraryCorrupt` fallback
+/// (D-569 reading 2) instead of an aborting expect. Belt two on every
+/// read path: the store's row decoder refuses the same cell first.
+fn core_items_or_refuse(rows: &[LibraryItem]) -> Result<Vec<CoreLibraryItem>, AppError> {
+    core_items(rows).map_err(core_items_to_app_error)
+}
+
+/// Computes the heading-level updates that move `before` to `after`:
+/// only headings whose level actually changed, with the stored old
+/// level decoded through [`stored_heading_level`] (D-569 reading 2).
+/// Linear in `before` plus one lookup per heading in `after`; the only
+/// allocation is the update list.
+fn changed_heading_levels<'a>(
+    before: &'a [LibraryItem],
+    after: &[CoreLibraryItem],
+) -> Result<Vec<(&'a str, u8)>, AppError> {
+    let levels: HashMap<&str, u8> = after
+        .iter()
+        .filter_map(|item| match item {
+            CoreLibraryItem::Heading(heading) => Some((heading.id.as_str(), heading.level.as_u8())),
+            CoreLibraryItem::Instruction(_) => None,
+        })
+        .collect();
+    let mut updates = Vec::new();
+    for row in before {
+        if row.kind != ItemKind::Heading {
+            continue;
+        }
+        let old = stored_heading_level(row)?;
+        let new = levels.get(row.id.as_str()).copied().unwrap_or(old);
+        if new != old {
+            updates.push((row.id.as_str(), new));
+        }
+    }
+    Ok(updates)
+}
+
 /// Persists a core permutation and any heading-level changes in the
 /// caller's transaction. Order writes are O(N); level updates touch
 /// only headings whose value actually changed.
@@ -378,32 +452,16 @@ fn apply_core_items(
             .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
     }
 
-    let levels: HashMap<&str, u8> = after
-        .iter()
-        .filter_map(|item| match item {
-            CoreLibraryItem::Heading(heading) => Some((heading.id.as_str(), heading.level.as_u8())),
-            CoreLibraryItem::Instruction(_) => None,
-        })
-        .collect();
-    for row in before {
-        if row.kind != ItemKind::Heading {
-            continue;
-        }
-        let old = row
-            .heading_level
-            .expect("a store heading row always carries its decoded level");
-        let new = levels.get(row.id.as_str()).copied().unwrap_or(old);
-        if new != old {
-            update_item(
-                transaction,
-                &row.id,
-                &ItemUpdate {
-                    title: None,
-                    heading_level: Some(new),
-                },
-            )
-            .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
-        }
+    for (id, new) in changed_heading_levels(before, after)? {
+        update_item(
+            transaction,
+            id,
+            &ItemUpdate {
+                title: None,
+                heading_level: Some(new),
+            },
+        )
+        .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
     }
     Ok(())
 }
@@ -435,6 +493,20 @@ fn journal(
         None,
         details,
     )
+}
+
+/// Resolves the insertion position after a parent heading's ALG-060
+/// branch: the parent must exist and be a heading, and the ordered
+/// rows convert through the typed belt-two stored-data refusal. Pure
+/// over the rows.
+fn parent_branch_end(rows: &[LibraryItem], parent_id: &str) -> Result<i64, AppError> {
+    let index = index_of(rows, parent_id, "parent")?;
+    if rows[index].kind != ItemKind::Heading {
+        return Err(field_refusal("parent", "a parent must be a heading row"));
+    }
+    let core = core_items_or_refuse(rows)?;
+    let branch = heading_branch(&core, index).map_err(branch_error)?;
+    Ok(branch.range.end as i64 + 1)
 }
 
 // ---------------------------------------------------------------------------
@@ -489,17 +561,7 @@ async fn heading_create_impl<R: Runtime>(
                 .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
             let target = match parent.as_deref() {
                 None => rows.len() as i64 + 1,
-                Some(parent_id) => {
-                    let index = index_of(&rows, parent_id, "parent")?;
-                    if rows[index].kind != ItemKind::Heading {
-                        return Err(field_refusal("parent", "a parent must be a heading row"));
-                    }
-                    let core = core_items(&rows).expect(
-                        "the store decoder mirrors the §6.2 heading-level matrix on the read",
-                    );
-                    let branch = heading_branch(&core, index).map_err(branch_error)?;
-                    branch.range.end as i64 + 1
-                }
+                Some(parent_id) => parent_branch_end(&rows, parent_id)?,
             };
             let created = create_item(
                 transaction,
@@ -523,9 +585,59 @@ async fn heading_create_impl<R: Runtime>(
                 &placed.id,
                 None,
             )?;
-            Ok(HeadingRecord::from_store(placed))
+            HeadingRecord::from_store(placed)
         })
         .await
+}
+
+/// Resolves a point-wise level change on the ordered rows: the
+/// caller's level through core's ALG-062 point rule, refusing a corrupt
+/// stored row through the belt-two stored-data fallback. Pure over the
+/// rows; returns the changed heading's new level.
+fn planned_level_change(rows: &[LibraryItem], id: &str, level: i32) -> Result<u8, AppError> {
+    let index = index_of(rows, id, "id")?;
+    let level = u8::try_from(level).map_err(|_| {
+        with_i32(
+            with_number(
+                with_key(
+                    field_refusal("level", "heading levels must stay within 2 to 6"),
+                    LEVEL_BOUNDS_KEY,
+                ),
+                "index",
+                index,
+            ),
+            "level",
+            level,
+        )
+    })?;
+    let core = core_items_or_refuse(rows)?;
+    let changed = change_heading_level(&core, index, level)
+        .map_err(|error| level_error(error, "level", LEVEL_BOUNDS_KEY))?;
+    match &changed[index] {
+        CoreLibraryItem::Heading(heading) => Ok(heading.level.as_u8()),
+        CoreLibraryItem::Instruction(_) => Err(field_refusal("id", "the row is not a heading")),
+    }
+}
+
+/// Resolves a whole-branch ±1 shift on the ordered rows: core's
+/// ALG-062 branch rule over the converted rows, refusing corrupt stored
+/// levels through the belt-two fallback. Returns the shifted core
+/// permutation and the count of changed rows.
+fn planned_branch_shift(
+    rows: &[LibraryItem],
+    id: &str,
+    delta: i8,
+) -> Result<(Vec<CoreLibraryItem>, usize), AppError> {
+    let index = index_of(rows, id, "id")?;
+    let core = core_items_or_refuse(rows)?;
+    let shifted = shift_branch_level(&core, index, delta)
+        .map_err(|error| level_error(error, "branch_shift", BRANCH_SHIFT_BOUNDS_KEY))?;
+    let changed = core
+        .iter()
+        .zip(&shifted)
+        .filter(|(before, after)| before != after)
+        .count();
+    Ok((shifted, changed))
 }
 
 // ---------------------------------------------------------------------------
@@ -571,7 +683,7 @@ async fn heading_update_impl<R: Runtime>(
                 HeadingUpdate::Rename(_) => {
                     let name = rename.as_ref().expect("the rename arm validated its name");
                     if heading.title == name.as_str() {
-                        return Ok(HeadingRecord::from_store(heading));
+                        return HeadingRecord::from_store(heading);
                     }
                     let updated = update_item(
                         transaction,
@@ -590,42 +702,14 @@ async fn heading_update_impl<R: Runtime>(
                         &updated.id,
                         None,
                     )?;
-                    Ok(HeadingRecord::from_store(updated))
+                    HeadingRecord::from_store(updated)
                 }
                 HeadingUpdate::ChangeLevel(level) => {
                     let rows = list_items(transaction, ItemScope::All)
                         .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
-                    let index = index_of(&rows, &id, "id")?;
-                    let level = u8::try_from(level).map_err(|_| {
-                        with_i32(
-                            with_number(
-                                with_key(
-                                    field_refusal(
-                                        "level",
-                                        "heading levels must stay within 2 to 6",
-                                    ),
-                                    LEVEL_BOUNDS_KEY,
-                                ),
-                                "index",
-                                index,
-                            ),
-                            "level",
-                            level,
-                        )
-                    })?;
-                    let core = core_items(&rows).expect(
-                        "the store decoder mirrors the §6.2 heading-level matrix on the read",
-                    );
-                    let changed = change_heading_level(&core, index, level)
-                        .map_err(|error| level_error(error, "level", LEVEL_BOUNDS_KEY))?;
-                    let new_level = match &changed[index] {
-                        CoreLibraryItem::Heading(heading) => heading.level.as_u8(),
-                        CoreLibraryItem::Instruction(_) => {
-                            return Err(field_refusal("id", "the row is not a heading"));
-                        }
-                    };
+                    let new_level = planned_level_change(&rows, &id, level)?;
                     if heading.heading_level == Some(new_level) {
-                        return Ok(HeadingRecord::from_store(heading));
+                        return HeadingRecord::from_store(heading);
                     }
                     let updated = update_item(
                         transaction,
@@ -644,7 +728,7 @@ async fn heading_update_impl<R: Runtime>(
                         &updated.id,
                         None,
                     )?;
-                    Ok(HeadingRecord::from_store(updated))
+                    HeadingRecord::from_store(updated)
                 }
                 HeadingUpdate::ShiftBranch(delta) => {
                     let delta = i8::try_from(delta).map_err(|_| {
@@ -659,18 +743,7 @@ async fn heading_update_impl<R: Runtime>(
                     })?;
                     let rows = list_items(transaction, ItemScope::All)
                         .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
-                    let index = index_of(&rows, &id, "id")?;
-                    let core = core_items(&rows).expect(
-                        "the store decoder mirrors the §6.2 heading-level matrix on the read",
-                    );
-                    let shifted = shift_branch_level(&core, index, delta).map_err(|error| {
-                        level_error(error, "branch_shift", BRANCH_SHIFT_BOUNDS_KEY)
-                    })?;
-                    let changed = core
-                        .iter()
-                        .zip(&shifted)
-                        .filter(|(before, after)| before != after)
-                        .count();
+                    let (shifted, changed) = planned_branch_shift(&rows, &id, delta)?;
                     apply_core_items(transaction, &rows, &shifted)?;
                     let updated = heading_of(transaction, &id)?;
                     journal(
@@ -684,11 +757,23 @@ async fn heading_update_impl<R: Runtime>(
                                 .expect("a library branch cannot exceed u64 rows"),
                         }),
                     )?;
-                    Ok(HeadingRecord::from_store(updated))
+                    HeadingRecord::from_store(updated)
                 }
             }
         })
         .await
+}
+
+/// The row count of a root heading's ALG-060 section over the ordered
+/// rows (the LIB-037 refusal's measured fact). Refuses corrupt stored
+/// levels through the belt-two fallback; pure over the rows.
+fn root_section_len(rows: &[LibraryItem], id: &str) -> Result<usize, AppError> {
+    let index = index_of(rows, id, "id")?;
+    let core = core_items_or_refuse(rows)?;
+    Ok(heading_branch(&core, index)
+        .map_err(branch_error)?
+        .section()
+        .len())
 }
 
 // ---------------------------------------------------------------------------
@@ -732,20 +817,15 @@ async fn heading_delete_impl<R: Runtime>(app: AppHandle<R>, id: String) -> Resul
             if heading.heading_level == Some(2) {
                 let rows = list_items(transaction, ItemScope::All)
                     .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
-                let index = index_of(&rows, &id, "id")?;
-                let core = core_items(&rows)
-                    .expect("the store decoder mirrors the §6.2 heading-level matrix on the read");
-                let section = heading_branch(&core, index)
-                    .map_err(branch_error)?
-                    .section();
-                if !section.is_empty() {
+                let section_len = root_section_len(&rows, &id)?;
+                if section_len > 0 {
                     return Err(with_number(
                         field_refusal(
                             "id",
                             "a top-level section that still holds items cannot be deleted",
                         ),
                         "items",
-                        section.len(),
+                        section_len,
                     ));
                 }
             }
@@ -767,6 +847,107 @@ async fn heading_delete_impl<R: Runtime>(app: AppHandle<R>, id: String) -> Resul
 // ---------------------------------------------------------------------------
 // items_move (T-095)
 // ---------------------------------------------------------------------------
+
+/// Resolves a move destination over the ordered rows and the converted
+/// core items: the insertion gap and, for a branch dropped into a
+/// heading, its aligned root level. The `IntoHeading` arm reads the
+/// target heading's decoded level through [`stored_heading_level`],
+/// refusing a corrupt cell through the belt-two fallback.
+fn resolve_move_target(
+    rows: &[LibraryItem],
+    core: &[CoreLibraryItem],
+    source_is_heading: bool,
+    source_range: &Range<usize>,
+    target: &MoveTarget,
+) -> Result<(usize, Option<u8>), AppError> {
+    match target {
+        MoveTarget::AfterItem { id: target_id } => {
+            let index = index_of(rows, target_id, "target")?;
+            Ok((index + 1, None))
+        }
+        MoveTarget::IntoHeading { id: target_id } => {
+            let index = index_of(rows, target_id, "target")?;
+            if rows[index].kind != ItemKind::Heading {
+                return Err(field_refusal(
+                    "target",
+                    "a drop target must be a heading row",
+                ));
+            }
+            if source_is_heading && source_range.contains(&index) {
+                return Err(field_refusal(
+                    "target",
+                    "a branch cannot be dropped inside itself or its descendants",
+                ));
+            }
+            let target_branch = heading_branch(core, index).map_err(branch_error)?;
+            let level = stored_heading_level(&rows[index])?;
+            Ok((
+                target_branch.range.end,
+                source_is_heading.then_some(level + 1),
+            ))
+        }
+        MoveTarget::Root => Ok((0, source_is_heading.then_some(2))),
+    }
+}
+
+/// The pure move plan over the ordered rows: source identity, the
+/// moved/aligned core permutation and the dragged pre-move range.
+/// `Ok(None)` is an identity move (nothing to write).
+#[derive(Debug)]
+struct PlannedMove {
+    source_range: Range<usize>,
+    source_is_heading: bool,
+    moved: Vec<CoreLibraryItem>,
+}
+
+/// Computes one move over the ordered rows: converts the rows to core
+/// (refusing a corrupt stored level through the belt-two fallback),
+/// resolves the dragged range and destination, aligns a branch's root
+/// level when dropped on a heading/header, and returns the permutation.
+fn plan_move(
+    rows: &[LibraryItem],
+    id: &str,
+    target: &MoveTarget,
+) -> Result<Option<PlannedMove>, AppError> {
+    let source_index = index_of(rows, id, "id")?;
+    let source_is_heading = rows[source_index].kind == ItemKind::Heading;
+    let core = core_items_or_refuse(rows)?;
+    // ALG-060 resolves the dragged range ONCE, before any level
+    // alignment or insertion can change the surrounding geometry.
+    let source_range = if source_is_heading {
+        heading_branch(&core, source_index)
+            .map_err(branch_error)?
+            .range
+    } else {
+        source_index..source_index + 1
+    };
+
+    let (target_index, aligned_root_level) =
+        resolve_move_target(rows, &core, source_is_heading, &source_range, target)?;
+
+    let moved = if let Some(level) = aligned_root_level {
+        // Align exactly the dragged pre-move range. Re-resolving
+        // the branch after insertion could absorb an adjacent
+        // section when the old root level closed on it but the
+        // new, deeper root level does not.
+        let aligned = shift_branch_to_level(&core, source_index, level)
+            .map_err(|error| level_error(error, "heading_level", HEADING_LEVEL_BOUNDS_KEY))?;
+        move_range(&aligned, source_range.clone(), target_index).map_err(reorder_error)?
+    } else if source_is_heading {
+        move_branch(&core, source_index, target_index).map_err(reorder_error)?
+    } else {
+        move_range(&core, source_range.clone(), target_index).map_err(reorder_error)?
+    };
+
+    if moved == core {
+        return Ok(None);
+    }
+    Ok(Some(PlannedMove {
+        source_range,
+        source_is_heading,
+        moved,
+    }))
+}
 
 /// Moves one instruction or a whole heading branch in one transaction
 /// (ALG-060/061). The target names a semantic drop outcome; the core
@@ -802,73 +983,12 @@ async fn items_move_impl<R: Runtime>(
         .run_with_mirror(move |transaction, mirror| {
             let rows = list_items(transaction, ItemScope::All)
                 .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
-            let source_index = index_of(&rows, &id, "id")?;
-            let source_is_heading = rows[source_index].kind == ItemKind::Heading;
-            let core = core_items(&rows)
-                .expect("the store decoder mirrors the §6.2 heading-level matrix on the read");
-            // ALG-060 resolves the dragged range ONCE, before any level
-            // alignment or insertion can change the surrounding geometry.
-            let source_range = if source_is_heading {
-                heading_branch(&core, source_index)
-                    .map_err(branch_error)?
-                    .range
-            } else {
-                source_index..source_index + 1
-            };
-
-            let (target_index, aligned_root_level) = match &target {
-                MoveTarget::AfterItem { id: target_id } => {
-                    let index = index_of(&rows, target_id, "target")?;
-                    (index + 1, None)
-                }
-                MoveTarget::IntoHeading { id: target_id } => {
-                    let index = index_of(&rows, target_id, "target")?;
-                    if rows[index].kind != ItemKind::Heading {
-                        return Err(field_refusal(
-                            "target",
-                            "a drop target must be a heading row",
-                        ));
-                    }
-                    if source_is_heading && source_range.contains(&index) {
-                        return Err(field_refusal(
-                            "target",
-                            "a branch cannot be dropped inside itself or its descendants",
-                        ));
-                    }
-                    let target_branch = heading_branch(&core, index).map_err(branch_error)?;
-                    let level = rows[index]
-                        .heading_level
-                        .expect("a store heading row always carries its decoded level");
-                    (
-                        target_branch.range.end,
-                        source_is_heading.then_some(level + 1),
-                    )
-                }
-                MoveTarget::Root => (0, source_is_heading.then_some(2)),
-            };
-
-            let moved = if let Some(level) = aligned_root_level {
-                // Align exactly the dragged pre-move range. Re-resolving
-                // the branch after insertion could absorb an adjacent
-                // section when the old root level closed on it but the
-                // new, deeper root level does not.
-                let aligned =
-                    shift_branch_to_level(&core, source_index, level).map_err(|error| {
-                        level_error(error, "heading_level", HEADING_LEVEL_BOUNDS_KEY)
-                    })?;
-                move_range(&aligned, source_range.clone(), target_index).map_err(reorder_error)?
-            } else if source_is_heading {
-                move_branch(&core, source_index, target_index).map_err(reorder_error)?
-            } else {
-                move_range(&core, source_range.clone(), target_index).map_err(reorder_error)?
-            };
-
-            if moved == core {
+            let Some(plan) = plan_move(&rows, &id, &target)? else {
                 return Ok(());
-            }
-            let moved_count = source_range.len();
-            apply_core_items(transaction, &rows, &moved)?;
-            let (action, entity_type) = if source_is_heading {
+            };
+            let moved_count = plan.source_range.len();
+            apply_core_items(transaction, &rows, &plan.moved)?;
+            let (action, entity_type) = if plan.source_is_heading {
                 (Action::HeadingChanged, EntityType::Heading)
             } else {
                 (Action::InstructionChanged, EntityType::Instruction)
@@ -907,10 +1027,203 @@ mod tests {
     //! catch-all, then migrated it with the mapper — no heading-side
     //! pin existed before, T-590 had removed the producer); the
     //! corrupt-cell end-to-end pin for the library family lives in
-    //! `library_tests.rs`.
+    //! `library_tests.rs`. The stored heading-level belt-two arms
+    //! (T-682, D-640) are pinned here at the pure mapping/planning
+    //! seams with hand-built broken row sets: the decoder refuses a
+    //! tampered cell first, so a real-DB tamper seam would pin the
+    //! decoder, not these arms.
 
     use super::*;
     use crate::errors::ErrorCode;
+    use eunomia_store::library::ItemState;
+
+    const MISSING_LEVEL_MESSAGE: &str = "a stored heading_level cell is outside its vocabulary";
+    const RANGE_LEVEL_MESSAGE: &str = "a stored heading level is outside 2..=6: invalid heading level 9: headings are levels 2 to 6";
+
+    fn heading_row(id: &str, level: Option<u8>) -> LibraryItem {
+        LibraryItem {
+            id: id.to_owned(),
+            kind: ItemKind::Heading,
+            position: 1,
+            heading_level: level,
+            title: "Heading".to_owned(),
+            state: ItemState::Active,
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+            hidden_at: None,
+        }
+    }
+
+    fn instruction_row(id: &str) -> LibraryItem {
+        LibraryItem {
+            id: id.to_owned(),
+            kind: ItemKind::Instruction,
+            position: 1,
+            heading_level: None,
+            title: "Instruction".to_owned(),
+            state: ItemState::Active,
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+            hidden_at: None,
+        }
+    }
+
+    fn expected_level_message(level: Option<u8>) -> &'static str {
+        match level {
+            None => MISSING_LEVEL_MESSAGE,
+            Some(_) => RANGE_LEVEL_MESSAGE,
+        }
+    }
+
+    fn assert_library_corrupt(error: &AppError, message: &str) {
+        assert_eq!(error.code, ErrorCode::DbLocked);
+        assert_eq!(error.message_key, "errors.db_locked");
+        assert!(error.params.is_empty(), "no raw cell travels");
+        let details = error.details.as_ref().expect("the refusal carries details");
+        assert_eq!(details.os_code, None);
+        assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
+        assert_eq!(details.os_message.as_deref(), Some(message));
+    }
+
+    fn assert_heading_level_refusal(
+        result: Result<impl std::fmt::Debug, AppError>,
+        level: Option<u8>,
+    ) {
+        let error = result.expect_err("a corrupt stored heading level must refuse");
+        assert_library_corrupt(&error, expected_level_message(level));
+    }
+
+    #[test]
+    fn stored_heading_level_refuses_corrupt_cells_and_keeps_the_valid_level() {
+        for level in [None, Some(9)] {
+            assert_heading_level_refusal(stored_heading_level(&heading_row("h", level)), level);
+        }
+        assert_eq!(
+            stored_heading_level(&heading_row("h", Some(5))).expect("a valid level decodes"),
+            5
+        );
+    }
+
+    #[test]
+    fn heading_record_from_store_refuses_corrupt_level_cells() {
+        for level in [None, Some(9)] {
+            assert_heading_level_refusal(HeadingRecord::from_store(heading_row("h", level)), level);
+        }
+        let record = HeadingRecord::from_store(heading_row("h", Some(4)))
+            .expect("a valid heading row shapes into its record");
+        assert_eq!(record.id, "h");
+        assert_eq!(record.level, 4);
+    }
+
+    #[test]
+    fn changed_heading_levels_refuses_corrupt_level_cells() {
+        let after = core_items(&[heading_row("h", Some(3))]).expect("the valid fixture converts");
+        for level in [None, Some(9)] {
+            let before = [heading_row("h", level)];
+            assert_heading_level_refusal(
+                changed_heading_levels(&before, &after).map(|updates| updates.len()),
+                level,
+            );
+        }
+        let before = [heading_row("h", Some(3))];
+        let after = core_items(&[heading_row("h", Some(4))]).expect("the valid fixture converts");
+        let updates = changed_heading_levels(&before, &after).expect("valid rows plan updates");
+        assert_eq!(updates, vec![("h", 4)]);
+    }
+
+    #[test]
+    fn parent_branch_end_refuses_corrupt_level_cells() {
+        for level in [None, Some(9)] {
+            let rows = [heading_row("p", level)];
+            assert_heading_level_refusal(parent_branch_end(&rows, "p"), level);
+        }
+        let rows = [heading_row("p", Some(2)), instruction_row("i")];
+        assert_eq!(
+            parent_branch_end(&rows, "p").expect("valid rows resolve the branch end"),
+            3
+        );
+    }
+
+    #[test]
+    fn planned_level_change_refuses_corrupt_level_cells() {
+        for level in [None, Some(9)] {
+            let rows = [heading_row("h", level)];
+            assert_heading_level_refusal(planned_level_change(&rows, "h", 4), level);
+        }
+        let rows = [heading_row("h", Some(2))];
+        assert_eq!(
+            planned_level_change(&rows, "h", 5).expect("valid rows change the level"),
+            5
+        );
+    }
+
+    #[test]
+    fn planned_branch_shift_refuses_corrupt_level_cells() {
+        for level in [None, Some(9)] {
+            let rows = [heading_row("h", level)];
+            assert_heading_level_refusal(
+                planned_branch_shift(&rows, "h", 1).map(|(_, changed)| changed),
+                level,
+            );
+        }
+        let rows = [heading_row("h", Some(2))];
+        let (shifted, changed) = planned_branch_shift(&rows, "h", 1).expect("valid rows shift");
+        assert_eq!(changed, 1);
+        assert_eq!(
+            shifted,
+            core_items(&[heading_row("h", Some(3))]).expect("the valid fixture converts")
+        );
+    }
+
+    #[test]
+    fn root_section_len_refuses_corrupt_level_cells() {
+        for level in [None, Some(9)] {
+            let rows = [heading_row("h", level)];
+            assert_heading_level_refusal(root_section_len(&rows, "h"), level);
+        }
+        let rows = [heading_row("h", Some(2)), instruction_row("i")];
+        assert_eq!(
+            root_section_len(&rows, "h").expect("valid rows walk the section"),
+            1
+        );
+    }
+
+    #[test]
+    fn plan_move_refuses_corrupt_level_cells() {
+        for level in [None, Some(9)] {
+            let rows = [heading_row("h", level)];
+            assert_heading_level_refusal(plan_move(&rows, "h", &MoveTarget::Root), level);
+        }
+        let rows = [heading_row("h", Some(2))];
+        assert!(
+            plan_move(&rows, "h", &MoveTarget::Root)
+                .expect("a valid identity move plans")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn resolve_move_target_refuses_corrupt_target_level_cells() {
+        let target = MoveTarget::IntoHeading {
+            id: "target".to_owned(),
+        };
+        let core =
+            core_items(&[heading_row("target", Some(2))]).expect("the valid core fixture converts");
+        for level in [None, Some(9)] {
+            let rows = [heading_row("target", level)];
+            assert_heading_level_refusal(
+                resolve_move_target(&rows, &core, false, &(0..1), &target),
+                level,
+            );
+        }
+        let valid_rows = [heading_row("target", Some(3))];
+        let valid_core = core_items(&valid_rows).expect("the valid core fixture converts");
+        assert_eq!(
+            resolve_move_target(&valid_rows, &valid_core, false, &(0..1), &target)
+                .expect("a valid target resolves"),
+            (1, None)
+        );
+    }
 
     #[test]
     fn an_unmapped_field_validator_outcome_maps_to_the_field_family_fallback() {

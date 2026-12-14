@@ -47,9 +47,10 @@
 //! `variants.rs`, `headings.rs` and `assignments.rs` — the audit's
 //! part-4 P3 cluster) lives here beside the mappers that share it.
 
+use eunomia_core::library::InvalidHeadingLevel;
 use eunomia_store::action_log::ActionLogError;
 use eunomia_store::build_snapshot::BuildSnapshotError;
-use eunomia_store::library::LibraryError;
+use eunomia_store::library::{CoreItemsError, LibraryError};
 use eunomia_store::library_versions::RevisionError;
 use eunomia_store::settings::SettingsError;
 use eunomia_store::storage::StorageError;
@@ -666,6 +667,34 @@ fn settings_corrupt_diagnostic(source: &SettingsError) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// CoreItemsError
+// ---------------------------------------------------------------------------
+
+/// The corrupt stored-heading-level envelope for a decoded level
+/// outside core's `2..=6` range — one spelling for the snapshot read
+/// (`BuildSnapshotError::HeadingLevel`) and the heading structure
+/// commands' `CoreItemsError::Level` arm (D-569 reading 2).
+fn heading_level_outside_core_range(source: &InvalidHeadingLevel) -> AppError {
+    d037_fallback(
+        "LibraryCorrupt",
+        &format!("a stored heading level is outside 2..=6: {source}"),
+    )
+}
+
+/// Maps a [`CoreItemsError`] from the heading structure commands onto
+/// the §7.10 wire (D-569 reading 2, D-560): core's range refusal
+/// keeps the snapshot arm's `LibraryCorrupt` sentence, the NULL arm
+/// rides [`library_to_app_error`]'s family-independent `Member` class
+/// for the `heading_level` column. Both are class-only (rule 8); the
+/// refusal replaces an aborting expect under `panic = "abort"`.
+pub(crate) fn core_items_to_app_error(error: CoreItemsError) -> AppError {
+    match error {
+        CoreItemsError::Level(source) => heading_level_outside_core_range(&source),
+        CoreItemsError::Missing(source) => library_to_app_error(source, LibraryFamily::Headings),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // BuildSnapshotError
 // ---------------------------------------------------------------------------
 
@@ -688,10 +717,7 @@ pub(crate) fn build_snapshot_to_app_error(error: BuildSnapshotError) -> AppError
         BuildSnapshotError::Library(source) => {
             library_to_app_error(source, LibraryFamily::Instructions)
         }
-        BuildSnapshotError::HeadingLevel(source) => d037_fallback(
-            "LibraryCorrupt",
-            &format!("a stored heading level is outside 2..=6: {source}"),
-        ),
+        BuildSnapshotError::HeadingLevel(source) => heading_level_outside_core_range(&source),
         BuildSnapshotError::Invalid(source) => d037_fallback(
             "SnapshotInvalid",
             &format!("the assembled snapshot is inconsistent: {source}"),

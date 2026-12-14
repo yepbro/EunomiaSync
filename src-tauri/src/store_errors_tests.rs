@@ -14,7 +14,7 @@
 
 use eunomia_store::action_log::ActionLogError;
 use eunomia_store::build_snapshot::BuildSnapshotError;
-use eunomia_store::library::LibraryError;
+use eunomia_store::library::{CoreItemsError, LibraryError};
 use eunomia_store::library_versions::RevisionError;
 use eunomia_store::settings::SettingsError;
 use eunomia_store::storage::StorageError;
@@ -22,7 +22,7 @@ use eunomia_store::storage::StorageError;
 use crate::errors::ErrorCode;
 use crate::store_errors::{
     LibraryFamily, RevisionFamily, StorageFamily, build_snapshot_to_app_error,
-    library_to_app_error, revision_to_app_error, storage_to_app_error,
+    core_items_to_app_error, library_to_app_error, revision_to_app_error, storage_to_app_error,
 };
 
 /// A stored id, carried by every fallback pin: the family fallback is
@@ -972,6 +972,44 @@ fn the_snapshot_mapper_pins_its_four_arms() {
             "the assembled snapshot is inconsistent: an assignment references \
              a project missing from the snapshot"
         )
+    );
+}
+
+#[test]
+fn the_core_items_mapper_pins_both_level_refusal_arms() {
+    // T-682/D-640: the heading commands' belt-two mapper — the range
+    // arm shares the snapshot sentence (the `HeadingLevel` arm above),
+    // the NULL arm rides the `Member` class for the `heading_level`
+    // column. Literal oracles, class-only envelopes.
+    let range = core_items_to_app_error(CoreItemsError::Level(
+        eunomia_core::library::InvalidHeadingLevel { value: 9 },
+    ));
+    assert_eq!(range.code, ErrorCode::DbLocked);
+    assert_eq!(range.message_key, "errors.db_locked");
+    assert!(range.params.is_empty());
+    let details = range.details.expect("the details carry the cause");
+    assert_eq!(details.os_code, None);
+    assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
+    assert_eq!(
+        details.os_message.as_deref(),
+        Some(
+            "a stored heading level is outside 2..=6: \
+             invalid heading level 9: headings are levels 2 to 6"
+        )
+    );
+
+    let missing = core_items_to_app_error(CoreItemsError::Missing(LibraryError::Member {
+        column: "heading_level",
+    }));
+    assert_eq!(missing.code, ErrorCode::DbLocked);
+    assert_eq!(missing.message_key, "errors.db_locked");
+    assert!(missing.params.is_empty());
+    let details = missing.details.expect("the details carry the cause");
+    assert_eq!(details.os_code, None);
+    assert_eq!(details.os_kind.as_deref(), Some("LibraryCorrupt"));
+    assert_eq!(
+        details.os_message.as_deref(),
+        Some("a stored heading_level cell is outside its vocabulary")
     );
 }
 
