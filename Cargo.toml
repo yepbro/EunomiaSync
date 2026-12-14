@@ -6,12 +6,20 @@ members = [
   "crates/eunomia-store",
   "src-tauri",
 ]
-resolver = "2"
+resolver = "3"
 
 [workspace.package]
 edition = "2024"
 license = "MIT OR Apache-2.0"
 version = "0.1.0"
+# The MSRV floor, pinned to the same release as rust-toolchain.toml's
+# channel and the dtolnay/rust-toolchain@1.100.0 CI steps (T-645,
+# D-615): every member inherits it (`rust-version.workspace = true`),
+# and resolver = "3" makes dependency resolution MSRV-aware — a
+# dependency whose MSRV exceeds the floor is no longer a candidate
+# when an older-compatible version exists. Bumped together with the
+# channel on every Rust release (the standing "bump toolchain" task).
+rust-version = "1.100.0"
 
 # No `eprintln!`/`eprint!`/`println!`/`print!` anywhere in the
 # workspace's production code — logs go through the tracing facade

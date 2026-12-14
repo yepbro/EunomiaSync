@@ -2,6 +2,7 @@
 name = "eunomia-load"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "Load benchmarks for EunomiaSync (spec 12.2, criterion): building one project up to 1000 items, recalculating dirty over data set L, saving an assignment toggle on set L, the sync pipeline over 100 ten-KB projects, and the scan walk over 100k folders, on the generated data sets of D-109. A local tool: ci.yml runs the crate's tests; perf.yml runs the benchmarks themselves on manual dispatch before a release (D-527)."
 license.workspace = true
 publish = false

@@ -2,6 +2,7 @@
 name = "eunomia-store"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "Database layer for EunomiaSync: SQLite storage and embedded SQL migrations, independent of Tauri."
 license.workspace = true
 publish = false

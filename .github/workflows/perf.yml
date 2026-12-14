@@ -76,7 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.0
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
       # Node runs the extraction script; the pinned major matches the

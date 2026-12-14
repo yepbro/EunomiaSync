@@ -70,7 +70,7 @@ The project is a cross-platform desktop application built with Rust, Tauri 2, an
 
 Prerequisites:
 
-- [Rust](https://rustup.rs/) (stable toolchain)
+- [Rust](https://rustup.rs/) (the pinned 1.100.0 toolchain — rustup installs it from `rust-toolchain.toml`)
 - [Node.js](https://nodejs.org/) (LTS) with [pnpm](https://pnpm.io/) (install via `corepack enable` or the [standalone script](https://pnpm.io/installation))
 - Tauri 2 system dependencies (see the [Tauri prerequisites](https://tauri.app/start/prerequisites/))
 

@@ -2,6 +2,7 @@
 name = "eunomia-fs"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "File-system layer for EunomiaSync: repository scan, path normalization, backup copies, and atomic writes, independent of Tauri."
 license.workspace = true
 publish = false

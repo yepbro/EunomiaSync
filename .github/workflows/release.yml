@@ -201,7 +201,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.0
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
       - name: Install frontend dependencies

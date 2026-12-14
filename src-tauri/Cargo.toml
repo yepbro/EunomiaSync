@@ -4,6 +4,7 @@ version.workspace = true
 description = "EunomiaSync desktop client — keep AGENTS.md files in sync across projects"
 authors = ["Den Brooks <denis@yepbro.pro>"]
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish = false
 

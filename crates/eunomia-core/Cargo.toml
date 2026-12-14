@@ -2,6 +2,7 @@
 name = "eunomia-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "Core library for EunomiaSync: the domain vocabulary, the immutable build snapshot, and the pure build/compare/marker logic — independent of Tauri, of any database, and of the file system."
 license.workspace = true
 publish = false

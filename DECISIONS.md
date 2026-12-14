@@ -98898,3 +98898,72 @@ operation (repoint every child, drop only unreferenced) — the
 leaf-only recipe of 0003/0004 does not lift without the child-rebuild
 half, and neither the deferred-RESTRICT nor the legacy-alter shortcut
 survives contact with `foreign_keys=ON`.
+
+### D-615 — the Rust toolchain floated (`channel = "stable"`) with no manifest MSRV: dev rode 1.99.1 while CI rode 1.100.0 — now pinned to 1.100.0 everywhere — 2026-12-13
+
+Problem: `rust-toolchain.toml` read `channel = "stable"` — a floating
+channel that resolves to different rustc/cargo releases on different
+machines and at different times: the dev machine sat on 1.99.1 while
+the CI steps (`dtolnay/rust-toolchain@stable` — five in ci.yml, one in
+perf.yml, one in release.yml, all verified by grep) pulled 1.100.0, so
+the release was built by a compiler the developer never ran and the
+CI matrix never proved together with the dev loop. No manifest
+carried `rust-version`, so nothing stated the workspace's minimum
+supported Rust version, and `resolver = "2"` resolved dependencies
+without MSRV awareness — cargo would pick a dependency release whose
+own MSRV exceeds the toolchain the workspace builds with, surfacing as
+a compile error at build time instead of a resolve-time decision. One
+incident is already attributed to the float: cargo 1.100's build-dir
+layout change (test exes moving from `deps/` to
+`build/<pkg>/<hash>/out` on Windows) hit CI before it was understood
+locally, because dev was still on 1.99.1 (D-074's record and the
+ci.yml dead-ends comment it left behind). docs/spec.md's technology
+table truthfully described the float and called the pin an open owner
+decision; with the pin landed that note would be the lie (rule 11),
+so the row is rewritten in the same change.
+
+Solution (owner ruling, T-645 card): `rust-toolchain.toml` pins
+`channel = "1.100.0"`; `[workspace.package]` gains
+`rust-version = "1.100.0"` and every member manifest inherits it
+(`rust-version.workspace = true`, matching the existing
+version/edition/license inheritance pattern); the workspace moves to
+`resolver = "3"` — supported by the pinned cargo (1.100.0 parses the
+manifest; the whole check chain runs on it), a superset of v2's
+feature unification that adds MSRV-aware dependency selection; and
+all seven `dtolnay/rust-toolchain` steps pin to `@1.100.0`. The ref
+convention is the action's own documented selector — the `1.100.0`
+branch of dtolnay/rust-toolchain (commit fb72c7d, "toolchain:
+1.100.0") installs exactly 1.100.0 — verified against the action's
+README and branch list before editing (rule 2). Validation:
+`cargo check`/clippy/nextest/doc-tests run on the pinned toolchain
+(rustup selects it from `rust-toolchain.toml`; the local 1.100.0
+install carries cargo/clippy/rustc/rustfmt) and the workflow YAML is
+validated by the checksum-pinned actionlint (`pnpm run lint:workflows`)
+— the CI effect itself cannot run locally.
+
+Trade: zero float maintenance (no more dev/CI compiler skew) in
+exchange for a six-week cadence — every Rust release needs a standing
+"bump toolchain" task that moves the channel, the workspace
+`rust-version`, and all `dtolnay/rust-toolchain` refs to the new
+release in one commit, so the release is built by the exact compiler
+the CI matrix proved. The process is recorded here; the recurring
+card is proposed to the orchestrator as a follow-up.
+
+Frozen-zone deviation (rule 10): spreading
+`rust-version.workspace = true` touches all five member manifests,
+including `crates/eunomia-store/Cargo.toml`, which sits inside the
+parallel T-625's file fence; the edit is one inherited-field line in
+its `[package]` table, and T-625's in-flight edits are `src/`-only
+(its store manifest untouched), so the line cannot conflict
+textually and T-625 picks it up on the merge. Review round 1
+(deepseek-v4.1-flash) rejected this paragraph's original evidence
+sentence ("T-625's worktree showed no local changes at the time of
+writing") as stale within the hour — T-625 had started editing by
+then — and this text is the corrected, still-verified claim.
+
+Lesson (the class): a toolchain that different machines resolve
+independently is not one toolchain — "stable" names a moving target,
+and every place that names a version family (`channel`, a missing
+`rust-version`, `@stable` action refs) participates in the drift
+together; pin all of them or the pin is partial, and the spec row
+describing the mechanism moves in the same commit (rule 11).

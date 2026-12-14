@@ -1,2 +1,6 @@
 [toolchain]
-channel = "stable"
+# Pinned, not floating (T-645, D-615): the release is built by the exact
+# compiler the CI matrix proves. Bumped on every Rust release by the
+# standing "bump toolchain" task — the channel, [workspace.package]
+# rust-version and the dtolnay/rust-toolchain CI refs move together.
+channel = "1.100.0"
