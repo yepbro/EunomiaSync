@@ -13601,7 +13601,7 @@ fn a_fifo_target_skips_the_project_and_never_wedges_the_watch_service() {
     // message in the log, writes the healthy one, and the
     // fire-and-forget after-sync permit leaves the service converging
     // (pass 2). The capture runs on this thread — the skip lines log
-    // in the command body (commands.rs's loop right after phase 1).
+    // in the command body (sync/run.rs's loop right after phase 1).
     let capture = WarnCapture::new();
     let subscriber = warn_capture_subscriber(&capture);
     let run_app = app.app_handle().clone();
@@ -13643,6 +13643,146 @@ fn a_fifo_target_skips_the_project_and_never_wedges_the_watch_service() {
     );
 
     stop_watch_service(app.handle());
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn five_unavailable_projects_log_five_distinguishable_skip_lines_and_failure_carries_its_path() {
+    // T-639/D-638 (spec §10: "every error is written to the log with
+    // its code, project, path, and OS code"). Five unavailable
+    // projects must produce five distinguishable skip lines — each
+    // with its own project id and frozen target path — not five
+    // identical ones; the failing write beside them names its own
+    // project id and frozen target path through the real phase-3
+    // failure consumer.
+    let (temp, app) = sync_app();
+    let repos = temp.path().join("repos");
+    std::fs::create_dir(&repos).expect("the repos root must be creatable");
+    let mut unavailable = Vec::new();
+    for n in 1..=5 {
+        let (project, repo) = sync_repo_project(
+            &app,
+            &repos,
+            n,
+            eunomia_store::settings::Scheme::A,
+            eunomia_store::settings::BaseName::AgentsMd,
+        );
+        sync_seed_instruction(&app, &project, "Be brief.");
+        let target = repo.join("AGENTS.md");
+        std::fs::remove_dir_all(&repo).expect("removing the fixture folder must work");
+        unavailable.push((project, target));
+    }
+    let (failed, failed_repo) = sync_repo_project(
+        &app,
+        &repos,
+        6,
+        eunomia_store::settings::Scheme::A,
+        eunomia_store::settings::BaseName::AgentsMd,
+    );
+    sync_seed_instruction(&app, &failed, "Be terse.");
+    let failed_target = failed_repo.join("AGENTS.md");
+    std::fs::write(&failed_target, b"old failing bytes")
+        .expect("the failing fixture target must be writable");
+    let failed_resolved = eunomia_fs::paths::canonicalize(&failed_target)
+        .expect("the failing fixture target must canonicalize");
+    let anchored_write = crate::sync::run::SyncRunSeams::production().write;
+    let seams = crate::sync::run::SyncRunSeams {
+        backup: crate::sync::run::SyncRunSeams::production().backup,
+        abort_clock: crate::sync::run::SyncRunSeams::production().abort_clock,
+        progress_clock: crate::sync::run::SyncRunSeams::production().progress_clock,
+        write: std::sync::Arc::new(move |target: &std::path::Path, contents: &[u8]| {
+            if target == failed_resolved.as_path() {
+                Err::<eunomia_fs::atomic::WrittenFile, _>(
+                    eunomia_fs::atomic::AtomicWriteError::FileLocked(
+                        eunomia_fs::atomic::FileLockedFailure {
+                            path: target.to_path_buf(),
+                            source: std::io::Error::from_raw_os_error(32),
+                            cleanup: None,
+                        },
+                    ),
+                )
+            } else {
+                anchored_write(target, contents)
+            }
+        }),
+    };
+
+    let capture = WarnCapture::new();
+    let subscriber = warn_capture_subscriber(&capture);
+    let run_app = app.app_handle().clone();
+    let outcome = tracing::subscriber::with_default(subscriber, || {
+        tauri::async_runtime::block_on(crate::sync::run::sync_run_with(
+            run_app,
+            None,
+            crate::sync::state::CancelToken::new(),
+            seams,
+        ))
+    })
+    .expect("the run completes over its per-project refusals");
+    let crate::sync::run::SyncRunOutcome::Completed { summary } = outcome else {
+        panic!("a completed run answers its summary");
+    };
+    assert_eq!(
+        (summary.projects_skipped, summary.projects_failed),
+        (5, 1),
+        "five unavailable projects skipped, one write failed"
+    );
+    let log = capture.text();
+    let skip_lines: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("a project of the run was skipped"))
+        .collect();
+    assert_eq!(
+        skip_lines.len(),
+        5,
+        "one skip line per unavailable project, got: {log}"
+    );
+    let distinct: std::collections::BTreeSet<&str> = skip_lines.iter().copied().collect();
+    assert_eq!(
+        distinct.len(),
+        5,
+        "five unavailable projects must log five distinguishable lines, got: {log}"
+    );
+    for (project, target) in &unavailable {
+        let id_field = format!("project=\"{project}\"");
+        let path_field = format!("path={}", target.display());
+        let mut matching = skip_lines
+            .iter()
+            .filter(|line| line.contains(&id_field) && line.contains(&path_field));
+        let line = matching.next().unwrap_or_else(|| {
+            panic!(
+                "no skip line names project {project} and frozen target path {}: {log}",
+                target.display()
+            )
+        });
+        assert!(
+            matching.next().is_none(),
+            "exactly one skip line per project id {project}: {log}"
+        );
+        assert!(
+            line.contains("code=\"E_PROJECT_UNAVAILABLE\"") && line.contains("os_code=Some("),
+            "the skip line carries the §10 code and OS code: {line}"
+        );
+    }
+    let failure_lines: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("a project's write of the run was refused"))
+        .collect();
+    assert_eq!(
+        failure_lines.len(),
+        1,
+        "one failure line for the refused write, got: {log}"
+    );
+    let failure_line = failure_lines[0];
+    assert!(
+        failure_line.contains(&format!("project=\"{failed}\""))
+            && failure_line.contains(&format!("path={}", failed_target.display()))
+            && failure_line.contains("code=\"E_FILE_LOCKED\"")
+            && failure_line.contains("os_code=Some(32)"),
+        "the failure line carries §10's code, project, frozen target path \
+         and OS code, got: {failure_line}"
+    );
     drop(app);
     drop(temp);
 }

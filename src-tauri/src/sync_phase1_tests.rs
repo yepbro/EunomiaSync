@@ -346,14 +346,14 @@ fn an_unavailable_project_is_skipped_and_the_run_continues() {
     // `running` (not aborted), and not one byte of the healthy
     // target moves.
     let (_temp, app, repos) = phase1_app();
-    let (gone, _gone_repo) = seed_repo_project(
+    let (gone, gone_repo) = seed_repo_project(
         &app,
         &repos,
         1,
         eunomia_store::settings::Scheme::A,
         BaseName::AgentsMd,
     );
-    fs::remove_dir_all(repos.join("repo-1")).expect("removing the folder must work");
+    fs::remove_dir_all(&gone_repo).expect("removing the folder must work");
     let (healthy, healthy_repo) = seed_repo_project(
         &app,
         &repos,
@@ -371,6 +371,16 @@ fn an_unavailable_project_is_skipped_and_the_run_continues() {
     assert_eq!(
         skip_code_of(verdict_of(&outcome, &gone)),
         "E_PROJECT_UNAVAILABLE"
+    );
+    // The skip carries the frozen snapshot target path even though the
+    // folder is gone and no resolved path exists (T-639/D-638).
+    let PreflightVerdict::Skipped { target_path, .. } = verdict_of(&outcome, &gone) else {
+        panic!("the unavailable project must be skipped");
+    };
+    assert_eq!(
+        *target_path,
+        gone_repo.join("AGENTS.md"),
+        "the skip carries phase 0's frozen target path"
     );
     // The healthy project is ready (the fixture's bytes differ from
     // the build) — the skip did not stop the loop.
@@ -756,6 +766,11 @@ fn a_symlinked_target_resolves_to_the_real_file() {
         panic!("the changed real file must be ready");
     };
     assert_eq!(ready.resolved_path, real);
+    assert_eq!(
+        ready.target_path,
+        repo.join("CLAUDE.md"),
+        "the ready verdict keeps the frozen snapshot target path beside the resolved one (T-639/D-638)"
+    );
 }
 
 // ---- step 4: the existing file, scheme B's gates ---------------------

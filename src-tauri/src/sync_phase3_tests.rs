@@ -774,6 +774,7 @@ fn a_failed_write_marks_the_row_and_the_run_continues() {
         code,
         message,
         details,
+        target_path,
     } = &outcome.results[0].1
     else {
         panic!(
@@ -782,6 +783,10 @@ fn a_failed_write_marks_the_row_and_the_run_continues() {
         );
     };
     assert_eq!(*code, ErrorCode::WriteFailed);
+    assert_eq!(
+        *target_path, first_target,
+        "the failed outcome carries the frozen snapshot target path (T-639/D-638)"
+    );
     assert!(
         message.to_string().contains(
             first_resolved
@@ -895,6 +900,7 @@ fn a_root_swapped_between_phases_fails_the_write_and_the_external_file_untouched
         code,
         message,
         details,
+        target_path,
     } = &outcome.results[0].1
     else {
         panic!(
@@ -903,6 +909,10 @@ fn a_root_swapped_between_phases_fails_the_write_and_the_external_file_untouched
         );
     };
     assert_eq!(*code, ErrorCode::WriteFailed);
+    assert_eq!(
+        *target_path, target,
+        "the failed outcome keeps the frozen snapshot target path across the swap"
+    );
     assert!(
         message.to_string().contains("anchoring the write"),
         "the typed Display names the anchor step: {message:?}"
@@ -1188,4 +1198,64 @@ fn an_empty_ready_list_writes_nothing() {
     );
     assert_eq!(project_of(&app, &same).last_synced_at, None);
     assert_eq!(project_of(&app, &gone).last_synced_at, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_write_carries_the_frozen_snapshot_target_path_not_the_resolved_link() {
+    // T-639/D-638: the failure outcome's path is phase 0's frozen
+    // snapshot target path (`CLAUDE.md`, the project's configured
+    // name — the row's and journal's spelling), not the symlink's
+    // resolved write target (`AGENTS.md`).
+    let (temp, app, repos) = phase3_app();
+    let (project, repo) = seed_repo_project(
+        &app,
+        &repos,
+        1,
+        eunomia_store::settings::Scheme::A,
+        BaseName::ClaudeMd,
+    );
+    seed_assigned_instruction(&app, &project, "Be brief.");
+    let real = repo.join("AGENTS.md");
+    fs::write(&real, b"old bytes").expect("writing the fixture must work");
+    std::os::unix::fs::symlink("AGENTS.md", repo.join("CLAUDE.md"))
+        .expect("creating the link must work");
+
+    let phase1 = preflight_ok(&app);
+    let crate::sync::phase1::PreflightVerdict::Ready(ready) = &phase1.projects[0].1 else {
+        panic!("the differing real file must be ready");
+    };
+    assert_eq!(ready.target_path, repo.join("CLAUDE.md"));
+    assert_eq!(ready.resolved_path, real);
+    run_phase2(&app, &phase1, temp.path());
+
+    let injection = injected_write(
+        1,
+        eunomia_fs::atomic::AtomicWriteError::FileLocked(eunomia_fs::atomic::FileLockedFailure {
+            path: real.clone(),
+            source: std::io::Error::from_raw_os_error(32),
+            cleanup: None,
+        }),
+    );
+    let outcome = tauri::async_runtime::block_on(phase3::run(
+        &database_of(&app),
+        &app.state::<crate::sync::state::SyncWriteGate>(),
+        &phase1,
+        injection,
+        fixed_marker_clock,
+        fixed_now(),
+    ))
+    .expect("a refused write is a row, never a run error");
+
+    let WriteOutcome::Failed { target_path, .. } = &outcome.results[0].1 else {
+        panic!(
+            "the refused write must be Failed, got {:?}",
+            outcome.results[0].1
+        );
+    };
+    assert_eq!(
+        *target_path,
+        repo.join("CLAUDE.md"),
+        "the failed outcome keeps the frozen snapshot target path, not the resolved link target"
+    );
 }

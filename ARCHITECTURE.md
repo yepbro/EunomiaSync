@@ -545,7 +545,11 @@ Rust commands are registered through `tauri-specta`:
    row is still `running` gets that row a terminal `aborted` status
    with the error's own §10 code and OS facts journaled as the run's
    `sync.run_aborted` entry, decided by the row's state inside
-   one transaction (D-138's wrapper, T-124/D-223) — and the Sync
+   one transaction (D-138's wrapper, T-124/D-223) — the per-project
+   skip (phase 1) and failure (phase 3) file-log lines carry §10's
+   full four-field set: the code, the machine project id, the frozen
+   snapshot target path and the OS facts (T-639/D-638), logged right
+   after their phase so a later abort still carries them — and the Sync
    module's two reads `sync_status`/`sync_last_result` (T-121,
    `src-tauri/src/sync/reads.rs`, DECISIONS.md D-217): the panel's
    cold-start facts (the SYS-004 flag's plain load, MAIN-027's

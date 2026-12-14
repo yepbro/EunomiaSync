@@ -182,6 +182,11 @@ pub(crate) enum WriteOutcome {
         /// first-class log facts, read by T-118's log line off the
         /// outcome (the store row has no column for them).
         details: Option<ErrorDetails>,
+        /// The frozen snapshot target path phase 0 built and stored
+        /// in `sync_run_projects.target_path` — the §10 path fact the
+        /// failure line carries (T-639/D-638); distinct from the
+        /// resolved write target (`ReadyProject::resolved_path`).
+        target_path: std::path::PathBuf,
     },
 }
 
@@ -402,6 +407,7 @@ where
                         code: failure.code,
                         message: failure.message,
                         details: failure.details,
+                        target_path: ready_project.target_path.clone(),
                     },
                 ));
             }

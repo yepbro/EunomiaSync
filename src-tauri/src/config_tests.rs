@@ -598,7 +598,7 @@ const FREE_TEXT_PARAM_TYPES: [&str; 7] = [
 /// parameter NOT on this list, and on a list entry that no longer
 /// matches a live signature (a removed sanction must be deleted
 /// here, so the list cannot rot).
-const SANCTIONED_FREE_TEXT_PARAMS: [(&str, &str); 6] = [
+const SANCTIONED_FREE_TEXT_PARAMS: [(&str, &str); 7] = [
     // D-028: the config loader's own diagnostic text — the one
     // recorded exception to "no file content in logs".
     ("config_load_warning", "message"),
@@ -606,6 +606,10 @@ const SANCTIONED_FREE_TEXT_PARAMS: [(&str, &str); 6] = [
     // debug name or a store classifier label) — class-only text,
     // never user or stored content.
     ("sync_project_refused", "os_kind"),
+    // A machine-generated project id (T-639/D-638 applying the D-541
+    // reading 1: rule 8 does not keep machine ids off the line; the
+    // `sync_tmp_sweep_*` precedent).
+    ("sync_project_refused", "project"),
     // A machine-generated project id (D-541's reading 1: rule 8 does
     // not keep ids off the line).
     ("sync_tmp_sweep_listing_failed", "project"),

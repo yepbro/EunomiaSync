@@ -1564,20 +1564,30 @@ pub(crate) fn sync_runs_interrupt_failed(code: ErrorCode) {
 
 /// One per-project refusal of a finished run (T-118, §10's every-error
 /// rule: "every error is written to the log with its code, project,
-/// path, and OS code"): the §10 code travels as the typed
-/// [`ErrorCode`](crate::errors::ErrorCode), the
-/// OS facts ride `details` when an OS call produced the refusal (the
-/// row has no column for them — D-131's round-1 P3-5 and D-133 added
-/// them to the outcomes FOR this line), and the message is the
-/// store's closed [`VerdictMessage`] vocabulary (D-553: the enum's
-/// class-only `Display` — paths and codes, never file content — so
-/// the parameter is typed, never a free `&str` a producer could pour
-/// composed text into). `failed` picks the
-/// level: a skip is the deliberate warn of a project the run walked
-/// past, a failure the error of a write that refused. The §7.7 journal
-/// entries are phase 4's (D-051); this is the file log's half.
+/// path, and OS code"; T-639/D-638 completes the field list): the §10
+/// code travels as the typed [`ErrorCode`](crate::errors::ErrorCode),
+/// `project` is the machine-generated project id (a DB-002 UUIDv7
+/// TEXT — the D-541 reading 1: rule 8 keeps user content off the line,
+/// not machine ids; the sanctioned `&str` parameter beside `os_kind`
+/// and the sweep warns' `project`), `path` is the frozen snapshot
+/// target path phase 0 built and stored in
+/// `sync_run_projects.target_path` (the row and journal spelling; the
+/// only path a step-1 skip can name — no resolved path exists when
+/// the folder is unavailable), the OS facts ride `details` when an OS
+/// call produced the refusal (the row has no column for them —
+/// D-131's round-1 P3-5 and D-133 added them to the outcomes FOR this
+/// line), and the message is the store's closed [`VerdictMessage`]
+/// vocabulary (D-553: the enum's class-only `Display` — paths and
+/// codes, never file content — so the parameter is typed, never a
+/// free `&str` a producer could pour composed text into). `failed`
+/// picks the level: a skip is the deliberate warn of a project the
+/// run walked past, a failure the error of a write that refused. The
+/// §7.7 journal entries are phase 4's (D-051); this is the file log's
+/// half.
 pub(crate) fn sync_project_refused(
     failed: bool,
+    project: &str,
+    path: &Path,
     code: ErrorCode,
     os_code: Option<i32>,
     os_kind: Option<&str>,
@@ -1589,6 +1599,8 @@ pub(crate) fn sync_project_refused(
         tracing::error!(
             target: "eunomia::sync",
             code = code.as_str(),
+            project,
+            path = %path.display(),
             os_code = ?os_code,
             os_kind = ?os_kind,
             message = %message,
@@ -1598,6 +1610,8 @@ pub(crate) fn sync_project_refused(
         tracing::warn!(
             target: "eunomia::sync",
             code = code.as_str(),
+            project,
+            path = %path.display(),
             os_code = ?os_code,
             os_kind = ?os_kind,
             message = %message,
@@ -4092,6 +4106,79 @@ mod tests {
                 line, expected,
                 "edge {index}: the formatted line must stay byte-identical to the \
                  recorded sample (timestamp stripped), full log: {log}"
+            );
+        }
+        drop(temp);
+    }
+
+    #[test]
+    fn the_sync_project_refused_lines_carry_project_path_and_os_facts() {
+        // T-639 (D-638): the phase per-project skip/failure edge's
+        // format pinned byte-for-byte, the T-626 golden's posture for
+        // this hand-written edge: both arms through the real file
+        // subscriber, timestamps stripped, every field from the level
+        // column onward compared literally. §10's rule is "code,
+        // project, path, and OS code"; the project id is the machine
+        // identity, the path the frozen target path. A dropped
+        // project/path field, a reordered payload or a changed level
+        // fails here.
+        let (temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Trace)
+            .expect("building the subscriber must work");
+        let skipped = VerdictMessage::TargetNotRegularFile;
+        let failed = VerdictMessage::FolderNotADirectory;
+        tracing::subscriber::with_default(subscriber, || {
+            sync_project_refused(
+                false,
+                "0198a1b2-project-alpha",
+                Path::new("/repos/alpha/AGENTS.md"),
+                ErrorCode::ProjectUnavailable,
+                Some(13),
+                Some("PermissionDenied"),
+                &skipped,
+            );
+            sync_project_refused(
+                true,
+                "0198a1b2-project-beta",
+                Path::new("/repos/beta/AGENTS.md"),
+                ErrorCode::WriteFailed,
+                Some(32),
+                Some("ResourceBusy"),
+                &failed,
+            );
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        let observed: Vec<&str> = log
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| line.split_once(' ').map(|(_, rest)| rest).unwrap_or(line))
+            .collect();
+        let expected = [
+            " WARN eunomia::sync: a project of the run was skipped \
+             code=\"E_PROJECT_UNAVAILABLE\" project=\"0198a1b2-project-alpha\" \
+             path=/repos/alpha/AGENTS.md os_code=Some(13) \
+             os_kind=Some(\"PermissionDenied\") \
+             the target entry is not a regular file",
+            "ERROR eunomia::sync: a project's write of the run was refused \
+             code=\"E_WRITE_FAILED\" project=\"0198a1b2-project-beta\" \
+             path=/repos/beta/AGENTS.md os_code=Some(32) \
+             os_kind=Some(\"ResourceBusy\") \
+             project path is not a directory",
+        ];
+        assert_eq!(
+            observed.len(),
+            expected.len(),
+            "one pinned line per arm, got: {observed:?}"
+        );
+        for (line, want) in observed.iter().zip(expected) {
+            assert_eq!(
+                *line, want,
+                "the per-project refusal line must keep the §10 field set \
+                 and order (code, project, path, os_code, os_kind, then the \
+                 closed message text, the edge's existing shape), full \
+                 log: {log}"
             );
         }
         drop(temp);

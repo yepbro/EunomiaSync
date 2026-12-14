@@ -13677,6 +13677,17 @@ check point, abort shape and tests are this entry's); the startup
 ARCHITECTURE.md rows for the command section (the D-132/D-133
 precedent).
 
+T-639 addendum (D-638, 2026-12-14). The per-project skip/failure
+file-log line described in the round-1 P3-1 addendum above now
+carries §10's full four-field set: the code, the machine project id
+and the frozen snapshot target path, beside the OS facts and the
+closed message (D-541's reading 1 — ids and real paths are rule-8
+legal). The earlier "§10's code, OS code, class-only message"
+description named fewer fields than spec §10 demands; five
+unavailable projects no longer log five identical lines. See D-638
+for the readings, the edge format pin, the acceptance test and the
+mutation evidence.
+
 ### D-140 — Orchestrator service commits reviewed in one round; the AGENTS §4 session rules recorded; and the flaky-bound rulings — 2026-11-22
 
 Problem: the orchestrator (main session) made seven service commits
@@ -103343,3 +103354,169 @@ find the drift. A follow-up could type the seam helpers' synthesized
 answers against the generated bindings types at the helper boundary
 (where TS can see them), making the next wire rename a typecheck
 failure instead.
+
+### D-638 — T-639: phase skip/failure lines carry the project id and the frozen target path — the §10 four-field rule applied to `sync_project_refused` — 2026-12-14
+
+Problem (T-639 card, 2026-12-10 audit part-5 P3): the per-project
+skip/failure lines of the sync phases (`logging::sync_project_refused`)
+carried the §10 code, the OS facts and the closed message only — no
+project and no path. Spec §10 says every error is written to the log
+with its code, project, path, and OS code; D-138's P3-1 addendum
+described the line with fewer fields (code, OS code, class-only
+message). For an aborted run the file log is the only per-project
+record, and five unavailable projects produced five identical lines:
+no attribution was possible.
+
+Anchors re-verified at this HEAD `6dab4c2` (rule 2; the card's
+`sync_phase1.rs`/`commands.rs` anchors drifted through T-593/D-565,
+T-635/D-624, T-638/D-633): the skip and failure consumers live in
+`src-tauri/src/sync/run.rs` (`sync_run_with`'s two post-phase loops,
+which bound `_project_id` and discarded it); the edge is the
+hand-written `logging::sync_project_refused` in `logging.rs` (not one
+of the T-626 `failure_edge!`/`degraded_edge!` macro edges — those take
+an `&AppError`; this edge takes `ErrorCode` + OS facts +
+`&VerdictMessage` and stays hand-written since D-617); the frozen
+target path is phase 0's `BuiltProject.target_path` (stored in
+`sync_run_projects.target_path`, the same spelling phase 4's journal
+uses).
+
+Readings (rule 1, recorded before code):
+
+1. **The edge gains two parameters: `project: &str` and `path: &Path`.**
+   The project id is the machine-generated DB-002 UUIDv7 TEXT — the
+   D-541 reading 1 / `sync_tmp_sweep_*` precedent: rule 8 keeps stored
+   user text off the line, not machine ids or real paths. The `&str`
+   parameter joins `SANCTIONED_FREE_TEXT_PARAMS` with its recorded
+   reason (the D-553 structural pin stays green; no new dependency or
+   ignore). The path is typed `&Path` and logs as
+   `path = %path.display()` (the house path field spelling:
+   `db_backup_retention_failed`, `sync_tmp_sweep_*`). Field order is
+   §10's sentence order: `code`, `project`, `path`, `os_code`,
+   `os_kind`, then the closed message text (the edge's existing
+   `message = %message` shape prints bare after the fields); the
+   existing spellings stay byte-identical (`project` and `path` are
+   the only new fields — `project` renders quoted as the sweep warns
+   already do).
+2. **The path is the frozen snapshot target path, carried on the
+   refusal outcomes.** Both `PreflightVerdict::Skipped` and
+   `WriteOutcome::Failed` gain `target_path: PathBuf`: phase 1 moves
+   the consumed `BuiltProject.target_path` into the skip verdict (no
+   resolved path exists when step 1 refuses an unavailable folder —
+   the snapshot spelling is the only honest path), and `ReadyProject`
+   carries the same frozen path through phase 3 into the failed
+   outcome (distinct from `resolved_path`, the symlink-resolved write
+   target). This keeps the log line, the journal entry and the
+   `sync_run_projects.target_path` row on one spelling — the row's own
+   frozen target path (D-134's read-the-rows posture).
+3. **Both consumers thread id + path.** `sync_run_with`'s skip loop
+   (right after phase 1) passes `(project_id, target_path)` from the
+   `Skipped` verdict; its failure loop (after phase 3) passes
+   `(project_id, target_path)` from the `Failed` outcome. Neither
+   binds `_project_id` any more.
+4. **Format-compat pins, consciously checked.** The D-617 byte-compat
+   golden drives the `failure_edge!`/`degraded_edge!` shapes and the
+   hand-written `db_backup_retention_failed`/`E_BACKUP_FAILED` arms —
+   it does NOT drive `sync_project_refused`, so its seven recorded
+   lines stay byte-identical and unchanged; the D-632 bounded-view
+   pins touch the `params` field only, untouched here; the D-553
+   facade signature pin needs the one new sanctioned `project` entry.
+   The edge's new format gets its own byte-exact format pin (both
+   warn and error arms, timestamp stripped) so the format change is
+   pinned deliberately, not left to `contains` assertions.
+5. **Acceptance test.** Five unavailable projects, all folders
+   removed, drive the real `sync_run_with` under a thread-local
+   subscriber: five skip lines, each with its own project id and
+   frozen target path, all five distinguishable (the old code produced
+   five identical lines); a failing write beside them pins the
+   failure arm's id + path through the real consumer.
+
+Solution: `logging.rs` — `sync_project_refused(failed, project: &str,
+path: &Path, code, os_code, os_kind, message)` logs `code`, `project`,
+`path = %path.display()`, `os_code`, `os_kind` and the closed message
+on both levels (the literal message then the named fields in order,
+the edge's existing shape; the `message` field's text trails the
+fields as before); its doc carries the field contract;
+`config_tests.rs` adds the `("sync_project_refused", "project")`
+sanction. `sync/phase1.rs` — `PreflightVerdict::Skipped` and
+`ReadyProject` gain `target_path: PathBuf` (the consumed
+`BuiltProject.target_path`, moved, never re-derived), the skip helpers
+(`skip_verdict`, `skip_unavailable`, `skip_target_refusal`,
+`skip_access_refusal`) thread it to the verdict. `sync/phase3.rs` —
+`WriteOutcome::Failed` gains `target_path: PathBuf`, filled from the
+`ReadyProject`'s frozen path (not `resolved_path`). `sync/run.rs` —
+both post-phase loops destructure the verdict/outcome (no
+`_project_id`) and pass `project_id` + `target_path` into the edge.
+Docs: `ARCHITECTURE.md`'s `sync_run` paragraph names the four-field
+per-project lines; `docs/manual-smoke.md`'s Win32 skip step checks
+code + project + frozen path + OS code.
+
+Tests (rule 4): (a) `logging.rs`'s
+`the_sync_project_refused_lines_carry_project_path_and_os_facts`
+drives both arms through the real file subscriber and pins the exact
+line format byte-for-byte (timestamps stripped; code, project, path,
+os_code, os_kind, message text, field order and levels); (b)
+`ipc_tests.rs`'s `five_unavailable_projects_log_five_distinguishable_skip_lines_and_failure_carries_its_path`
+drives the real `sync_run_with` over five removed project folders plus
+one injected `E_FILE_LOCKED` write (os 32), asserting five skip lines
+are five distinct lines each matching its own project id + frozen
+target path + code + OS code presence, and one failure line with the
+failed project id + frozen target path + code + os 32; (c)
+`sync_phase1_tests.rs`'s unavailable-project test asserts the skip
+verdict's `target_path` equals phase 0's frozen path (folder gone, no
+resolved path), and its symlink test asserts `ReadyProject` carries
+both the frozen target path and the distinct `resolved_path`; (d)
+`sync_phase3_tests.rs`'s new
+`a_failed_write_carries_the_frozen_snapshot_target_path_not_the_resolved_link`
+pins the failed outcome's path to `CLAUDE.md` (the frozen snapshot
+spelling) while `resolved_path` is `AGENTS.md`; the existing failure
+tests also assert `target_path`. The D-617 golden and D-632 pins pass
+unchanged (neither drives this edge).
+
+Mutation evidence (rule 4; each mutation applied, its pin reddened,
+then reverted byte-identical and re-run green): M1 — `project` field
+dropped from both event arms → the format test reddens (missing
+`project="..."` line) and the five-project integration test reddens
+(no skip line names its project); M2 — `path` field dropped from both
+arms → both redden (format mismatch; no line names the frozen path);
+M3 — the skip consumer reverts to a constant project id and a
+constant path (the old `_project_id`/identical-line shape) → the
+five-project test reddens (five identical lines, no matching
+id+path); M4 — phase 3 fills `Failed.target_path` from
+`ready_project.resolved_path` instead of `target_path` → the new
+symlink failure test reddens (`AGENTS.md` vs `CLAUDE.md`); M5 —
+`skip_verdict` ignores its `target_path` parameter (constant
+`/wrong/skip/path`) → the phase-1 refusal-table unit test and the
+unavailable-project integration test redden.
+
+Verification (exit-code gated, this worktree, CARGO_BUILD_JOBS=2):
+`cargo fmt --all -- --check` 0; `cargo clippy --workspace
+--all-targets -- -D warnings` 0; `cargo nextest run --no-fail-fast
+--test-threads=4` 0 (2548 passed); `cargo test --doc --workspace` 0
+(102 doc-tests); `cargo deny check` 0 (no new ignores);
+`pnpm run format:check` 0; the D-631 rustdoc gate
+(`RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace
+--exclude eunomia-fs --exclude eunomia-store --exclude
+eunomia-load`) 0 (the task touched doc comments in `logging.rs` and
+the phases).
+
+**Review (round 1, zai-coding-plan/glm-5.3#max: ACCEPT — no
+P0/P1/P2, one P3).** The reviewer independently verified the
+golden-pin non-impact (the D-617 golden drives seven edges and not
+`sync_project_refused`; the D-632 pins touch only `params`), the new
+format pin's byte-exactness for both levels, the rule-8 boundary and
+the new `project` sanction, the frozen-vs-resolved path semantics
+end-to-end (phase 0 row → outcomes → phase-4 journal) including the
+symlink test, both consumers and all `Skipped`/`Failed` constructors
+and matches, the D-138 in-place addendum and docs claims, the M1–M5
+mutation claims by code analysis, and all four test-audit checks
+(pass; no deleted/skipped/loosened tests). P3-1 (reported as a
+hardening follow-up candidate, not fixed here): the path field
+renders raw through `%path.display()`, so a repo path containing a
+raw newline could physically break one log line; it is the
+house-wide path spelling (`db_backup_retention_failed`,
+`sync_tmp_sweep_*`, the D-617 golden), the frozen path is a
+canonical root plus one of four static ASCII file names, and changing
+it needs a conscious golden migration. No accepted fixes; the commit
+stands as the single task commit. The reviewer re-ran the
+`eunomia-sync` suite (1266 passed), the targeted 15-test selection,
+doctests, fmt and prettier — all 0.

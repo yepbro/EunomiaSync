@@ -1264,9 +1264,10 @@ verdict.)
   `failed` when this skipped project is the ONLY active one — the
   skipped row with its code is the pass signal either way, not the
   run's overall verdict.
-- The skip's log line carries an OS code (§10: every error logs its
-  code) — the Win32 refusal rides in the details, it is not swallowed
-  by the classification.
+- The skip's log line carries the code, the project id, the frozen
+  target path and an OS code (§10: every error logs its code, project,
+  path and OS code) — the Win32 refusal rides in the details, it is
+  not swallowed by the classification.
 - The link is untouched after the run: `Get-Item <repo>\AGENTS.md`
   still reports `LinkType: SymbolicLink` (resolution only reads; §9.4
   preflight "changes nothing").

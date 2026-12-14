@@ -412,20 +412,25 @@ pub(crate) async fn sync_run_with<R: Runtime>(
 
     // §10's per-project skip lines over the outcome's structured OS
     // facts (the store row has no column for them — D-131's round-1
-    // P3-5 added the details for exactly this consumption), logged
-    // HERE — right after the phase — so every later exit (the D-25
-    // gate, the cancel stop, a phase-2/3 `Err`) still carries them:
-    // phase 4 journals only finished runs (the round-2 P3 fix).
-    for (_project_id, verdict) in &phase1.projects {
+    // P3-5 added the details for exactly this consumption), the
+    // project id and the frozen target path (T-639/D-638: the §10
+    // four-field rule — the store row carries the project and path
+    // columns, not the OS facts), logged HERE — right after the phase
+    // — so every later exit (the D-25 gate, the cancel stop, a
+    // phase-2/3 `Err`) still carries them: phase 4 journals only
+    // finished runs (the round-2 P3 fix).
+    for (project_id, verdict) in &phase1.projects {
         if let crate::sync::phase1::PreflightVerdict::Skipped {
             code,
             message,
             details,
-            ..
+            target_path,
         } = verdict
         {
             logging::sync_project_refused(
                 false,
+                project_id,
+                target_path,
                 *code,
                 details.as_ref().and_then(|facts| facts.os_code),
                 details.as_ref().and_then(|facts| facts.os_kind.as_deref()),
@@ -592,17 +597,20 @@ pub(crate) async fn sync_run_with<R: Runtime>(
 
     // §10's per-project failure lines (the skip loop already ran right
     // after phase 1 — the two loops read disjoint sets: phase 3
-    // processes only `ready` projects).
-    for (_project_id, outcome) in &phase3.results {
+    // processes only `ready` projects), with the project id and the
+    // frozen target path the failed outcome carries (T-639/D-638).
+    for (project_id, outcome) in &phase3.results {
         if let crate::sync::phase3::WriteOutcome::Failed {
             code,
             message,
             details,
-            ..
+            target_path,
         } = outcome
         {
             logging::sync_project_refused(
                 true,
+                project_id,
+                target_path,
                 *code,
                 details.as_ref().and_then(|facts| facts.os_code),
                 details.as_ref().and_then(|facts| facts.os_kind.as_deref()),
