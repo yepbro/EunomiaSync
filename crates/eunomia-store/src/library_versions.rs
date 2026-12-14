@@ -147,6 +147,7 @@ use std::fmt;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 
+use crate::row::{FromRow, MemberPayload, collect_rows, optional_row};
 use crate::storage::assert_joins_caller_transaction;
 use crate::values::{new_id, now_utc};
 
@@ -291,9 +292,11 @@ impl fmt::Display for RevisionError {
             RevisionError::NotAnInstruction { id } => {
                 write!(f, "library item {id:?} is not an instruction")
             }
-            RevisionError::Member { column, found } => {
-                write!(f, "{found:?} is not a valid {column} value")
+            RevisionError::Member { column, found } => MemberPayload {
+                column,
+                found: found.as_str(),
             }
+            .fmt(f),
             RevisionError::Sql(err) => write!(f, "database error: {err}"),
         }
     }
@@ -436,16 +439,20 @@ fn record(
     // scalar subquery *inside* the INSERT (the `create_item` shape),
     // so the append is one statement. Numbers keep growing past the
     // prune; the §6.2 UNIQUE constraint keeps them distinct.
-    conn.execute(
+    // The write and its read-back in one statement (D-616): the
+    // fresh row's rev_no comes from the INSERT's own RETURNING
+    // output — the `action_log::insert` precedent.
+    let rev_no: i64 = conn.query_row(
         "INSERT INTO revisions (
-             id, entity_type, entity_id, rev_no, op,
-             snapshot, snapshot_hash, reverted_from, created_at
-         ) VALUES (
-             ?1, ?2, ?3,
-             (SELECT COALESCE(MAX(rev_no), 0) + 1 FROM revisions
-               WHERE entity_type = ?2 AND entity_id = ?3),
-             ?4, ?5, ?6, NULL, ?7
-         )",
+                 id, entity_type, entity_id, rev_no, op,
+                 snapshot, snapshot_hash, reverted_from, created_at
+             ) VALUES (
+                 ?1, ?2, ?3,
+                 (SELECT COALESCE(MAX(rev_no), 0) + 1 FROM revisions
+                   WHERE entity_type = ?2 AND entity_id = ?3),
+                 ?4, ?5, ?6, NULL, ?7
+             )
+             RETURNING rev_no",
         rusqlite::params![
             id,
             entity_type,
@@ -455,16 +462,8 @@ fn record(
             snapshot_hash,
             now_utc()
         ],
+        |row| row.get(0),
     )?;
-    let rev_no: i64 = conn
-        .query_row("SELECT rev_no FROM revisions WHERE id = ?1", [&id], |row| {
-            row.get(0)
-        })
-        .optional()?
-        // Unreachable while the INSERT above succeeded (one
-        // connection, D-037); a reasoned panic instead of a
-        // misleading rev_no.
-        .expect("the row just inserted must be readable");
     prune(conn, entity_type, entity_id, max_revisions)?;
     Ok(Recorded::Inserted { rev_no })
 }
@@ -724,6 +723,18 @@ pub struct RevisionSummary {
     pub created_at: String,
 }
 
+/// The columns of a `revisions` row, in the fixed order the full-row
+/// read selects them in — one list, so the read mapping and the SQL
+/// cannot drift apart (the `library` module's `ITEM_COLUMNS`
+/// pattern).
+const REVISION_COLUMNS: &str =
+    "id, entity_type, entity_id, rev_no, op, snapshot, snapshot_hash, reverted_from, created_at";
+
+/// The columns of the History-list's summary row — the full list
+/// minus `snapshot`, in the same order.
+const REVISION_SUMMARY_COLUMNS: &str =
+    "id, entity_type, entity_id, rev_no, op, snapshot_hash, reverted_from, created_at";
+
 /// Raw full revision cells; vocabulary parsing happens after rusqlite's row
 /// boundary so typed corruption remains a `RevisionError`, not a stringly
 /// SQLite conversion error.
@@ -739,7 +750,10 @@ struct RevisionRow {
     created_at: String,
 }
 
-impl RevisionRow {
+impl FromRow for RevisionRow {
+    type Model = Revision;
+    type Error = RevisionError;
+
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get(0)?,
@@ -754,6 +768,12 @@ impl RevisionRow {
         })
     }
 
+    fn decode(self) -> Result<Revision, RevisionError> {
+        self.into_revision()
+    }
+}
+
+impl RevisionRow {
     fn into_revision(self) -> Result<Revision, RevisionError> {
         Ok(Revision {
             id: self.id,
@@ -781,7 +801,10 @@ struct RevisionSummaryRow {
     created_at: String,
 }
 
-impl RevisionSummaryRow {
+impl FromRow for RevisionSummaryRow {
+    type Model = RevisionSummary;
+    type Error = RevisionError;
+
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get(0)?,
@@ -795,6 +818,12 @@ impl RevisionSummaryRow {
         })
     }
 
+    fn decode(self) -> Result<RevisionSummary, RevisionError> {
+        self.into_summary()
+    }
+}
+
+impl RevisionSummaryRow {
     fn into_summary(self) -> Result<RevisionSummary, RevisionError> {
         Ok(RevisionSummary {
             id: self.id,
@@ -816,16 +845,11 @@ impl RevisionSummaryRow {
 /// Returns [`RevisionError::Sql`] when the query fails and
 /// [`RevisionError::Member`] when a stored vocabulary cell is corrupt.
 pub fn get_revision(conn: &Connection, id: &str) -> Result<Option<Revision>, RevisionError> {
-    let mut statement = conn.prepare(
-        "SELECT id, entity_type, entity_id, rev_no, op, snapshot,
-                snapshot_hash, reverted_from, created_at
-           FROM revisions WHERE id = ?1",
-    )?;
-    statement
-        .query_row([id], RevisionRow::from_row)
-        .optional()?
-        .map(RevisionRow::into_revision)
-        .transpose()
+    optional_row::<RevisionRow>(
+        conn,
+        &format!("SELECT {REVISION_COLUMNS} FROM revisions WHERE id = ?1"),
+        [id],
+    )
 }
 
 /// Lists summary rows for an instruction's versions and every variant's
@@ -844,23 +868,16 @@ pub fn list_revision_summaries(
     instruction_id: &str,
 ) -> Result<Vec<RevisionSummary>, RevisionError> {
     ensure_instruction(conn, instruction_id)?;
-    let mut statement = conn.prepare(
-        "SELECT id, entity_type, entity_id, rev_no, op,
-                snapshot_hash, reverted_from, created_at
-           FROM revisions
-          WHERE (entity_type = 'instruction' AND entity_id = ?1)
-             OR (entity_type = 'variant' AND entity_id IN (
-                    SELECT id FROM instruction_variants WHERE instruction_id = ?1
-                ))
-          ORDER BY created_at DESC, rev_no DESC, id DESC",
-    )?;
-    let rows = statement
-        .query_map([instruction_id], RevisionSummaryRow::from_row)?
-        .map(|raw| raw.map_err(RevisionError::from))
-        .collect::<Result<Vec<_>, RevisionError>>()?;
-    rows.into_iter()
-        .map(RevisionSummaryRow::into_summary)
-        .collect()
+    let mut statement = conn.prepare(&format!(
+        "SELECT {REVISION_SUMMARY_COLUMNS}
+            FROM revisions
+           WHERE (entity_type = 'instruction' AND entity_id = ?1)
+              OR (entity_type = 'variant' AND entity_id IN (
+                     SELECT id FROM instruction_variants WHERE instruction_id = ?1
+                 ))
+           ORDER BY created_at DESC, rev_no DESC, id DESC"
+    ))?;
+    collect_rows::<RevisionSummaryRow>(&mut statement, [instruction_id])
 }
 
 #[cfg(test)]

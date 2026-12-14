@@ -98968,6 +98968,207 @@ and every place that names a version family (`channel`, a missing
 together; pin all of them or the pin is partial, and the spec row
 describing the mechanism moves in the same commit (rule 11).
 
+### D-616 — T-625: the store's cloned repository boilerplate (row-mapping chains, dynamic UPDATE twins, the twice-spelled DB-002 literal, the six byte-identical Member lines, the write-then-read-backs) consolidates into shared crate-private helpers — 2026-12-13
+
+Problem: the 2026-12-10 audit's part-3 P3 repository-boilerplate
+finding, verified at HEAD `bb847db` (counts drifted; every site was
+re-located in place): 15 identical row-mapping chains
+(`query_map → map_err(E::Sql) → into_x`, and
+`query_row → optional() → map → transpose`, plus three hand-rolled
+`match { QueryReturnedNoRows => Ok(None) }` blocks); `push_field` and
+the dynamic `UPDATE … SET` assembly cloned between `projects.rs` and
+`library.rs` (library already carrying its own `update_by_id`); six
+error enums spelling the byte-identical `Member` Display line; the
+DB-002 format literal `"%Y-%m-%dT%H:%M:%S%.3fZ"` spelled in both
+`values.rs::now_utc` and `action_log.rs::age_cutoff` — the one pair
+whose silent divergence breaks `cleanup`'s and `list`'s text
+comparisons; `LogRow` the only row type without a `from_row` (its
+14-line closure pasted twice); two tables without `*_COLUMNS` consts;
+24 write-then-read-back sites ending in
+`expect("the row just … must be readable")` while `RETURNING` was used
+exactly once (`action_log::insert`).
+
+Readings (recorded before code — rule 1):
+
+1. "Seven error enums with the same `Member` line": at HEAD **six**
+   enums carry the byte-identical line (`ActionLogError`,
+   `BackupRecordsError`, `LibraryError`, `RevisionError`,
+   `ProjectsError`, `SyncRunsError`); the seventh
+   (`SettingsError::Member`) has no `column` field and a different
+   line ("is not an allowed value" — caller-input validation, not the
+   D-039 stored-cell class). The shared payload covers the six
+   identical arms; folding the settings arm in would change its
+   observable Display text, which is T-601's rule-8 scope, not this
+   task's.
+2. "RETURNING \*": read as "the full row through RETURNING",
+   implemented as `RETURNING {COLUMNS}` with each table's own const —
+   the row mappers read by fixed index and the const is the order
+   contract; bare `*` (schema order) would silently mis-map on any
+   order divergence. The crate's existing precedent
+   (`action_log::insert`) spells an explicit list.
+3. "One shared Member-payload": the public variant shape
+   `Member { column, found }` is frozen for this task — the shell
+   constructs and destructures it in ~10 files outside the task's
+   zone (including the T-626 neighbor's `logging.rs`). The payload is
+   the shared **Display-line carrier** (one struct, one `Display`
+   impl, the six enums' arms render through it); T-601 will move the
+   storage into the payload when it reshapes the variants
+   crate-and-shell-wide.
+
+Solution (behavior-identical by construction; the public API, the
+error variant shapes and every Display string are unchanged):
+
+- `row.rs` (crate-private): the `FromRow` trait (infallible
+  `from_row` + fallible `decode`, associated `Model`/`Error`), the
+  fused `collect_rows` (the `query_map → map_err(Sql) → decode`
+  chain) and `optional_row` (the `query_row → optional → transpose`
+  chain, which also replaces the three hand-rolled
+  `QueryReturnedNoRows → Ok(None)` match blocks), plus
+  `MemberPayload` — the one spelling of the six enums' `Member`
+  Display line. Every raw-row type (`ProjectRow`, `ExclusionRow`,
+  `ItemRow`, `VariantRow`, `AssignmentRow`, `RevisionRow`,
+  `RevisionSummaryRow`, `RawBackupRecord`, `SyncRunRow`,
+  `SyncRunProjectRow`, `LogRow`) implements the trait; `LogRow`'s
+  twice-pasted 14-line closure became its `from_row`.
+- `update.rs` (crate-private): `push_field` and a generic
+  `update_by_id` that builds `UPDATE <table> SET … WHERE id = ?
+RETURNING {columns}` and returns the matched row decoded
+  (`Ok(None)` = the old `changed == 0` branch). The two per-module
+  twins (`projects`' inline assembly, `library`'s own pair) are
+  deleted.
+- `values::format_db002(Timestamp)` (crate-private): the single
+  DB-002 strftime site — `now_utc` and `action_log::age_cutoff` both
+  render through it, so the literal the text-comparison contracts
+  stand on exists once. New unit pins: a fixed-instant oracle literal
+  and a direct sub-millisecond **truncation** pin (the clock-driven
+  shape test alone cannot tell truncation from rounding — a rounded
+  value also has three digits).
+- `*_COLUMNS` consts for the tables that lacked the order contract:
+  `BACKUP_RECORD_COLUMNS`, `REVISION_COLUMNS` +
+  `REVISION_SUMMARY_COLUMNS` (two row types),
+  `ACTION_LOG_COLUMNS` (LogRow's fixed read order),
+  `ASSIGNMENT_COLUMNS` (needed by the RETURNING conversions — without
+  it the writers would have added new spellings of the six-column
+  list).
+- RETURNING conversions of all 24 write-then-read-back sites at HEAD
+  (21 phrased `expect("the row just …")`, one "the exclusion just
+  inserted", two "the custom row just …" in `set_custom` — the
+  audit's count of 24 matches once the wording variants are included;
+  the audit's own grep pattern caught only the first phrasing).
+  Every converted statement is single-row by key (`WHERE id = ?` or
+  the composite PRIMARY KEY) — the property that makes the row
+  `query_row` hands back the row the caller asked about (SQLite
+  applies every matched row during the first `sqlite3_step()` — the
+  engine's documented processing order, sqlite.org
+  `lang_returning.html` §2.1, verified after round 1 caught the first
+  draft of this entry asserting the opposite — but `query_row` keeps
+  only the FIRST row of a multi-row output and ignores the rest, so
+  a statement that could match several rows would answer with an
+  arbitrary row of the set; the multi-row statements with no
+  read-back — `move_item`'s range shifts, `set_main_variant`'s
+  demote, `delete_variant`'s assignment move, the per-project run
+  inserts, the sweeps and `prune` — stay on plain `execute`).
+  `finish_run`'s no-match branch keeps its exact old error: rusqlite's
+  `QueryReturnedNoRows` lifts through `From` into the same
+  `Sql(QueryReturnedNoRows)` the changed-count branch constructed.
+  Guarded writers (`archive`, `restore`, `relink`, `hide_item`,
+  `restore_item`) keep their idempotent-vs-absent fallback read
+  (`existing_row`/`existing_item`) on the no-match arm.
+
+Verification: the full check chain green (fmt, clippy
+`--workspace --all-targets -D warnings`, nextest `--no-fail-fast`
+2481/2481, doc tests, `cargo deny check`, prettier). Falsifiability
+pins, each demonstrated red under a hand mutation and green after
+restore:
+
+- format mutation (`%.3f` → `%.6f`):
+  `values::tests::format_db002_renders_a_fixed_instant_exactly`,
+  `values::tests::format_db002_truncates_sub_millisecond_digits` and
+  the pre-existing
+  `action_log::tests::age_cutoff_renders_now_minus_days_in_db002_shape`
+  all red.
+- row-mapping mutation (swapped `created_at`/`updated_at` indices in
+  `ProjectRow::from_row`):
+  `projects::update_writes_exactly_the_present_fields_and_restamps_updated_at`
+  red — and notably `create_pins_every_column_and_the_generated_values`
+  stays GREEN under this mutation (creation stamps both columns with
+  one value), which is why the update path's strict
+  "updated_at is later than created_at" oracle is the pin that
+  actually protects the column order.
+- Member-line mutation ("is not a valid" → "is not one of the
+  valid"): six pins red — the `error_display`/`error_display_is_
+lowercase_and_specific` tests of `backup_records`, `library`,
+  `library_versions`, `projects`, `sync_runs` and
+  `row::tests::the_member_line_renders_column_and_found`.
+- RETURNING mutation (clause dropped from `projects::create`):
+  `create_pins_every_column_and_the_generated_values` red (the
+  statement no longer returns a row).
+
+Round-1 review (deepseek-v4.1-flash: 0×P0/P1/P2, 5×P3; verdict
+ACCEPT WITH FIXES). The reviewer independently verified the
+byte-identity claims (re-derived the epoch literal, walked the
+`map_err(E::Sql)` → `From` substitution for all six types, counted
+the 24 sites against `fff369c^`, checked every `RETURNING` const
+against its row type, confirmed the frozen zones and the append-only
+D-616), re-audited the four test-audit points (no evasion; the
+mutation transcripts check out against the real tests), and
+empirically compiled the bundled SQLite 3.54.1 to test
+`UPDATE … RETURNING` stepping. Applied:
+
+- P3-1 (rule 2/11 — the one required fix): `update.rs`'s and this
+  entry's first draft asserted that a multi-row `RETURNING` stepped
+  once "would leave later rows unapplied" — FALSE for this engine:
+  SQLite applies every matched row during the first `sqlite3_step()`
+  (the RETURNING output is embargoed until all changes complete —
+  sqlite.org `lang_returning.html` §2.1, re-verified from the primary
+  source after the review). Both texts now state the correct reason
+  for the single-row contract: `query_row` keeps only the FIRST row
+  of a multi-row output (rusqlite's own documented semantics), so a
+  statement that could match several rows would answer with an
+  arbitrary row of the set. Doc-only, no behavior delta — the oracle
+  is the grep: the "unapplied" claim no longer exists in the tree.
+- P3-2: the two surviving hand-rolled `QueryReturnedNoRows → Ok(None)`
+  matches at scalar reads (`backup_records::last_checked`,
+  `sync_runs::last_success_finished_at`) collapsed to `.optional()`
+  (behavior-identical; mutation of the collapse reddens
+  `last_success_finished_at_answers_the_newest_success_by_the_run_order`,
+  whose fresh-database `Ok(None)` case is the pre-existing pin).
+- P3-3: the twice-spelled aliased assignment column list got its own
+  const (`ALIASED_ASSIGNMENT_COLUMNS`, side by side with
+  `ASSIGNMENT_COLUMNS`); the aliased list is now spelled once —
+  grep oracle.
+- P3-4: the `finish_run` re-finish/unknown-run assertion tightened
+  from `Err(SyncRunsError::Sql(_))` to
+  `Err(SyncRunsError::Sql(rusqlite::Error::QueryReturnedNoRows))` —
+  the byte-identical-error claim now has its pin (a mutation mapping
+  the no-match to `QueryReturnedMoreThanOneRow` reddens
+  `finish_run_refuses_an_unsettled_row_and_a_finished_run`; the old
+  loose assertion stays green under that mutation — exactly the gap
+  the finding named).
+
+Declined (out of zone, reported to the orchestrator as the
+follow-up): P3-5 — the "one spelling" guarantee stops at the crate
+boundary: the shell still carries production copies of the DB-002
+literal (`src-tauri/src/sync/phase2.rs:866`, `phase3.rs:531`,
+`phase4.rs:642` — three private `db002_stamp` twins) plus test-only
+copies (`retention.rs:616`, `sync_pipeline_tests.rs:2469`). Routing
+those through one formatter (or moving it to core) is an owner
+decision over files outside this task's fence.
+
+Round-2 review (hy4-flash: 0×P0/P1/P2, 1×P3; verdict ACCEPT). The
+reviewer re-verified the round-1 fixes landed correctly (the SQLite
+rationale, the `.optional()` collapses, the aliased const, the
+tightened error pin), re-walked the migration completeness (no
+leftovers), re-checked the consts against the `from_row` indices and
+rusqlite 0.41.1 semantics, verified the frozen zones and the
+append-only entry, and re-audited the four test points (the one
+modified assertion got stricter). Its single P3 — `update_by_id`
+appends the WHERE id to the caller's `values` vector, a latent
+stray-parameter trap if a future caller reused one vector across
+calls — was adopted as the offered documentation option: the
+parameter doc now states the consume contract (no signature change;
+no current caller reuses the vector, so no behavior delta and no
+test pin — the oracle is the doc itself).
 ### D-618 — T-666: backup_name carried four local spellings of two validation classes (the D-547 hex/charset reading) — they consolidate into one length-parameterized lowercase-hex predicate and one path-safe-charset predicate — 2026-12-13
 
 Problem: `crates/eunomia-core/src/backup_name.rs` spelled two close

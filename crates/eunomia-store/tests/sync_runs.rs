@@ -1450,13 +1450,22 @@ fn finish_run_refuses_an_unsettled_row_and_a_finished_run() {
     )
     .expect("the late failure verdict should work");
     finish_run(&conn, &run.id, FINISHED_AT).expect("finishing the run should work");
+    // The inner error identity is pinned, not just the Sql envelope:
+    // the no-match branch's byte-identical migration (the RETURNING
+    // conversion lifted rusqlite's QueryReturnedNoRows through From)
+    // must keep the typed zero-row refusal distinguishable from a
+    // real I/O or SQL failure.
     for outcome in [
         finish_run(&conn, &run.id, FINISHED_AT),
         finish_run(&conn, "no-such-run", FINISHED_AT),
     ] {
         assert!(
-            matches!(outcome, Err(SyncRunsError::Sql(_))),
-            "a finished or unknown run must refuse, not rewrite"
+            matches!(
+                outcome,
+                Err(SyncRunsError::Sql(rusqlite::Error::QueryReturnedNoRows))
+            ),
+            "a finished or unknown run must refuse with the typed zero-row \
+             error, not rewrite"
         );
     }
     // An aborted run refuses too: the abort owns that row's verdict.

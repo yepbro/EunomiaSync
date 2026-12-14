@@ -81,8 +81,10 @@ use std::fmt;
 use std::io;
 
 use rusqlite::Connection;
+use rusqlite::OptionalExtension;
 
 use crate::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility, insert};
+use crate::row::{FromRow, MemberPayload, collect_rows, optional_row};
 use crate::storage::{StorageError, assert_joins_caller_transaction};
 use crate::values::new_id;
 
@@ -274,9 +276,11 @@ pub enum SyncRunsError {
 impl fmt::Display for SyncRunsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SyncRunsError::Member { column, found } => {
-                write!(f, "{found:?} is not a valid {column} value")
+            SyncRunsError::Member { column, found } => MemberPayload {
+                column,
+                found: found.as_str(),
             }
+            .fmt(f),
             SyncRunsError::Sql(err) => write!(f, "database error: {err}"),
         }
     }
@@ -912,7 +916,10 @@ struct SyncRunRow {
     details: Option<String>,
 }
 
-impl SyncRunRow {
+impl FromRow for SyncRunRow {
+    type Model = SyncRun;
+    type Error = SyncRunsError;
+
     /// Reads one row in the fixed [`SYNC_RUN_COLUMNS`] order.
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(SyncRunRow {
@@ -930,6 +937,12 @@ impl SyncRunRow {
         })
     }
 
+    fn decode(self) -> Result<SyncRun, SyncRunsError> {
+        self.into_sync_run()
+    }
+}
+
+impl SyncRunRow {
     /// Decodes the vocabulary cell and hands back the domain row.
     fn into_sync_run(self) -> Result<SyncRun, SyncRunsError> {
         Ok(SyncRun {
@@ -960,7 +973,10 @@ struct SyncRunProjectRow {
     error_message: Option<String>,
 }
 
-impl SyncRunProjectRow {
+impl FromRow for SyncRunProjectRow {
+    type Model = SyncRunProject;
+    type Error = SyncRunsError;
+
     /// Reads one row in the fixed [`SYNC_RUN_PROJECT_COLUMNS`] order.
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(SyncRunProjectRow {
@@ -974,6 +990,12 @@ impl SyncRunProjectRow {
         })
     }
 
+    fn decode(self) -> Result<SyncRunProject, SyncRunsError> {
+        self.into_sync_run_project()
+    }
+}
+
+impl SyncRunProjectRow {
     /// Decodes the vocabulary cell and hands back the domain row.
     fn into_sync_run_project(self) -> Result<SyncRunProject, SyncRunsError> {
         Ok(SyncRunProject {
@@ -1037,14 +1059,25 @@ pub fn create_running(
 ) -> Result<SyncRun, SyncRunsError> {
     assert_joins_caller_transaction(conn);
     let id = new_id();
-    conn.execute(
-        "INSERT INTO sync_runs (
-             id, started_at, finished_at, status, projects_total,
-             projects_written, projects_unchanged, projects_skipped,
-             projects_failed, error_code, details
-         ) VALUES (?1, ?2, NULL, 'running', ?3, 0, 0, 0, 0, NULL, NULL)",
-        rusqlite::params![id, started_at, projects.len() as i64],
-    )?;
+    // The write and its read-back in one statement (D-616): the run
+    // row comes from the INSERT's own RETURNING output, decoded
+    // through the same mapping every read uses — the per-project
+    // rows below never touch it, so the row they follow is the row
+    // this statement produced.
+    let run = conn
+        .query_row(
+            &format!(
+                "INSERT INTO sync_runs (
+                     id, started_at, finished_at, status, projects_total,
+                     projects_written, projects_unchanged, projects_skipped,
+                     projects_failed, error_code, details
+                 ) VALUES (?1, ?2, NULL, 'running', ?3, 0, 0, 0, 0, NULL, NULL)
+                 RETURNING {SYNC_RUN_COLUMNS}"
+            ),
+            rusqlite::params![id, started_at, projects.len() as i64],
+            SyncRunRow::from_row,
+        )?
+        .into_sync_run();
     let mut insert = conn.prepare(
         "INSERT INTO sync_run_projects (
              sync_run_id, project_id, status, target_path, build_hash,
@@ -1059,11 +1092,7 @@ pub fn create_running(
             project.build_hash
         ])?;
     }
-    // Unreachable while the INSERTs above succeeded (one connection,
-    // D-037 — no concurrent delete exists); a reasoned panic (the
-    // house precedent for broken invariants) instead of a silent
-    // None.
-    Ok(get(conn, &id)?.expect("the row just inserted must be readable"))
+    run
 }
 
 // ---- Phase 1's writers --------------------------------------------------------
@@ -1462,12 +1491,19 @@ pub fn finish_run(
         (SyncRunStatus::Partial, None)
     };
 
-    let changed = conn.execute(
-        "UPDATE sync_runs \
-         SET status = ?2, finished_at = ?3, projects_written = ?4, \
-             projects_unchanged = ?5, projects_skipped = ?6, \
-             projects_failed = ?7, error_code = NULL, details = ?8 \
-         WHERE id = ?1 AND status = 'running'",
+    // The write and its read-back in one statement (D-616): a no-row
+    // match keeps the typed zero-row refusal the changed-count
+    // branch produced — rusqlite's `QueryReturnedNoRows` lifts
+    // through `From` into the same `Sql(QueryReturnedNoRows)` error.
+    conn.query_row(
+        &format!(
+            "UPDATE sync_runs \
+             SET status = ?2, finished_at = ?3, projects_written = ?4, \
+                 projects_unchanged = ?5, projects_skipped = ?6, \
+                 projects_failed = ?7, error_code = NULL, details = ?8 \
+             WHERE id = ?1 AND status = 'running' \
+             RETURNING {SYNC_RUN_COLUMNS}"
+        ),
         rusqlite::params![
             run_id,
             verdict.as_str(),
@@ -1478,14 +1514,9 @@ pub fn finish_run(
             failed,
             details,
         ],
-    )?;
-    if changed == 0 {
-        return Err(SyncRunsError::Sql(rusqlite::Error::QueryReturnedNoRows));
-    }
-    // Unreachable while the UPDATE above matched (one connection,
-    // D-037 — no concurrent delete exists); the reasoned-panic
-    // posture over that proof, the `create_running` shape.
-    Ok(get(conn, run_id)?.expect("the row just finished must be readable"))
+        SyncRunRow::from_row,
+    )?
+    .into_sync_run()
 }
 
 /// The startup crash-recovery sweep (§9.4's "Recovery after a crash":
@@ -1692,17 +1723,19 @@ fn insert_error(err: StorageError) -> SyncRunsError {
 /// cell is NULL, a shape no writer of this module can produce: both
 /// are "no last-success time known".
 pub fn last_success_finished_at(conn: &Connection) -> Result<Option<String>, SyncRunsError> {
-    let found = conn.query_row(
-        "SELECT finished_at FROM sync_runs WHERE status = 'success' \
-         ORDER BY started_at DESC, id DESC LIMIT 1",
-        [],
-        |row| row.get::<_, Option<String>>(0),
-    );
-    match found {
-        Ok(finished_at) => Ok(finished_at),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(err) => Err(SyncRunsError::Sql(err)),
-    }
+    // A scalar read with no vocabulary decode — no row type, so no
+    // `FromRow`; `optional()` flattens the two absences (no success
+    // run yet, and a NULL `finished_at` cell no writer of this
+    // module can produce) into the one "no last-success time known".
+    Ok(conn
+        .query_row(
+            "SELECT finished_at FROM sync_runs WHERE status = 'success' \
+             ORDER BY started_at DESC, id DESC LIMIT 1",
+            [],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 /// The NEWEST run row whose status is NOT `running` (MAIN-024's
@@ -1728,19 +1761,14 @@ pub fn last_success_finished_at(conn: &Connection) -> Result<Option<String>, Syn
 /// database with no terminal run yet (a fresh database, or one where
 /// only a run is live).
 pub fn last_attempt(conn: &Connection) -> Result<Option<SyncRun>, SyncRunsError> {
-    let found = conn.query_row(
+    optional_row::<SyncRunRow>(
+        conn,
         &format!(
             "SELECT {SYNC_RUN_COLUMNS} FROM sync_runs WHERE status != 'running' \
          ORDER BY started_at DESC, id DESC LIMIT 1"
         ),
         [],
-        SyncRunRow::from_row,
-    );
-    match found {
-        Ok(row) => row.into_sync_run().map(Some),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(err) => Err(SyncRunsError::Sql(err)),
-    }
+    )
 }
 
 /// The zero-rows-changed refusal shared by the per-project writers: an
@@ -1762,18 +1790,11 @@ fn row_was_there(changed: usize) -> Result<(), SyncRunsError> {
 /// outside the CHECK vocabulary (D-039), and [`SyncRunsError::Sql`]
 /// when the query fails.
 pub fn get(conn: &Connection, id: &str) -> Result<Option<SyncRun>, SyncRunsError> {
-    let found = conn.query_row(
+    optional_row::<SyncRunRow>(
+        conn,
         &format!("SELECT {SYNC_RUN_COLUMNS} FROM sync_runs WHERE id = ?1"),
         [id],
-        SyncRunRow::from_row,
-    );
-    match found {
-        Ok(row) => row.into_sync_run().map(Some),
-        // The by-id read's honest "absent" answer — the caller decides
-        // whether absence is an error (the `projects::get` shape).
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(err) => Err(SyncRunsError::Sql(err)),
-    }
+    )
 }
 
 /// Reads one run's per-project rows, in the projects' `sort_order`
@@ -1797,14 +1818,7 @@ pub fn list_projects(
          WHERE run_projects.sync_run_id = ?1 \
          ORDER BY projects.sort_order"
     ))?;
-    let rows = statement
-        .query_map([run_id], SyncRunProjectRow::from_row)?
-        .map(|raw| {
-            raw.map_err(SyncRunsError::Sql)
-                .and_then(|row| row.into_sync_run_project())
-        })
-        .collect::<Result<Vec<_>, SyncRunsError>>()?;
-    Ok(rows)
+    collect_rows::<SyncRunProjectRow>(&mut statement, [run_id])
 }
 
 #[cfg(test)]

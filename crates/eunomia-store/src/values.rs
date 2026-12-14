@@ -5,7 +5,9 @@
 //! * row identifiers are UUIDv7 in the canonical lowercase hyphenated form
 //!   ([`new_id`]);
 //! * timestamps are UTC ISO-8601 strings with millisecond precision, for
-//!   example `2026-11-17T13:03:22.123Z` ([`now_utc`]).
+//!   example `2026-11-17T13:03:22.123Z` ([`now_utc`] — and
+//!   [`format_db002`], the one formatter any `jiff` `Timestamp` goes
+//!   through to become stored-shape TEXT).
 //!
 //! Both helpers return plain [`String`]: TEXT is the storage contract, and
 //! until a consumer needs a typed wrapper none is invented. The canonical
@@ -19,6 +21,14 @@
 
 use jiff::Timestamp;
 use uuid::Uuid;
+
+/// The DB-002 strftime format — the **single** spelling of the
+/// timestamp TEXT shape (D-616): every production formatter goes
+/// through [`format_db002`], so the two consumers whose text
+/// comparisons depend on the shape byte-identically
+/// ([`now_utc`]'s stored cells and `action_log`'s age cutoff) cannot
+/// drift apart.
+const DB002_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.3fZ";
 
 /// Generates a new row identifier (spec DB-002).
 ///
@@ -42,17 +52,32 @@ pub fn new_id() -> String {
     Uuid::now_v7().to_string()
 }
 
+/// Formats an instant in the DB-002 TEXT shape (spec DB-002) —
+/// `YYYY-MM-DDTHH:MM:SS.sssZ`, always exactly three fractional digits
+/// and the `Z` suffix, for example `2026-11-17T13:03:22.123Z`.
+///
+/// This is the one formatter of the storage shape ([`DB002_FORMAT`],
+/// D-616): [`now_utc`] stamps cells with it, and any caller holding a
+/// `jiff` `Timestamp` that must become (or compare against) stored
+/// TEXT renders through it — the `action_log` age cutoff does exactly
+/// that, so both sides of every text comparison over a timestamp
+/// column share one spelling by construction.
+///
+/// Sub-millisecond precision is truncated (not rounded): the `%.3f`
+/// directive of [`Timestamp::strftime`] is documented to truncate
+/// toward zero (DECISIONS.md D-035) — pinned by a direct unit test.
+pub(crate) fn format_db002(timestamp: Timestamp) -> String {
+    timestamp.strftime(DB002_FORMAT).to_string()
+}
+
 /// Returns the current UTC time as an ISO-8601 string (spec DB-002).
 ///
 /// The format is fixed: `YYYY-MM-DDTHH:MM:SS.sssZ` — UTC, always exactly
 /// three fractional digits and the `Z` suffix, for example
 /// `2026-11-17T13:03:22.123Z`. Sub-millisecond precision is truncated
-/// (not rounded): the `%.3f` directive of [`Timestamp::strftime`] is
-/// documented to truncate toward zero (DECISIONS.md D-035).
+/// (not rounded), as [`format_db002`] documents.
 pub fn now_utc() -> String {
-    Timestamp::now()
-        .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
-        .to_string()
+    format_db002(Timestamp::now())
 }
 
 /// Whether `value` has the exact DB-002 TEXT shape —
@@ -143,6 +168,30 @@ mod tests {
         for _ in 0..100 {
             assert_timestamp_shape(&now_utc());
         }
+    }
+
+    /// A fixed instant renders into the exact literal — an oracle string,
+    /// not output re-derived from the formatter under test.
+    #[test]
+    fn format_db002_renders_a_fixed_instant_exactly() {
+        let instant =
+            Timestamp::from_millisecond(1_795_046_400_123).expect("a fixed instant must parse");
+        assert_eq!(format_db002(instant), "2026-11-19T00:00:00.123Z");
+        // The shape check passes on the same output (the two oracles
+        // agree — the literal is shape-conforming by construction).
+        assert_timestamp_shape(&format_db002(instant));
+    }
+
+    /// `%.3f` truncates toward zero, never rounds: a nanosecond-precision
+    /// instant with `.123999999` renders `.123`, not `.124`. This pins
+    /// D-035's documented truncation directly — the clock-driven
+    /// `now_utc` shape test above cannot tell truncation from rounding
+    /// (a rounded value still has three digits).
+    #[test]
+    fn format_db002_truncates_sub_millisecond_digits() {
+        let sub_millisecond = Timestamp::new(1_795_046_400, 123_999_999)
+            .expect("a nanosecond-precision instant must parse");
+        assert_eq!(format_db002(sub_millisecond), "2026-11-19T00:00:00.123Z");
     }
 
     #[test]

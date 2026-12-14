@@ -176,7 +176,9 @@ use eunomia_core::library::{
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 
+use crate::row::{FromRow, MemberPayload, collect_rows, optional_row};
 use crate::storage::assert_joins_caller_transaction;
+use crate::update::{push_field, update_by_id};
 use crate::values::{new_id, now_utc};
 
 // ---- Vocabularies -------------------------------------------------------------
@@ -364,7 +366,10 @@ struct ItemRow {
     hidden_at: Option<String>,
 }
 
-impl ItemRow {
+impl FromRow for ItemRow {
+    type Model = LibraryItem;
+    type Error = LibraryError;
+
     /// Reads one row in the fixed [`ITEM_COLUMNS`] order.
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(ItemRow {
@@ -380,6 +385,12 @@ impl ItemRow {
         })
     }
 
+    fn decode(self) -> Result<LibraryItem, LibraryError> {
+        self.into_item()
+    }
+}
+
+impl ItemRow {
     /// Decodes the vocabulary columns into the typed model.
     ///
     /// # Errors
@@ -630,7 +641,10 @@ struct VariantRow {
 const VARIANT_COLUMNS: &str =
     "id, instruction_id, name, content, is_main, state, created_at, updated_at, deleted_at";
 
-impl VariantRow {
+impl FromRow for VariantRow {
+    type Model = Variant;
+    type Error = LibraryError;
+
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(VariantRow {
             id: row.get(0)?,
@@ -645,6 +659,12 @@ impl VariantRow {
         })
     }
 
+    fn decode(self) -> Result<Variant, LibraryError> {
+        self.into_variant()
+    }
+}
+
+impl VariantRow {
     fn into_variant(self) -> Result<Variant, LibraryError> {
         Ok(Variant {
             id: self.id,
@@ -998,9 +1018,11 @@ impl fmt::Display for LibraryError {
             LibraryError::VariantNotActive { id } => {
                 write!(f, "variant {id:?} is not active")
             }
-            LibraryError::Member { column, found } => {
-                write!(f, "{found:?} is not a valid {column} value")
+            LibraryError::Member { column, found } => MemberPayload {
+                column,
+                found: found.as_str(),
             }
+            .fmt(f),
             LibraryError::Sql(err) => write!(f, "database error: {err}"),
         }
     }
@@ -1024,35 +1046,19 @@ impl From<rusqlite::Error> for LibraryError {
 
 // ---- Shared read helpers ----------------------------------------------------------
 
-/// Runs a single-row item query and decodes the row, mapping a
-/// corrupt vocabulary cell to the typed error (D-039).
-fn query_optional_item(
-    conn: &Connection,
-    sql: &str,
-    params: impl rusqlite::Params,
-) -> Result<Option<LibraryItem>, LibraryError> {
-    let mut statement = conn.prepare(sql)?;
-    statement
-        .query_row(params, ItemRow::from_row)
-        .optional()?
-        .map(ItemRow::into_item)
-        .transpose()
-}
+/// The columns of a `project_instructions` row, in the fixed order
+/// every un-aliased query of this module selects them in — one list
+/// for the reads and the writers' `RETURNING` clauses, so they
+/// cannot drift apart (the [`ITEM_COLUMNS`] pattern).
+const ASSIGNMENT_COLUMNS: &str =
+    "project_id, instruction_id, variant_id, custom_text, created_at, updated_at";
 
-/// Runs a single-row variant query and decodes the row (see
-/// [`query_optional_item`]).
-fn query_optional_variant(
-    conn: &Connection,
-    sql: &str,
-    params: impl rusqlite::Params,
-) -> Result<Option<Variant>, LibraryError> {
-    let mut statement = conn.prepare(sql)?;
-    statement
-        .query_row(params, VariantRow::from_row)
-        .optional()?
-        .map(VariantRow::into_variant)
-        .transpose()
-}
+/// The same list with the join alias the two joined reads spell —
+/// kept side by side with [`ASSIGNMENT_COLUMNS`] so a new column is
+/// added to both lists or neither (the pair is one review glance,
+/// the same drift guard a single list gives the un-aliased queries).
+const ALIASED_ASSIGNMENT_COLUMNS: &str = "a.project_id, a.instruction_id, a.variant_id, a.custom_text, \
+     a.created_at, a.updated_at";
 
 /// The raw nullable target columns of one assignment row.
 struct AssignmentRow {
@@ -1064,7 +1070,10 @@ struct AssignmentRow {
     updated_at: String,
 }
 
-impl AssignmentRow {
+impl FromRow for AssignmentRow {
+    type Model = Assignment;
+    type Error = LibraryError;
+
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             project_id: row.get(0)?,
@@ -1076,6 +1085,12 @@ impl AssignmentRow {
         })
     }
 
+    fn decode(self) -> Result<Assignment, LibraryError> {
+        self.into_assignment()
+    }
+}
+
+impl AssignmentRow {
     /// Decodes the database's nullable target columns into the Rust enum.
     /// The CHECK makes "neither" unreachable in a healthy database; a row
     /// written with checks bypassed is corruption, surfaced without echoing
@@ -1103,20 +1118,6 @@ impl AssignmentRow {
     }
 }
 
-/// Runs a single-row assignment query and decodes its target.
-fn query_optional_assignment(
-    conn: &Connection,
-    sql: &str,
-    params: impl rusqlite::Params,
-) -> Result<Option<Assignment>, LibraryError> {
-    let mut statement = conn.prepare(sql)?;
-    statement
-        .query_row(params, AssignmentRow::from_row)
-        .optional()?
-        .map(AssignmentRow::into_assignment)
-        .transpose()
-}
-
 /// Runs an assignment-list query and decodes every target.
 fn query_assignments(
     conn: &Connection,
@@ -1124,13 +1125,7 @@ fn query_assignments(
     params: impl rusqlite::Params,
 ) -> Result<Vec<Assignment>, LibraryError> {
     let mut statement = conn.prepare(sql)?;
-    let rows = statement
-        .query_map(params, AssignmentRow::from_row)?
-        .map(|raw| raw.map_err(LibraryError::Sql))
-        .collect::<Result<Vec<_>, LibraryError>>()?;
-    rows.into_iter()
-        .map(AssignmentRow::into_assignment)
-        .collect()
+    collect_rows::<AssignmentRow>(&mut statement, params)
 }
 
 /// Reads the row for a conditional writer whose `UPDATE` matched
@@ -1185,21 +1180,24 @@ pub fn create_item(
         NewLibraryItem::Instruction { title } => ("instruction", None, *title),
         NewLibraryItem::Heading { title, level } => ("heading", Some(i64::from(*level)), *title),
     };
-    conn.execute(
-        "INSERT INTO library_items (
-             id, kind, position, heading_level, title, state,
-             created_at, updated_at, hidden_at
-         ) VALUES (
-             ?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM library_items),
-             ?3, ?4, 'active', ?5, ?5, NULL
-         )",
+    // The write and its read-back in one statement (D-616): a
+    // single-row INSERT's RETURNING output, decoded through the
+    // mapping every read uses, is the stored row.
+    let row = conn.query_row(
+        &format!(
+            "INSERT INTO library_items (
+                 id, kind, position, heading_level, title, state,
+                 created_at, updated_at, hidden_at
+             ) VALUES (
+                 ?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM library_items),
+                 ?3, ?4, 'active', ?5, ?5, NULL
+             )
+             RETURNING {ITEM_COLUMNS}"
+        ),
         rusqlite::params![id, kind, heading_level, title, now_utc()],
+        ItemRow::from_row,
     )?;
-    // Unreachable while the INSERT above succeeded (one connection,
-    // D-037 — no concurrent delete exists); a reasoned panic (the
-    // house precedent for broken invariants) instead of a misleading
-    // NotFound.
-    Ok(get_item(conn, &id)?.expect("the row just inserted must be readable"))
+    row.into_item()
 }
 
 /// Reads one library item by id; `None` when no row matches.
@@ -1209,7 +1207,7 @@ pub fn create_item(
 /// Returns [`LibraryError::Member`] when a stored vocabulary cell is
 /// corrupt (D-039), and [`LibraryError::Sql`] when the query fails.
 pub fn get_item(conn: &Connection, id: &str) -> Result<Option<LibraryItem>, LibraryError> {
-    query_optional_item(
+    optional_row::<ItemRow>(
         conn,
         &format!("SELECT {ITEM_COLUMNS} FROM library_items WHERE id = ?1"),
         [id],
@@ -1242,13 +1240,7 @@ pub fn list_items(conn: &Connection, scope: ItemScope) -> Result<Vec<LibraryItem
     let mut statement = conn.prepare(&format!(
         "SELECT {ITEM_COLUMNS} FROM library_items ORDER BY position"
     ))?;
-    let rows = statement
-        .query_map([], ItemRow::from_row)?
-        .map(|raw| {
-            raw.map_err(LibraryError::Sql)
-                .and_then(|row| row.into_item())
-        })
-        .collect::<Result<Vec<_>, LibraryError>>()?;
+    let rows: Vec<LibraryItem> = collect_rows::<ItemRow>(&mut statement, [])?;
     Ok(rows
         .into_iter()
         .filter(|item| match scope {
@@ -1315,44 +1307,6 @@ pub struct ItemUpdate<'a> {
     /// level"; `2..=6`). Writing a level onto an instruction row hits
     /// the §6.2 CHECK and surfaces as [`LibraryError::Sql`].
     pub heading_level: Option<u8>,
-}
-
-/// Adds one SET assignment and its bound value to the dynamic UPDATE
-/// of [`update_item`] / [`update_variant`] (the [`crate::projects`]
-/// `push_field` shape).
-fn push_field(
-    assignments: &mut Vec<&'static str>,
-    values: &mut Vec<Box<dyn rusqlite::ToSql>>,
-    assignment: &'static str,
-    value: Box<dyn rusqlite::ToSql>,
-) {
-    assignments.push(assignment);
-    values.push(value);
-}
-
-/// Builds and runs the dynamic `UPDATE … WHERE id = ?` shared by
-/// [`update_item`] and [`update_variant`]; returns the changed-row
-/// count.
-fn update_by_id(
-    conn: &Connection,
-    table: &'static str,
-    assignments: &[&'static str],
-    values: &mut Vec<Box<dyn rusqlite::ToSql>>,
-    id: &str,
-) -> Result<usize, LibraryError> {
-    let sql = format!(
-        "UPDATE {table} SET {} WHERE id = ?",
-        assignments
-            .iter()
-            .map(|assignment| format!("{assignment} = ?"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    // The last placeholder is the WHERE clause's id.
-    values.push(Box::new(id.to_owned()));
-    let param_refs: Vec<&dyn rusqlite::ToSql> = values.iter().map(|value| value.as_ref()).collect();
-    conn.execute(sql.as_str(), param_refs.as_slice())
-        .map_err(LibraryError::Sql)
 }
 
 /// Applies an update to the library item with this id and returns the
@@ -1432,13 +1386,15 @@ pub fn update_item(
         "updated_at",
         Box::new(now_utc()),
     );
-    let changed = update_by_id(conn, "library_items", &assignments, &mut values, id)?;
-    if changed == 0 {
-        return Err(LibraryError::NotFound { id: id.to_owned() });
-    }
-    // Unreachable: the UPDATE above matched the row (one connection,
-    // D-037 — no concurrent delete exists).
-    Ok(get_item(conn, id)?.expect("the row just updated must be readable"))
+    update_by_id::<ItemRow>(
+        conn,
+        "library_items",
+        ITEM_COLUMNS,
+        &assignments,
+        &mut values,
+        id,
+    )?
+    .ok_or_else(|| LibraryError::NotFound { id: id.to_owned() })
 }
 
 /// Hides the instruction with this id (§6.4): `state` becomes
@@ -1462,20 +1418,27 @@ pub fn update_item(
 /// [`LibraryError::Sql`] when the statement fails (the heading CHECK
 /// included).
 pub fn hide_item(conn: &Connection, id: &str) -> Result<LibraryItem, LibraryError> {
-    let changed = conn.execute(
-        "UPDATE library_items
-         SET state = 'hidden', hidden_at = ?1, updated_at = ?1
-         WHERE id = ?2 AND state = 'active'",
-        rusqlite::params![now_utc(), id],
-    )?;
-    if changed == 0 {
+    match conn
+        .query_row(
+            &format!(
+                "UPDATE library_items
+                 SET state = 'hidden', hidden_at = ?1, updated_at = ?1
+                 WHERE id = ?2 AND state = 'active'
+                 RETURNING {ITEM_COLUMNS}"
+            ),
+            rusqlite::params![now_utc(), id],
+            ItemRow::from_row,
+        )
+        .optional()?
+    {
+        // The UPDATE matched an active row: the statement's own
+        // RETURNING output, decoded through the mapping every read
+        // uses, is the stored row.
+        Some(row) => row.into_item(),
         // Either the id matches nothing, or the row is already
         // hidden; the read tells the two apart.
-        return existing_item(conn, id);
+        None => existing_item(conn, id),
     }
-    // Unreachable: the UPDATE above matched an active row (one
-    // connection, D-037 — no concurrent delete exists).
-    Ok(get_item(conn, id)?.expect("the row just hidden must be readable"))
 }
 
 /// Restores the hidden instruction with this id (LIB-005…007):
@@ -1509,18 +1472,27 @@ pub fn restore_item(conn: &Connection, id: &str) -> Result<LibraryItem, LibraryE
     if active_title_taken(conn, &item.title, Some(id))? {
         return Err(LibraryError::DuplicateInstructionTitle { title: item.title });
     }
-    let changed = conn.execute(
-        "UPDATE library_items
-         SET state = 'active', hidden_at = NULL, updated_at = ?1
-         WHERE id = ?2 AND state = 'hidden'",
-        rusqlite::params![now_utc(), id],
-    )?;
-    if changed == 0 {
-        return existing_item(conn, id);
+    match conn
+        .query_row(
+            &format!(
+                "UPDATE library_items
+                 SET state = 'active', hidden_at = NULL, updated_at = ?1
+                 WHERE id = ?2 AND state = 'hidden'
+                 RETURNING {ITEM_COLUMNS}"
+            ),
+            rusqlite::params![now_utc(), id],
+            ItemRow::from_row,
+        )
+        .optional()?
+    {
+        // The UPDATE matched a hidden row: the statement's own
+        // RETURNING output, decoded through the mapping every read
+        // uses, is the stored row.
+        Some(row) => row.into_item(),
+        // Either the id matches nothing, or the row is already
+        // active; the read tells the two apart.
+        None => existing_item(conn, id),
     }
-    // Unreachable: the UPDATE above matched a hidden row (one
-    // connection, D-037 — no concurrent delete exists).
-    Ok(get_item(conn, id)?.expect("the row just restored must be readable"))
 }
 
 /// Moves the library item with this id to `to_position`, renumbering
@@ -1590,13 +1562,24 @@ pub fn move_item(
             )?;
         }
         // Position-only: no `updated_at` (the reorder precedent, see
-        // the module docs).
-        conn.execute(
-            "UPDATE library_items SET position = ?1 WHERE id = ?2",
-            rusqlite::params![to_position, id],
-        )?;
+        // the module docs). The write and its read-back in one
+        // statement (D-616): the moved row comes from the UPDATE's
+        // own RETURNING output, decoded through the mapping every
+        // read uses.
+        return conn
+            .query_row(
+                &format!(
+                    "UPDATE library_items SET position = ?1 WHERE id = ?2
+                     RETURNING {ITEM_COLUMNS}"
+                ),
+                rusqlite::params![to_position, id],
+                ItemRow::from_row,
+            )?
+            .into_item();
     }
-    Ok(get_item(conn, id)?.expect("the row just moved must be readable"))
+    // Nothing was written: the early read is the current row (one
+    // connection, D-037 — no write happened since `existing_item`).
+    Ok(item)
 }
 
 /// Replaces the complete table-wide item order with `ordered_ids` and
@@ -1877,11 +1860,17 @@ pub fn create_variant(conn: &Connection, new: &NewVariant<'_>) -> Result<Variant
     // a raw text one CRLF over the DB-006 limit is legal once folded.
     let content = fold_crlf(new.content);
     let id = new_id();
-    conn.execute(
-        "INSERT INTO instruction_variants (
-             id, instruction_id, name, content, is_main, state,
-             created_at, updated_at, deleted_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?6, NULL)",
+    // The write and its read-back in one statement (D-616): the
+    // single-row INSERT's RETURNING output, decoded through the
+    // mapping every read uses, is the stored row.
+    let row = conn.query_row(
+        &format!(
+            "INSERT INTO instruction_variants (
+                 id, instruction_id, name, content, is_main, state,
+                 created_at, updated_at, deleted_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?6, NULL)
+             RETURNING {VARIANT_COLUMNS}"
+        ),
         rusqlite::params![
             id,
             new.instruction_id,
@@ -1890,10 +1879,9 @@ pub fn create_variant(conn: &Connection, new: &NewVariant<'_>) -> Result<Variant
             i64::from(new.is_main),
             now_utc()
         ],
+        VariantRow::from_row,
     )?;
-    // Unreachable while the INSERT above succeeded (one connection,
-    // D-037); a reasoned panic instead of a misleading NotFound.
-    Ok(get_variant(conn, &id)?.expect("the row just inserted must be readable"))
+    row.into_variant()
 }
 
 /// Reads one variant by id — active or soft-deleted (the "Restore
@@ -1904,7 +1892,7 @@ pub fn create_variant(conn: &Connection, new: &NewVariant<'_>) -> Result<Variant
 /// Returns [`LibraryError::Member`] when the stored `state` cell is
 /// corrupt (D-039), and [`LibraryError::Sql`] when the query fails.
 pub fn get_variant(conn: &Connection, id: &str) -> Result<Option<Variant>, LibraryError> {
-    query_optional_variant(
+    optional_row::<VariantRow>(
         conn,
         &format!("SELECT {VARIANT_COLUMNS} FROM instruction_variants WHERE id = ?1"),
         [id],
@@ -1931,14 +1919,7 @@ pub fn list_variants(
         "SELECT {VARIANT_COLUMNS} FROM instruction_variants \
          WHERE instruction_id = ?1 ORDER BY created_at, id"
     ))?;
-    let rows = statement
-        .query_map([instruction_id], VariantRow::from_row)?
-        .map(|raw| {
-            raw.map_err(LibraryError::Sql)
-                .and_then(|row| row.into_variant())
-        })
-        .collect::<Result<Vec<_>, LibraryError>>()?;
-    Ok(rows)
+    collect_rows::<VariantRow>(&mut statement, [instruction_id])
 }
 
 /// Lists every **active** variant of **every** instruction — the
@@ -1970,14 +1951,7 @@ pub fn list_active_variants(conn: &Connection) -> Result<Vec<Variant>, LibraryEr
         "SELECT {VARIANT_COLUMNS} FROM instruction_variants \
          WHERE state = 'active' ORDER BY instruction_id, created_at, id"
     ))?;
-    let rows = statement
-        .query_map([], VariantRow::from_row)?
-        .map(|raw| {
-            raw.map_err(LibraryError::Sql)
-                .and_then(|row| row.into_variant())
-        })
-        .collect::<Result<Vec<_>, LibraryError>>()?;
-    Ok(rows)
+    collect_rows::<VariantRow>(&mut statement, [])
 }
 
 // ---- Variants: update, main flag, delete, restore ---------------------------------
@@ -2068,13 +2042,19 @@ pub fn update_variant(
         "updated_at",
         Box::new(now_utc()),
     );
-    let changed = update_by_id(conn, "instruction_variants", &assignments, &mut values, id)?;
-    if changed == 0 {
+    update_by_id::<VariantRow>(
+        conn,
+        "instruction_variants",
+        VARIANT_COLUMNS,
+        &assignments,
+        &mut values,
+        id,
+    )?
+    .ok_or_else(|| {
         // Unreachable: the row was read moments ago (one connection,
         // D-037); the branch keeps the statement contract explicit.
-        return Err(LibraryError::NotFound { id: id.to_owned() });
-    }
-    Ok(get_variant(conn, id)?.expect("the row just updated must be readable"))
+        LibraryError::NotFound { id: id.to_owned() }
+    })
 }
 
 /// Makes the variant with this id its instruction's main variant
@@ -2114,13 +2094,19 @@ pub fn set_main_variant(conn: &Connection, id: &str) -> Result<Variant, LibraryE
          WHERE instruction_id = ?1 AND is_main = 1 AND state = 'active'",
         [variant.instruction_id.as_str()],
     )?;
-    conn.execute(
-        "UPDATE instruction_variants SET is_main = 1 WHERE id = ?1",
+    // The promotion's own row comes from its RETURNING output
+    // (D-616), decoded through the mapping every read uses — the
+    // demote above is a multi-row statement with no read-back and
+    // stays on plain `execute`.
+    conn.query_row(
+        &format!(
+            "UPDATE instruction_variants SET is_main = 1 WHERE id = ?1
+             RETURNING {VARIANT_COLUMNS}"
+        ),
         [id],
-    )?;
-    // Unreachable: the UPDATE above matched the row (one connection,
-    // D-037 — no concurrent delete exists).
-    Ok(get_variant(conn, id)?.expect("the row just promoted must be readable"))
+        VariantRow::from_row,
+    )?
+    .into_variant()
 }
 
 /// Soft-deletes the variant with this id (§6.4) after moving its
@@ -2235,18 +2221,25 @@ pub fn delete_variant(
     };
     let now = now_utc();
     // DB-012: the assignments move first; a moved assignment is a
-    // real change of its row, so `updated_at` follows.
+    // real change of its row, so `updated_at` follows. A multi-row
+    // statement with no read-back — it stays on plain `execute`.
     conn.execute(
         "UPDATE project_instructions
          SET variant_id = ?1, updated_at = ?2
          WHERE variant_id = ?3",
         rusqlite::params![target, now, id],
     )?;
-    conn.execute(
-        "UPDATE instruction_variants
-         SET state = 'deleted', is_main = 0, deleted_at = ?1, updated_at = ?1
-         WHERE id = ?2",
+    // The soft delete's own row comes from its RETURNING output
+    // (D-616), decoded through the mapping every read uses.
+    let deleted = conn.query_row(
+        &format!(
+            "UPDATE instruction_variants
+             SET state = 'deleted', is_main = 0, deleted_at = ?1, updated_at = ?1
+             WHERE id = ?2
+             RETURNING {VARIANT_COLUMNS}"
+        ),
         rusqlite::params![now, id],
+        VariantRow::from_row,
     )?;
     if variant.is_main {
         conn.execute(
@@ -2254,9 +2247,7 @@ pub fn delete_variant(
             [target.as_str()],
         )?;
     }
-    // Unreachable: the UPDATE above matched the row (one connection,
-    // D-037 — no concurrent delete exists).
-    Ok(get_variant(conn, id)?.expect("the row just deleted must be readable"))
+    deleted.into_variant()
 }
 
 /// Restores the soft-deleted variant with this id (LIB-026/027
@@ -2291,15 +2282,20 @@ pub fn restore_variant(conn: &Connection, id: &str) -> Result<Variant, LibraryEr
             name: variant.name,
         });
     }
-    conn.execute(
-        "UPDATE instruction_variants
-         SET state = 'active', deleted_at = NULL, updated_at = ?1
-         WHERE id = ?2",
+    // The write and its read-back in one statement (D-616): the
+    // restored row comes from the UPDATE's own RETURNING output,
+    // decoded through the mapping every read uses.
+    conn.query_row(
+        &format!(
+            "UPDATE instruction_variants
+             SET state = 'active', deleted_at = NULL, updated_at = ?1
+             WHERE id = ?2
+             RETURNING {VARIANT_COLUMNS}"
+        ),
         rusqlite::params![now_utc(), id],
-    )?;
-    // Unreachable: the UPDATE above matched the row (one connection,
-    // D-037 — no concurrent delete exists).
-    Ok(get_variant(conn, id)?.expect("the row just restored must be readable"))
+        VariantRow::from_row,
+    )?
+    .into_variant()
 }
 
 // ---- Assignments -------------------------------------------------------------------
@@ -2388,21 +2384,25 @@ pub fn assign(conn: &Connection, new: &NewAssignment<'_>) -> Result<Assignment, 
         });
     }
     ensure_assignable_variant(conn, new.instruction_id, new.variant_id)?;
-    conn.execute(
-        "INSERT INTO project_instructions (
-             project_id, instruction_id, variant_id, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?4)",
+    // The write and its read-back in one statement (D-616): the
+    // single-row INSERT's RETURNING output, decoded through the
+    // mapping every read uses, is the stored row.
+    conn.query_row(
+        &format!(
+            "INSERT INTO project_instructions (
+                 project_id, instruction_id, variant_id, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?4)
+             RETURNING {ASSIGNMENT_COLUMNS}"
+        ),
         rusqlite::params![
             new.project_id,
             new.instruction_id,
             new.variant_id,
             now_utc()
         ],
-    )?;
-    // Unreachable while the INSERT above succeeded (one connection,
-    // D-037); a reasoned panic instead of a misleading NotFound.
-    Ok(get_assignment(conn, new.project_id, new.instruction_id)?
-        .expect("the row just inserted must be readable"))
+        AssignmentRow::from_row,
+    )?
+    .into_assignment()
 }
 
 /// Reads one assignment by its natural key (`project_id`,
@@ -2417,10 +2417,12 @@ pub fn get_assignment(
     project_id: &str,
     instruction_id: &str,
 ) -> Result<Option<Assignment>, LibraryError> {
-    query_optional_assignment(
+    optional_row::<AssignmentRow>(
         conn,
-        "SELECT project_id, instruction_id, variant_id, custom_text, created_at, updated_at
-         FROM project_instructions WHERE project_id = ?1 AND instruction_id = ?2",
+        &format!(
+            "SELECT {ASSIGNMENT_COLUMNS} FROM project_instructions
+             WHERE project_id = ?1 AND instruction_id = ?2"
+        ),
         rusqlite::params![project_id, instruction_id],
     )
 }
@@ -2450,12 +2452,13 @@ pub fn list_assignments_for_project(
 ) -> Result<Vec<Assignment>, LibraryError> {
     query_assignments(
         conn,
-        "SELECT a.project_id, a.instruction_id, a.variant_id, a.custom_text,
-                a.created_at, a.updated_at
+        &format!(
+            "SELECT {ALIASED_ASSIGNMENT_COLUMNS}
          FROM project_instructions a
          JOIN library_items i ON i.id = a.instruction_id
          WHERE a.project_id = ?1
-         ORDER BY i.position",
+         ORDER BY i.position"
+        ),
         [project_id],
     )
 }
@@ -2482,13 +2485,14 @@ pub fn list_assignments_for_active_projects(
 ) -> Result<Vec<Assignment>, LibraryError> {
     query_assignments(
         conn,
-        "SELECT a.project_id, a.instruction_id, a.variant_id, a.custom_text,
-                a.created_at, a.updated_at
+        &format!(
+            "SELECT {ALIASED_ASSIGNMENT_COLUMNS}
          FROM project_instructions a
          JOIN projects p ON p.id = a.project_id
          JOIN library_items i ON i.id = a.instruction_id
          WHERE p.state = 'active'
-         ORDER BY p.sort_order, i.position",
+         ORDER BY p.sort_order, i.position"
+        ),
         [],
     )
 }
@@ -2508,9 +2512,10 @@ pub fn list_assignments_for_variant(
 ) -> Result<Vec<Assignment>, LibraryError> {
     query_assignments(
         conn,
-        "SELECT project_id, instruction_id, variant_id, custom_text, created_at, updated_at
-         FROM project_instructions WHERE variant_id = ?1
-         ORDER BY created_at, project_id",
+        &format!(
+            "SELECT {ASSIGNMENT_COLUMNS} FROM project_instructions WHERE variant_id = ?1
+             ORDER BY created_at, project_id"
+        ),
         [variant_id],
     )
 }
@@ -2555,21 +2560,24 @@ pub fn reassign(
         return Ok(current);
     }
     ensure_assignable_variant(conn, instruction_id, variant_id)?;
-    let changed = conn.execute(
-        "UPDATE project_instructions
-         SET variant_id = ?1, custom_text = NULL, updated_at = ?2
-         WHERE project_id = ?3 AND instruction_id = ?4",
+    // The write and its read-back in one statement (D-616): the
+    // composite key matches at most one row, whose RETURNING output,
+    // decoded through the mapping every read uses, is the stored row.
+    conn.query_row(
+        &format!(
+            "UPDATE project_instructions
+             SET variant_id = ?1, custom_text = NULL, updated_at = ?2
+             WHERE project_id = ?3 AND instruction_id = ?4
+             RETURNING {ASSIGNMENT_COLUMNS}"
+        ),
         rusqlite::params![variant_id, now_utc(), project_id, instruction_id],
-    )?;
-    if changed == 0 {
-        return Err(LibraryError::NotFound {
-            id: format!("{project_id}/{instruction_id}"),
-        });
-    }
-    // Unreachable: the UPDATE above matched the row (one connection,
-    // D-037 — no concurrent delete exists).
-    Ok(get_assignment(conn, project_id, instruction_id)?
-        .expect("the row just updated must be readable"))
+        AssignmentRow::from_row,
+    )
+    .optional()?
+    .ok_or_else(|| LibraryError::NotFound {
+        id: format!("{project_id}/{instruction_id}"),
+    })?
+    .into_assignment()
 }
 
 /// Upserts per-project custom text, or clears a custom target back to the
@@ -2626,16 +2634,21 @@ pub fn set_custom(
             active_main_id(conn, instruction_id)?.ok_or_else(|| LibraryError::NoActiveMain {
                 instruction_id: instruction_id.to_owned(),
             })?;
-        conn.execute(
-            "UPDATE project_instructions
-             SET variant_id = ?1, custom_text = NULL, updated_at = ?2
-             WHERE project_id = ?3 AND instruction_id = ?4",
+        // The write and its read-back in one statement (D-616): the
+        // composite key matches the row just read, so the UPDATE's
+        // own RETURNING output, decoded through the mapping every
+        // read uses, is the stored row.
+        let cleared = conn.query_row(
+            &format!(
+                "UPDATE project_instructions
+                 SET variant_id = ?1, custom_text = NULL, updated_at = ?2
+                 WHERE project_id = ?3 AND instruction_id = ?4
+                 RETURNING {ASSIGNMENT_COLUMNS}"
+            ),
             rusqlite::params![main_id, now_utc(), project_id, instruction_id],
+            AssignmentRow::from_row,
         )?;
-        return Ok(Some(
-            get_assignment(conn, project_id, instruction_id)?
-                .expect("the custom row just updated must be readable"),
-        ));
+        return Ok(Some(cleared.into_assignment()?));
     };
 
     let content = fold_crlf(content);
@@ -2672,20 +2685,25 @@ pub fn set_custom(
     {
         return Ok(Some(current.clone()));
     }
-    conn.execute(
-        "INSERT INTO project_instructions (
-             project_id, instruction_id, variant_id, custom_text, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
-         ON CONFLICT(project_id, instruction_id) DO UPDATE SET
-             variant_id = excluded.variant_id,
-             custom_text = excluded.custom_text,
-             updated_at = excluded.updated_at",
+    // The write and its read-back in one statement (D-616): the
+    // upsert's RETURNING output — whichever arm fired, insert or
+    // conflict-update — decoded through the mapping every read uses,
+    // is the stored row.
+    let upserted = conn.query_row(
+        &format!(
+            "INSERT INTO project_instructions (
+                 project_id, instruction_id, variant_id, custom_text, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT(project_id, instruction_id) DO UPDATE SET
+                 variant_id = excluded.variant_id,
+                 custom_text = excluded.custom_text,
+                 updated_at = excluded.updated_at
+             RETURNING {ASSIGNMENT_COLUMNS}"
+        ),
         rusqlite::params![project_id, instruction_id, base, content, now_utc()],
+        AssignmentRow::from_row,
     )?;
-    Ok(Some(
-        get_assignment(conn, project_id, instruction_id)?
-            .expect("the custom row just upserted must be readable"),
-    ))
+    Ok(Some(upserted.into_assignment()?))
 }
 
 /// Removes the assignment (LIB-020: an assignment can be removed

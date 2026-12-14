@@ -74,8 +74,9 @@ use std::path::PathBuf;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::Connection;
 
+use crate::row::{FromRow, MemberPayload, collect_rows};
 use crate::storage::{StorageError, assert_joins_caller_transaction};
-use crate::values::now_utc;
+use crate::values::{format_db002, now_utc};
 
 /// The severity of an entry (the `action_log.level` CHECK of §6.2).
 ///
@@ -837,9 +838,11 @@ pub enum ActionLogError {
 impl fmt::Display for ActionLogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ActionLogError::Member { column, found } => {
-                write!(f, "{found:?} is not a valid {column} value")
+            ActionLogError::Member { column, found } => MemberPayload {
+                column,
+                found: found.as_str(),
             }
+            .fmt(f),
             ActionLogError::Json(err) => write!(f, "invalid details JSON: {err}"),
             ActionLogError::FailureCode { found } => {
                 write!(
@@ -958,31 +961,10 @@ pub fn insert(conn: &Connection, entry: &LogEntry<'_>) -> Result<i64, StorageErr
 /// and [`StorageError::Sql`] when the query fails.
 #[cfg(any(test, feature = "fixtures"))]
 pub fn recent(conn: &Connection, limit: u32) -> Result<Vec<LogRecord>, StorageError> {
-    let mut statement = conn.prepare(
-        "SELECT id, ts, level, visibility, action, entity_type, entity_id,
-                project_id, sync_run_id, result, details
-         FROM action_log
-         ORDER BY id DESC
-         LIMIT ?1",
-    )?;
-    let records = statement
-        .query_map([i64::from(limit)], |row| {
-            Ok(LogRow {
-                id: row.get(0)?,
-                ts: row.get(1)?,
-                level: row.get(2)?,
-                visibility: row.get(3)?,
-                action: row.get(4)?,
-                entity_type: row.get(5)?,
-                entity_id: row.get(6)?,
-                project_id: row.get(7)?,
-                sync_run_id: row.get(8)?,
-                result: row.get(9)?,
-                details: row.get(10)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    records.into_iter().map(LogRow::try_from_row).collect()
+    let mut statement = conn.prepare(&format!(
+        "SELECT {ACTION_LOG_COLUMNS} FROM action_log ORDER BY id DESC LIMIT ?1"
+    ))?;
+    collect_rows::<LogRow>(&mut statement, [i64::from(limit)])
 }
 
 /// One "Activity" query (spec §7.7 UI row, T-027): which journal
@@ -1137,9 +1119,7 @@ pub fn list(conn: &Connection, query: &ActivityQuery) -> Result<ActivityPage, St
     )?;
 
     let mut statement = conn.prepare(&format!(
-        "SELECT id, ts, level, visibility, action, entity_type, entity_id,
-                project_id, sync_run_id, result, details
-         FROM action_log {where_sql}
+        "SELECT {ACTION_LOG_COLUMNS} FROM action_log {where_sql}
          ORDER BY ts DESC, id DESC
          LIMIT ? OFFSET ?"
     ))?;
@@ -1147,26 +1127,7 @@ pub fn list(conn: &Connection, query: &ActivityQuery) -> Result<ActivityPage, St
         rusqlite::types::Value::Integer(i64::from(query.limit)),
         rusqlite::types::Value::Integer(i64::from(query.offset)),
     ]);
-    let records = statement
-        .query_map(rusqlite::params_from_iter(page_params), |row| {
-            Ok(LogRow {
-                id: row.get(0)?,
-                ts: row.get(1)?,
-                level: row.get(2)?,
-                visibility: row.get(3)?,
-                action: row.get(4)?,
-                entity_type: row.get(5)?,
-                entity_id: row.get(6)?,
-                project_id: row.get(7)?,
-                sync_run_id: row.get(8)?,
-                result: row.get(9)?,
-                details: row.get(10)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .map(LogRow::try_from_row)
-        .collect::<Result<Vec<_>, _>>()?;
+    let records = collect_rows::<LogRow>(&mut statement, rusqlite::params_from_iter(page_params))?;
 
     Ok(ActivityPage {
         records,
@@ -1358,22 +1319,29 @@ pub fn cleanup(
 /// the age of an instant — no timezone exists that could make a day
 /// anything but 86 400 s for this comparison.
 ///
-/// The cutoff is rendered at the DB-002 millisecond resolution —
-/// `%.3f` truncates (jiff's own documented behavior, the same
-/// convention [`crate::values::now_utc`] stamps cells with), so both
-/// sides of the comparison live at the system's own precision and
-/// the boundary is exact there; a `now` with sub-millisecond digits
-/// simply rounds the cutoff down to the last whole millisecond.
+/// The cutoff is rendered through [`crate::values::format_db002`] —
+/// the one DB-002 formatter (D-616), the same spelling
+/// [`crate::values::now_utc`] stamps cells with — so both sides of
+/// the comparison live at the system's own precision and the boundary
+/// is exact there; `%.3f` truncates (jiff's own documented behavior),
+/// so a `now` with sub-millisecond digits simply rounds the cutoff
+/// down to the last whole millisecond.
 fn age_cutoff(now: Timestamp, max_days: i64) -> String {
     let days = SignedDuration::from_secs(max_days.saturating_mul(86_400));
-    now.checked_sub(days)
-        .expect("§6.5 bounds max_days to 7–3650; the cutoff cannot leave the Timestamp range")
-        .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
-        .to_string()
+    format_db002(
+        now.checked_sub(days)
+            .expect("§6.5 bounds max_days to 7–3650; the cutoff cannot leave the Timestamp range"),
+    )
 }
 
+/// The columns of an `action_log` row, in the fixed order the reads
+/// select them in — one list, so the read mapping and the SQL cannot
+/// drift apart (the `library` module's `ITEM_COLUMNS` pattern).
+const ACTION_LOG_COLUMNS: &str = "id, ts, level, visibility, action, entity_type, entity_id, project_id, sync_run_id, result, \
+     details";
+
 /// The raw strings of one row, as rusqlite read them — the decode
-/// step ([`LogRecord::try_from_row`]) is fallible on the vocabulary
+/// step ([`LogRow::try_from_row`]) is fallible on the vocabulary
 /// columns, and rusqlite's `query_map` closure must stay infallible.
 struct LogRow {
     id: i64,
@@ -1387,6 +1355,34 @@ struct LogRow {
     sync_run_id: Option<String>,
     result: String,
     details: Option<String>,
+}
+
+impl FromRow for LogRow {
+    type Model = LogRecord;
+    type Error = StorageError;
+
+    /// Reads one row in the fixed [`ACTION_LOG_COLUMNS`] order — the
+    /// 14-line closure `recent` and `list` used to paste twice
+    /// (D-616).
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(LogRow {
+            id: row.get(0)?,
+            ts: row.get(1)?,
+            level: row.get(2)?,
+            visibility: row.get(3)?,
+            action: row.get(4)?,
+            entity_type: row.get(5)?,
+            entity_id: row.get(6)?,
+            project_id: row.get(7)?,
+            sync_run_id: row.get(8)?,
+            result: row.get(9)?,
+            details: row.get(10)?,
+        })
+    }
+
+    fn decode(self) -> Result<LogRecord, StorageError> {
+        self.try_from_row()
+    }
 }
 
 impl LogRow {

@@ -33,7 +33,23 @@ pub mod data_sets;
 pub mod library;
 pub mod library_versions;
 pub mod projects;
+/// The shared row-mapping plumbing of the repository modules
+/// (DECISIONS.md D-616): the [`FromRow`](row::FromRow) two-step
+/// (infallible raw-cell read + fallible vocabulary decode), the
+/// [`collect_rows`](row::collect_rows)/[`optional_row`](row::optional_row)
+/// chains the repositories' list and single-row reads run through,
+/// and the shared `Member` Display line
+/// ([`MemberPayload`](row::MemberPayload)). Crate-private: the
+/// repositories' public API is unchanged; the shell tests behavior,
+/// not plumbing.
+mod row;
 pub mod settings;
 pub mod storage;
 pub mod sync_runs;
+/// The dynamic `UPDATE … WHERE id = ?` shared by the id-keyed
+/// repository writers (DECISIONS.md D-616): [`push_field`] and
+/// [`update_by_id`] — the write and its read-back in one
+/// `RETURNING` statement. Crate-private for the same reason as
+/// [`row`].
+mod update;
 pub mod values;

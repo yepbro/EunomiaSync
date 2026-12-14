@@ -100,9 +100,18 @@
 use std::fmt;
 
 use rusqlite::Connection;
+use rusqlite::OptionalExtension;
 
+use crate::row::{FromRow, MemberPayload, collect_rows, optional_row};
 use crate::storage::assert_joins_caller_transaction;
 use crate::values::new_id;
+
+/// The columns of a `backup_records` row, in the fixed order every
+/// query of this module selects them in — one list, so the read
+/// mapping and the SQL cannot drift apart (the `library` module's
+/// `ITEM_COLUMNS` pattern).
+const BACKUP_RECORD_COLUMNS: &str =
+    "id, project_id, sync_run_id, source_path, backup_path, size_bytes, sha256, status, created_at";
 
 /// The closed `backup_records.status` vocabulary (the §6.2 CHECK):
 /// the lifecycle of one copy from its verified creation to its end.
@@ -204,9 +213,11 @@ pub enum BackupRecordsError {
 impl fmt::Display for BackupRecordsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            BackupRecordsError::Member { column, found } => {
-                write!(f, "{found:?} is not a valid {column} value")
+            BackupRecordsError::Member { column, found } => MemberPayload {
+                column,
+                found: found.as_str(),
             }
+            .fmt(f),
             BackupRecordsError::Sql(err) => write!(f, "database error: {err}"),
         }
     }
@@ -342,27 +353,25 @@ pub fn last_checked(
     project_id: &str,
     source_path: &str,
 ) -> Result<Option<CheckedCopy>, BackupRecordsError> {
-    let found = conn.query_row(
-        "SELECT sha256, backup_path FROM backup_records
-          WHERE project_id = ?1 AND source_path = ?2 AND status = 'ok'
-          ORDER BY created_at DESC, id DESC
-          LIMIT 1",
-        rusqlite::params![project_id, source_path],
-        |row| {
-            Ok(CheckedCopy {
-                sha256_hex: row.get(0)?,
-                backup_path: row.get(1)?,
-            })
-        },
-    );
-    match found {
-        Ok(copy) => Ok(Some(copy)),
-        // The pair's honest "no checked copy" answer — the caller
-        // decides what absence means (a first backup, D-091's
-        // `None` contract).
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(err) => Err(BackupRecordsError::Sql(err)),
-    }
+    // A scalar read with no vocabulary decode — no row type, so no
+    // `FromRow`; `optional()` is the whole zero-row story (the pair's
+    // honest "no checked copy" answer — the caller decides what
+    // absence means, a first backup's D-091 `None` contract).
+    Ok(conn
+        .query_row(
+            "SELECT sha256, backup_path FROM backup_records
+              WHERE project_id = ?1 AND source_path = ?2 AND status = 'ok'
+              ORDER BY created_at DESC, id DESC
+              LIMIT 1",
+            rusqlite::params![project_id, source_path],
+            |row| {
+                Ok(CheckedCopy {
+                    sha256_hex: row.get(0)?,
+                    backup_path: row.get(1)?,
+                })
+            },
+        )
+        .optional()?)
 }
 
 /// Every `backup_path` the table claims, across **all** statuses —
@@ -437,7 +446,10 @@ struct RawBackupRecord {
     created_at: String,
 }
 
-impl RawBackupRecord {
+impl FromRow for RawBackupRecord {
+    type Model = BackupRecord;
+    type Error = BackupRecordsError;
+
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: row.get(0)?,
@@ -452,6 +464,12 @@ impl RawBackupRecord {
         })
     }
 
+    fn decode(self) -> Result<BackupRecord, BackupRecordsError> {
+        self.into_record()
+    }
+}
+
+impl RawBackupRecord {
     fn into_record(self) -> Result<BackupRecord, BackupRecordsError> {
         Ok(BackupRecord {
             id: self.id,
@@ -533,25 +551,17 @@ pub fn list_for_project(
         rusqlite::params![project_id],
         |row| row.get(0),
     )?;
-    let mut statement = conn.prepare(
-        "SELECT id, project_id, sync_run_id, source_path, backup_path,
-                size_bytes, sha256, status, created_at
+    let mut statement = conn.prepare(&format!(
+        "SELECT {BACKUP_RECORD_COLUMNS}
            FROM backup_records
           WHERE project_id = ?1
           ORDER BY created_at DESC, id DESC
           LIMIT ? OFFSET ?",
+    ))?;
+    let records = collect_rows::<RawBackupRecord>(
+        &mut statement,
+        rusqlite::params![project_id, i64::from(limit), i64::from(offset)],
     )?;
-    let rows = statement
-        .query_map(
-            rusqlite::params![project_id, i64::from(limit), i64::from(offset)],
-            RawBackupRecord::from_row,
-        )?
-        .map(|raw| raw.map_err(BackupRecordsError::from))
-        .collect::<Result<Vec<_>, BackupRecordsError>>()?;
-    let records = rows
-        .into_iter()
-        .map(RawBackupRecord::into_record)
-        .collect::<Result<Vec<_>, BackupRecordsError>>()?;
     Ok(BackupRecordPage {
         records,
         total: u64::try_from(total).unwrap_or(0),
@@ -577,21 +587,11 @@ pub fn list_for_project(
 /// policy — surfaced, never guessed around), and
 /// [`BackupRecordsError::Sql`] when the query fails.
 pub fn get(conn: &Connection, id: &str) -> Result<Option<BackupRecord>, BackupRecordsError> {
-    let found = conn.query_row(
-        "SELECT id, project_id, sync_run_id, source_path, backup_path,
-                size_bytes, sha256, status, created_at
-           FROM backup_records
-          WHERE id = ?1",
-        rusqlite::params![id],
-        RawBackupRecord::from_row,
-    );
-    match found {
-        Ok(raw) => raw.into_record().map(Some),
-        // The honest "no row has this id" answer — the caller decides
-        // what absence means (the command's typed refusal).
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(err) => Err(BackupRecordsError::Sql(err)),
-    }
+    optional_row::<RawBackupRecord>(
+        conn,
+        &format!("SELECT {BACKUP_RECORD_COLUMNS} FROM backup_records WHERE id = ?1"),
+        [id],
+    )
 }
 
 #[cfg(test)]

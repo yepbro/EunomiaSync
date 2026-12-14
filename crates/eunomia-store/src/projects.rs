@@ -85,8 +85,10 @@ use std::fmt;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 
+use crate::row::{FromRow, MemberPayload, collect_rows, optional_row};
 use crate::settings::{BaseName, ExtraFile, Position, Scheme};
 use crate::storage::assert_joins_caller_transaction;
+use crate::update::{push_field, update_by_id};
 use crate::values::{new_id, now_utc};
 
 // ---- Vocabularies -------------------------------------------------------------
@@ -308,7 +310,10 @@ struct ProjectRow {
     archived_at: Option<String>,
 }
 
-impl ProjectRow {
+impl FromRow for ProjectRow {
+    type Model = Project;
+    type Error = ProjectsError;
+
     /// Reads one row in the fixed [`PROJECT_COLUMNS`] order.
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(ProjectRow {
@@ -336,6 +341,12 @@ impl ProjectRow {
         })
     }
 
+    fn decode(self) -> Result<Project, ProjectsError> {
+        self.into_project()
+    }
+}
+
+impl ProjectRow {
     /// Decodes the vocabulary columns into the typed model.
     ///
     /// # Errors
@@ -478,9 +489,11 @@ impl fmt::Display for ProjectsError {
                 "the id set does not match the table: {unknown:?} unknown, \
                  {missing} missing, {duplicates} duplicated"
             ),
-            ProjectsError::Member { column, found } => {
-                write!(f, "{found:?} is not a valid {column} value")
+            ProjectsError::Member { column, found } => MemberPayload {
+                column,
+                found: found.as_str(),
             }
+            .fmt(f),
             ProjectsError::Sql(err) => write!(f, "database error: {err}"),
         }
     }
@@ -525,21 +538,6 @@ fn duplicate_or_sql(err: rusqlite::Error, path_key: &str) -> ProjectsError {
     ProjectsError::Sql(err)
 }
 
-/// Runs a single-row project query and decodes the row, mapping a
-/// corrupt vocabulary cell to the typed error (D-039).
-fn query_optional_project(
-    conn: &Connection,
-    sql: &str,
-    params: impl rusqlite::Params,
-) -> Result<Option<Project>, ProjectsError> {
-    let mut statement = conn.prepare(sql)?;
-    statement
-        .query_row(params, ProjectRow::from_row)
-        .optional()?
-        .map(ProjectRow::into_project)
-        .transpose()
-}
-
 // ---- Projects: create and read ------------------------------------------------
 
 /// The input of [`create`] — the caller-computed TEXT columns plus the
@@ -579,10 +577,11 @@ pub struct NewProject<'a> {
 /// `MAX(sort_order) + 1` over the whole table (1 for the first row) —
 /// computed by a scalar subquery *inside* the `INSERT`, so the append
 /// is one statement and cannot interleave even outside a transaction.
-/// The row is then read back through the same mapping every read uses,
-/// so the returned [`Project`] is exactly what a subsequent [`get`]
-/// returns. `last_synced_at`/`last_synced_hash` start `NULL` (OUT-020:
-/// only a successful sync writes them); `archived_at` starts `NULL`.
+/// The row comes back from the `INSERT`'s `RETURNING` clause (D-616),
+/// decoded through the same mapping every read uses, so the returned
+/// [`Project`] is exactly what a subsequent [`get`] returns;
+/// `last_synced_at`/`last_synced_hash` start `NULL` (OUT-020: only a
+/// successful sync writes them); `archived_at` starts `NULL`.
 ///
 /// The exclusions table is a separate namespace, so creating a project
 /// whose path is currently in `project_exclusions` succeeds and leaves
@@ -604,22 +603,25 @@ pub struct NewProject<'a> {
 /// through the validators.
 pub fn create(conn: &Connection, new: &NewProject<'_>) -> Result<Project, ProjectsError> {
     let id = new_id();
-    conn.execute(
-        "INSERT INTO projects (
-             id, path, path_key, name, label, color, description,
-             state, added_via, sort_order, scheme, base_name,
-             extra_local_enabled, extra_local_position,
-             extra_project_enabled, extra_project_position,
-             last_synced_at, last_synced_hash, created_at, updated_at, archived_at
-         ) VALUES (
-             ?1, ?2, ?3, ?4, ?5, ?6, ?7,
-             'active', ?8,
-             (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM projects),
-             ?9, ?10,
-             ?11, ?12,
-             ?13, ?14,
-             NULL, NULL, ?15, ?15, NULL
-         )",
+    conn.query_row(
+        &format!(
+            "INSERT INTO projects (
+                 id, path, path_key, name, label, color, description,
+                 state, added_via, sort_order, scheme, base_name,
+                 extra_local_enabled, extra_local_position,
+                 extra_project_enabled, extra_project_position,
+                 last_synced_at, last_synced_hash, created_at, updated_at, archived_at
+             ) VALUES (
+                 ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                 'active', ?8,
+                 (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM projects),
+                 ?9, ?10,
+                 ?11, ?12,
+                 ?13, ?14,
+                 NULL, NULL, ?15, ?15, NULL
+             )
+             RETURNING {PROJECT_COLUMNS}"
+        ),
         rusqlite::params![
             id,
             new.path,
@@ -637,13 +639,10 @@ pub fn create(conn: &Connection, new: &NewProject<'_>) -> Result<Project, Projec
             new.extra_project.position.as_str(),
             now_utc(),
         ],
+        ProjectRow::from_row,
     )
-    .map_err(|err| duplicate_or_sql(err, new.path_key))?;
-    // Unreachable while the INSERT above succeeded and no concurrent
-    // writer deletes rows (one connection, D-037); a reasoned panic
-    // (the house precedent for broken invariants) instead of a
-    // misleading NotFound.
-    Ok(get(conn, &id)?.expect("the row just inserted must be readable"))
+    .map_err(|err| duplicate_or_sql(err, new.path_key))
+    .and_then(ProjectRow::into_project)
 }
 
 /// Reads one project by id; `None` when no row matches.
@@ -653,7 +652,7 @@ pub fn create(conn: &Connection, new: &NewProject<'_>) -> Result<Project, Projec
 /// Returns [`ProjectsError::Member`] when a stored vocabulary cell is
 /// corrupt (D-039), and [`ProjectsError::Sql`] when the query fails.
 pub fn get(conn: &Connection, id: &str) -> Result<Option<Project>, ProjectsError> {
-    query_optional_project(
+    optional_row::<ProjectRow>(
         conn,
         &format!("SELECT {PROJECT_COLUMNS} FROM projects WHERE id = ?1"),
         [id],
@@ -676,7 +675,7 @@ pub fn find_by_path_key(
     conn: &Connection,
     path_key: &str,
 ) -> Result<Option<Project>, ProjectsError> {
-    query_optional_project(
+    optional_row::<ProjectRow>(
         conn,
         &format!("SELECT {PROJECT_COLUMNS} FROM projects WHERE path_key = ?1"),
         [path_key],
@@ -706,14 +705,7 @@ pub fn list(conn: &Connection, scope: ListScope) -> Result<Vec<Project>, Project
         ),
     };
     let mut statement = conn.prepare(&sql)?;
-    let rows = statement
-        .query_map([], ProjectRow::from_row)?
-        .map(|raw| {
-            raw.map_err(ProjectsError::Sql)
-                .and_then(|row| row.into_project())
-        })
-        .collect::<Result<Vec<_>, ProjectsError>>()?;
-    Ok(rows)
+    collect_rows::<ProjectRow>(&mut statement, [])
 }
 
 // ---- Projects: update, archive, restore, reorder ------------------------------
@@ -747,18 +739,6 @@ pub struct ProjectUpdate<'a> {
     pub extra_local: Option<ExtraFile>,
     /// The new `AGENTS.project.md` hint line, if it changes.
     pub extra_project: Option<ExtraFile>,
-}
-
-/// Adds one SET assignment and its bound value to the dynamic UPDATE
-/// of [`update`].
-fn push_field(
-    assignments: &mut Vec<&'static str>,
-    values: &mut Vec<Box<dyn rusqlite::ToSql>>,
-    assignment: &'static str,
-    value: Box<dyn rusqlite::ToSql>,
-) {
-    assignments.push(assignment);
-    values.push(value);
 }
 
 /// Applies an update to the project with this id and returns the
@@ -878,24 +858,15 @@ pub fn update(
         Box::new(now_utc()),
     );
 
-    let sql = format!(
-        "UPDATE projects SET {} WHERE id = ?",
-        assignments
-            .iter()
-            .map(|assignment| format!("{assignment} = ?"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    // The last placeholder is the WHERE clause's id.
-    values.push(Box::new(id.to_owned()));
-    let param_refs: Vec<&dyn rusqlite::ToSql> = values.iter().map(|value| value.as_ref()).collect();
-    let changed = conn.execute(sql.as_str(), param_refs.as_slice())?;
-    if changed == 0 {
-        return Err(ProjectsError::NotFound { id: id.to_owned() });
-    }
-    // Unreachable: the UPDATE above matched the row (one connection,
-    // D-037 — no concurrent delete exists).
-    Ok(get(conn, id)?.expect("the row just updated must be readable"))
+    update_by_id::<ProjectRow>(
+        conn,
+        "projects",
+        PROJECT_COLUMNS,
+        &assignments,
+        &mut values,
+        id,
+    )?
+    .ok_or_else(|| ProjectsError::NotFound { id: id.to_owned() })
 }
 
 /// Archives the project with this id (§6.4): `state` becomes
@@ -918,20 +889,27 @@ pub fn update(
 /// Returns [`ProjectsError::NotFound`] when no row has this id, and
 /// [`ProjectsError::Sql`] when the statement fails.
 pub fn archive(conn: &Connection, id: &str) -> Result<Project, ProjectsError> {
-    let changed = conn.execute(
-        "UPDATE projects
-         SET state = 'archived', archived_at = ?1, updated_at = ?1
-         WHERE id = ?2 AND state = 'active'",
-        rusqlite::params![now_utc(), id],
-    )?;
-    if changed == 0 {
+    match conn
+        .query_row(
+            &format!(
+                "UPDATE projects
+                 SET state = 'archived', archived_at = ?1, updated_at = ?1
+                 WHERE id = ?2 AND state = 'active'
+                 RETURNING {PROJECT_COLUMNS}"
+            ),
+            rusqlite::params![now_utc(), id],
+            ProjectRow::from_row,
+        )
+        .optional()?
+    {
+        // The UPDATE matched an active row: the statement's own
+        // RETURNING output, decoded through the mapping every read
+        // uses, is the stored row.
+        Some(row) => row.into_project(),
         // Either the id matches nothing, or the row is already
         // archived; the read tells the two apart.
-        return existing_row(conn, id);
+        None => existing_row(conn, id),
     }
-    // Unreachable: the UPDATE above matched an active row (one
-    // connection, D-037 — no concurrent delete exists).
-    Ok(get(conn, id)?.expect("the row just archived must be readable"))
 }
 
 /// Restores the archived project with this id (PRJ-013…018): `state`
@@ -953,18 +931,27 @@ pub fn archive(conn: &Connection, id: &str) -> Result<Project, ProjectsError> {
 /// Returns [`ProjectsError::NotFound`] when no row has this id, and
 /// [`ProjectsError::Sql`] when the statement fails.
 pub fn restore(conn: &Connection, id: &str) -> Result<Project, ProjectsError> {
-    let changed = conn.execute(
-        "UPDATE projects
-         SET state = 'active', archived_at = NULL, updated_at = ?1
-         WHERE id = ?2 AND state = 'archived'",
-        rusqlite::params![now_utc(), id],
-    )?;
-    if changed == 0 {
-        return existing_row(conn, id);
+    match conn
+        .query_row(
+            &format!(
+                "UPDATE projects
+                 SET state = 'active', archived_at = NULL, updated_at = ?1
+                 WHERE id = ?2 AND state = 'archived'
+                 RETURNING {PROJECT_COLUMNS}"
+            ),
+            rusqlite::params![now_utc(), id],
+            ProjectRow::from_row,
+        )
+        .optional()?
+    {
+        // The UPDATE matched an archived row: the statement's own
+        // RETURNING output, decoded through the mapping every read
+        // uses, is the stored row.
+        Some(row) => row.into_project(),
+        // Either the id matches nothing, or the row is already
+        // active; the read tells the two apart.
+        None => existing_row(conn, id),
     }
-    // Unreachable: the UPDATE above matched an archived row (one
-    // connection, D-037 — no concurrent delete exists).
-    Ok(get(conn, id)?.expect("the row just restored must be readable"))
 }
 
 /// Relinks the project with this id to a new repository location
@@ -1003,23 +990,29 @@ pub fn relink(
     path: &str,
     path_key: &str,
 ) -> Result<Project, ProjectsError> {
-    let changed = conn
-        .execute(
-            "UPDATE projects
-             SET path = ?1, path_key = ?2, updated_at = ?3
-             WHERE id = ?4 AND (path <> ?1 OR path_key <> ?2)",
+    let moved = conn
+        .query_row(
+            &format!(
+                "UPDATE projects
+                 SET path = ?1, path_key = ?2, updated_at = ?3
+                 WHERE id = ?4 AND (path <> ?1 OR path_key <> ?2)
+                 RETURNING {PROJECT_COLUMNS}"
+            ),
             rusqlite::params![path, path_key, now_utc(), id],
+            ProjectRow::from_row,
         )
+        .optional()
         .map_err(|err| duplicate_or_sql(err, path_key))?;
-    if changed == 0 {
+    match moved {
+        // The UPDATE moved the row: the statement's own RETURNING
+        // output, decoded through the mapping every read uses, is the
+        // stored row.
+        Some(row) => row.into_project(),
         // Either the id matches nothing, or the row already holds
-        // this exact location pair; the read tells the two apart
-        // (the archive/restore shape).
-        return existing_row(conn, id);
+        // this exact location pair; the read tells the two apart (the
+        // archive/restore shape).
+        None => existing_row(conn, id),
     }
-    // Unreachable: the UPDATE above matched the row (one connection,
-    // D-037 — no concurrent delete exists).
-    Ok(get(conn, id)?.expect("the row just relinked must be readable"))
 }
 
 /// Records one project's last-sync facts (DB-024/OUT-020, §9.4 phase
@@ -1041,8 +1034,9 @@ pub fn relink(
 /// must be the value the next comparison recomputes against.
 ///
 /// Idempotent: re-recording overwrites both cells and returns the
-/// fresh row (SQLite's `changes()` counts a matched row even when the
-/// cells already held these values).
+/// fresh row — the statement's `WHERE id = ?` matches the row even
+/// when the cells already held these values, so its `RETURNING`
+/// output is the fresh row (D-616) either way.
 ///
 /// Joins the caller's transaction (D-037/D-051); the phase-3
 /// production shape applies this in the SAME short transaction as the
@@ -1060,18 +1054,23 @@ pub fn record_last_synced(
     last_synced_at: &str,
     last_synced_hash: &str,
 ) -> Result<Project, ProjectsError> {
-    let changed = conn.execute(
-        "UPDATE projects
-         SET last_synced_at = ?2, last_synced_hash = ?3
-         WHERE id = ?1",
-        rusqlite::params![id, last_synced_at, last_synced_hash],
-    )?;
-    if changed == 0 {
-        return get(conn, id)?.ok_or_else(|| ProjectsError::NotFound { id: id.to_owned() });
-    }
-    // Unreachable while the UPDATE above matched (one connection,
-    // D-037 — no concurrent delete exists).
-    Ok(get(conn, id)?.expect("the row just recorded must be readable"))
+    // The bare `WHERE id = ?` has no guard, so the statement's
+    // RETURNING output covers the whole matched-row branch: no row
+    // out means no row in (the typed NotFound).
+    let stamped = conn
+        .query_row(
+            &format!(
+                "UPDATE projects
+                 SET last_synced_at = ?2, last_synced_hash = ?3
+                 WHERE id = ?1
+                 RETURNING {PROJECT_COLUMNS}"
+            ),
+            rusqlite::params![id, last_synced_at, last_synced_hash],
+            ProjectRow::from_row,
+        )
+        .optional()?
+        .ok_or_else(|| ProjectsError::NotFound { id: id.to_owned() })?;
+    stamped.into_project()
 }
 
 /// Reads the row for a conditional writer whose `UPDATE` matched
@@ -1187,7 +1186,10 @@ struct ExclusionRow {
     created_at: String,
 }
 
-impl ExclusionRow {
+impl FromRow for ExclusionRow {
+    type Model = Exclusion;
+    type Error = ProjectsError;
+
     fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(ExclusionRow {
             id: row.get(0)?,
@@ -1198,6 +1200,12 @@ impl ExclusionRow {
         })
     }
 
+    fn decode(self) -> Result<Exclusion, ProjectsError> {
+        self.into_exclusion()
+    }
+}
+
+impl ExclusionRow {
     fn into_exclusion(self) -> Result<Exclusion, ProjectsError> {
         Ok(Exclusion {
             id: self.id,
@@ -1237,34 +1245,17 @@ pub fn create_exclusion(
     new: &NewExclusion<'_>,
 ) -> Result<Exclusion, ProjectsError> {
     let id = new_id();
-    conn.execute(
-        "INSERT INTO project_exclusions (id, path, path_key, reason, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+    conn.query_row(
+        &format!(
+            "INSERT INTO project_exclusions (id, path, path_key, reason, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             RETURNING {EXCLUSION_COLUMNS}"
+        ),
         rusqlite::params![id, new.path, new.path_key, new.reason.as_str(), now_utc()],
+        ExclusionRow::from_row,
     )
-    .map_err(|err| duplicate_or_sql(err, new.path_key))?;
-    get_exclusion(
-        conn,
-        &format!("SELECT {EXCLUSION_COLUMNS} FROM project_exclusions WHERE id = ?1"),
-        [id.as_str()],
-    )?
-    .map(Ok)
-    .expect("the exclusion just inserted must be readable")
-}
-
-/// Runs a single-row exclusions query and decodes the row (see
-/// [`query_optional_project`]).
-fn get_exclusion(
-    conn: &Connection,
-    sql: &str,
-    params: impl rusqlite::Params,
-) -> Result<Option<Exclusion>, ProjectsError> {
-    let mut statement = conn.prepare(sql)?;
-    statement
-        .query_row(params, ExclusionRow::from_row)
-        .optional()?
-        .map(ExclusionRow::into_exclusion)
-        .transpose()
+    .map_err(|err| duplicate_or_sql(err, new.path_key))
+    .and_then(ExclusionRow::into_exclusion)
 }
 
 /// Lists all exclusions, oldest first (`created_at` is the DB-002
@@ -1280,14 +1271,7 @@ pub fn list_exclusions(conn: &Connection) -> Result<Vec<Exclusion>, ProjectsErro
     let mut statement = conn.prepare(&format!(
         "SELECT {EXCLUSION_COLUMNS} FROM project_exclusions ORDER BY created_at, id"
     ))?;
-    let rows = statement
-        .query_map([], ExclusionRow::from_row)?
-        .map(|raw| {
-            raw.map_err(ProjectsError::Sql)
-                .and_then(|row| row.into_exclusion())
-        })
-        .collect::<Result<Vec<_>, ProjectsError>>()?;
-    Ok(rows)
+    collect_rows::<ExclusionRow>(&mut statement, [])
 }
 
 /// Finds an exclusion by its identity key; `None` when the path is not
@@ -1301,7 +1285,7 @@ pub fn find_exclusion_by_path_key(
     conn: &Connection,
     path_key: &str,
 ) -> Result<Option<Exclusion>, ProjectsError> {
-    get_exclusion(
+    optional_row::<ExclusionRow>(
         conn,
         &format!("SELECT {EXCLUSION_COLUMNS} FROM project_exclusions WHERE path_key = ?1"),
         [path_key],
