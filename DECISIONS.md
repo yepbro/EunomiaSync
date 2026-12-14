@@ -102478,6 +102478,7 @@ parallel-window constraint verified clean):
   type half + the D-202 constants half of the same test).
 
 The review phase is complete after this round (the two-round rule).
+
 ### D-636 — T-711: the 500-row Activity install's measured cost is happy-dom DOM construction, not per-row Intl; the per-row catalog lookups (6/row) are deduped into rowViews and a deterministic lookup-count drift pin replaces a wall budget — 2026-12-14
 
 **Problem (D-577 addendum's follow-up).** D-577 measured one
