@@ -233,8 +233,7 @@ pub enum ReorderError {
 ///
 /// The answer is composed from `move_range_order` — the move's
 /// index permutation, which a caller that wants only the order (the
-/// P3-4 migration, pending on its owning zone) can take without the
-/// item clones.
+/// shell's heading commands, T-706) can take without the item clones.
 ///
 /// # Errors
 ///
@@ -294,7 +293,15 @@ pub fn move_range(
 /// permutation read positionally. The validation is the public
 /// function's own, over `len` alone; a valid answer is a permutation
 /// of `0..len` (every item exactly once — pinned below).
-pub(crate) fn move_range_order(
+///
+/// # Errors
+///
+/// In order of precedence: [`ReorderError::InvalidRange`] when
+/// `range` is empty or runs past `len`;
+/// [`ReorderError::TargetOutOfBounds`] when `target` exceeds `len`;
+/// [`ReorderError::TargetInsideMovedRange`] when `target` falls
+/// strictly inside `range`.
+pub fn move_range_order(
     len: usize,
     range: Range<usize>,
     target: usize,

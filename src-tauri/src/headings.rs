@@ -13,6 +13,9 @@
 //! automatic drop alignment. This module translates semantic wire
 //! targets into those pure operations and persists the resulting order
 //! through the store repository. It never re-implements a branch walk.
+//! Where core answers a sparse change set (the level ops and the move
+//! permutation, T-706), the module persists those sparse answers directly
+//! instead of diffing cloned collections.
 //!
 //! Rule 8: title text is validated at the boundary but never enters an
 //! error or log payload. `params` carry fields, reasons, levels,
@@ -23,11 +26,11 @@ use std::ops::Range;
 
 use eunomia_core::heading_range::{HeadingBranchError, heading_branch};
 use eunomia_core::levels::{
-    LevelError, change_heading_level, shift_branch_level, shift_branch_to_level,
+    LevelError, change_heading_level_ops, shift_branch_level_ops, shift_branch_to_level,
 };
 use eunomia_core::library::{HeadingLevel, LibraryItem as CoreLibraryItem};
 use eunomia_core::library_validators::{LibraryFieldError, validate_heading_title};
-use eunomia_core::reorder::{ReorderError, move_branch, move_range};
+use eunomia_core::reorder::{ReorderError, move_branch, move_range_order};
 use eunomia_store::action_log::{Action, Details, Entity, EntityType};
 use eunomia_store::library::{
     CoreItemsError, ItemKind, ItemScope, ItemUpdate, LibraryError, LibraryItem, NewLibraryItem,
@@ -403,29 +406,31 @@ fn core_items_or_refuse(rows: &[LibraryItem]) -> Result<Vec<CoreLibraryItem>, Ap
     core_items(rows).map_err(core_items_to_app_error)
 }
 
-/// Computes the heading-level updates that move `before` to `after`:
-/// only headings whose level actually changed, with the stored old
-/// level decoded through [`stored_heading_level`] (D-569 reading 2).
-/// Linear in `before` plus one lookup per heading in `after`; the only
-/// allocation is the update list.
-fn changed_heading_levels<'a>(
-    before: &'a [LibraryItem],
-    after: &[CoreLibraryItem],
+/// Converts sparse level ops (indices into `rows`) to the store updates
+/// `(row id, new level)`, dropping pairs whose new level equals the
+/// stored one. Each row's stored level decodes through
+/// [`stored_heading_level`] (D-569 reading 2 belt two). Linear in
+/// `ops`; the only allocation is the update list.
+fn level_updates_from_ops<'a>(
+    rows: &'a [LibraryItem],
+    ops: &[(usize, HeadingLevel)],
 ) -> Result<Vec<(&'a str, u8)>, AppError> {
-    let levels: HashMap<&str, u8> = after
-        .iter()
-        .filter_map(|item| match item {
-            CoreLibraryItem::Heading(heading) => Some((heading.id.as_str(), heading.level.as_u8())),
-            CoreLibraryItem::Instruction(_) => None,
-        })
-        .collect();
-    let mut updates = Vec::new();
-    for row in before {
+    let mut updates = Vec::with_capacity(ops.len());
+    for &(index, level) in ops {
+        let Some(row) = rows.get(index) else {
+            return Err(d037_fallback(
+                "LevelOps",
+                "a sparse level operation index escaped the library rows",
+            ));
+        };
         if row.kind != ItemKind::Heading {
-            continue;
+            return Err(d037_fallback(
+                "LevelOps",
+                "a sparse level operation targeted a non-heading row",
+            ));
         }
         let old = stored_heading_level(row)?;
-        let new = levels.get(row.id.as_str()).copied().unwrap_or(old);
+        let new = level.as_u8();
         if new != old {
             updates.push((row.id.as_str(), new));
         }
@@ -433,36 +438,72 @@ fn changed_heading_levels<'a>(
     Ok(updates)
 }
 
-/// Persists a core permutation and any heading-level changes in the
-/// caller's transaction. Order writes are O(N); level updates touch
-/// only headings whose value actually changed.
-fn apply_core_items(
+/// Persists sparse heading-level ops in the caller's transaction and
+/// answers the count of rows actually updated. Only headings whose
+/// stored level differs are written.
+fn persist_level_ops(
     transaction: &rusqlite::Transaction<'_>,
-    before: &[LibraryItem],
-    after: &[CoreLibraryItem],
-) -> Result<(), AppError> {
-    let same_order = before.len() == after.len()
-        && before
-            .iter()
-            .zip(after)
-            .all(|(before, after)| before.id == after.item_id().as_str());
-    if !same_order {
-        let ordered_ids: Vec<&str> = after.iter().map(|item| item.item_id().as_str()).collect();
-        set_item_order(transaction, &ordered_ids)
-            .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
-    }
-
-    for (id, new) in changed_heading_levels(before, after)? {
+    rows: &[LibraryItem],
+    ops: &[(usize, HeadingLevel)],
+) -> Result<usize, AppError> {
+    let updates = level_updates_from_ops(rows, ops)?;
+    let changed = updates.len();
+    for (id, new_level) in updates {
         update_item(
             transaction,
             id,
             &ItemUpdate {
                 title: None,
-                heading_level: Some(new),
+                heading_level: Some(new_level),
             },
         )
         .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
     }
+    Ok(changed)
+}
+
+/// Maps a sparse move permutation (old row indices in new order) to the
+/// ordered row ids the store renumbers, refusing an index outside the
+/// rows. Linear in `order`.
+fn ordered_ids_for_order<'a>(
+    rows: &'a [LibraryItem],
+    order: &[usize],
+) -> Result<Vec<&'a str>, AppError> {
+    let mut ordered_ids = Vec::with_capacity(order.len());
+    for &old in order {
+        let Some(row) = rows.get(old) else {
+            return Err(d037_fallback(
+                "ReorderPlan",
+                "a sparse move index escaped the library rows",
+            ));
+        };
+        ordered_ids.push(row.id.as_str());
+    }
+    Ok(ordered_ids)
+}
+
+/// Whether `order` is the identity permutation over `len` rows.
+fn is_identity_order(order: &[usize], len: usize) -> bool {
+    order.len() == len
+        && order
+            .iter()
+            .enumerate()
+            .all(|(position, &old)| position == old)
+}
+
+/// Persists a sparse move permutation in the caller's transaction; the
+/// identity permutation writes nothing. Order writes are O(N).
+fn persist_order(
+    transaction: &rusqlite::Transaction<'_>,
+    rows: &[LibraryItem],
+    order: &[usize],
+) -> Result<(), AppError> {
+    if is_identity_order(order, rows.len()) {
+        return Ok(());
+    }
+    let ordered_ids = ordered_ids_for_order(rows, order)?;
+    set_item_order(transaction, &ordered_ids)
+        .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
     Ok(())
 }
 
@@ -611,33 +652,46 @@ fn planned_level_change(rows: &[LibraryItem], id: &str, level: i32) -> Result<u8
         )
     })?;
     let core = core_items_or_refuse(rows)?;
-    let changed = change_heading_level(&core, index, level)
+    let ops = change_heading_level_ops(&core, index, level)
         .map_err(|error| level_error(error, "level", LEVEL_BOUNDS_KEY))?;
-    match &changed[index] {
-        CoreLibraryItem::Heading(heading) => Ok(heading.level.as_u8()),
-        CoreLibraryItem::Instruction(_) => Err(field_refusal("id", "the row is not a heading")),
+    match ops.as_slice() {
+        &[(_, new_level)] => Ok(new_level.as_u8()),
+        _ => Err(d037_fallback(
+            "LevelOps",
+            "the point-wise level operation answered outside its single-pair contract",
+        )),
     }
 }
 
 /// Resolves a whole-branch ±1 shift on the ordered rows: core's
 /// ALG-062 branch rule over the converted rows, refusing corrupt stored
-/// levels through the belt-two fallback. Returns the shifted core
-/// permutation and the count of changed rows.
+/// levels through the belt-two fallback. Resolves the branch before
+/// validating the ±1 delta, matching core's public operation's operand
+/// order. Returns the sparse `(item index, new level)` ops; the caller
+/// persists them and counts the changed rows.
 fn planned_branch_shift(
     rows: &[LibraryItem],
     id: &str,
     delta: i8,
-) -> Result<(Vec<CoreLibraryItem>, usize), AppError> {
+) -> Result<Vec<(usize, HeadingLevel)>, AppError> {
     let index = index_of(rows, id, "id")?;
     let core = core_items_or_refuse(rows)?;
-    let shifted = shift_branch_level(&core, index, delta)
-        .map_err(|error| level_error(error, "branch_shift", BRANCH_SHIFT_BOUNDS_KEY))?;
-    let changed = core
-        .iter()
-        .zip(&shifted)
-        .filter(|(before, after)| before != after)
-        .count();
-    Ok((shifted, changed))
+    let branch = heading_branch(&core, index).map_err(|error| {
+        level_error(
+            LevelError::Branch(error),
+            "branch_shift",
+            BRANCH_SHIFT_BOUNDS_KEY,
+        )
+    })?;
+    if delta != -1 && delta != 1 {
+        return Err(level_error(
+            LevelError::InvalidDelta { delta },
+            "branch_shift",
+            BRANCH_SHIFT_BOUNDS_KEY,
+        ));
+    }
+    shift_branch_level_ops(&core, index, delta, &branch)
+        .map_err(|error| level_error(error, "branch_shift", BRANCH_SHIFT_BOUNDS_KEY))
 }
 
 // ---------------------------------------------------------------------------
@@ -743,8 +797,8 @@ async fn heading_update_impl<R: Runtime>(
                     })?;
                     let rows = list_items(transaction, ItemScope::All)
                         .map_err(|error| library_to_app_error(error, LibraryFamily::Headings))?;
-                    let (shifted, changed) = planned_branch_shift(&rows, &id, delta)?;
-                    apply_core_items(transaction, &rows, &shifted)?;
+                    let ops = planned_branch_shift(&rows, &id, delta)?;
+                    let changed = persist_level_ops(transaction, &rows, &ops)?;
                     let updated = heading_of(transaction, &id)?;
                     journal(
                         transaction,
@@ -891,19 +945,71 @@ fn resolve_move_target(
 }
 
 /// The pure move plan over the ordered rows: source identity, the
-/// moved/aligned core permutation and the dragged pre-move range.
-/// `Ok(None)` is an identity move (nothing to write).
+/// sparse index permutation (old row index landing at each new
+/// position), the sparse level ops the alignment changes, and the
+/// dragged pre-move range. `Ok(None)` is an identity move (nothing to
+/// write).
 #[derive(Debug)]
 struct PlannedMove {
     source_range: Range<usize>,
     source_is_heading: bool,
-    moved: Vec<CoreLibraryItem>,
+    order: Vec<usize>,
+    level_ops: Vec<(usize, HeadingLevel)>,
+}
+
+/// Translates the moved collection a public clone-returning move
+/// answered into the pre-move row-index permutation the sparse plan
+/// persists. `move_branch` only permutes the input, so every moved id
+/// names exactly one original row. Linear with one hash lookup per
+/// moved item.
+fn moved_order(
+    core: &[CoreLibraryItem],
+    moved: &[CoreLibraryItem],
+) -> Result<Vec<usize>, AppError> {
+    let positions: HashMap<&str, usize> = core
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (item.item_id().as_str(), index))
+        .collect();
+    let mut order = Vec::with_capacity(moved.len());
+    for item in moved {
+        let Some(&position) = positions.get(item.item_id().as_str()) else {
+            return Err(d037_fallback(
+                "ReorderPlan",
+                "a moved item did not come from the library rows",
+            ));
+        };
+        order.push(position);
+    }
+    Ok(order)
+}
+
+/// The sparse level ops an aligned collection carries relative to the
+/// pre-alignment collection, read over the dragged branch range: every
+/// heading whose level moved becomes one `(item index, new level)`
+/// pair. Linear in the range.
+fn aligned_level_ops(
+    core: &[CoreLibraryItem],
+    aligned: &[CoreLibraryItem],
+    range: Range<usize>,
+) -> Vec<(usize, HeadingLevel)> {
+    let mut ops = Vec::new();
+    for index in range {
+        if let (CoreLibraryItem::Heading(before), CoreLibraryItem::Heading(after)) =
+            (&core[index], &aligned[index])
+            && before.level != after.level
+        {
+            ops.push((index, after.level));
+        }
+    }
+    ops
 }
 
 /// Computes one move over the ordered rows: converts the rows to core
 /// (refusing a corrupt stored level through the belt-two fallback),
 /// resolves the dragged range and destination, aligns a branch's root
-/// level when dropped on a heading/header, and returns the permutation.
+/// level when dropped on a heading/header, and returns the sparse
+/// permutation and level ops.
 fn plan_move(
     rows: &[LibraryItem],
     id: &str,
@@ -925,27 +1031,34 @@ fn plan_move(
     let (target_index, aligned_root_level) =
         resolve_move_target(rows, &core, source_is_heading, &source_range, target)?;
 
-    let moved = if let Some(level) = aligned_root_level {
+    let (order, level_ops) = if let Some(level) = aligned_root_level {
         // Align exactly the dragged pre-move range. Re-resolving
         // the branch after insertion could absorb an adjacent
         // section when the old root level closed on it but the
         // new, deeper root level does not.
         let aligned = shift_branch_to_level(&core, source_index, level)
             .map_err(|error| level_error(error, "heading_level", HEADING_LEVEL_BOUNDS_KEY))?;
-        move_range(&aligned, source_range.clone(), target_index).map_err(reorder_error)?
+        let order = move_range_order(aligned.len(), source_range.clone(), target_index)
+            .map_err(reorder_error)?;
+        let level_ops = aligned_level_ops(&core, &aligned, source_range.clone());
+        (order, level_ops)
     } else if source_is_heading {
-        move_branch(&core, source_index, target_index).map_err(reorder_error)?
+        let moved = move_branch(&core, source_index, target_index).map_err(reorder_error)?;
+        (moved_order(&core, &moved)?, Vec::new())
     } else {
-        move_range(&core, source_range.clone(), target_index).map_err(reorder_error)?
+        let order = move_range_order(core.len(), source_range.clone(), target_index)
+            .map_err(reorder_error)?;
+        (order, Vec::new())
     };
 
-    if moved == core {
+    if is_identity_order(&order, rows.len()) && level_ops.is_empty() {
         return Ok(None);
     }
     Ok(Some(PlannedMove {
         source_range,
         source_is_heading,
-        moved,
+        order,
+        level_ops,
     }))
 }
 
@@ -987,7 +1100,8 @@ async fn items_move_impl<R: Runtime>(
                 return Ok(());
             };
             let moved_count = plan.source_range.len();
-            apply_core_items(transaction, &rows, &plan.moved)?;
+            persist_order(transaction, &rows, &plan.order)?;
+            persist_level_ops(transaction, &rows, &plan.level_ops)?;
             let (action, entity_type) = if plan.source_is_heading {
                 (Action::HeadingChanged, EntityType::Heading)
             } else {
@@ -1116,19 +1230,74 @@ mod tests {
     }
 
     #[test]
-    fn changed_heading_levels_refuses_corrupt_level_cells() {
-        let after = core_items(&[heading_row("h", Some(3))]).expect("the valid fixture converts");
+    fn level_updates_from_ops_refuses_corrupt_level_cells() {
+        let ops = [(0, HeadingLevel::H4)];
         for level in [None, Some(9)] {
-            let before = [heading_row("h", level)];
+            let rows = [heading_row("h", level)];
             assert_heading_level_refusal(
-                changed_heading_levels(&before, &after).map(|updates| updates.len()),
+                level_updates_from_ops(&rows, &ops).map(|updates| updates.len()),
                 level,
             );
         }
-        let before = [heading_row("h", Some(3))];
-        let after = core_items(&[heading_row("h", Some(4))]).expect("the valid fixture converts");
-        let updates = changed_heading_levels(&before, &after).expect("valid rows plan updates");
+        let rows = [heading_row("h", Some(3))];
+        let updates = level_updates_from_ops(&rows, &ops).expect("valid rows plan updates");
         assert_eq!(updates, vec![("h", 4)]);
+        assert!(
+            level_updates_from_ops(&rows, &[(0, HeadingLevel::H3)])
+                .expect("an unchanged level plans no update")
+                .is_empty(),
+            "a no-op pair is not persisted"
+        );
+        let refusal = level_updates_from_ops(&rows, &[(1, HeadingLevel::H4)])
+            .expect_err("an op index outside the rows must refuse");
+        let details = refusal.details.expect("the refusal carries details");
+        assert_eq!(details.os_kind.as_deref(), Some("LevelOps"));
+        let rows = [instruction_row("i")];
+        let refusal = level_updates_from_ops(&rows, &ops)
+            .expect_err("a level op on an instruction must refuse");
+        let details = refusal.details.expect("the refusal carries details");
+        assert_eq!(details.os_kind.as_deref(), Some("LevelOps"));
+    }
+
+    #[test]
+    fn is_identity_order_detects_identity_wrong_length_and_swaps() {
+        assert!(is_identity_order(&[0, 1, 2], 3));
+        assert!(!is_identity_order(&[0, 1], 3));
+        assert!(!is_identity_order(&[1, 0, 2], 3));
+        assert!(!is_identity_order(&[0, 2, 1], 3));
+    }
+
+    #[test]
+    fn ordered_ids_for_order_maps_the_permutation_and_refuses_a_missing_row() {
+        let rows = [heading_row("a", Some(2)), instruction_row("b")];
+        assert_eq!(
+            ordered_ids_for_order(&rows, &[1, 0]).expect("an in-range permutation maps"),
+            vec!["b", "a"]
+        );
+        let refusal = ordered_ids_for_order(&rows, &[0, 2])
+            .expect_err("an index outside the rows must refuse");
+        let details = refusal.details.expect("the refusal carries details");
+        assert_eq!(details.os_kind.as_deref(), Some("ReorderPlan"));
+    }
+
+    #[test]
+    fn moved_order_maps_the_moved_collection_back_to_the_pre_move_permutation() {
+        let core = core_items(&[
+            heading_row("a", Some(2)),
+            instruction_row("b"),
+            heading_row("c", Some(3)),
+        ])
+        .expect("the valid fixture converts");
+        let moved = vec![core[1].clone(), core[0].clone(), core[2].clone()];
+        assert_eq!(
+            moved_order(&core, &moved).expect("the moved permutation maps"),
+            vec![1, 0, 2]
+        );
+        let foreign = core_items(&[heading_row("x", Some(2))]).expect("the fixture converts");
+        let refusal = moved_order(&core, &foreign)
+            .expect_err("an item that did not come from the rows must refuse");
+        let details = refusal.details.expect("the refusal carries details");
+        assert_eq!(details.os_kind.as_deref(), Some("ReorderPlan"));
     }
 
     #[test]
@@ -1162,16 +1331,38 @@ mod tests {
         for level in [None, Some(9)] {
             let rows = [heading_row("h", level)];
             assert_heading_level_refusal(
-                planned_branch_shift(&rows, "h", 1).map(|(_, changed)| changed),
+                planned_branch_shift(&rows, "h", 1).map(|ops| ops.len()),
                 level,
             );
         }
         let rows = [heading_row("h", Some(2))];
-        let (shifted, changed) = planned_branch_shift(&rows, "h", 1).expect("valid rows shift");
-        assert_eq!(changed, 1);
+        let ops = planned_branch_shift(&rows, "h", 1).expect("valid rows shift");
+        assert_eq!(ops, vec![(0, HeadingLevel::H3)]);
+    }
+
+    #[test]
+    fn planned_branch_shift_validates_the_branch_then_the_delta_before_levels() {
+        let rows = [instruction_row("i")];
+        let branch_error =
+            planned_branch_shift(&rows, "i", 2).expect_err("an instruction cannot root a branch");
         assert_eq!(
-            shifted,
-            core_items(&[heading_row("h", Some(3))]).expect("the valid fixture converts")
+            branch_error.params.get("field").map(String::as_str),
+            Some("id"),
+            "the branch refusal wins over the invalid delta"
+        );
+        let rows = [heading_row("h", Some(6))];
+        let delta_error =
+            planned_branch_shift(&rows, "h", 2).expect_err("a non-±1 delta must be refused");
+        assert_eq!(delta_error.code, ErrorCode::Validation);
+        assert_eq!(delta_error.message_key, "errors.validation");
+        assert_eq!(
+            delta_error.params.get("field").map(String::as_str),
+            Some("branch_shift")
+        );
+        assert_eq!(
+            delta_error.params.get("delta").map(String::as_str),
+            Some("2"),
+            "the invalid delta wins over the level bounds"
         );
     }
 

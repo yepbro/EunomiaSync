@@ -104549,3 +104549,208 @@ reddens a lowered keyword where the old floor stayed green. P3-2
 scope only) stays an optional shell-wide follow-up card;
 P3-3/round-1 P3-2/P3-3 no-change dispositions concurred. Review
 phase complete after two rounds on two different models.
+
+### D-644 — T-706: the heading shell consumes the sparse level/move seams — the three sparse answer forms become public while the clone contracts of the existing public operations stay byte-identical — the readings taken before the code — 2026-12-14
+
+Source: T-706, the follow-up of D-593 (T-612; its P3-3/P3-5 Board
+bullet and the P3-4 consumer half), split from T-716 on 2026-12-13:
+the mini-snapshot wording sweep and the `MINI_SNAPSHOT_PROJECTS`
+rename moved to T-716, leaving the pure sparse-seam migration here
+(`src-tauri/src/headings.rs` plus the visibility export in
+`crates/eunomia-core`).
+
+Premise re-verified on HEAD `f2ded93` after the T-682 (D-640) rework
+(rule 2): the three sparse seams are still unused outside their own
+module — a workspace grep for `change_heading_level_ops`,
+`shift_branch_level_ops`, `apply_level_ops`, `move_range_order`
+matches only `levels.rs`, `reorder.rs` and their in-crate tests. The
+T-682 rework moved the shell call sites, so the card's anchors
+(`:617`, `:664`, `:857`/`:861`, `:854`, `:859`) predate this base;
+the current call sites are `planned_level_change` (`:614`
+`change_heading_level`), `planned_branch_shift` (`:633`
+`shift_branch_level`), and `plan_move` (`:933`
+`shift_branch_to_level`, `:935`/`:939` `move_range`, `:937`
+`move_branch`).
+
+Readings recorded before the code (rule 1):
+
+1. **Export form: the three sparse answer forms become `pub`.** The
+   shell (`src-tauri`) is a separate crate, so a `pub(crate)` seam in
+   `eunomia-core` cannot be consumed without opening its visibility.
+   The chosen reading of the card's "public surface" fence: the
+   contracts of the existing public operations stay unchanged (the
+   public clone-returning functions keep their exact signatures,
+   behavior and docs' contracts); adding the sparse forms to the
+   public surface is an export of already-landed functionality, not a
+   redesign. The three exported functions are
+   `levels::change_heading_level_ops` (`Vec<(usize, HeadingLevel)>`),
+   `levels::shift_branch_level_ops` (same sparse pair list, guarded
+   by the caller's branch resolution and the public operation's
+   operand ordering), and `reorder::move_range_order` (the old-index
+   permutation). `levels::apply_level_ops` stays `pub(crate)`: it is
+   the public clone forms' apply half, not a shell-facing seam — the
+   shell persists the sparse answers directly, so no caller needs the
+   clone-applying helper.
+2. **The shell diffs sparse answers, not cloned vectors.** The three
+   `src-tauri/src/headings.rs` consumers swap to the sparse forms:
+   `planned_level_change` takes the new level from the single
+   `change_heading_level_ops` pair instead of cloning the collection
+   and indexing it; `planned_branch_shift` returns the sparse ops
+   instead of the shifted collection clone (the bulk `changed` count
+   is the count of persisted level updates, all headings of a ±1
+   branch); `plan_move` builds a sparse plan — the index permutation
+   plus the level ops — instead of returning a moved collection, and
+   the transaction persists the permutation through `set_item_order`
+   and only the changed heading rows through `update_item`. Identity
+   detection compares the permutation to the identity and the level
+   ops to empty instead of comparing two cloned collections.
+3. **The two sites without a sparse twin stay on their public clone
+   forms.** `shift_branch_to_level` (`plan_move` alignment) and
+   `move_branch` (`plan_move` heading-after-item) have no merged
+   sparse form: the shared level ops seam takes `delta` and a resolved
+   branch, so deriving the root alignment in the shell would move
+   ALG-062 policy out of core, and `move_branch` has no permutation
+   seam. Both calls stay as they are; the plan-local alignment diff
+   reads the aligned collection the public form already returned,
+   confined to the dragged range, and the moved collection's id order
+   is mapped back to the pre-move permutation for the unified sparse
+   persistence. A sparse twin for either is a conscious deferral for
+   a follow-up card if the remaining clones matter.
+4. **Error precedence stays with the public operations.** The sparse
+   `shift_branch_level_ops` seam itself neither resolves the branch nor
+   validates the manual delta ±1 (the alignment form legitimately
+   passes a root-level difference of up to ±4); the shell therefore
+   resolves the branch first, then validates ±1, then asks the ops
+   builder — the exact order `shift_branch_level` documents, pinned by
+   a shell seam test (branch errors before `InvalidDelta`, and
+   `InvalidDelta` before the 2–6 level bounds). The wire refusals
+   (field names, catalog keys, params) and the eight typed
+   `LibraryCorrupt` belt-two refusals from T-682 are unchanged.
+5. **Test oracle.** The in-crate levels/reorder property suites stay
+   untouched and green (behavior oracle); the sparse core seam pins
+   stay untouched; the shell's pure planning/mapping pins are adapted
+   to the sparse answers (`level_updates_from_ops` replaces the
+   deleted clone-diff helper `changed_heading_levels` with the same
+   corrupt-level refusal pin, and `planned_branch_shift`'s positive
+   pin reads the ops). The migration's own verifier is the compiler
+   (D-556/D-593 shape) plus the existing mock-IPC headings suite, and
+   the card's mutation (swapping `move_range_order`'s mid/moved
+   segments) must redden its pin.
+
+Out of scope (as the card fixes it): the sparse seam bodies themselves
+(already merged), new sparse twins for `shift_branch_to_level` or
+`move_branch`, `variants.find` (D-593 wait-for-signal), the clone
+contracts of the existing public core operations, and the
+`MINI_SNAPSHOT_PROJECTS` / mini-snapshot doc sweep (T-716).
+
+Solution (one commit before the review round):
+
+- _The core export._ `levels::change_heading_level_ops`,
+  `levels::shift_branch_level_ops` and `reorder::move_range_order` go
+  from `pub(crate)` to `pub`; their bodies, signatures and the public
+  clone forms' contracts are byte-for-byte unchanged. The public docs
+  gain `# Errors` sections and state the sparse forms' caller contract
+  (`shift_branch_level_ops` resolves no branch and does not check the
+  manual ±1 delta; `apply_level_ops` stays `pub(crate)`). The
+  "P3-4 migration, pending on its owning zone" notes become the
+  completed consumer reference (the shell's heading commands, T-706).
+- _`src-tauri/src/headings.rs` consumes the sparse answers._
+  `planned_level_change` takes the new level from the single
+  `change_heading_level_ops` pair; `planned_branch_shift` resolves the
+  branch, validates ±1 and returns the sparse ops (the `Bulk`
+  `changed` count is the persisted-update count);
+  `plan_move`/`PlannedMove` carry the move permutation plus the
+  alignment level ops instead of a cloned collection, the aligned
+  collection's diff is confined to the dragged pre-move range, and
+  `moved_order` maps the `move_branch` clone's ids back to the
+  pre-move permutation for the unified persistence.
+- _Persistence by sparse answer._ `changed_heading_levels` and
+  `apply_core_items` are replaced by `level_updates_from_ops` /
+  `persist_level_ops` (decode each row's stored level through
+  `stored_heading_level`, update only rows whose level differs) and
+  `ordered_ids_for_order` / `persist_order` (skip the identity
+  permutation, call `set_item_order` otherwise). `shift_branch_to_level`
+  and `move_branch` stay on their public clone forms per reading 3; the
+  `plan_move` alignment path reads the clone the public form already
+  returned (confined to the branch range) and the `move_branch` path
+  maps its clone back to a permutation — the only remaining clones,
+  recorded as the follow-up candidate.
+
+Tests: the core levels/reorder property suites and seam pins are
+untouched and green (behavior oracle). The shell's pure seam pins:
+`level_updates_from_ops_refuses_corrupt_level_cells` replaces the
+deleted clone-diff pin with the same `None`/`Some(9)` typed refusal
+plus the valid update, no-op drop and out-of-range op-index cases;
+`ordered_ids_for_order_maps_the_permutation_and_refuses_a_missing_row`
+and `moved_order_maps_the_moved_collection_back_to_the_pre_move_permutation`
+pin the two mapping helpers and their fallback arms;
+`planned_branch_shift`'s pin reads the ops list;
+`planned_branch_shift_validates_the_branch_then_the_delta_before_levels`
+pins the shell's branch-before-delta-before-levels precedence. All 29
+pre-existing mock-IPC headings tests stay green unchanged
+(compiler-oracle migration; no behavioral pin was weakened or
+removed). The review round's P3 fixes add three pins:
+`heading_update_shift_journals_the_branch_heading_count` pins the
+journal's `Bulk.changed` value for an H3/H4 branch (P3-1);
+`is_identity_order_detects_identity_wrong_length_and_swaps` pins the
+shared identity-permutation helper (P3-2); and
+`level_updates_from_ops_refuses_corrupt_level_cells` gains the
+non-heading op-target refusal pin (P3-3).
+
+Mutation evidence (rule 4; each applied in place, red run observed
+through `cargo test` — failure exit 101 — and byte-identical restore
+verified by `cmp` and sha256): swapping `move_range_order`'s mid/moved
+segments reddens the core permutation pin
+(`reorder::tests::move_range_order_answers_the_cut_and_insert_permutation`)
+and the shell behavior pin
+(`headings_tests::items_move_places_an_instruction_after_a_row_or_at_a_heading_section_end`);
+disabling the delta check reddens
+`planned_branch_shift_validates_the_branch_then_the_delta_before_levels`;
+forcing `level_updates_from_ops` to keep no-op pairs reddens
+`level_updates_from_ops_refuses_corrupt_level_cells`; reversing
+`ordered_ids_for_order`'s iteration reddens its pin; forcing
+`moved_order` to a constant index reddens its pin. Review-fix
+mutations: returning `updates.len() + 1` from `persist_level_ops`
+reddens `heading_update_shift_journals_the_branch_heading_count`;
+weakening `is_identity_order` to its length check alone reddens
+`is_identity_order_detects_identity_wrong_length_and_swaps`;
+disabling the non-heading guard in `level_updates_from_ops` reddens
+`level_updates_from_ops_refuses_corrupt_level_cells`.
+
+Checks (all real exit 0): `CARGO_BUILD_JOBS=2 cargo fmt --all -- --check`;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D warnings`;
+`CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast --test-threads=4`
+(2579 passed, 0 skipped); `CARGO_BUILD_JOBS=2 cargo test --doc --workspace`;
+`cargo deny check`; `pnpm run format:check`. Benches (criterion,
+single run on the 8-core box under concurrent load from the main
+tree's heavy chain, so read-half noise is expected; before → this
+run, mean [CI]): `project_build/one_project_1000_items` 11.55 ms
+[11.13, 11.99] → **10.39 ms [10.20, 10.57]** (budget §12.2 20 ms;
+D-135's record 12.19 ms); `dirty_recalc/full_pass_set_L` 307.71 ms
+[304.28, 311.20] → **387.40 ms [353.45, 416.33]** (budget §12.2
+500 ms; the read-half control alone moved 288.10 → 325.96 ms, the
+same ±noise band D-593 recorded on a loaded box, and this task's diff
+touches neither bench's code path — only visibility/docs in core).
+Both §12.2 rows are inside their budgets with margin.
+
+Round-1 review (`zai-coding-plan/glm-5.3#max`, APPROVE — 0×P0, 0×P1,
+0×P2, 4×P3; report `/tmp/opencode/t-706/review-r1-report.md`). The
+reviewer verified the commit against base `f2ded93` (clean tree, the
+four changed paths, frozen zones untouched), re-ran core and sync
+heading suites, clippy, fmt, and nextest listing, independently
+re-derived the clone-contract and T-682 typed-refusal preservation,
+the sparse-answer equivalence case by case, and the four-check test
+audit (all PASS). All three actionable P3s were taken into the amended
+commit with the mutations recorded above: P3-1 pins the journal's
+`Bulk.changed` count for a multi-heading branch; P3-2 folds the
+duplicated identity-permutation spelling into `is_identity_order`;
+P3-3 makes `level_updates_from_ops` refuse a non-heading op target
+through the `LevelOps` fallback (with its pin). P3-4 is informational
+and not a change to this commit: D-640's recorded 2558-test count
+cannot be reconciled with the 2574 base inferred from this commit's
+2577 (base + 4 new − 1 replaced = base + 3) — this task adds exactly
+three net tests before the review fixes (two more after them); the
+historical D-640 figure stands as recorded. The reviewer also noted
+the mutation runner was not named; the paragraph above now names
+`cargo test`. No further commit is added: the amended commit remains
+the single task commit.

@@ -285,8 +285,8 @@ pub enum LevelError {
 /// holding the same items, the one heading rebuilt with its new
 /// level — `change_heading_level_ops` computes the sparse diff
 /// (the `(index, level)` pairs) this function then applies, so a
-/// caller that wants the change set itself (the P3-4 migration,
-/// pending on its owning zone) can take it without the clone.
+/// caller that wants the change set itself (the shell's heading
+/// commands, T-706) can take it without the clone.
 ///
 /// # Errors
 ///
@@ -345,7 +345,15 @@ pub fn change_heading_level(
 /// point-wise command's own answer. The validation is the public
 /// function's (index, heading, then the 2–6 range), so a rejection
 /// answers before any pair exists.
-pub(crate) fn change_heading_level_ops(
+///
+/// # Errors
+///
+/// In order of precedence: [`LevelError::IndexOutOfBounds`] when
+/// `index` does not address an item; [`LevelError::NotAHeading`]
+/// when it addresses an instruction; [`LevelError::LevelOutOfRange`]
+/// when `new_level` is not within 2–6 (§6.9) — the same gates and
+/// order as [`change_heading_level`].
+pub fn change_heading_level_ops(
     items: &[LibraryItem],
     index: usize,
     new_level: u8,
@@ -419,9 +427,8 @@ pub(crate) fn apply_level_ops(
 /// holding the same items with the shifted levels —
 /// `shift_branch_level_ops` computes the sparse pairs (every
 /// heading of the branch, its shifted level) this function then
-/// applies, so a caller that wants the change set itself (the P3-4
-/// migration, pending on its owning zone) can take it without the
-/// clone.
+/// applies, so a caller that wants the change set itself (the
+/// shell's heading commands, T-706) can take it without the clone.
 ///
 /// # Errors
 ///
@@ -533,7 +540,19 @@ pub fn shift_branch_to_level(
 /// all-or-nothing as ALG-062 fixes it: every heading of the branch
 /// is checked BEFORE any pair is answered, so a rejection (the first
 /// offender, deterministically) leaves no partial ops.
-pub(crate) fn shift_branch_level_ops(
+///
+/// The caller owns the branch resolution and the public wrapper's
+/// own operand checks: `branch` is the [`heading_branch`] answer for
+/// `index`, and a manual ±1 shift must be rejected as
+/// [`LevelError::InvalidDelta`] before this call (the alignment form
+/// passes a root-level difference of up to ±4). This function checks
+/// only that every shifted level stays within 2–6.
+///
+/// # Errors
+///
+/// [`LevelError::BranchLevelOutOfRange`] naming the first heading of
+/// the branch whose shifted level would leave 2–6.
+pub fn shift_branch_level_ops(
     items: &[LibraryItem],
     index: usize,
     delta: i8,

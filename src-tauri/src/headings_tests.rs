@@ -531,6 +531,37 @@ fn heading_update_changes_one_level_or_shifts_the_whole_branch() {
 }
 
 #[test]
+fn heading_update_shift_journals_the_branch_heading_count() {
+    let (_temp, app) = headings_app();
+    let database = database_of(&app);
+    let root = seed_heading(&database, "Root", 3);
+    let _nested = seed_heading(&database, "Nested", 4);
+    let _item = seed_instruction(&database, "Item");
+    let _sibling = seed_heading(&database, "Sibling", 3);
+    let webview = main_webview(&app);
+
+    invoke_heading_update(
+        &webview,
+        &root.id,
+        serde_json::json!({ "mode": "shift_branch", "value": 1 }),
+    )
+    .expect("the H3/H4 branch shifts");
+    let journal = journal_of(&database);
+    let entry = journal
+        .iter()
+        .find(|entry| {
+            entry.action == Action::HeadingChanged
+                && entry.entity.as_ref().is_some_and(|(_, id)| id == &root.id)
+        })
+        .expect("the shift is journaled");
+    assert_eq!(
+        entry.details,
+        Some(serde_json::json!({ "changed": 2 })),
+        "the bulk count is the persisted branch heading count"
+    );
+}
+
+#[test]
 fn heading_update_rejects_invalid_levels_and_shifts_without_changing_anything() {
     let (_temp, app) = headings_app();
     let database = database_of(&app);
