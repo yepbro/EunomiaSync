@@ -166,12 +166,19 @@ impl SyncCancelSlot {
 /// [`running::SyncRunning`], for the same reason the flag is:
 /// the `sync_cancel` command (T-120) must FIND the state in every
 /// mode — in recovery mode it simply stays empty (a sync refuses at
-/// phase 0).
-#[derive(Debug, Default)]
+/// phase 0). Since D-633 (T-638) the publish/current/clear machinery
+/// is the shared [`CancelSlotCore`] over this slot's own token type
+/// (D-153's separate-latch reading: the type, the token and the
+/// managed state stay this slot's own; the LAWS are spelled once).
+#[derive(Debug)]
 pub(crate) struct SyncCancelSlot {
-    /// `std::sync::Mutex` — the guard never crosses an await point
-    /// (each method body is one lock); `None` means no run is live.
-    token: std::sync::Mutex<Option<CancelToken>>,
+    /// The shared slot machinery (D-633): the set-if-empty publish,
+    /// the unconditional re-assertion, the current read and the
+    /// clear-by-identity law — over THIS slot's own token type,
+    /// with this slot's own poison label. `None` inside it means
+    /// no run is live; the guard never crosses an await point (each
+    /// method body is one lock).
+    core: crate::session_state::CancelSlotCore<CancelToken>,
     /// The point-of-no-return KNOWLEDGE (T-120, D-210): `true` from
     /// the moment the live run's ONE consultation fell through (the
     /// check read not-cancelled — the run enters §9.4 phase 2's
@@ -193,7 +200,10 @@ impl SyncCancelSlot {
     /// An empty slot — the state `setup` manages before anything that
     /// could fail.
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self {
+            core: crate::session_state::CancelSlotCore::new("SyncCancelSlot"),
+            past_point: std::sync::atomic::AtomicBool::new(false),
+        }
     }
 
     /// Publishes `token` only when the slot is EMPTY: the live run's
@@ -201,10 +211,7 @@ impl SyncCancelSlot {
     /// `E_SYNC_RUNNING` path) publishes nothing — it never evicts the
     /// running run's token.
     pub(crate) fn publish(&self, token: &CancelToken) {
-        let mut slot = SessionState::lock_recovering(&self.token, "SyncCancelSlot");
-        if slot.is_none() {
-            *slot = Some(token.clone());
-        }
+        let _ = self.core.publish_if_empty(token);
     }
 
     /// The flag holder's re-assertion of ownership: stores `token`
@@ -225,14 +232,14 @@ impl SyncCancelSlot {
     /// reconcile in one await-free span and the loser's exit can
     /// never empty the slot mid-run.
     pub(crate) fn publish_owned(&self, token: &CancelToken) {
-        *SessionState::lock_recovering(&self.token, "SyncCancelSlot") = Some(token.clone());
+        self.core.publish_owned(token);
     }
 
     /// The live run's token, if one is published — the `sync_cancel`
     /// command's (T-120) read; cancelling the clone is cancelling the
     /// run's (one `Arc` latches both spellings).
     pub(crate) fn token(&self) -> Option<CancelToken> {
-        SessionState::lock_recovering(&self.token, "SyncCancelSlot").clone()
+        self.core.current()
     }
 
     /// The pipeline's single knowledge mark (T-120, D-210): called
@@ -268,15 +275,29 @@ impl SyncCancelSlot {
     /// clears nothing, so no run's exit unpublishes another's token.
     /// The knowledge flag resets with the token (one lifecycle, the
     /// field's own doc): the next run starts with the point of no
-    /// return unmarked.
+    /// return unmarked. The reset rides the shared core's
+    /// `clear_if_current` INSIDE its critical section (D-633): the
+    /// clear and the reset stay one atomic step against a concurrent
+    /// `publish_owned`, so a new holder can never land between the
+    /// old holder's clear and its flag reset and have the reset wipe
+    /// the new run's mark — the window an outside-the-lock reset
+    /// would open, however narrow.
     fn clear_if_current(&self, token: &CancelToken) {
-        let mut slot = SessionState::lock_recovering(&self.token, "SyncCancelSlot");
-        let current = slot.as_ref();
-        if current.is_some_and(|current| Arc::ptr_eq(&current.cancelled, &token.cancelled)) {
-            *slot = None;
+        self.core.clear_if_current(token, || {
             self.past_point
                 .store(false, std::sync::atomic::Ordering::Release);
-        }
+        });
+    }
+}
+
+/// The sync token's latch identity (the [`CancelLatch`] half of the
+/// shared core, D-633): the sync token's identity is its inner
+/// latch — two spellings share a cancel exactly when they clone the
+/// same `Arc<AtomicBool>` (the comparison the hand-rolled slot
+/// spelled at its clear, now the one trait spelling).
+impl crate::session_state::CancelLatch for CancelToken {
+    fn shares_latch(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cancelled, &other.cancelled)
     }
 }
 

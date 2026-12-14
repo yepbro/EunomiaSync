@@ -11,11 +11,11 @@ use std::path::Path;
 use eunomia_core::project::{Color, ProjectId};
 use eunomia_fs::paths::NotARepoError;
 use eunomia_fs::write_access::WriteAccessError;
-use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
+use eunomia_store::action_log::Action;
 use eunomia_store::projects::{ListScope, ProjectsError};
 use eunomia_store::settings::SettingKey;
 
-use crate::app_support::{journal_and_record, projects_store_to_app_error, rejected_field};
+use crate::app_support::{projects_store_to_app_error, rejected_field};
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::store_errors::{StorageFamily, storage_to_app_error};
 
@@ -328,23 +328,18 @@ pub(crate) fn register_project(
         Err(other) => return Err(projects_store_to_app_error(other)),
     };
     // LOG-001…004 ("adding … projects") inside the operation's own
-    // transaction (D-051): entity and project carry the new id; no
-    // details — the row itself holds the path (these flows write no
-    // file; the one non-file-write `File` detail the app produces is
-    // `exclusion_remove`'s, recorded in D-106).
-    let mut entry = LogEntry::new(
+    // transaction (D-051): the attributable project row — entity
+    // and project carry the new id, no details — the row itself
+    // holds the path (these flows write no file; the one
+    // non-file-write `File` detail the app produces is
+    // `exclusion_remove`'s, recorded in D-106). The shape's one
+    // writer is `journal::info_user_ok_project_row` (D-633).
+    crate::journal::info_user_ok_project_row(
+        transaction,
+        mirror,
         Action::ProjectAdded,
-        Level::Info,
-        Visibility::User,
-        Outcome::Ok,
-    );
-    entry.entity = Some(Entity {
-        kind: EntityType::Project,
-        id: created.id.as_str(),
-    });
-    entry.project_id = Some(created.id.as_str());
-    journal_and_record(transaction, &entry, mirror)
-        .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
+        created.id.as_str(),
+    )?;
     // The row and its entry both exist (uncommitted): its color is
     // occupied from here on — recorded only now, so every recorded
     // color belongs to a fully written row whatever failed earlier.

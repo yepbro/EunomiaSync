@@ -905,30 +905,24 @@ async fn stop_run_if_running<R: Runtime>(
             // abort transaction's own commit (the fail-then-log
             // shape, D-051 — the failed phase rolled back, this
             // transaction is where the error's durable claims land).
-            let mut entry = eunomia_store::action_log::LogEntry::new(
-                eunomia_store::action_log::Action::SyncRunAborted,
-                eunomia_store::action_log::Level::Error,
-                eunomia_store::action_log::Visibility::User,
-                eunomia_store::action_log::Outcome::Error,
-            );
-            entry.entity = Some(eunomia_store::action_log::Entity {
-                kind: eunomia_store::action_log::EntityType::SyncRun,
-                id: run_id.as_str(),
-            });
-            entry.sync_run_id = Some(run_id.as_str());
-            // The typed code IS the validated form now (D-553) — the
-            // degraded `.ok()` posture the wrapper's and phase 4's
-            // entries document stays for shape parity, but the code
-            // this closure holds already passed the registry gate.
-            entry.details =
+            // The abort shape's one writer is
+            // `journal::error_run_aborted` (D-633); the typed code
+            // IS the validated form now (D-553) — the degraded
+            // `.ok()` posture the wrapper's and phase 4's entries
+            // document stays for shape parity, but the code this
+            // closure holds already passed the registry gate.
+            crate::journal::error_run_aborted(
+                tx,
+                mirror,
+                run_id.as_str(),
+                None,
                 code.clone()
                     .map(|failure_code| eunomia_store::action_log::Details::Failure {
                         code: failure_code,
                         path: None,
                         os_code,
-                    });
-            journal_and_record(tx, &entry, mirror)
-                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
+                    }),
+            )?;
             Ok(true)
         })
         .await

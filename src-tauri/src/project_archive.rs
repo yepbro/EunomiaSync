@@ -25,16 +25,15 @@
 //! command answers the typed `E_SYNC_RUNNING` refusal and writes
 //! nothing.
 
-use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
+use eunomia_store::action_log::Action;
 use eunomia_store::projects::{self, AddedVia, ExclusionReason, NewExclusion, ProjectState};
 use tauri::{AppHandle, Runtime};
 
 use crate::app_support::{
-    journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync, rejected_field,
+    managed_db, projects_store_to_app_error, reject_during_sync, rejected_field,
 };
 use crate::errors::AppError;
 use crate::logging;
-use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// Archives the project with this id (§6.4: `state = archived`): the
 /// folder is not touched, the assignments are kept (DB-014), and a
@@ -148,25 +147,20 @@ async fn project_archive_impl<R: Runtime>(
             }
             // LOG-001…004 ("archiving … projects") inside the
             // operation's own transaction (D-051): ONE attributable
-            // entry — entity and project carry the archived row's id;
-            // no details (the `register_project` shape: the row itself
-            // holds the path). The exclusion write is not journaled
-            // separately: the closed vocabulary has no exclusion-add
-            // member (D-106 added only the removal's), and this entry,
-            // unlike that command's old shape, names its object.
-            let mut entry = LogEntry::new(
+            // entry — the attributable project row (entity and
+            // project carry the archived row's id; no details — the
+            // `register_project` shape, whose one writer is
+            // `journal::info_user_ok_project_row`, D-633). The
+            // exclusion write is not journaled separately: the
+            // closed vocabulary has no exclusion-add member (D-106
+            // added only the removal's), and this entry, unlike
+            // that command's old shape, names its object.
+            crate::journal::info_user_ok_project_row(
+                transaction,
+                mirror,
                 Action::ProjectArchived,
-                Level::Info,
-                Visibility::User,
-                Outcome::Ok,
-            );
-            entry.entity = Some(Entity {
-                kind: EntityType::Project,
-                id: archived.id.as_str(),
-            });
-            entry.project_id = Some(archived.id.as_str());
-            journal_and_record(transaction, &entry, mirror)
-                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
+                archived.id.as_str(),
+            )?;
             Ok(())
         })
         .await

@@ -191,9 +191,7 @@ use jiff::Timestamp;
 use eunomia_core::backup_name::{BACKUPS_LAYOUT_ROOT, BackupTime, backup_dir_name, backup_os_path};
 use eunomia_core::project::{BaseName, ProjectId, Scheme};
 use eunomia_fs::backup::{BackupCopy, BackupError, BackupOutcome, BackupTarget};
-use eunomia_store::action_log::{
-    Action, Details, Entity, EntityType, FailureCode, Level, LogEntry, Outcome, Visibility,
-};
+use eunomia_store::action_log::{Action, Details, Entity, EntityType, FailureCode};
 use eunomia_store::backup_records::{
     BackupRecordStatus, CheckedCopy, NewBackupRecord, insert as insert_record, last_checked,
 };
@@ -204,7 +202,6 @@ use crate::db::{
     Db, backup_records_to_app_error, join_failure_to_app_error, sync_runs_to_app_error,
 };
 use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
-use crate::store_errors::{StorageFamily, storage_to_app_error};
 use crate::sync::phase1::{Phase1Outcome, PreflightVerdict};
 use crate::sync::spawn_blocking;
 
@@ -452,26 +449,22 @@ where
                         // the pass made (dedup claims never reach
                         // this list); the T-324/D-228 mirror records
                         // inside the closure and flushes only after
-                        // the commit.
-                        let mut entry = LogEntry::new(
+                        // the commit. The activity row's shape is
+                        // `journal::info_user_ok`'s (D-633).
+                        crate::journal::info_user_ok(
+                            transaction,
+                            mirror,
                             Action::BackupCreated,
-                            Level::Info,
-                            Visibility::User,
-                            Outcome::Ok,
-                        );
-                        entry.entity = Some(Entity {
-                            kind: EntityType::Backup,
-                            id: record_id.as_str(),
-                        });
-                        entry.project_id = Some(record.project_id.as_str());
-                        entry.sync_run_id = Some(run_id.as_str());
-                        entry.details = record.copy_path.as_deref().map(|copy| Details::File {
-                            path: copy.to_path_buf(),
-                        });
-                        crate::app_support::journal_and_record(transaction, &entry, mirror)
-                            .map_err(|error| {
-                                storage_to_app_error(error, StorageFamily::ActivityLogReads)
-                            })?;
+                            Some(Entity {
+                                kind: EntityType::Backup,
+                                id: record_id.as_str(),
+                            }),
+                            Some(record.project_id.as_str()),
+                            Some(run_id.as_str()),
+                            record.copy_path.as_deref().map(|copy| Details::File {
+                                path: copy.to_path_buf(),
+                            }),
+                        )?;
                     }
                     Ok(())
                 })
@@ -614,35 +607,28 @@ where
                     // flushes it with this abort transaction's own
                     // commit (the fail-then-log shape, D-051 — the
                     // failed copy pass rolled back, this transaction
-                    // is where the error's durable claims land).
-                    let mut entry = LogEntry::new(
-                        Action::SyncRunAborted,
-                        Level::Error,
-                        Visibility::User,
-                        Outcome::Error,
-                    );
-                    entry.entity = Some(Entity {
-                        kind: EntityType::SyncRun,
-                        id: run_id.as_str(),
-                    });
-                    entry.project_id = Some(failed_project.as_str());
-                    entry.sync_run_id = Some(run_id.as_str());
-                    // The degraded `.ok()` posture the wrapper's and
-                    // phase 4's entries document: a literal outside
+                    // is where the error's durable claims land). The
+                    // abort shape's one writer is
+                    // `journal::error_run_aborted` (D-633), and the
+                    // degraded `.ok()` posture the wrapper's and
+                    // phase 4's entries document stays HERE, at the
+                    // payload's construction: a literal outside
                     // the §10 registry shape (only tampering — the
                     // literal is compile-time and registry-pinned by
                     // the errors suite) keeps the entry at the cost
                     // of the details.
-                    entry.details =
+                    crate::journal::error_run_aborted(
+                        transaction,
+                        mirror,
+                        run_id.as_str(),
+                        Some(failed_project.as_str()),
                         FailureCode::new(ErrorCode::BackupFailed.as_str())
                             .ok()
                             .map(|code| Details::Failure {
                                 code,
                                 path: Some(failed_source.clone()),
                                 os_code: failed_os_code,
-                            });
-                    crate::app_support::journal_and_record(transaction, &entry, mirror).map_err(
-                        |error| storage_to_app_error(error, StorageFamily::ActivityLogReads),
+                            }),
                     )?;
                     Ok(())
                 })

@@ -106,8 +106,8 @@ use tauri::{AppHandle, Manager, Runtime};
 use jiff::Timestamp;
 
 use crate::app_support::{
-    bounded_echo, bounded_param, data_root, dirty_verdict, journal_and_record, managed_db,
-    narrow_u32, projects_store_to_app_error, reject_during_sync, rejected_field,
+    bounded_echo, bounded_param, data_root, dirty_verdict, managed_db, narrow_u32,
+    projects_store_to_app_error, reject_during_sync, rejected_field,
 };
 use crate::data_dirs;
 use crate::db::{self, Db};
@@ -135,7 +135,7 @@ use crate::sync::state::CancelToken;
 
 use eunomia_core::library_validators::VARIANT_TEXT_LIMIT;
 use eunomia_store::action_log::{
-    Action, ActivityQuery, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
+    Action, ActivityQuery, Details, Entity, EntityType, Outcome, Visibility,
 };
 use eunomia_store::projects::{ListScope, ProjectState, ProjectsError};
 use eunomia_store::settings::{SettingKey, SettingValue};
@@ -842,26 +842,27 @@ async fn settings_set_impl<R: Runtime>(
                 // this task's window (T-029 owns it), and per-key
                 // entries are bounded by the vocabulary itself
                 // (≤ 14), which is why no `Bulk` count is needed.
-                let mut entry = LogEntry::new(
+                // The activity row's shape is
+                // `journal::info_user_ok`'s (D-633); the journal
+                // call maps through the action-log mapper, not the
+                // settings one: the two error families are not
+                // interchangeable, and the action-log mapper keeps
+                // a hypothetical `ActionLog` failure out of the
+                // settings fallback's `other.to_string()` (whose
+                // `Display` can embed stored text — SEC-008's
+                // os_message surface).
+                crate::journal::info_user_ok(
+                    transaction,
+                    mirror,
                     Action::SettingsChanged,
-                    Level::Info,
-                    Visibility::User,
-                    Outcome::Ok,
-                );
-                entry.entity = Some(Entity {
-                    kind: EntityType::Setting,
-                    id: key.as_str(),
-                });
-                journal_and_record(transaction, &entry, mirror).map_err(|error| {
-                    storage_to_app_error(error, StorageFamily::ActivityLogReads)
-                })?;
-                // The journal call maps through the action-log
-                // mapper, not the settings one: the two error
-                // families are not interchangeable, and the
-                // action-log mapper keeps a hypothetical `ActionLog`
-                // failure out of the settings fallback's
-                // `other.to_string()` (whose `Display` can embed
-                // stored text — SEC-008's os_message surface).
+                    Some(Entity {
+                        kind: EntityType::Setting,
+                        id: key.as_str(),
+                    }),
+                    None,
+                    None,
+                    None,
+                )?;
             }
             // The applied state, read in the same transaction: the
             // answer describes exactly what committed.
@@ -2251,22 +2252,22 @@ async fn exclusion_remove_impl<R: Runtime>(app: AppHandle<R>, id: String) -> Res
             // (D-051): `exclusion.removed` — the D-106 follow-up shape
             // (D-119): the entity columns name the removed row, the
             // File detail carries its path; no `project_id` (no
-            // project row is involved).
-            let mut entry = LogEntry::new(
+            // project row is involved). The activity row's shape is
+            // `journal::info_user_ok`'s (D-633).
+            crate::journal::info_user_ok(
+                transaction,
+                mirror,
                 Action::ExclusionRemoved,
-                Level::Info,
-                Visibility::User,
-                Outcome::Ok,
-            );
-            entry.entity = Some(Entity {
-                kind: EntityType::Exclusion,
-                id: exclusion.id.as_str(),
-            });
-            entry.details = Some(Details::File {
-                path: PathBuf::from(&exclusion.path),
-            });
-            journal_and_record(transaction, &entry, mirror)
-                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
+                Some(Entity {
+                    kind: EntityType::Exclusion,
+                    id: exclusion.id.as_str(),
+                }),
+                None,
+                None,
+                Some(Details::File {
+                    path: PathBuf::from(&exclusion.path),
+                }),
+            )?;
             Ok(())
         })
         .await
@@ -2559,17 +2560,20 @@ async fn projects_reorder_impl<R: Runtime>(
             // table, and a silent database rewrite with no journal
             // trace would defeat the journal's audit purpose (the
             // round-2 review's alternative, skipped here on purpose).
-            let mut entry = LogEntry::new(
+            // The activity row's shape is `journal::info_user_ok`'s
+            // (D-633).
+            crate::journal::info_user_ok(
+                transaction,
+                mirror,
                 Action::ProjectChanged,
-                Level::Info,
-                Visibility::User,
-                Outcome::Ok,
-            );
-            entry.details = Some(Details::Bulk {
-                changed: u64::try_from(changed).expect("a table wider than u64 rows is impossible"),
-            });
-            journal_and_record(transaction, &entry, mirror)
-                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
+                None,
+                None,
+                None,
+                Some(Details::Bulk {
+                    changed: u64::try_from(changed)
+                        .expect("a table wider than u64 rows is impossible"),
+                }),
+            )?;
             Ok(())
         })
         .await

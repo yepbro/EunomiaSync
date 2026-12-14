@@ -27,9 +27,7 @@ use eunomia_core::levels::{
 use eunomia_core::library::{HeadingLevel, LibraryItem as CoreLibraryItem};
 use eunomia_core::library_validators::{LibraryFieldError, validate_heading_title};
 use eunomia_core::reorder::{ReorderError, move_branch, move_range};
-use eunomia_store::action_log::{
-    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
-};
+use eunomia_store::action_log::{Action, Details, Entity, EntityType};
 use eunomia_store::library::{
     ItemKind, ItemScope, ItemUpdate, LibraryItem, NewLibraryItem, core_items, create_item,
     delete_heading, get_item, list_items, move_item, set_item_order, update_item,
@@ -38,12 +36,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::app_support::{journal_and_record, managed_db, wire_i32};
+use crate::app_support::{managed_db, wire_i32};
 use crate::errors::{AppError, d037_fallback};
 use crate::logging;
-use crate::store_errors::{
-    LibraryFamily, StorageFamily, field_refusal, library_to_app_error, storage_to_app_error,
-};
+use crate::store_errors::{LibraryFamily, field_refusal, library_to_app_error};
 
 // ---------------------------------------------------------------------------
 // Wire DTOs
@@ -415,7 +411,10 @@ fn apply_core_items(
 /// Writes one successful structure action inside the caller's
 /// transaction and records it into the transaction's mirror buffer
 /// (T-324/D-228: the executor applies the D-051 mirror policy at the
-/// post-commit flush).
+/// post-commit flush). The entry's shape is the D-051 activity row,
+/// spelled once in [`crate::journal::info_user_ok`] (D-633); this
+/// helper stays as the domain shorthand that fixes the entity kind's
+/// home and hides the columns a structure action never carries.
 fn journal(
     transaction: &rusqlite::Transaction<'_>,
     mirror: &mut crate::logging::MirrorBuffer,
@@ -424,15 +423,18 @@ fn journal(
     entity_id: &str,
     details: Option<Details>,
 ) -> Result<(), AppError> {
-    let mut entry = LogEntry::new(action, Level::Info, Visibility::User, Outcome::Ok);
-    entry.entity = Some(Entity {
-        kind: entity_type,
-        id: entity_id,
-    });
-    entry.details = details;
-    journal_and_record(transaction, &entry, mirror)
-        .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
-    Ok(())
+    crate::journal::info_user_ok(
+        transaction,
+        mirror,
+        action,
+        Some(Entity {
+            kind: entity_type,
+            id: entity_id,
+        }),
+        None,
+        None,
+        details,
+    )
 }
 
 // ---------------------------------------------------------------------------

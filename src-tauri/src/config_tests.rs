@@ -456,6 +456,20 @@ pub(crate) fn workspace_rust_sources() -> Vec<std::path::PathBuf> {
     files
 }
 
+/// Joins `parts` into one source-scan needle — the self-match
+/// avoidance every structural pin whose needle's home is ANOTHER
+/// file needs (T-638/D-633): a pin's own `contains("…")` literal
+/// would match the comment-stripped source of the pin's own module
+/// and count its own file as a (wrong) second home. Built from
+/// parts, the needle never appears as one literal in the pin's
+/// source, while the production spelling it hunts — assembled in
+/// one piece at its real home — still matches. Pins whose needle's
+/// home is their OWN module don't need this: their self-match is
+/// the expected home.
+pub(crate) fn joined_needle(parts: &[&str]) -> String {
+    parts.concat()
+}
+
 #[test]
 fn tracing_events_are_constructed_only_in_the_logging_module() {
     // Arrange & Act: every workspace `.rs` source, scanned raw (comments

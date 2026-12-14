@@ -71,6 +71,7 @@ use specta::Type;
 use crate::data_dirs;
 use crate::db::{self, DbInitError};
 use crate::errors::{AppError, ErrorCode, d037_fallback};
+use crate::sidecar::{SIDECAR_SUFFIXES, append_suffix};
 
 /// The suffix that marks staging files of every copy scheme (the
 /// store's pre-migration/daily staging, this module's restore staging).
@@ -580,11 +581,6 @@ pub(crate) fn preserve_damaged(
     }))
 }
 
-/// The sibling spellings SQLite creates next to a database file
-/// (spec §5.5 names `-wal`/`-shm`; `-journal` is the rollback-journal
-/// sibling of a database not in WAL mode).
-const SIDECAR_SUFFIXES: [&str; 3] = ["-journal", "-wal", "-shm"];
-
 /// Finds an unoccupied preserve target under `backups_dir` for the
 /// given stamp: `pre-recovery-<stamp>.sqlite3`, then
 /// `pre-recovery-<stamp>-<N>.sqlite3` up to
@@ -768,13 +764,6 @@ fn rename(from: &Path, to: &Path) -> Result<(), RecoveryError> {
         path: from.to_path_buf(),
         source,
     })
-}
-
-/// Appends `suffix` to a path's file name.
-fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(suffix);
-    PathBuf::from(name)
 }
 
 /// Sets `0600` on Unix (SEC-007/D-048 — a preserve target and a staged

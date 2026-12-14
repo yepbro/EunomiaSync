@@ -17,7 +17,7 @@ use eunomia_core::library_validators::{
 use eunomia_core::version_snapshot::{
     instruction_snapshot, instruction_snapshot_hash, variant_snapshot, variant_snapshot_hash,
 };
-use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
+use eunomia_store::action_log::{Action, Entity, EntityType};
 use eunomia_store::library::{
     ItemKind, ItemScope, ItemState, ItemUpdate, LibraryItem, NewLibraryItem, NewVariant, Variant,
 };
@@ -27,8 +27,7 @@ use eunomia_store::library_versions::{
 use eunomia_store::settings::SettingKey;
 
 use crate::app_support::{
-    bounded_echo, journal_and_record, managed_db, projects_store_to_app_error, rejected_field,
-    wire_i32,
+    bounded_echo, managed_db, projects_store_to_app_error, rejected_field, wire_i32,
 };
 use crate::errors::{AppError, ErrorCode};
 use crate::library_tree::{LibraryInstructionEntry, LibraryRead, single_instruction_row};
@@ -527,21 +526,27 @@ fn record_variant_version(
 /// the Activity window's Library group filters on — and records it
 /// into the transaction's mirror buffer (T-324/D-228: the flush rides
 /// the commit). A refusal is the command's `Err`, never a journal
-/// entry.
+/// entry. The entry's shape is the D-051 activity row, spelled once
+/// in [`crate::journal::info_user_ok`] (D-633); this helper stays as
+/// the domain shorthand that fixes the Instruction entity.
 fn journal_instruction(
     transaction: &rusqlite::Transaction<'_>,
     mirror: &mut crate::logging::MirrorBuffer,
     action: Action,
     instruction_id: &str,
 ) -> Result<(), AppError> {
-    let mut entry = LogEntry::new(action, Level::Info, Visibility::User, Outcome::Ok);
-    entry.entity = Some(Entity {
-        kind: EntityType::Instruction,
-        id: instruction_id,
-    });
-    journal_and_record(transaction, &entry, mirror)
-        .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
-    Ok(())
+    crate::journal::info_user_ok(
+        transaction,
+        mirror,
+        action,
+        Some(Entity {
+            kind: EntityType::Instruction,
+            id: instruction_id,
+        }),
+        None,
+        None,
+        None,
+    )
 }
 
 // The revision recording mapper this module once spelled

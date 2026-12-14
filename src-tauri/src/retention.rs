@@ -84,6 +84,7 @@ use rusqlite::Transaction;
 use crate::db::Db;
 use crate::errors::AppError;
 use crate::logging;
+use crate::sidecar::{SIDECAR_SUFFIXES, append_suffix};
 use crate::store_errors::{StorageFamily, storage_to_app_error};
 use eunomia_store::action_log::{self, CleanupCounts, LogLimits};
 use eunomia_store::settings::{self, SettingKey};
@@ -458,24 +459,6 @@ pub(crate) fn cleanup_db_backups(backups_dir: &Path, now: Timestamp) {
     if counts.removed_any() {
         logging::db_backup_retention(&counts);
     }
-}
-
-/// The sibling spellings SQLite owns next to a database file and a
-/// preserve renames alongside its target (recovery's
-/// `SIDECAR_SUFFIXES`, D-049): `pre-recovery-<stamp>.sqlite3-wal` and
-/// friends. Duplicated here for the same reason as the name prefixes —
-/// the creating scheme's owner is another module; the sweep test pins
-/// the spellings.
-const SIDECAR_SUFFIXES: [&str; 3] = ["-journal", "-wal", "-shm"];
-
-/// `<path><suffix>` — the suffix goes after the whole file name, the
-/// exact arithmetic `recovery.rs`'s own `append_suffix` uses for the
-/// sibling spellings (duplicated here for the same reason as the name
-/// prefixes: the creating scheme's owner is another module).
-fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(suffix);
-    PathBuf::from(name)
 }
 
 /// Reads the two LOG-006 limits from the settings repository through

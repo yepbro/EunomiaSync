@@ -23,9 +23,7 @@
 use std::collections::{HashMap, HashSet};
 
 use eunomia_core::library_validators::{LibraryFieldError, validate_variant_text};
-use eunomia_store::action_log::{
-    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
-};
+use eunomia_store::action_log::{Action, Details, Entity, EntityType};
 use eunomia_store::library::{
     Assignment, AssignmentTarget, ItemKind, NewAssignment, VariantState, assign, get_assignment,
     get_item, get_variant, list_active_variants, list_variants, reassign, set_custom, unassign,
@@ -35,12 +33,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::app_support::{journal_and_record, managed_db, projects_store_to_app_error};
+use crate::app_support::{managed_db, projects_store_to_app_error};
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging;
-use crate::store_errors::{
-    LibraryFamily, StorageFamily, field_refusal, library_to_app_error, storage_to_app_error,
-};
+use crate::store_errors::{LibraryFamily, field_refusal, library_to_app_error};
 
 /// The assignment's one content target on the wire. The tagged enum keeps
 /// "neither" unrepresentable (DB-012): a variant, replace-mode text, or
@@ -270,21 +266,18 @@ fn journal(
     entity_id: Option<&str>,
     changed: u64,
 ) -> Result<(), AppError> {
-    let mut entry = LogEntry::new(
+    crate::journal::info_user_ok(
+        transaction,
+        mirror,
         Action::AssignmentChanged,
-        Level::Info,
-        Visibility::User,
-        Outcome::Ok,
-    );
-    entry.entity = entity_id.map(|id| Entity {
-        kind: EntityType::Assignment,
-        id,
-    });
-    entry.project_id = project_id;
-    entry.details = Some(Details::Bulk { changed });
-    journal_and_record(transaction, &entry, mirror)
-        .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
-    Ok(())
+        entity_id.map(|id| Entity {
+            kind: EntityType::Assignment,
+            id,
+        }),
+        project_id,
+        None,
+        Some(Details::Bulk { changed }),
+    )
 }
 
 fn unique_ids(ids: Vec<String>) -> Vec<String> {

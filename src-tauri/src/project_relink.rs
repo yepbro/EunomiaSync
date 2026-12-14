@@ -47,13 +47,12 @@
 //! while a sync holds the global `sync_running` flag, the command
 //! answers the typed `E_SYNC_RUNNING` refusal and writes nothing.
 
-use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
+use eunomia_store::action_log::Action;
 use eunomia_store::projects::{self, ProjectState};
 use tauri::{AppHandle, Runtime};
 
 use crate::app_support::{
-    bounded_echo, journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync,
-    rejected_field,
+    bounded_echo, managed_db, projects_store_to_app_error, reject_during_sync, rejected_field,
 };
 use crate::db::join_failure_to_app_error;
 use crate::errors::AppError;
@@ -61,7 +60,6 @@ use crate::file_watch;
 use crate::logging;
 use crate::project_register::{rejected_non_utf8_path, repo_lookup_failed};
 use crate::session_paths;
-use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// Re-points the project with this id at a newly picked folder (D-09's
 /// "Locate…": the action an unavailable column offers beside
@@ -263,24 +261,19 @@ async fn project_relink_impl<R: Runtime>(
                 .map_err(projects_store_to_app_error)?;
             // LOG-001…004 ("changing … projects") inside the
             // operation's own transaction (D-051): ONE attributable
-            // entry — the closed vocabulary's own member for the
-            // relink ("A project's row changed (update, relink,
-            // reorder)"); entity and project carry the row's id; no
-            // details (the `project_update` shape: the row itself
-            // holds every fact this command writes).
-            let mut entry = LogEntry::new(
+            // entry — the attributable project row (the closed
+            // vocabulary's own member for the relink ("A project's
+            // row changed (update, relink, reorder)"); entity and
+            // project carry the row's id; no details — the
+            // `project_update` shape: the row itself holds every
+            // fact this command writes; the shape's one writer is
+            // `journal::info_user_ok_project_row`, D-633).
+            crate::journal::info_user_ok_project_row(
+                transaction,
+                mirror,
                 Action::ProjectChanged,
-                Level::Info,
-                Visibility::User,
-                Outcome::Ok,
-            );
-            entry.entity = Some(Entity {
-                kind: EntityType::Project,
-                id: relinked.id.as_str(),
-            });
-            entry.project_id = Some(relinked.id.as_str());
-            journal_and_record(transaction, &entry, mirror)
-                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
+                relinked.id.as_str(),
+            )?;
             Ok(true)
         })
         .await?;

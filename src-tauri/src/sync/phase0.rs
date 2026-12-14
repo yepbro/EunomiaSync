@@ -137,7 +137,7 @@ use eunomia_store::sync_runs::{NewSyncRunProject, SyncRun};
 use crate::app_support::managed_db;
 use crate::db::{Db, join_failure_to_app_error, sync_runs_to_app_error};
 use crate::errors::{AppError, d037_fallback};
-use crate::store_errors::{StorageFamily, build_snapshot_to_app_error, storage_to_app_error};
+use crate::store_errors::build_snapshot_to_app_error;
 use crate::sync::running::SyncGuard;
 use crate::sync::spawn_blocking;
 use crate::sync::state::{CancelToken, SyncCancelSlot, begin_sync};
@@ -391,20 +391,20 @@ pub(crate) async fn record_run(
             // T-324/D-228 mirror records inside the closure and the
             // executor flushes only after the commit (the phase-4
             // posture), and the info/user/ok shape is the unmirrored
-            // one — no file-log line per run start.
-            let mut entry = eunomia_store::action_log::LogEntry::new(
+            // one — no file-log line per run start (the shape's one
+            // writer is `journal::info_user_ok`, D-633).
+            crate::journal::info_user_ok(
+                transaction,
+                mirror,
                 eunomia_store::action_log::Action::SyncRunStarted,
-                eunomia_store::action_log::Level::Info,
-                eunomia_store::action_log::Visibility::User,
-                eunomia_store::action_log::Outcome::Ok,
-            );
-            entry.entity = Some(eunomia_store::action_log::Entity {
-                kind: eunomia_store::action_log::EntityType::SyncRun,
-                id: run.id.as_str(),
-            });
-            entry.sync_run_id = Some(run.id.as_str());
-            crate::app_support::journal_and_record(transaction, &entry, mirror)
-                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
+                Some(eunomia_store::action_log::Entity {
+                    kind: eunomia_store::action_log::EntityType::SyncRun,
+                    id: run.id.as_str(),
+                }),
+                None,
+                Some(run.id.as_str()),
+                None,
+            )?;
             Ok(run)
         })
         .await

@@ -94,8 +94,11 @@
 //!
 //! At most ten emissions per second is ≥ 100 ms of spacing between
 //! consecutive emissions ([`PROGRESS_MIN_INTERVAL`]), enforced by
-//! [`ProgressTracker`]: every walk event updates the coalesced state
-//! (the newest counts and path), and an emission fires only when no
+//! [`ProgressTracker`] over the shared
+//! [`Throttle`](crate::throttle::Throttle) — the one spelling of the
+//! coalescing rule the `sync://progress` reporter shares (D-633):
+//! every walk event updates the coalesced state (the newest counts
+//! and path), and an emission fires only when no
 //! emission happened in the previous 100 ms. The first event emits
 //! immediately (the window opens at the walk's start), a burst of
 //! thousands of events coalesces into the newest state, and while
@@ -195,13 +198,11 @@ use specta::Type;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_specta::Event;
 
-use eunomia_store::action_log::{
-    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
-};
+use eunomia_store::action_log::{Action, Details, Entity, EntityType};
 
 use crate::app_support::{
-    journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync,
-    rejected_field, sync_running_refusal,
+    managed_db, projects_store_to_app_error, reject_during_sync, rejected_field,
+    sync_running_refusal,
 };
 use crate::commands::{AddedProject, ProjectDto};
 use crate::db;
@@ -474,25 +475,26 @@ impl Event for ScanProgressEvent {
 /// `dirty_recalc::DEBOUNCE` testing posture. The caller (the walk
 /// callback) supplies `Instant::now` in production.
 ///
-/// The coalescing rule, stated once: every event updates
-/// [`Self::checked`]/[`Self::found`]/[`Self::current_path`] — the
-/// newest state is ALWAYS what the next emission carries — and an
-/// emission fires iff no emission happened in the previous
+/// The coalescing rule, stated once in
+/// [`crate::throttle::Throttle::admit`] (D-633): every event
+/// updates [`Self::checked`]/[`Self::found`]/[`Self::current_path`]
+/// — the newest state is ALWAYS what the next emission carries —
+/// and an emission fires iff no emission happened in the previous
 /// `min_interval` (the first event emits immediately). See the
 /// module docs for why there is no end-of-walk flush: the terminal
 /// state lands in the command's answer.
 #[derive(Debug)]
 struct ProgressTracker {
-    /// The minimum spacing between emissions ([`PROGRESS_MIN_INTERVAL`]).
-    min_interval: Duration,
+    /// The coalescing throttle over `min_interval`
+    /// ([`PROGRESS_MIN_INTERVAL`] in production; any window the
+    /// tests want) — the SYS-003 rule's one spelling (D-633).
+    throttle: crate::throttle::Throttle,
     /// Folders decided so far (every walk event).
     checked: u32,
     /// Repository events so far.
     found: u32,
     /// The newest visited path (the coalesced display state).
     current_path: String,
-    /// When the last emission fired; `None` until the first.
-    last_emit: Option<Instant>,
 }
 
 impl ProgressTracker {
@@ -500,11 +502,10 @@ impl ProgressTracker {
     /// production; any window the tests want).
     fn new(min_interval: Duration) -> Self {
         Self {
-            min_interval,
+            throttle: crate::throttle::Throttle::new(min_interval),
             checked: 0,
             found: 0,
             current_path: String::new(),
-            last_emit: None,
         }
     }
 
@@ -526,14 +527,9 @@ impl ProgressTracker {
             self.found = self.found.saturating_add(1);
         }
         self.current_path = path.to_string_lossy().into_owned();
-        let may_emit = match self.last_emit {
-            None => true,
-            Some(last) => now.duration_since(last) >= self.min_interval,
-        };
-        if !may_emit {
+        if !self.throttle.admit(now) {
             return None;
         }
-        self.last_emit = Some(now);
         Some(ScanProgressEvent {
             checked: self.checked,
             found: self.found,
@@ -573,21 +569,26 @@ struct WalkState {
 /// settings read — no database).
 ///
 /// The slot holds the token behind an [`Arc`] so identity — not
-/// value equality — decides the clearing: [`ScanCancelSlot::
-/// clear_if_current`] compares the `Arc` pointer, and no scan's exit
-/// can unpublish another's token.
-#[derive(Debug, Default)]
+/// value equality — decides the clearing: a lease's
+/// [`ScanCancelSlot::clear_if_current`] (through the shared
+/// [`CancelSlotCore`], D-633) compares the `Arc` pointer, and no
+/// scan's exit can unpublish another's token.
+#[derive(Debug)]
 pub(crate) struct ScanCancelSlot {
-    /// `std::sync::Mutex` — the guard never crosses an await point
-    /// (each method body is one lock); `None` means no scan is live.
-    token: Mutex<Option<Arc<CancelToken>>>,
+    /// The shared slot machinery (D-633): the set-if-empty publish,
+    /// the current read and the clear-by-identity law the sync slot
+    /// spells with — over THIS slot's own token type, with this
+    /// slot's own poison label.
+    core: crate::session_state::CancelSlotCore<Arc<CancelToken>>,
 }
 
 impl ScanCancelSlot {
     /// An empty slot — the state `setup` manages before anything
     /// that could fail.
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self {
+            core: crate::session_state::CancelSlotCore::new("ScanCancelSlot"),
+        }
     }
 
     /// Publishes `token` only when the slot is EMPTY, answering
@@ -596,13 +597,7 @@ impl ScanCancelSlot {
     /// by the caller, and nothing here can evict a live scan's
     /// token (D-147's set-if-empty law, the sync slot's `publish`).
     pub(crate) fn try_publish(&self, token: &Arc<CancelToken>) -> bool {
-        let mut slot = SessionState::lock_recovering(&self.token, "ScanCancelSlot");
-        if slot.is_none() {
-            *slot = Some(Arc::clone(token));
-            true
-        } else {
-            false
-        }
+        self.core.publish_if_empty(token)
     }
 
     /// The live scan's token, if one is published — the
@@ -611,21 +606,27 @@ impl ScanCancelSlot {
     /// both spellings); `None` answers the command's idempotent
     /// no-op.
     pub(crate) fn token(&self) -> Option<Arc<CancelToken>> {
-        SessionState::lock_recovering(&self.token, "ScanCancelSlot").clone()
+        self.core.current()
     }
 
     /// Clears the slot only while it still holds exactly `token` —
     /// a lease whose scan lost the slot race clears nothing, so no
     /// scan's exit unpublishes another's (the `Arc::ptr_eq` identity
-    /// rule of D-147's `clear_if_current`).
+    /// rule of D-147's `clear_if_current`, spelled once in the
+    /// shared core, D-633).
     fn clear_if_current(&self, token: &Arc<CancelToken>) {
-        let mut slot = SessionState::lock_recovering(&self.token, "ScanCancelSlot");
-        if slot
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, token))
-        {
-            *slot = None;
-        }
+        self.core.clear_if_current(token, || {});
+    }
+}
+
+/// The scan slot's latch identity (the [`CancelLatch`] half of the
+/// shared core, D-633): the slot publishes the walker's own token
+/// behind an [`Arc`], so two spellings share a latch exactly when
+/// they are the same `Arc` — the pointer comparison the hand-rolled
+/// slot spelled at its clear.
+impl crate::session_state::CancelLatch for Arc<CancelToken> {
+    fn shares_latch(&self, other: &Self) -> bool {
+        Arc::ptr_eq(self, other)
     }
 }
 
@@ -1174,11 +1175,13 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
                         .map_err(projects_store_to_app_error)?;
                     // The lift's journal entry, inside the same
                     // transaction (D-051): the D-119 shape (entity =
-                    // the removed row, `File` detail = its stored path)
-                    // with one recorded deviation — `project_id` names
-                    // the row created below, because here a project row
-                    // IS involved and the Activity window's project
-                    // filter attributes the lift to it.
+                    // the removed row, `File` detail = its stored
+                    // path) with one recorded deviation —
+                    // `project_id` names the row created below,
+                    // because here a project row IS involved and the
+                    // Activity window's project filter attributes
+                    // the lift to it. The activity row's shape is
+                    // `journal::info_user_ok`'s (D-633).
                     let registered = register_project(
                         transaction,
                         mirror,
@@ -1187,19 +1190,6 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
                         &defaults,
                         &mut occupancy,
                     )?;
-                    let mut lifted = LogEntry::new(
-                        Action::ExclusionRemoved,
-                        Level::Info,
-                        Visibility::User,
-                        Outcome::Ok,
-                    );
-                    lifted.entity = Some(Entity {
-                        kind: EntityType::Exclusion,
-                        id: exclusion.id.as_str(),
-                    });
-                    lifted.details = Some(Details::File {
-                        path: PathBuf::from(&exclusion.path),
-                    });
                     let mut created_id: Option<String> = None;
                     let slot = match registered {
                         Registered::Created(created) => {
@@ -1218,10 +1208,20 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
                     // The attribution: the row created in the same
                     // transaction; the unreachable duplicate arm has no
                     // row to name.
-                    lifted.project_id = created_id.as_deref();
-                    journal_and_record(transaction, &lifted, mirror).map_err(|error| {
-                        storage_to_app_error(error, StorageFamily::ActivityLogReads)
-                    })?;
+                    crate::journal::info_user_ok(
+                        transaction,
+                        mirror,
+                        Action::ExclusionRemoved,
+                        Some(Entity {
+                            kind: EntityType::Exclusion,
+                            id: exclusion.id.as_str(),
+                        }),
+                        created_id.as_deref(),
+                        None,
+                        Some(Details::File {
+                            path: PathBuf::from(&exclusion.path),
+                        }),
+                    )?;
                     slots.push(slot);
                     continue;
                 }

@@ -102138,3 +102138,343 @@ sees; the guard there is review plus the golden pin's field-shape
 expectations. Declined with reason: none. The review phase is
 complete (two rounds, the required cycle); the `os_message`
 follow-up stands as reported.
+
+### D-633 — T-638: the part-5 journal/SIDECAR/throttle/cancel clusters consolidate — one journal-writers module above the frozen pairing seam, one sidecar module, one budgeted throttle under D-202's two constants, one cancel-slot core with D-153's types kept separate — 2026-12-14
+
+Problem: the 2026-12-10 audit's part-5 P3 (REPORT.md,
+`P3-sync-and-command-boilerplate-retyped`) named five duplication
+clusters. Fresh inventory at this HEAD `38ee930` (rule 2 — the
+card's anchors drifted: T-593/D-565 moved the sync share of three
+clusters out of `commands.rs` into `sync/`, T-632/T-633/T-637
+reworked the named files):
+
+- **Journal skeleton — 22 production `LogEntry::new` + `Entity` +
+  `journal_and_record` sites in 17 files** (the card said ×21 in 14;
+  the count drifted by one, the file set moved): 15 info/user/ok
+  sites (the five project rows and ten general call sites), 3
+  error/user/error abort sites, 4 deliberate non-participants
+  (db_verify's Diagnostic row, run.rs's bracket-closer, phase 4's
+  two dynamic verdict rows): four near-identical local
+  helpers (`headings.rs:419`, `variants.rs:375`,
+  `assignments.rs:266`, `instructions.rs:531` — the card named
+  three), five hand-spelled `project.*` rows (`project_archive.rs:
+157`, `project_relink.rs:271`, `project_restore.rs:188`,
+  `project_update.rs:400`, `project_register.rs:335`), the
+  `settings_set`/`exclusion_remove`/`projects_reorder` rows
+  (`commands.rs:845/:2255/:2562`), the scan commit's exclusion
+  lift (`scan.rs:1190`), phase 0's bracket opener
+  (`sync/phase0.rs:395`), phase 2's backup rows (`sync/phase2.rs:
+456`), and the sync-run abort trio (`sync/phase1.rs:528`,
+  `sync/run.rs:908`, `sync/phase2.rs:618`).
+- **`kind_name` ×2 — already gone.** T-600/D-537 deleted both
+  spellings with their builder pins; grep at this HEAD answers
+  zero. The card's "partially goes away with T-600" is resolved as
+  "fully gone"; nothing to consolidate.
+- **`SIDECAR_SUFFIXES` + `append_suffix` ×2** — `recovery.rs:586/
+774` vs `retention.rs:469/475`, each restating the other on
+  purpose ("duplicated here … the creating scheme's owner is
+  another module").
+- **Cancel slot + lease machinery ×2** — `scan.rs:580-655` against
+  `sync/state.rs:171-308` (the card's `commands.rs:917-1059` is
+  the pre-T-593 home): the same set-if-empty publish, token read,
+  clear-by-identity and lease drop spelled twice.
+- **Two rate limiters on one SYS-003 bound** — `scan.rs:531`
+  (inside `ProgressTracker`, `scan.rs:485-536`) vs
+  `sync/progress.rs:149` (inside `SyncProgressReporter::report`;
+  the card's `commands.rs:1289-1347` is the pre-T-593 home).
+
+Readings (rule 1, recorded before implementation):
+
+1. **The journal module is a NEW `src-tauri/src/journal.rs` — the
+   entry-SHAPE layer — while `journal_and_record` STAYS in
+   `app_support.rs`.** The frozen-file constraint decided this:
+   the structural unity pin in `ipc_tests.rs`
+   (`the_journal_and_record_pair_has_one_spelling_in_the_workspace`,
+   T-391/T-654's window) asserts `mirror.record(` appears exactly
+   once in production sources, in `app_support.rs`, and that file
+   is owned by a parallel task. The pairing seam therefore cannot
+   move; the new module is the layer ABOVE it — the writers that
+   fix an entry's (level, visibility, outcome) triple and call the
+   pairing seam, never re-spelling it. The journal family's third
+   member, `journal_mirror.rs`, is untouched (the buffer is the
+   executor's half, T-324/D-228).
+2. **`info_user_ok` carries ALL four optional id columns, not the
+   card's `(action, EntityType, id, details)` sketch.** The
+   acceptance is byte-identical journal rows, and the fifteen
+   info/user/ok sites genuinely exercise every optional column:
+   `projects_reorder` writes NO entity, `assignments` an OPTIONAL
+   one, the project family sets `project_id = entity id`, the
+   scan lift a DIFFERENT project id, phase 2 all three ids. A
+   signature without the optional columns would either lose row
+   identity or force sites back to hand-spelling — the exact
+   drift this task closes. Chosen signature:
+   `info_user_ok(tx, mirror, action, entity: Option<Entity>,
+project_id: Option<&str>, sync_run_id: Option<&str>,
+details: Option<Details>) -> Result<(), AppError>`, mapping
+   through `storage_to_app_error(StorageFamily::ActivityLogReads)`
+   — the one mapper every one of the fifteen sites already uses
+   (verified site by site). No site consumes the insert rowid;
+   the seam keeps returning it for the sites that ever need one.
+3. **The five `project.*` rows get their own writer,
+   `info_user_ok_project_row(tx, mirror, action, project_id)`.**
+   They are one NAMED shape in the codebase's own vocabulary (the
+   "`register_project` shape": entity and project carry the row's
+   id, no details — each site's docs already call it that), the
+   card names the five as a cluster, and without the shorthand
+   each site would still spell the id twice. The general writer
+   stays for the ten heterogeneous info/user/ok sites.
+4. **The sync-run abort trio consolidates as
+   `error_run_aborted(tx, mirror, run_id, project_id,
+details)`.** The three sites share the whole shape —
+   `Action::SyncRunAborted`, `Level::Error`/`Visibility::User`/
+   `Outcome::Error`, the `SyncRun` entity and `sync_run_id`
+   both the run id — differing only in the optional project id
+   (phase 2's failed project) and the `Details::Failure`
+   payload, which the callers keep constructing (the degraded
+   `.ok()` posture for a non-§10-shaped literal is a per-site
+   decision, documented at the sites). The FOUR deliberately
+   non-participating sites stay on `journal_and_record` and are
+   recorded as such: `db_verify.rs:664` (Error/Diagnostic/Error —
+   the visibility differs; one site, no shape to share),
+   `sync/run.rs:838` (Info/User/SKIPPED — the outcome differs;
+   the D-234 bracket-closer, one site), and `sync/phase4.rs:452/
+495` (the level and outcome are DYNAMIC — derived per verdict
+   from `project_entry_shape`/`run_entry_shape`; a fixed-triple
+   writer cannot express them). Every remaining manual
+   `LogEntry::new` after the migration has a DISTINCT triple or
+   a dynamic one — no two sites share a skeleton anymore.
+5. **The local helpers survive as one-line delegations, not
+   deletions.** `headings::journal`, `variants::journal_variant`,
+   `assignments::journal` and `journal_instruction` each still
+   buy their call sites something (a fixed action, an entity
+   built from a `&Variant`, the `Bulk` payload shape); their
+   BODIES become single calls to the shared writer, which is
+   what the audit flagged — the near-identical bodies die, the
+   domain shorthands stay.
+6. **The SIDECAR module is a new `src-tauri/src/sidecar.rs` with
+   exactly the two duplicated items** — `SIDECAR_SUFFIXES` (the
+   three SQLite sibling spellings) and `append_suffix` (the
+   after-the-whole-file-name arithmetic). Both consumers
+   (`recovery.rs`, `retention.rs`) are shell modules; the fs
+   crate would be a layering change for two items
+   (`crate_layer_boundaries_hold`'s expected-set rule), and the
+   restated-constants comments in `retention.rs` ("duplicated
+   here … the creating scheme's owner is another module") are
+   re-truthed to name the shared home (rule 11).
+7. **The throttle is one `Throttle` type in a new
+   `src-tauri/src/throttle.rs`, parameterized by the budget
+   (`min_interval`) — and D-202's two constants stay.** D-202
+   records "two literals for one SYS-003 bound, each pinned by
+   its own literal test" as the honest split, and the card's
+   ruling is "D-202 writes constants, not implementations": the
+   coalescing LAW (first report admits; a later one admits iff
+   ≥ budget since the last admitted instant; a suppressed report
+   records nothing) is spelled once as
+   `Throttle::admit(&mut self, now: Instant) -> bool`, and each
+   consumer constructs it over its OWN pinned constant —
+   `PROGRESS_MIN_INTERVAL` stays in `scan.rs` (tied to ALG-053's
+   walk), `SYNC_PROGRESS_MIN_INTERVAL` in `sync/progress.rs`.
+   `ProgressTracker` keeps its counters and holds a `Throttle`;
+   `SyncProgressReporter`'s shared state becomes
+   `Mutex<Throttle>` (the injected clock is still read inside
+   the lock — D-202's round-2 hardening note, unchanged).
+   Neutral module (the `fs_write.rs` precedent), because the
+   only two homes available otherwise would couple `sync/` to
+   `scan` or the reverse.
+8. **The cancel machinery shares a generic CORE in
+   `session_state.rs` — `CancelSlotCore<T>` over a
+   `CancelLatch` trait — and D-153's types stay separate.**
+   `ScanCancelSlot` and `SyncCancelSlot` remain distinct types
+   with distinct managed states (D-153: separate latches, no
+   coupling — the scan token is the walker's own primitive, the
+   sync token D-138's); each holds a core. The core carries the
+   shared laws — publish-set-if-empty, the current read,
+   clear-by-identity, and the sync slot's unconditional
+   re-assertion (`publish_owned`, T-636/D-549's law) — through
+   the one poison policy (`SessionState::lock_recovering`, the
+   label stored per slot so the diagnostics stay byte-identical).
+   The `CancelLatch` trait's one method, `shares_latch`, is the
+   identity comparison the two slots spell differently today
+   (`Arc::ptr_eq` on the token vs on the inner latch); the impls
+   live beside their types. The LEASES stay separate types
+   (each clears its own managed slot type through `try_state`
+   — sharing them is the merge D-153 forbids). Sync's
+   `past_point` knowledge flag stays a sync-side `AtomicBool`
+   beside the core (D-210's "no lock" design), and its reset
+   rides the core's clear INSIDE the lock, as a closure
+   parameter (`clear_if_current(token, on_clear)`) — the reset
+   must not become a second store outside the lock: today the
+   clear+reset is one critical section, so a new run's
+   `publish_owned` (which needs the same mutex) can never land
+   between the old run's clear and its flag reset and have the
+   reset wipe the new run's mark; an outside-the-lock reset
+   would open exactly that window however narrow.
+9. **The acceptance's "grep the duplicates per cluster" is four
+   machine pins plus a type-pin, each falsifiable by mutation.**
+   (a) journal: a source-scan pin over
+   `config_tests::workspace_rust_sources` (comments stripped)
+   asserting `LogEntry::new(` appears at EXACTLY the recorded
+   map — `journal.rs: 2`, `db_verify.rs: 1`, `sync/run.rs: 1`,
+   `sync/phase4.rs: 2` — with `journal_mirror.rs` excluded by
+   name (its `#[cfg(test)]` policy battery legitimately drives
+   every triple; its production code has no writer) and the
+   `*_tests.rs` house exemption; (b) sidecar: `const
+SIDECAR_SUFFIXES` and `fn append_suffix` each exactly once,
+   in `sidecar.rs`; (c) throttle: the decision
+   `duration_since(last) >= self.min_interval` and the
+   `last_emit:` field each exactly once, in `throttle.rs`;
+   (d) cancel: `slot.is_none()` and `*slot = None` each exactly
+   once, in `session_state.rs`; (e) the D-153/D-202 type-pins:
+   `struct ScanCancelSlot` in `scan.rs`, `struct SyncCancelSlot`
+   in `sync/state.rs`, and each progress constant in its D-202
+   home — merged types or moved constants redden them. Each pin
+   was verified by mutation (below).
+
+Solution: `src-tauri/src/journal.rs` (`info_user_ok`,
+`info_user_ok_project_row`, `error_run_aborted` — each routing
+through `app_support::journal_and_record`, each with its mirror
+posture documented: the info/user/ok shape is the unmirrored
+Activity row, the error shape always mirrors at ERROR, D-051's
+policy table); `src-tauri/src/sidecar.rs`; `src-tauri/src/
+throttle.rs`; `CancelLatch` + `CancelSlotCore` in
+`session_state.rs`; the fifteen info/user/ok sites (the
+five project rows among them) and the three abort sites migrated
+— 18 of the 22, the four recorded non-participants staying;
+`ScanCancelSlot`
+and `SyncCancelSlot` re-based on the core with their public
+surfaces unchanged; `ProgressTracker` and `SyncProgressReporter`
+re-based on `Throttle`; `lib.rs` gains the three module
+declarations with docs; the stale restated-constants comments in
+`retention.rs`/`recovery.rs` and the module docs that described
+the now-shared internals are re-truthed (rule 11).
+
+Tests: the new modules' inline batteries — `journal.rs` over a
+real temp database through `Db::run_with_mirror` (the written
+rows read back through `action_log::recent` and asserted column
+by column: the full-attribution row, the all-None row, the
+project row's entity==project identity, the abort row's
+Failure payload); `sidecar.rs` (the suffix literals against the
+SQLite spellings, the arithmetic); `throttle.rs` (the first
+admission, in-window suppression, the ≥ boundary, the re-arm
+from the last EMISSION — the scan/sync rate batteries stay at
+their consumers and keep proving the integration);
+`session_state.rs` (the core's laws: first-publish wins,
+identity clear, the `on_clear` runs iff the clear ran). The
+existing suites are the behavior-identity oracles — the journal
+rows are pinned by `project_archive_tests` (exactly one
+`project.archived` row, Info level), the phase suites' bracket
+pins, `db_tests`' mirror discipline, the scan and sync rate
+batteries — all green and unedited. The four grep pins above
+close the acceptance's "grep the duplicates" half; each was
+mutation-verified (a reintroduced duplicate spelling reddens
+its pin) and every later fix re-runs at least one mutation.
+
+**Verification** (all run live on this worktree, exit-code gated,
+CARGO_BUILD_JOBS=2): the new batteries green (journal 5, sidecar 3,
+throttle 5, session_state 5 tests); the existing suites green and
+unedited — the full workspace `cargo nextest run --no-fail-fast
+--test-threads=4` answers 2539 passed (the behavior-identity half:
+the journal rows stay pinned by `project_archive_tests`' exactly-one
+`project.archived` row, the phase suites' bracket pins, `db_tests`'
+mirror discipline, the scan and sync rate batteries, `ipc_tests`
+unmoving); doc-tests 102; `cargo clippy --workspace --all-targets
+-- -D warnings` clean; `cargo fmt --all -- --check` clean;
+`cargo deny check` clean (no new ignores); `pnpm run format:check`
+clean (prettier over DECISIONS.md); `export_bindings_are_up_to_date`
+green (no exported contract changed — the diff touches no command
+signature and no specta doc). The six-pin falsifiability (rule 4),
+each mutation applied, its pin reddened, then reverted
+byte-identical and re-run green:
+
+- M1 — journal: a hand-spelled info/user/ok skeleton re-planted in
+  `project_archive.rs` (the compiling drift: `LogEntry::new` + the
+  entity/project assignments + `journal_and_record` with the
+  action-log mapper) reddened `the_entry_skeleton_has_one_home_
+per_shape` (the map gained `project_archive.rs: 1`).
+- M2 — sidecar: `const SIDECAR_SUFFIXES` re-declared in
+  `retention.rs` reddened
+  `the_sidecar_vocabulary_is_spelled_once_in_production_sources`
+  (`["retention.rs", "sidecar.rs"]`).
+- M3 — throttle: a hand-rolled `last_emit: Option<Instant>` field
+  re-planted in scan's `ProgressTracker` reddened
+  `the_rate_rule_is_spelled_once_in_production_sources`
+  (`["scan.rs", "throttle.rs"]`).
+- M4 — cancel core: a hand-spelled `slot.is_none()` probe in
+  scan's `try_publish` reddened the cancel-machinery pin
+  (`["scan.rs", "session_state.rs"]`).
+- M5 — D-202 budgets: a second
+  `const SYNC_PROGRESS_MIN_INTERVAL` spelling planted in
+  `throttle.rs` (the hidden-third-budget drift) reddened
+  `the_budgets_stay_their_own_d202_constants`
+  (`["sync/progress.rs", "throttle.rs"]`).
+- M6 — D-153 types: a probe `struct CancelLease` declared in
+  scan.rs (the merged-lease drift) reddened the type half of the
+  cancel-machinery pin (`["scan.rs", "sync/state.rs"]`).
+
+The pins' self-match discipline (recorded): the needles whose home
+is another file are built through `config_tests::joined_needle`
+(parts concatenated at run time), because a pin's own
+`contains("…")` literal would otherwise count its own module as a
+second home — the literal never appears in the pin's source, while
+the production spelling still matches.
+
+Round-1 review (`opencode-go/deepseek-v4.1-flash`, 2026-12-14; report
+`.opencode/review/t-638-r1-report.md` — APPROVE-WITH-FIXES, 0×P0/P1/
+P2, 3×P3; the six focus points verified, the parallel-window
+constraint verified clean, the test audit passed):
+
+- **P3-1 taken** (the counts): the fresh inventory's own numbers
+  were wrong by one — the parent tree has **22** production
+  `LogEntry::new` sites in 17 files (15 info/user/ok: ten general +
+  the five project rows; 3 aborts; 4 non-participants), not 21/16;
+  18 sites migrated, not 21. This entry's problem statement,
+  readings 2–3, solution and the commit body are corrected to the
+  recounted numbers (the reviewer's grep re-run independently, the
+  round-1 report's evidence).
+- **P3-2 taken** (the own-home needles self-matched): the four
+  own-home needles (`slot.is_none()`, `*slot = None`,
+  `duration_since(last) >= self.min_interval`, `last_emit:`, the
+  sidecar const/fn pair, the two budget constants) now go through
+  `joined_needle` as well, and every pin asserts a per-file COUNT
+  map instead of a homes list — so a rename or a deletion reddens
+  (the map loses its entry) and a same-file duplicate reddens (the
+  count grows). Verified by mutation MuA: renaming the production
+  `if slot.is_none()` spelling to `!slot.is_some()` reddened the
+  cancel pin (`{}` vs `{"session_state.rs": 1}`) — the pre-fix pin
+  survived that mutation on its own literal.
+- **P3-3 taken** (the `on_clear` contract untested): a new
+  `session_state` pin, `the_on_clear_callback_runs_inside_the_
+clears_critical_section`, asserts the callback observes the
+  guard still HELD (a same-thread `try_lock` answers `WouldBlock`
+  from inside the closure). Verified by mutation MuB: moving the
+  `on_clear()` call after the guard drops reddened exactly the new
+  pin while the law battery stayed green.
+
+The reviewer's own notes: the journal writer suite does not
+exercise the mapper's refusal arm (covered by the existing
+db/store suites) and the abort row's mirror emission is covered by
+`journal_mirror`'s policy battery — both accepted as-is, no change
+required.
+
+Round-2 review (`opencode-go/hy4-flash`, 2026-12-14; report
+`.opencode/review/t-638-r2-report.md` — APPROVE-WITH-FIXES, 0×P0/P1/
+P2, 1×P3 doc-only; the six focus points verified, the three
+round-1 fixes verified honest, the test audit passed, the
+parallel-window constraint verified clean):
+
+- **P3 (r2-1) taken**: this entry's Verification paragraph still
+  carried the pre-round-1 numbers ("session_state 4 tests",
+  "2538 passed") — stale beside the round-1 fix's fifth
+  session-state test and the 2539-test re-run. Corrected to 5 and
+  2539 (rule 11). The fix is doc-only, so no pin can redden for it
+  — the D-537/D-631 precedent: a docs-only edit's falsifiability
+  rides the check chain and this record; the code tree is
+  untouched by the fix.
+- The reviewer's own notes, accepted as-is: the journal suite's
+  refusal-arm and mirror-emission residuals (covered by the
+  existing db/store and `journal_mirror` suites), and reading 9's
+  "four pins plus a type-pin" enumeration beside the "six machine
+  pins" shorthand (the six = the four cluster pins + the D-153
+  type half + the D-202 constants half of the same test).
+
+The review phase is complete after this round (the two-round rule).

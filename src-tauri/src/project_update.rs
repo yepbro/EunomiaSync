@@ -51,7 +51,7 @@
 use eunomia_core::project_validators::{
     validate_color, validate_description, validate_label, validate_name,
 };
-use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
+use eunomia_store::action_log::Action;
 use eunomia_store::projects::{ProjectState, ProjectUpdate};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use serde::Deserialize;
@@ -59,13 +59,11 @@ use specta::Type;
 use tauri::{AppHandle, Runtime};
 
 use crate::app_support::{
-    bounded_echo, journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync,
-    rejected_field,
+    bounded_echo, managed_db, projects_store_to_app_error, reject_during_sync, rejected_field,
 };
 use crate::errors::{AppError, ErrorCode};
 use crate::file_watch;
 use crate::logging;
-use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// One extra-file option of the `project_update` patch (§7.5 scheme A,
 /// D-01): the include flag and where the "read this file" line goes,
@@ -393,23 +391,18 @@ async fn project_update_impl<R: Runtime>(
             // LOG-001…004 ("changing … projects") inside the
             // operation's own transaction (D-051, D-119's recorded
             // member for the update family): ONE attributable entry —
-            // entity and project carry the row's id; no details (the
-            // `register_project`/`project_archived` shape: the row
-            // itself holds every field this command writes, the
-            // write-configuration half included — D-204 point 8).
-            let mut entry = LogEntry::new(
+            // the attributable project row (entity and project carry
+            // the row's id; no details — the `register_project`/
+            // `project_archived` shape: the row itself holds every
+            // field this command writes, the write-configuration
+            // half included — D-204 point 8; the shape's one writer
+            // is `journal::info_user_ok_project_row`, D-633).
+            crate::journal::info_user_ok_project_row(
+                transaction,
+                mirror,
                 Action::ProjectChanged,
-                Level::Info,
-                Visibility::User,
-                Outcome::Ok,
-            );
-            entry.entity = Some(Entity {
-                kind: EntityType::Project,
-                id: updated.id.as_str(),
-            });
-            entry.project_id = Some(updated.id.as_str());
-            journal_and_record(transaction, &entry, mirror)
-                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
+                updated.id.as_str(),
+            )?;
             Ok(watch_inputs_changed)
         })
         .await?;

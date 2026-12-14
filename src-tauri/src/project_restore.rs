@@ -37,17 +37,16 @@
 //!
 //! [`path_key`]: eunomia_store::projects::Project::path_key
 
-use eunomia_store::action_log::{Action, Entity, EntityType, Level, LogEntry, Outcome, Visibility};
+use eunomia_store::action_log::Action;
 use eunomia_store::projects::{self, ProjectState};
 use tauri::{AppHandle, Runtime};
 
 use crate::app_support::{
-    journal_and_record, managed_db, projects_store_to_app_error, reject_during_sync, rejected_field,
+    managed_db, projects_store_to_app_error, reject_during_sync, rejected_field,
 };
 use crate::errors::AppError;
 use crate::file_watch;
 use crate::logging;
-use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// Restores the archived project with this id (§6.4 / PRJ-013…018:
 /// `state` returns to `active`): the project comes back with its
@@ -177,27 +176,23 @@ async fn project_restore_impl<R: Runtime>(
             }
             // LOG-001…004 ("restoring … projects") inside the
             // operation's own transaction (D-051): ONE attributable
-            // entry — entity and project carry the restored row's id;
-            // no details (the `project.archived` shape: the row itself
-            // holds the path). The exclusion deletion is not journaled
-            // separately (D-205 point 7, D-194 point 4's mirror): this
-            // entry, unlike `exclusion_remove`'s, names its object,
-            // and the D-10 "Excluded paths" screen re-reads the table
+            // entry — the attributable project row (entity and
+            // project carry the restored row's id; no details — the
+            // `project.archived` shape: the row itself holds the
+            // path; the shape's one writer is
+            // `journal::info_user_ok_project_row`, D-633). The
+            // exclusion deletion is not journaled separately
+            // (D-205 point 7, D-194 point 4's mirror): this entry,
+            // unlike `exclusion_remove`'s, names its object, and the
+            // D-10 "Excluded paths" screen re-reads the table
             // through `exclusions_list` — the row's disappearance IS
             // the screen's data.
-            let mut entry = LogEntry::new(
+            crate::journal::info_user_ok_project_row(
+                transaction,
+                mirror,
                 Action::ProjectRestored,
-                Level::Info,
-                Visibility::User,
-                Outcome::Ok,
-            );
-            entry.entity = Some(Entity {
-                kind: EntityType::Project,
-                id: restored.id.as_str(),
-            });
-            entry.project_id = Some(restored.id.as_str());
-            journal_and_record(transaction, &entry, mirror)
-                .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
+                restored.id.as_str(),
+            )?;
             Ok(true)
         })
         .await?;

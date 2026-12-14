@@ -91,34 +91,32 @@ impl Event for SyncProgressEvent {
 /// reports phase 3's injected operation carries (D-202).
 ///
 /// Shared across the command's task and the write wrapper's
-/// blocking-pool closures (an [`Arc`]), so the last-emission instant
-/// lives behind a [`std::sync::Mutex`]; the guard covers exactly the
+/// blocking-pool closures (an [`Arc`]), so the throttle lives
+/// behind a [`std::sync::Mutex`]; the guard covers exactly the
 /// rate decision and the EMIT is the caller's, outside the lock. The
 /// clock is the injected [`SyncRunSeams::progress_clock`] (the D-197
 /// abort-clock pattern): production answers [`std::time::Instant::now`],
 /// the tests answer simulated instants — the ≤10/s bound is a
 /// property of simulated windows, never wall seconds (the D-140
-/// posture; no fixed sleeps anywhere near the rate tests).
+/// posture; no fixed sleeps anywhere near the rate tests). The
+/// coalescing rule itself is
+/// [`crate::throttle::Throttle::admit`]'s one spelling (D-633),
+/// constructed over this event's own pinned budget constant
+/// ([`SYNC_PROGRESS_MIN_INTERVAL`], D-202's ruling).
 pub(crate) struct SyncProgressReporter {
     clock: ProgressClock,
-    min_interval: std::time::Duration,
-    state: std::sync::Mutex<SyncProgressReporterState>,
-}
-
-/// The reporter's shared half: when the last emission fired (the
-/// first report has emitted nothing yet).
-struct SyncProgressReporterState {
-    last_emit: Option<std::time::Instant>,
+    state: std::sync::Mutex<crate::throttle::Throttle>,
 }
 
 impl SyncProgressReporter {
-    /// The reporter over the seam's clock (the `min_interval` is
-    /// SYS-003's literal, [`SYNC_PROGRESS_MIN_INTERVAL`]).
+    /// The reporter over the seam's clock (the budget is SYS-003's
+    /// literal, [`SYNC_PROGRESS_MIN_INTERVAL`]).
     pub(crate) fn new(clock: ProgressClock) -> Self {
         Self {
             clock,
-            min_interval: SYNC_PROGRESS_MIN_INTERVAL,
-            state: std::sync::Mutex::new(SyncProgressReporterState { last_emit: None }),
+            state: std::sync::Mutex::new(crate::throttle::Throttle::new(
+                SYNC_PROGRESS_MIN_INTERVAL,
+            )),
         }
     }
 
@@ -144,14 +142,9 @@ impl SyncProgressReporter {
         // the invariant is structural here, not incidental.
         let mut state = SessionState::lock_recovering(&self.state, "SyncProgressReporter");
         let now = (self.clock)();
-        let may_emit = match state.last_emit {
-            None => true,
-            Some(last) => now.duration_since(last) >= self.min_interval,
-        };
-        if !may_emit {
+        if !state.admit(now) {
             return None;
         }
-        state.last_emit = Some(now);
         Some(SyncProgressEvent { phase, done, total })
     }
 }

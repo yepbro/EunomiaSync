@@ -307,6 +307,27 @@ pub(crate) mod log_writer;
 // `logging.rs` by T-626.
 pub(crate) mod journal_mirror;
 
+// The journal's entry-shape writers (T-638, D-633): the closed set of
+// (level, visibility, outcome) triples the app layer writes, each
+// spelled once — the info/user/ok activity shape, the attributable
+// project row and the sync-run abort row — above the pairing seam
+// (`app_support::journal_and_record`, whose unity pin in
+// `ipc_tests.rs` holds its one spelling to that file).
+pub(crate) mod journal;
+
+// SQLite's sibling-file spellings (T-638, D-633): the sidecar suffix
+// table (`-journal`/`-wal`/`-shm`) and the append-after-the-whole-name
+// arithmetic, shared by the preserve (`recovery`) and the sweep
+// (`retention`) that previously each restated the other.
+pub(crate) mod sidecar;
+
+// The SYS-003 coalescing throttle (T-638, D-633): the emission rule
+// both progress events share — first report admits, a later one iff
+// ≥ the budget since the last admitted instant — parameterized by
+// the caller's pinned budget constant (D-202's two constants stay
+// in `scan.rs` and `sync/progress.rs`).
+pub(crate) mod throttle;
+
 // The single-instance handoff handler (SYS-006) is desktop-only, exactly
 // like the plugin whose callback calls it below.
 #[cfg(desktop)]

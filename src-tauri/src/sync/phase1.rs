@@ -524,33 +524,27 @@ where
                 // mirror records inside the closure; the executor
                 // flushes it with this transaction's own commit (the
                 // abort transaction commits by design — the
-                // fail-then-log shape, D-051).
-                let mut entry = eunomia_store::action_log::LogEntry::new(
-                    eunomia_store::action_log::Action::SyncRunAborted,
-                    eunomia_store::action_log::Level::Error,
-                    eunomia_store::action_log::Visibility::User,
-                    eunomia_store::action_log::Outcome::Error,
-                );
-                entry.entity = Some(eunomia_store::action_log::Entity {
-                    kind: eunomia_store::action_log::EntityType::SyncRun,
-                    id: abort_run_id.as_str(),
-                });
-                entry.sync_run_id = Some(abort_run_id.as_str());
-                // The degraded `.ok()` posture the wrapper's and
-                // phase 4's entries document: a literal outside the
+                // fail-then-log shape, D-051). The abort shape's one
+                // writer is `journal::error_run_aborted` (D-633);
+                // no project is involved (a space comparison is about
+                // the run), and the degraded `.ok()` posture the
+                // wrapper's and phase 4's entries document stays HERE,
+                // at the payload's construction: a literal outside the
                 // §10 registry shape (only tampering — the literal is
                 // compile-time and registry-pinned by the errors
                 // suite) keeps the entry at the cost of the details.
-                entry.details =
+                crate::journal::error_run_aborted(
+                    transaction,
+                    mirror,
+                    abort_run_id.as_str(),
+                    None,
                     eunomia_store::action_log::FailureCode::new(ErrorCode::DiskFull.as_str())
                         .ok()
                         .map(|code| eunomia_store::action_log::Details::Failure {
                             code,
                             path: None,
                             os_code: None,
-                        });
-                crate::app_support::journal_and_record(transaction, &entry, mirror).map_err(
-                    |error| storage_to_app_error(error, StorageFamily::ActivityLogReads),
+                        }),
                 )?;
                 Ok(())
             })

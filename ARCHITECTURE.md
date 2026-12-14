@@ -86,6 +86,7 @@ src-tauri/
   src/backups.rs           # backups_list: the Backups tab read (BKP-004, T-125); backup_save: the export (BKP-012, T-353) (working)
   src/commands.rs          # The thin IPC command layer: the §7.10 wrappers + command-local bodies and DTOs (T-593 split) (working)
   src/app_support.rs       # Command support layer: state accessors, E_VALIDATION builders + clamps, journal_and_record, projects mapper (T-593) (working)
+  src/journal.rs           # The journal's entry-shape writers: info_user_ok, the project row, the sync abort row (T-638) (working)
   src/fs_write.rs          # The §10 write-code table (T-593); the T-617 write aliases are gone, callers spell eunomia_fs::atomic directly (T-670) (working)
   src/config.rs            # config.toml load-or-create; broken file falls back to defaults (working)
   src/data_dirs.rs         # Data-directory layout + SEC-007 Unix modes (working)
@@ -104,12 +105,14 @@ src-tauri/
   src/project_target_path.rs # project_target_path command: T-407's light read — the target path alone, one row lookup, no text built (working)
   src/project_update.rs    # project_update command: PRJ-008/PRJ-012 patch + project.changed journal + mutation-seam watch refresh (working)
   src/recovery.rs          # Recovery-screen file mechanics       (working)
+  src/sidecar.rs           # SQLite sibling-file spellings shared by recovery and retention (T-638) (working)
   src/revisions.rs         # revisions_list / revision_get: History reads (working)
   src/retention.rs         # LOG-006 retention task: journal/runs prune daily + the T-253 protective-copy age rule (working)
   src/project_register.rs # The new-project rules both add flows share: §6.9/DB-042/D-29 derivations, register_project (T-593) (working)
   src/library_tree.rs     # The library tree read: library_get DTOs, the one-transaction read, the tree assembly (T-593) (working)
   src/instructions.rs     # The instruction lifecycle bodies + helpers; the thin commands stay in commands.rs (T-593) (working)
   src/scan.rs              # scan_start/scan_cancel/scan_commit commands, scan://progress (working)
+  src/throttle.rs          # The SYS-003 coalescing throttle both progress events share (T-638) (working)
   src/session_paths.rs     # SEC-003 session allowlist + UI path check (working)
   src/single_instance.rs   # Single-instance handoff: restore + focus (SYS-006) (working)
   src/updater.rs           # The updater's app half: update_check / update_install / update_cancel + the startup check (working)
@@ -1384,8 +1387,9 @@ lives in the same module since T-029: `cleanup(conn, limits, now)`
 enforces the §6.4 "Log and runs" row over the caller's transaction
 (see the Database section above for the full semantics and the
 startup wiring). The first producer is wired (T-030): `settings_set`
-writes its `settings.changed` entries through the shared
-`journal_and_record` pair inside the operation's transaction (T-391)
+writes its `settings.changed` entries through the journal writers'
+`info_user_ok` shape (T-638) over the shared `journal_and_record`
+pair inside the operation's transaction (T-391)
 and records them into its mirror buffer (a
 no-op flush for the info+user+ok shape, per
 the policy above); the fail-then-log half stays with the first

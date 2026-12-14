@@ -71,9 +71,7 @@ use eunomia_core::library_validators::{
     LibraryFieldError, validate_variant_name, validate_variant_text,
 };
 use eunomia_core::version_snapshot::{variant_snapshot, variant_snapshot_hash};
-use eunomia_store::action_log::{
-    Action, Details, Entity, EntityType, Level, LogEntry, Outcome, Visibility,
-};
+use eunomia_store::action_log::{Action, Details, Entity, EntityType};
 use eunomia_store::library::{
     ItemKind, NewVariant, Variant, VariantState, VariantUpdate, create_variant, delete_variant,
     get_item, get_variant, list_assignments_for_variant, list_variants, restore_variant,
@@ -84,12 +82,11 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use crate::app_support::{journal_and_record, managed_db, rejected_field};
+use crate::app_support::{managed_db, rejected_field};
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::instructions::history_max_revisions;
 use crate::store_errors::{
-    LibraryFamily, RevisionFamily, StorageFamily, field_refusal, library_to_app_error,
-    revision_to_app_error, storage_to_app_error,
+    LibraryFamily, RevisionFamily, field_refusal, library_to_app_error, revision_to_app_error,
 };
 
 // ---------------------------------------------------------------------------
@@ -371,7 +368,11 @@ fn record_version(
 /// (D-051) — the `variant.*` member at info/user/ok naming the
 /// variant's entity columns, with the optional typed payload — and
 /// records it into the transaction's mirror buffer (T-324/D-228:
-/// the executor flushes only after the commit).
+/// the executor flushes only after the commit). The entry's shape
+/// is the D-051 activity row, spelled once in
+/// [`crate::journal::info_user_ok`] (D-633); this helper stays as
+/// the domain shorthand that builds the variant's entity from the
+/// row at hand.
 fn journal_variant(
     transaction: &rusqlite::Transaction<'_>,
     mirror: &mut crate::logging::MirrorBuffer,
@@ -379,15 +380,18 @@ fn journal_variant(
     variant: &Variant,
     details: Option<Details>,
 ) -> Result<(), AppError> {
-    let mut entry = LogEntry::new(action, Level::Info, Visibility::User, Outcome::Ok);
-    entry.entity = Some(Entity {
-        kind: EntityType::Variant,
-        id: variant.id.as_str(),
-    });
-    entry.details = details;
-    journal_and_record(transaction, &entry, mirror)
-        .map_err(|error| storage_to_app_error(error, StorageFamily::ActivityLogReads))?;
-    Ok(())
+    crate::journal::info_user_ok(
+        transaction,
+        mirror,
+        action,
+        Some(Entity {
+            kind: EntityType::Variant,
+            id: variant.id.as_str(),
+        }),
+        None,
+        None,
+        details,
+    )
 }
 
 // ---------------------------------------------------------------------------
