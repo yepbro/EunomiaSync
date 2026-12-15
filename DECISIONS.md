@@ -103176,6 +103176,31 @@ assignment to throw after the originalT capture still runs the
 restored). The amended commit remains the single task commit; the
 review phase is complete after two rounds on two different models.
 
+**Addendum (2026-12-15, T-743/D-661 — the P3-4 boundary is
+narrowed, not closed wholesale).** The per-row node-count pin this
+record's P3-4 named a follow-up candidate has landed in
+`ActivityDialog.spec.ts` beside the lookup/Intl oracle (`pins the DOM
+node count of the 500-row install`), over the same
+`bigJournal(501)` world: it asserts 500 rendered rows, 28 DOM nodes
+(15 elements) per row and 14,003 nodes (7,501 elements) in the tbody
+subtree. The count is a pure tree shape — no clock, so no
+platform-split margin (D-609) and no load-band headroom (D-577); five
+consecutive mounts in one process returned the identical numbers.
+The P3-4 boundary is therefore NARROWED: the DOM-construction/Vue-
+patch share (~55–60% per this record) is no longer guarded only by
+the file's 20 s ceiling — a creep in the row tree (an extra
+element, text or comment per row) reddens the node pin independently
+of host load and row labels; the mapping layer (~0.5% per this
+record) still carries no deterministic oracle and remains under the
+20 s ceiling — as does any node-count-neutral drift in the same
+share (per-node element cost, repeated patch passes that leave the
+final tree identical); the boundary is not closed wholesale. A time band
+(F2) and a mixed form were rejected for the pin: warm mounts spread
+450–784 ms on one host inside a single five-run probe, before this
+file's measured ×3–4.5 load inflation (D-577); the full reading and
+the probe live in D-661. Mutation: an extra span per row → RED
+(per-row 29 nodes / 16 elements), restored → green.
+
 ### D-637 — CI 49378217874 service fix: the T-638 structural pins' home keys normalize to the pins' `/` spelling (Windows `Path::display` renders `\`), and the S1 e2e root-offer stub answers T-632's tagged-union wire shape — 2026-12-14
 
 Problem (CI run 49378217874, push `7d46ab7..d6d0bec`, ten task
@@ -106544,3 +106569,127 @@ reported to the orchestrator as follow-up material. P3-3 (the
 hypothetical concurrent `manage(Db)` race at the accessor's re-check)
 is recorded in Changes above; no code action. The review phase is
 complete (one round, flash profile).
+
+### D-661 — T-743: the 500-row Activity render-cost oracle gains a deterministic DOM node-count pin (F1); a wall-time band (F2/mixed) is rejected on measured within-run spread and D-609's platform-split margins — 2026-12-15
+
+**Problem (D-636 P3-4 follow-up).** The T-711 drift oracle
+(`ActivityDialog.spec.ts`, `the 500-row render-cost drift oracle`)
+counts only the catalog lookups and `Intl.DateTimeFormat`
+constructions. D-636 measured the dominant ~55–60% share of the
+500-row install as happy-dom DOM construction + Vue patch; P3-4 of
+D-636 recorded that a creep in that share (or in the mapping layer)
+is not counted and that the file's 20 s ceiling stays that class's
+only guard. The card asks for a reading first: (F1) a deterministic
+DOM node-count pin per row/install; (F2) a measuring time step with
+warmup and median; mixed (node count + one time band) if F1 does not
+cover the patch cost.
+
+**Readings (rule 1, before any production/test edit).** Probe on
+this HEAD (d886d13): mount `ActivityDialog` over the spec's own
+`bigJournal(501)` world, settle to 500 rows, walk `tbody`
+`childNodes` recursively (all node types):
+
+- F1 (taken): pure tree-shape count is deterministic and
+  platform-independent. Five consecutive mounts in one process each
+  produced the identical tbody subtree: 14,003 nodes = 7,501 elements
+  (tbody + 500 × 15) + 6,002 text nodes (500 × 12 per row — 10
+  interpolated texts plus the two empty anchors of the result
+  `<template v-if>` fragment — plus 2 `v-for` keyed-fragment anchors
+  at the tbody's edges) + 500 comment nodes (the `v-if` placeholder
+  for the absent `code` chip on each `bigJournal` row). Each of the
+  500 rows holds 28 nodes: 15 elements (`tr`, four `td`, the eight
+  parity-pair spans, the extra type-chip span and the path `code`),
+  12 text nodes and 1 comment node. The shape is a function of the
+  lockfile-pinned Vue/happy-dom compiler and runtime (empty text
+  anchors included): a dependency upgrade that changes it reddens
+  the pin by design and must be re-measured. The existing lookup/Intl
+  oracle absorbs the per-row evaluation side; the node count pins the
+  DOM-construction/Vue-patch side (both linear in the tree size).
+  Exact integer pins (per row and per install) carry no wall-clock
+  margin to split by platform (D-609).
+- F2 (rejected): the same five mounts measured 450–784 ms (first
+  773 ms, warm 450–784 ms — a ~1.74× spread inside one process on one
+  host), before the ×3–4.5 parallel-load inflation D-577 measured and
+  the platform-split margins D-609 requires. A band tight enough to
+  catch a per-row DOM regression (~15%) would flake; a loose enough
+  one would not catch it — the same conclusion D-636 reached for the
+  wall budget. D-577's addendum permits a deterministic measurement
+  step; the node count is that step.
+- Mixed (rejected): F1 covers the DOM-construction/patch class the
+  card names; the remaining time band would inherit F2's flake and
+  add no coverage the node pin lacks.
+
+**Chosen reading (F1).** Pin the exact DOM node count of the 500-row
+install in `ActivityDialog.spec.ts`, next to the T-711 oracle, over
+the same `bigJournal(501)` fixture: assert 500 rendered rows, each row
+28 nodes (15 elements), and the tbody subtree 14,003 nodes / 7,500
+descendant elements. The mapping layer (~0.5% of the install, D-636)
+remains outside the deterministic oracle: the P3-4 boundary is
+narrowed — DOM construction/Vue patch is pinned, mapping remains
+under the 20 s ceiling (not closed wholesale).
+
+**Implementation and verification.** The pin landed as the second
+test of the drift-oracle describe in `ActivityDialog.spec.ts`
+(`pins the DOM node count of the 500-row install`), over the same
+`bigJournal(501)` fixture and `mountWindow`/`settleUntil` helpers as
+the T-711 oracle; the D-636 section carries the boundary addendum.
+Checks (real exit codes): `pnpm run format:check` 0; `pnpm run
+lint` 0; `pnpm run typecheck` 0; `pnpm vitest run
+src/components/activity/ActivityDialog.spec.ts` 0 five consecutive
+file runs (44/44 each); `pnpm test` 0 (120 files / 3056 tests). The
+diff is the spec plus DECISIONS.md (this record and the D-636
+addendum); `ActivityDialog.vue` is untouched. Mutation (rule 4): an
+extra empty `span` per row in the component template → RED (the
+per-row filter reports all 500 rows at 29 nodes / 16 elements),
+restored → green (the design comment's probe: an added element is
+what the install pin exists to catch). No CI legs were run from this
+worktree (the task
+window does not push); the pin needs none — it reads a pure integer
+tree shape with no clock, filesystem or platform input. The first
+post-merge CI matrix run is the de-facto cross-leg proof; the card's
+completion comment should record that run.
+
+**Review (round 1, zai-coding-plan/glm-5.3#max: ACCEPT WITH FIXES —
+no P0/P1/P2, five P3; all applied).** The reviewer re-ran the chain
+(`format:check`/`lint`/`typecheck` 0, the spec twice at 44/44, the
+full `pnpm test` 120 files / 3056 tests), independently reproduced
+the pinned numbers in a fresh Node process from the template bytes
+(28/15 per row, 14,003/7,501 tbody), re-proved the mutation mechanism
+and passed the four-check test audit. Applied: P3-1 — the design
+comment's 450–784 ms spread is D-661's probe, not D-636's (D-636
+measured 321.5–347.7 ms warm installs and 340.2–478.7 ms in its
+A/B); the citation is corrected. P3-2 — the ceiling comment's
+install enumeration now names the truncation pin and the two
+drift-oracle installs (the ordinal "third and fourth" missed the new
+fifth install). P3-3 — the D-636 addendum's residual now also names
+node-count-neutral drift in the same share (per-node element cost,
+repeated patch passes that leave the final tree identical).
+P3-4 — informational: the card's cross-CI-leg determinism step is
+exempted with the pure-integer reasoning above; the first
+post-merge matrix run is the de-facto proof (recorded for the
+completion comment). P3-5 — the per-row pins now use a filtered
+equality, so a red prints the offending counts instead of a bare
+"false" (mutation re-run: extra span → RED with all 500 rows at 29
+nodes / 16 elements, restored → green). P3-1/P3-2/P3-3 are
+comment/doc-only; P3-5's assertion-shape change was re-mutated
+red→green. The amended commit remains the single task commit.
+
+**Review (round 2, opencode-go/hy4-flash#high: ACCEPT WITH FIXES —
+no P0/P1/P2, one documentation-only P3; applied).** The reviewer
+independently re-derived the four literals from the installed
+compiler/runtime, verified all five round-1 fixes, read the chain
+and passed the four-check test audit. Applied: P3 — the text-node
+provenance was misattributed: the counted text nodes are not
+"template whitespace"/"row texts" but Vue's own empty text anchors
+(`hostCreateText("")`) and `_toDisplayString` texts — 10 interpolated
+texts plus 2 anchors of the result `<template v-if>` fragment per
+row, plus the 2 `v-for` keyed-fragment anchors at the tbody's edges.
+The design comment and this record now say so, and note that the
+integers depend on the lockfile-pinned Vue/happy-dom compiler and
+runtime: a dependency upgrade that changes the anchor shape
+legitimately reddens the pin and must re-measure it. The fix is
+documentation-only — no assertion, bound or number changed, so the
+round-1 mutation evidence stands (the probe re-confirmed the 12 text
+nodes: 10 non-empty interpolations + 2 empty result-fragment
+anchors). The amended commit remains the single task commit; the
+review phase is complete after two rounds on two different models.

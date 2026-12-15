@@ -68,13 +68,14 @@ import { useLibraryStore } from '../../stores/library/store'
 // The file's timeout ceiling (the D-577 residual; the owner ruling
 // (a) 2026-12-13, superseding D-421's decline for this file): the
 // suite's 500-row render installs (each pager test's two — mount +
-// append — plus the truncation pin's single one and the T-711
-// drift-oracle install, D-636) inflate ×3–4.5 under parallel cargo
-// load — the D-577 load runs measured a 5.7 s worst — against vitest's
-// 5 s default. 20 s is 5.7 s × ~3.5 headroom: a ceiling for the
-// measured load band, not a license to be slow (T-711/D-636 took the
-// per-cell catalog-lookup fix and added the drift oracle the D-577
-// addendum required).
+// append — plus the truncation pin's single one and the T-711 and
+// T-743 drift-oracle installs, D-636/D-661) inflate ×3–4.5 under
+// parallel cargo load — the D-577 load runs measured a 5.7 s worst —
+// against vitest's 5 s default. 20 s is 5.7 s × ~3.5 headroom: a
+// ceiling for the measured load band, not a license to be slow
+// (T-711/D-636 took the per-cell catalog-lookup fix and added the
+// lookup/Intl drift oracle the D-577 addendum required; T-743/D-661
+// added the DOM node-count pin).
 // The placement is file-level: vi.setConfig has no describe scope in
 // vitest 4.1.12 (it does Object.assign onto the one shared worker
 // config from the call's registration-order position; the runner
@@ -82,8 +83,8 @@ import { useLibraryStore } from '../../stores/library/store'
 // registers — probed, plus read in the installed sources), and the
 // describe-scoped alternative — the suite-option describe(name,
 // { timeout }, fn) — would cover only its own describe, while this
-// file's third and fourth 500-row installs (the truncation pin and
-// the drift oracle) sit outside the pager describe. So the call sits
+// file's truncation pin and two drift-oracle installs sit outside the
+// pager describe. So the call sits
 // before every describe and honestly covers the whole file. A
 // ceiling, not an oracle (the App.spec.ts precedent): no assertion is
 // touched.
@@ -822,7 +823,21 @@ describe('ActivityDialog — the honest body states', () => {
   })
 })
 
-describe('ActivityDialog — the 500-row render-cost drift oracle (T-711, D-636)', () => {
+/** Counts every DOM node in `root`'s subtree, `root` included:
+ * elements, text nodes and comment placeholders alike. Linear in the
+ * subtree's node count (the pin keeps it bounded). */
+function countDomNodes(root: Node): { nodes: number; elements: number } {
+  let nodes = 1
+  let elements = root.nodeType === Node.ELEMENT_NODE ? 1 : 0
+  for (const child of Array.from(root.childNodes)) {
+    const counted = countDomNodes(child)
+    nodes += counted.nodes
+    elements += counted.elements
+  }
+  return { nodes, elements }
+}
+
+describe('ActivityDialog — the 500-row render-cost drift oracle (T-711, D-636; T-743, D-661)', () => {
   it('translates the catalog once per distinct label and builds the date formatter once for 500 rows', async () => {
     // The deterministic measuring step required by the D-577 addendum:
     // a wall-clock budget would either flake in the measured ×3–4.5
@@ -896,6 +911,45 @@ describe('ActivityDialog — the 500-row render-cost drift oracle (T-711, D-636)
       composer.t = originalT
       Intl.DateTimeFormat = OriginalDateTimeFormat
     }
+  })
+
+  it('pins the DOM node count of the 500-row install: 28 nodes (15 elements) per row, 14,003 nodes in tbody', async () => {
+    // The D-636 P3-4 follow-up (T-743, D-661 reading F1): the
+    // deterministic measuring step for the DOM-construction/Vue-patch
+    // class. A wall-time band is rejected — the D-661 probe's warm
+    // mounts spread 450–784 ms on one host before the ×3–4.5 load
+    // inflation (D-577) and D-609's platform-split margins. The tree
+    // shape is a pure integer (no clock, no platform split): on the
+    // bigJournal(501) fixture each row holds 15 elements (tr, four
+    // cells, the eight parity-pair spans — two per cell across the
+    // time, action, object and result cells — the extra type-chip span
+    // and the path `code`), 12 text nodes (10 interpolated texts plus
+    // the two empty anchors Vue's result `<template v-if>` fragment
+    // creates) and one comment placeholder for the absent `code` chip,
+    // i.e. 28 nodes; the tbody subtree is 1 tbody + 2 `v-for`
+    // keyed-fragment anchor text nodes + 500 × 28 = 14,003 nodes, of
+    // them 7,501 elements (tbody + 500 × 15). The integers are a
+    // function of the lockfile-pinned Vue and happy-dom
+    // compiler/runtime (the fragment anchors included), so a
+    // dependency upgrade that changes the shape legitimately reddens
+    // the pin and must re-measure it. The numbers are literals from
+    // the measured profile, not derived from the component's tables
+    // (an independent oracle). Mutation: one extra span per row
+    // reddens both the per-row and the install pins.
+    mockState().activity = bigJournal(501)
+    const { wrapper } = mountWindow()
+    await settleUntil(() => rowsRendered(wrapper) === 500)
+
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(500)
+    const perRow = rows.map((tr) => countDomNodes(tr.element))
+    // The filtered equality prints the offending rows' counts on a
+    // red (a bare `.every(...).toBe(true)` would say only "false").
+    expect(perRow.filter((count) => count.nodes !== 28 || count.elements !== 15)).toEqual([])
+
+    const tbody = countDomNodes(wrapper.get('tbody').element)
+    expect(tbody.nodes).toBe(14003)
+    expect(tbody.elements).toBe(7501)
   })
 })
 
