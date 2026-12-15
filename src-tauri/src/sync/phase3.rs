@@ -230,7 +230,7 @@ pub(crate) struct Phase3Outcome {
 /// tests fix the instant (and an empty `ready` list never captures
 /// one at all). `now` is the run's write instant (D-061): the ONE
 /// [`Timestamp`] every written project's `last_synced_at` derives
-/// from, in the DB-002 spelling.
+/// from, rendered through [`eunomia_store::values::format_db002`].
 ///
 /// # Errors
 ///
@@ -308,7 +308,7 @@ where
     // start of the write phase, formatted once, identical in every
     // file this run writes.
     let marker_line = clock().marker_line();
-    let last_synced_at = db002_stamp(now);
+    let last_synced_at = eunomia_store::values::format_db002(now);
 
     // Step D — the per-project loop. One project, one write, one
     // short transaction; a refusal is a row, never a stop. The write
@@ -534,15 +534,6 @@ fn failure_of(error: AtomicWriteError) -> WriteFailure {
     }
 }
 
-/// The DB-002 UTC millisecond stamp of the run's write instant — the
-/// exact `values::now_utc` spelling (`%Y-%m-%dT%H:%M:%S%.3fZ`,
-/// truncating), mirrored here because the store helper reads the real
-/// clock and this module's contract is the injected instant (D-061;
-/// the phase-2 `db002_stamp` twin, pinned the same way).
-fn db002_stamp(now: Timestamp) -> String {
-    now.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
-}
-
 /// The class-only refusal for a `ready` project whose run row holds
 /// no DB-020 fingerprint: phase 0's writer records one per project
 /// and the FK keeps the row alive, so a miss names a broken invariant
@@ -556,35 +547,18 @@ fn fingerprint_missing_refusal() -> AppError {
 
 #[cfg(test)]
 mod tests {
-    //! The pure half that stayed: the DB-002 stamp — the §10 code
-    //! table moved to `fs_write.rs` with its own battery (T-593/
-    //! D-565). The phase behavior (the marker pin, the per-project
-    //! loop, the verdict rows, the stamps) lives in
-    //! `sync_phase3_tests.rs`,
-    //! which owns its mock app harness. The whole-file tail's own
+    //! The pure half that stayed: the invariant refusals and the
+    //! class literals — the §10 code table moved to `fs_write.rs`
+    //! with its own battery (T-593/D-565). The phase behavior (the
+    //! marker pin, the per-project loop, the verdict rows, the
+    //! stamps) lives in `sync_phase3_tests.rs`, which owns its mock
+    //! app harness. The whole-file tail's own
     //! mirror pin retired with the mirror (D-550, the D-145
     //! precedent): `final_bytes` calls `content_from_managed` — the
     //! seam `build_content` delegates its tail to — and the seam is
     //! pinned where it lives, against the ALG-030 literals.
 
     use super::*;
-
-    /// The DB-002 stamp: the exact 24-character UTC millisecond
-    /// spelling, truncated (not rounded) — the `values::now_utc`
-    /// contract mirrored (the phase-2 pin, spelled for this module's
-    /// own twin).
-    #[test]
-    fn the_db002_stamp_is_the_values_spelling() {
-        let now: Timestamp = "2026-11-21T10:30:00.123Z"
-            .parse()
-            .expect("the fixed instant must parse");
-        assert_eq!(db002_stamp(now), "2026-11-21T10:30:00.123Z");
-        // Truncation, not rounding: a fourth fractional digit drops.
-        let extra: Timestamp = "2026-11-21T10:30:00.1239Z"
-            .parse()
-            .expect("the four-digit instant must parse");
-        assert_eq!(db002_stamp(extra), "2026-11-21T10:30:00.123Z");
-    }
 
     /// The invariant refusals are class-only (SEC-008's shape check):
     /// the label and a fixed sentence, no bytes of any path.

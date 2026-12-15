@@ -52,21 +52,24 @@ pub fn new_id() -> String {
     Uuid::now_v7().to_string()
 }
 
-/// Formats an instant in the DB-002 TEXT shape (spec DB-002) —
+/// Formats an instant in the DB-002 UTC TEXT shape (spec DB-002) —
 /// `YYYY-MM-DDTHH:MM:SS.sssZ`, always exactly three fractional digits
 /// and the `Z` suffix, for example `2026-11-17T13:03:22.123Z`.
 ///
-/// This is the one formatter of the storage shape ([`DB002_FORMAT`],
-/// D-616): [`now_utc`] stamps cells with it, and any caller holding a
-/// `jiff` `Timestamp` that must become (or compare against) stored
-/// TEXT renders through it — the `action_log` age cutoff does exactly
-/// that, so both sides of every text comparison over a timestamp
-/// column share one spelling by construction.
+/// This is the public formatter of the storage shape (D-616):
+/// [`now_utc`] stamps cells with it, and any caller holding a `jiff`
+/// `Timestamp` that must become (or compare against) stored TEXT
+/// renders through it — the shell's sync phases stamp their injected
+/// run instants through it and the `action_log` age cutoff does the
+/// same, so every side of every text comparison over a timestamp
+/// column shares one spelling by construction.
 ///
-/// Sub-millisecond precision is truncated (not rounded): the `%.3f`
-/// directive of [`Timestamp::strftime`] is documented to truncate
-/// toward zero (DECISIONS.md D-035) — pinned by a direct unit test.
-pub(crate) fn format_db002(timestamp: Timestamp) -> String {
+/// The rendering is UTC (the `Z` suffix). Sub-millisecond precision is
+/// truncated toward zero, not rounded — the `%.3f` directive of
+/// [`Timestamp::strftime`]'s documented behavior (DECISIONS.md D-035),
+/// pinned by a direct unit test: `2026-11-19T00:00:00.123999999Z`
+/// renders `2026-11-19T00:00:00.123Z`.
+pub fn format_db002(timestamp: Timestamp) -> String {
     timestamp.strftime(DB002_FORMAT).to_string()
 }
 

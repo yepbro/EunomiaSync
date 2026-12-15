@@ -248,9 +248,10 @@ pub(crate) struct DirtyReport {
 /// its §5.5 layout paths under (the phase-2 shape; production passes
 /// the managed `DataRoot`'s path). `now` is the run's finish instant
 /// (D-061): the ONE [`Timestamp`] the row's `finished_at` and every
-/// `unchanged` project's `last_synced_at` derive from, in the DB-002
-/// spelling. `dirty` is the after-commit seam, argument-less since
-/// T-611/D-597 (the audit's proposal 10): the caller's closure owns
+/// `unchanged` project's `last_synced_at` derive from, rendered
+/// through [`eunomia_store::values::format_db002`]. `dirty` is the
+/// after-commit seam, argument-less since T-611/D-597 (the audit's
+/// proposal 10): the caller's closure owns
 /// whatever it needs — production's (in `sync::run`, the caller
 /// layer the app stays in) owns its cloned handle over
 /// [`crate::sync::run::production_dirty`]; tests inject a counting
@@ -286,7 +287,7 @@ where
     D: FnOnce() -> F,
     F: Future<Output = Result<(), AppError>> + Send,
 {
-    let finished_at = db002_stamp(now);
+    let finished_at = eunomia_store::values::format_db002(now);
 
     // §10's fourth field, harvested before the transaction (the
     // executor closure is `'static`): the OS code behind every
@@ -636,15 +637,6 @@ fn run_entry_shape(status: eunomia_store::sync_runs::SyncRunStatus) -> (Level, O
     }
 }
 
-/// The DB-002 UTC millisecond stamp of the run's finish instant —
-/// the exact `values::now_utc` spelling (`%Y-%m-%dT%H:%M:%S%.3fZ`,
-/// truncating), mirrored here because the store helper reads the
-/// real clock and this module's contract is the injected instant
-/// (D-061; the phase-2/3 `db002_stamp` twins, pinned the same way).
-fn db002_stamp(now: Timestamp) -> String {
-    now.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
-}
-
 /// The liveness probe of every swallowed store error (the round-1
 /// P2-1 containment): SQLite's FATAL error classes perform an
 /// implicit ROLLBACK and return the connection to autocommit, so a
@@ -721,9 +713,9 @@ fn fingerprint_missing_refusal() -> AppError {
 
 #[cfg(test)]
 mod tests {
-    //! The pure halves — the journal shape tables, the DB-002 stamp,
-    //! and the class-only refusals. The phase behavior (the stamps,
-    //! the retention, the verdict, the journal rows, the dirty seam)
+    //! The pure halves — the journal shape tables and the class-only
+    //! refusals. The phase behavior (the stamps, the retention, the
+    //! verdict, the journal rows, the dirty seam)
     //! lives in `sync_phase4_tests.rs`, which owns its mock-app
     //! harness.
 
@@ -884,22 +876,6 @@ mod tests {
             project_entry_details(&row(SyncRunProjectStatus::Written, None, None), None),
             None
         );
-    }
-
-    /// The DB-002 stamp: the exact 24-character UTC millisecond
-    /// spelling, truncated (not rounded) — the `values::now_utc`
-    /// contract mirrored (the phase-2/3 pins, spelled for this
-    /// module's own twin).
-    #[test]
-    fn the_db002_stamp_is_the_values_spelling() {
-        let now: Timestamp = "2026-11-21T11:45:00.456Z"
-            .parse()
-            .expect("the fixed instant must parse");
-        assert_eq!(db002_stamp(now), "2026-11-21T11:45:00.456Z");
-        let extra: Timestamp = "2026-11-21T11:45:00.4569Z"
-            .parse()
-            .expect("the four-digit instant must parse");
-        assert_eq!(db002_stamp(extra), "2026-11-21T11:45:00.456Z");
     }
 
     /// The invariant refusals are class-only (SEC-008's shape

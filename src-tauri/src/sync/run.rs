@@ -455,7 +455,7 @@ pub(crate) async fn sync_run_with<R: Runtime>(
             &run_id,
             None,
             &stop_details,
-            crate::sync::phase2::db002_stamp((seams.abort_clock)()),
+            eunomia_store::values::format_db002((seams.abort_clock)()),
             UserStop::ConfirmationGate,
         )
         .await?;
@@ -481,7 +481,7 @@ pub(crate) async fn sync_run_with<R: Runtime>(
             &run_id,
             None,
             &stop_details,
-            crate::sync::phase2::db002_stamp((seams.abort_clock)()),
+            eunomia_store::values::format_db002((seams.abort_clock)()),
             UserStop::CancelPoint,
         )
         .await?;

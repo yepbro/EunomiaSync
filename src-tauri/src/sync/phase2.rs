@@ -293,13 +293,15 @@ struct NewRecordInput {
 /// passes [`backup_target_file`] itself; the tests inject the spec
 /// 15.1 failure points. `now` is the run's backup instant (D-061):
 /// one [`Timestamp`] resolves into the `BackupTime` of every copy
-/// name and the DB-002 `created_at` of every record.
+/// name and the DB-002 `created_at` of every record, rendered through
+/// [`eunomia_store::values::format_db002`].
 ///
 /// `abort_clock` answers the ABORT's instant. It is consulted at most
 /// once, on the abort path only — after the sweep, right before the
 /// verdict transaction, the moment the row goes terminal (the phase-1
 /// abort's and the command's `stop_run`'s posture) — and its answer,
-/// in the same DB-002 spelling, is the aborted run's `finished_at`.
+/// rendered through the same [`eunomia_store::values::format_db002`],
+/// is the aborted run's `finished_at`.
 /// It is deliberately a SECOND instant of the run, not one derived
 /// from `now`: the copy pass and the sweep are the run's time too, so
 /// a `finished_at` equal to the backup instant strikes them out of
@@ -355,7 +357,7 @@ where
     // the records' `created_at` both derive from it. The stamp's civil
     // fields come from the core conversion (`BackupTime::from_timestamp`,
     // D-542) — the shell no longer decomposes the instant itself.
-    let created_at = db002_stamp(now);
+    let created_at = eunomia_store::values::format_db002(now);
     let backup_time = BackupTime::from_timestamp(now);
 
     // Step B — ONE read transaction: the dedup digests. The
@@ -555,7 +557,7 @@ where
             // `now`: the copy pass and the sweep are the run's time
             // too, so a sweep riding §9.5's ladder (up to 1.3 s per
             // copy) is inside the stamp by the same rule.
-            let finished_at = db002_stamp(abort_clock());
+            let finished_at = eunomia_store::values::format_db002(abort_clock());
             // The cancel entry's §10 facts (T-124/D-223, reading 3),
             // cloned out before the `'static` closure: the failing
             // project, the failed copy's source path, and the OS code
@@ -922,19 +924,6 @@ fn size_bytes(size: u64) -> i64 {
     i64::try_from(size).expect("a filesystem length cannot exceed i64::MAX")
 }
 
-/// The DB-002 UTC millisecond stamp of a run instant — the exact
-/// `values::now_utc` spelling (`%Y-%m-%dT%H:%M:%S%.3fZ`, truncating),
-/// mirrored here because the store helper reads the real clock and
-/// this module's contract is the injected instant (D-061). Pinned by
-/// the phase tests against a fixed timestamp. `pub(crate)` since
-/// D-197: the command's `stop_run` stamps the seam's instant through
-/// it, so the command reuses this spelling instead of growing a
-/// fourth private copy (phases 3 and 4 keep their own — not the
-/// family's shared one, only the command's reuse).
-pub(crate) fn db002_stamp(now: Timestamp) -> String {
-    now.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
-}
-
 /// The typed `E_BACKUP_FAILED` envelope with BKP-005's field list,
 /// split across the two surfaces the frozen error UI renders: the
 /// user-visible half is `params` (`project`, `path` — UI-011's
@@ -998,12 +987,11 @@ fn error_kind(error: &BackupError) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    //! The pure halves: the run-instant stamps (pinned against
-    //! literal oracles — the DB-002 spelling and the BKP-001 civil
-    //! fields), the error-kind table, and the size conversion. The
-    //! phase behavior (eligibility, records, the abort verdict, the
-    //! envelope fields) lives in `sync_phase2_tests.rs`, which owns
-    //! its mock app harness.
+    //! The pure halves: the BKP-001 civil fields (pinned against
+    //! literal oracles), the error-kind table, and the size
+    //! conversion. The phase behavior (eligibility, records, the
+    //! abort verdict, the envelope fields) lives in
+    //! `sync_phase2_tests.rs`, which owns its mock app harness.
 
     use super::*;
     use eunomia_core::creation_marker::MarkerTime;
@@ -1013,19 +1001,6 @@ mod tests {
         "2026-11-21T10:30:00.123Z"
             .parse()
             .expect("the fixed instant must parse")
-    }
-
-    /// The DB-002 stamp: the exact 24-character UTC millisecond
-    /// spelling, truncated (not rounded) — the `values::now_utc`
-    /// contract mirrored.
-    #[test]
-    fn the_db002_stamp_is_the_values_spelling() {
-        assert_eq!(db002_stamp(fixed_now()), "2026-11-21T10:30:00.123Z");
-        // Truncation, not rounding: a fourth fractional digit drops.
-        let extra = "2026-11-21T10:30:00.1239Z"
-            .parse::<Timestamp>()
-            .expect("the four-digit instant must parse");
-        assert_eq!(db002_stamp(extra), "2026-11-21T10:30:00.123Z");
     }
 
     /// The BKP-001 stamp: the UTC civil fields the core builders

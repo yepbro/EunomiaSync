@@ -105419,3 +105419,134 @@ test audit. No findings; the round-2 addendum is this DECISIONS.md-only
 doc fix (no test pin to mutate; `pnpm run format:check` green). The
 review phase is complete (two rounds on two different models, no
 third).
+
+### D-651 — T-728: the three shell DB-002 formatter twins retire behind the store's public `values::format_db002` — readings fixed before the code — 2026-12-14
+
+**Problem.** Follow-up T-625's round-1 P3-5 (D-616): the
+"one spelling" of the DB-002 timestamp literal stopped at the store
+boundary. Re-located at base `4d18830` (anchors drifted from the
+card's `fa53830`):
+
+- the shell carried three production twins spelling
+  `"%Y-%m-%dT%H:%M:%S%.3fZ"` themselves: `phase2.rs:934`
+  (`pub(crate) fn db002_stamp`, call sites `phase2.rs:358`, `:558`
+  and `run.rs:458`, `:484`), `phase3.rs:542` (call site `:311`) and
+  `phase4.rs:644` (call site `:289`), each with its own literal pin
+  `the_db002_stamp_is_the_values_spelling` (`phase2.rs:1022`,
+  `phase3.rs:577`, `phase4.rs:894`);
+- the store already owned the single formatter `values::format_db002`
+  (`crates/eunomia-store/src/values.rs:69`, `pub(crate)`), pinned by
+  `format_db002_renders_a_fixed_instant_exactly` and
+  `format_db002_truncates_sub_millisecond_digits` (`:176-194`).
+
+**Readings (recorded before code — rule 1):**
+
+1. **Public surface (owner's reading A — D-616 P3-5).** Promote
+   `eunomia_store::values::format_db002(Timestamp) -> String` to
+   `pub`; the shell calls it directly. Reading B ("move the formatter
+   to core") is rejected by the owner. The doc comment is rewritten
+   from the crate-private contract to the public DB-002 contract: the
+   `YYYY-MM-DDTHH:MM:SS.sssZ` UTC shape, always three fractional
+   digits and the `Z` suffix, sub-millisecond digits truncated (not
+   rounded). Nothing else in `values.rs` changes.
+2. **The three shell pins.** Delete
+   `the_db002_stamp_is_the_values_spelling` together with the twins
+   (option (i)). The shape and truncation oracle already lives in the
+   store against independent literals (`values.rs:176-194`); the
+   shell's literal-oracle phase tests keep pinning the stored bytes
+   through the public API. No "shell calls the store" pin is added —
+   that would mirror the implementation, not an independent oracle
+   (rule 4).
+3. **Phase doc lines.** The phase doc comments naming the
+   `values::now_utc` spelling disappear with the helpers; the
+   phase-instant doc lines (call-site parameter descriptions) now
+   reference the public `eunomia_store::values::format_db002` so the
+   stored-shape claim stays truthful (rule 11).
+
+**Solution (behavior byte-identical by construction).**
+
+- `crates/eunomia-store/src/values.rs`: `pub fn format_db002` with
+  the rewritten public doc contract; the body and the format constant
+  are unchanged.
+- `src-tauri/src/sync/phase2.rs`, `phase3.rs`, `phase4.rs`,
+  `run.rs`: delete the three `db002_stamp` helpers, replace the six
+  call sites with `eunomia_store::values::format_db002`, and update
+  the phase doc lines to link the public function. Delete the three
+  formatter pins.
+- Out of scope (unchanged): the test-only literal copies
+  (`retention.rs:599`, `sync_pipeline_tests.rs:2544`,
+  `crates/eunomia-store/tests/action_log_cleanup.rs:114`), the
+  formatting behavior, and specta bindings (`format_db002` is not a
+  wire type).
+
+**Verification.** Grep oracles: `grep -rn 'db002_stamp' src-tauri/src`
+→ 0 hits; `grep -n -F '%.3fZ' src-tauri/src/sync/*.rs
+src-tauri/src/sync/run.rs` → 0 hits; `grep -rn -F '%.3fZ'
+src-tauri/src` → only the two untouched test-oracle copies
+(`retention.rs:599`, `sync_pipeline_tests.rs:2544`). The store test copy
+(`crates/eunomia-store/tests/action_log_cleanup.rs:114`) is untouched.
+
+Byte-identical form: the existing shell literal expectations
+(`sync_phase2_tests.rs` `CREATED_AT`/`FAILED_AT`/`ABORTED_AT`,
+`sync_phase3_tests.rs` `LAST_SYNCED_AT`,
+`sync_phase4_tests.rs` `FIRST_FINISH_AT`/`SECOND_FINISH_AT` and the
+pipeline literal oracles) are green without any edit to the
+expectations; the store's `format_db002_truncates_sub_millisecond_digits`
+pin keeps the truncation case the deleted shell pins also carried.
+
+Mutation (rule 4; `DB002_FORMAT` `%.3f` → `%.6f`, restored byte-identical
+via `cmp`): store pins
+`values::tests::format_db002_renders_a_fixed_instant_exactly` and
+`values::tests::format_db002_truncates_sub_millisecond_digits` red
+(`"2026-11-19T00:00:00.123000Z"` vs `"2026-11-19T00:00:00.123Z"` /
+`"…123999Z"` vs `"…123Z"`); shell phase suite red 25/70, including
+`sync_phase2_tests::ready_projects_with_files_get_verified_copies_and_ok_records`,
+`sync_phase3_tests::ready_projects_are_written_with_the_run_s_one_marker_and_stamped`
+and
+`sync_phase4_tests::the_success_run_stamps_finishes_journals_and_recalculates`
+(`"2026-11-21T11:45:00.456000Z"` vs `"2026-11-21T11:45:00.456Z"`).
+After restoring: store values 9/9 green, shell phase suite 70/70
+green.
+
+Check chain (real exit codes): `cargo fmt --all --check` 0; `cargo
+clippy --workspace --all-targets -- -D warnings` 0; `cargo nextest run
+--no-fail-fast --test-threads=4` 2598/2598 (0 skipped); `cargo test
+--doc --workspace` 0; `cargo deny check` 0; `pnpm run format:check` 0.
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, ACCEPT WITH FIXES —
+0×P0, 0×P1, 0×P2, 2×P3; report
+`/tmp/opencode/t-728/review-r1-report.md`).** The reviewer reproduced
+the chain (nextest 2598/2598, 0 skipped), the acceptance oracles, the
+scope/frozen-zone/DECISIONS append-only checks, the mutation
+arithmetic (70 shell phase tests, 9 store value tests) and passed the
+four-check test audit (deletions are exactly reading 2(i); no evasion;
+the shell literal expectations stay untouched). Applied:
+
+- P3-1 (rule 11): the rewritten public doc in `values.rs` quoted a
+  truncation example instant (`2026-11-17T13:03:22.123999999Z`) after
+  "pinned by a direct unit test:" while the pin asserts the fixture
+  `2026-11-19T00:00:00.123999999Z` → `2026-11-19T00:00:00.123Z`; the
+  quote now matches the pin's actual pair.
+- P3-2 (cosmetic): mid-phrase line breaks left by the in-place doc
+  edits in phase2/phase3 test-module docs and phase4's parameter doc
+  were rewrapped.
+- Both fixes are doc-only (no behavior delta; no test pin to mutate —
+  rule 4 mutation applies to behavior pins; the doc text is the
+  oracle). Full check chain re-run after the final amend below.
+
+**Round-2 review (`opencode-go/hy4-flash`, APPROVE — 0×P0, 0×P1,
+0×P2, 0×P3; report `/tmp/opencode/t-728/review-r2-report.md`).** The
+reviewer verified the amended commit (exactly one commit, clean tree,
+six expected files only, frozen zones and test-oracle copies with zero
+diff, DECISIONS.md append-only, D-651 unique after D-650), confirmed
+the round-1 P3-1/P3-2 doc fixes landed, reproduced the acceptance
+greps and the six store call sites, checked `cargo check --workspace
+--all-targets` exit 0, and passed the four-check test audit (deletions
+are reading 2(i), oracle coverage retained, no evasion). Its one
+candidate — a pre-existing `db002_stamp` mention in the test-only
+`crates/eunomia-store/tests/schema_v2.rs:66` (a D-132 mirror-posture
+analogy, untouched by this commit) — was checked against `git blame`
+and dismissed as out of scope. No findings; this round-2 record is the
+only addendum (DECISIONS.md-only, no test pin to mutate; the full
+check chain was re-run green after the final amend). The review phase
+is complete (two rounds on two different models, no third).
