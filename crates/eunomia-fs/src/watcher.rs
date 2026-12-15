@@ -164,7 +164,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc::Sender};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc::Sender};
 use std::time::Duration;
 
 use notify_debouncer_full::notify::RecommendedWatcher;
@@ -640,11 +640,30 @@ fn arm_refusal(error: &notify_debouncer_full::notify::Error) -> WatchRefused {
 /// watched directories and, per directory, the exact file names the
 /// events are filtered to. Behind a [`Mutex`] because the debouncer's
 /// closure reads it from its own thread while `set_files` mutates it;
-/// both critical sections are short and never block on I/O.
+/// every critical section is short and never blocks on I/O, and every
+/// production lock goes through [`lock_watch_map`] (D-664).
 type WatchedDirs = Arc<Mutex<HashMap<PathBuf, BTreeSet<OsString>>>>;
 
-/// The one lock message of this module's two short critical sections.
-const LOCK_BROKEN: &str = "the watch map is locked only inside short synchronous sections";
+/// Locks the live watch map, recovering from poison (T-739, D-664).
+///
+/// This crate has no logging facility, and the owner's dependency
+/// constraint forbids adding one, so unlike the shell's recover +
+/// clear + log policy this helper is recover + clear only: a poisoned
+/// lock means an earlier holder panicked inside one of the short
+/// synchronous sections over the plain watch map, the stored map is
+/// recovered with [`PoisonError::into_inner`], and `clear_poison`
+/// stops later locks from re-seeing a failure that was handled.
+///
+/// [`PoisonError::into_inner`]: std::sync::PoisonError::into_inner
+fn lock_watch_map(dirs: &WatchedDirs) -> MutexGuard<'_, HashMap<PathBuf, BTreeSet<OsString>>> {
+    match dirs.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            dirs.clear_poison();
+            poisoned.into_inner()
+        }
+    }
+}
 
 /// A debounced watcher over a caller-defined set of target files
 /// (spec 5.7, SYS-007): constructed once with the debounce window and
@@ -840,7 +859,7 @@ impl<B: WatchBackend> TargetWatcher<B> {
         // while they run), then commit the converged result in one
         // short critical section.
         let current: BTreeMap<PathBuf, BTreeSet<OsString>> = {
-            let dirs = self.dirs.lock().expect(LOCK_BROKEN);
+            let dirs = lock_watch_map(&self.dirs);
             dirs.iter()
                 .map(|(dir, names)| (dir.clone(), names.clone()))
                 .collect()
@@ -899,11 +918,11 @@ impl<B: WatchBackend> TargetWatcher<B> {
             }
         }
         {
-            let mut dirs = self.dirs.lock().expect(LOCK_BROKEN);
+            let mut dirs = lock_watch_map(&self.dirs);
             *dirs = converged;
         }
         self.files = {
-            let dirs = self.dirs.lock().expect(LOCK_BROKEN);
+            let dirs = lock_watch_map(&self.dirs);
             files
                 .iter()
                 .filter(|file| is_live_watched_name(&dirs, &self.live, file))
@@ -1130,7 +1149,7 @@ fn dispatch_with_probe(
                 // phase is never blocked behind a filesystem
                 // operation, and the probe's stat runs only after
                 // it (phase 2 below).
-                let dirs = dirs.lock().expect(LOCK_BROKEN);
+                let dirs = lock_watch_map(dirs);
                 // SYS-010's overflow rides this batch as the rescan
                 // flag; ordinary deliveries go out as usual, and one
                 // Backend for the whole batch follows them.
@@ -1397,6 +1416,9 @@ mod tests {
     //! resolving each directory independently), both probe arms'
     //! send sites dead-consumer-safe, and the shared gone-stat
     //! classification pinned over real temp paths on every platform.
+    //! The watch-map lock policy is pinned by poisoning the lock from
+    //! a panicking holder: the next lock recovers the pre-panic map
+    //! without a second panic and clears the poison (T-739, D-664).
 
     use super::*;
     use std::ffi::OsString;
@@ -1406,6 +1428,39 @@ mod tests {
     use notify_debouncer_full::DebouncedEvent;
     use notify_debouncer_full::notify::event::{Event, EventKind, Flag};
     use notify_debouncer_full::notify::{Error as NotifyError, ErrorKind as NotifyErrorKind};
+
+    #[test]
+    fn a_poisoned_watch_map_lock_recovers_with_the_pre_panic_map_and_clears_the_poison() {
+        let expected: HashMap<PathBuf, BTreeSet<OsString>> = HashMap::from([(
+            PathBuf::from("/repo"),
+            BTreeSet::from([OsString::from("AGENTS.md")]),
+        )]);
+        let dirs: WatchedDirs = Arc::new(Mutex::new(expected.clone()));
+        let poisoner = {
+            let dirs = Arc::clone(&dirs);
+            std::thread::spawn(move || {
+                let _guard = lock_watch_map(&dirs);
+                panic!("the poison probe panics while holding the watch-map lock");
+            })
+        };
+        assert!(
+            poisoner.join().is_err(),
+            "the holder thread must actually have panicked"
+        );
+
+        let guard = lock_watch_map(&dirs);
+        assert_eq!(
+            *guard, expected,
+            "the recovered guard carries the pre-panic map"
+        );
+        drop(guard);
+
+        assert_eq!(
+            *dirs.lock().expect("the poison must be cleared"),
+            expected,
+            "a plain lock succeeds after the recovery cleared the poison"
+        );
+    }
 
     #[test]
     fn notify_error_kinds_map_onto_the_refusal_evidence_classes() {

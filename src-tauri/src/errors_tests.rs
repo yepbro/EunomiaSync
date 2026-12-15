@@ -578,38 +578,43 @@ fn the_std_mutex_poison_policy_has_one_home() {
     // The structural unity pin (T-633, D-628 reading B2): with the
     // two-and-a-dozen spellings folded into
     // `SessionState::lock_recovering`, production code holds NO
-    // `.lock().expect(…)` and NO `must not be poisoned` message —
-    // the expect-lock family the audit counted (28 sites at this
-    // base) is gone, and a reintroduced spelling reddens here.
-    // `clear_poison` exists exactly once (`session_state.rs`, the
-    // policy's home) and the pre-T-633 ad-hoc recover spelling
-    // (`unwrap_or_else(|poisoned| …)`) is zero: one policy, one
-    // form, recover + clear + log.
+    // `.lock().expect(…)`, NO `.lock().unwrap(` and NO `must not be
+    // poisoned` message — the expect-lock family the audit counted
+    // (28 sites at this base) is gone, and a reintroduced spelling
+    // reddens here. The pre-T-633 ad-hoc recover spelling
+    // (`unwrap_or_else(|poisoned| …)`) is zero.
+    //
+    // The scan covers the whole workspace's production text:
+    // `production_sources` walks `workspace_rust_sources` (`src-tauri/src`,
+    // `../crates`, `../benches`, `build.rs`), drops `*_tests.rs` files and
+    // any path with a `tests/` component, and reads the rest through
+    // `strip_comments` + `strip_cfg_test_items` — so `crates/*` production
+    // code is covered, test-only locks (e.g. `file_watch/pass.rs`'s
+    // `RefusingBackend` inside `#[cfg(test)]`, per D-628 B2's test-code
+    // posture) are cut, and prose about a needle cannot trip or satisfy it.
     //
     // T-738 migrated the former `file_watch` exemption
     // (`src-tauri/src/file_watch/{mod,pass}.rs`, six production sites
     // left parallel-owned by T-633): its `FileWatchCache`,
     // `FileWatchUnwatched` and `FileWatchWatcher` locks now route
-    // through `SessionState::lock_recovering`, and the exemption is
-    // gone — the pins' assertions hold ZERO expect-locks there, so a
-    // reintroduced spelling reddens like anywhere else in `src-tauri`.
-    // The test-only lock in `file_watch/pass.rs`'s `RefusingBackend`
-    // is inside `#[cfg(test)]` and cut by the shared reader; its
-    // expect stays per D-628 (B2)'s test-code posture.
+    // through `SessionState::lock_recovering`, and that exemption is
+    // gone.
     //
-    // One exempted path remains, asserted loudly (the exemption counts
-    // what it exempts, so a migration or a new site forces a
-    // conscious pin edit, and a MISSING exempt file — a rename, a
-    // split into a directory — fails the seen-assertion below
-    // instead of silently narrowing the scan):
+    // T-739 migrated the last exemption, `crates/eunomia-fs/src/watcher.rs`:
+    // its four production `.lock().expect(LOCK_BROKEN)` sites over the
+    // live watch map now route through the crate-private `lock_watch_map`
+    // (recover + clear, NO log line — the fs crate has no logging and the
+    // owner ruled out new dependencies; the divergence from the shell's
+    // recover + clear + log policy is recorded in D-664), and the
+    // exemptions array is gone: this pin now holds ZERO expect-locks in
+    // every production source of the workspace.
     //
-    // - `crates/eunomia-fs/src/watcher.rs` — the fs crate's own
-    //   watcher, a module outside T-633's file ownership (and
-    //   outside the audit's src-tauri scope): four production
-    //   `.lock().expect(LOCK_BROKEN)` sites over its local constant.
-    //   D-628's reading did not record it; the completion addendum
-    //   does — the correction this pin's first run surfaced. Its
-    //   migration is the separate task T-739.
+    // `clear_poison` therefore has exactly two recorded homes: the shell
+    // policy `SessionState::lock_recovering` in `session_state.rs` (once)
+    // and the fs watcher's log-less `lock_watch_map` in
+    // `crates/eunomia-fs/src/watcher.rs` (once). A third spelling of the
+    // recover reddens below; the two homes are asserted by path so a
+    // rename or a drifted extra call cannot hide.
     //
     // Recorded blind spots (stated, not hidden): the lock needle is
     // the METHOD spelling — a fully-qualified `Mutex::lock(&m)`
@@ -623,40 +628,26 @@ fn the_std_mutex_poison_policy_has_one_home() {
     // D-274 rule).
     let sources = production_sources();
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let exemptions: [(std::path::PathBuf, (usize, usize)); 1] = [(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../crates")
-            .join("eunomia-fs")
-            .join("src")
-            .join("watcher.rs"),
-        (4, 0), // the fs crate's own module (D-628 addendum)
-    )];
-    let mut seen_exemptions = [false; 1];
+    let watcher = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../crates")
+        .join("eunomia-fs")
+        .join("src")
+        .join("watcher.rs");
     let mut clear_poison_homes = Vec::new();
     for (file, scanned) in &sources {
         let counts = (
             count_lock_expects(scanned),
             scanned.matches("must not be poisoned").count(),
         );
-        if let Some(index) = exemptions.iter().position(|(path, _)| path == file) {
-            seen_exemptions[index] = true;
-            assert_eq!(
-                counts, exemptions[index].1,
-                "{:?}'s exempted poison sites are the recorded count — \
-                 a change there (a migration, a new expect-lock) must \
-                 re-point or migrate this pin consciously",
-                file
-            );
-        } else {
-            assert_eq!(
-                counts,
-                (0, 0),
-                "a production `.lock().expect(…)` or `must not be \
-                 poisoned` spelling outside the exempted watcher.rs is \
-                 the drift class T-633 closed — route the lock through \
-                 `SessionState::lock_recovering` (D-628 B2): {file:?}"
-            );
-        }
+        assert_eq!(
+            counts,
+            (0, 0),
+            "a production `.lock().expect(…)`, `.lock().unwrap(` or \
+             `must not be poisoned` spelling is the drift class T-633 \
+             closed — route shell locks through `SessionState::lock_recovering` \
+             (D-628 B2) and the fs watcher's lock through its private \
+             `lock_watch_map` (T-739, D-664): {file:?}"
+        );
         let clear_poison = scanned.matches("clear_poison").count();
         if clear_poison > 0 {
             clear_poison_homes.push((file.clone(), clear_poison));
@@ -664,28 +655,26 @@ fn the_std_mutex_poison_policy_has_one_home() {
         assert_eq!(
             scanned.matches("unwrap_or_else(|poisoned|").count(),
             0,
-            "the ad-hoc poison-recover spelling is gone — the one \
-             policy is `SessionState::lock_recovering` \
-             (recover + clear + log): {file:?}"
+            "the ad-hoc poison-recover spelling is gone — shell locks route \
+             through `SessionState::lock_recovering` (D-628 B2) and the fs \
+             watcher's lock through its private `lock_watch_map` (D-664): \
+             {file:?}"
         );
     }
 
-    // Assert: every exemption actually saw its file (a renamed or
-    // split-away exempt path reddens instead of silently narrowing
-    // the scan), and `clear_poison` lives exactly once — in the
-    // policy's own home.
-    assert!(
-        seen_exemptions.iter().all(|seen| *seen),
-        "the exempted file (crates/eunomia-fs/src/watcher.rs) is not in the \
-         walked sources — a rename or split moved it; re-point the \
-         pin's exemption consciously"
-    );
+    // Assert: `clear_poison` lives exactly in the two policy homes — the
+    // shell's recover + clear + log (`session_state.rs`) and the fs
+    // crate's recover + clear without a log line (`watcher.rs`).
+    clear_poison_homes.sort();
+    let mut expected_homes = vec![(src.join("session_state.rs"), 1), (watcher, 1)];
+    expected_homes.sort();
     assert_eq!(
-        clear_poison_homes,
-        vec![(src.join("session_state.rs"), 1)],
-        "`clear_poison` exists exactly once, in the one poison \
-         policy's home (session_state.rs) — a second spelling of the \
-         recover is the drift class T-633 closed"
+        clear_poison_homes, expected_homes,
+        "`clear_poison` exists exactly once in each of the two policy \
+         homes — `session_state.rs` (shell recover + clear + log) and \
+         `crates/eunomia-fs/src/watcher.rs` (the fs crate's log-less \
+         watch-map helper, D-664); a third spelling of the recover is \
+         the drift class T-633/T-739 closed"
     );
 }
 

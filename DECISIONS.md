@@ -101358,6 +101358,20 @@ counting one doc line — and 231 test-harness calls) plus every
 the owner reopens the Option-parts design, the follow-up stays
 recorded and no card is opened.
 
+Addendum 2026-12-15 (T-739/D-664): the last recorded residual of
+D-628 (B2) — the `crates/eunomia-fs/src/watcher.rs` watch-map lock
+expects — is migrated and the poison pin's final exemption is gone, so
+the unity pin now holds zero production `.lock().expect(…)` /
+`must not be poisoned` spellings across the whole workspace (`src-tauri`,
+`crates/*`, `benches`, `build.rs`). The `eunomia-fs` watcher uses its
+own private recover + clear helper without a log line (the crate has no
+logging and the owner ruled out new dependencies; the shell policy's
+recover + clear + log cannot be reused across the crate boundary) —
+see D-664 for the readings and the recorded divergence. The shell
+policy `SessionState::lock_recovering` is unchanged; the pin now
+asserts exactly two `clear_poison` homes: `session_state.rs` (shell
+policy) and `watcher.rs` (fs crate's log-less watcher policy).
+
 ### D-629 — T-640: a target deleted between preflight and backup is a creation, not a run abort — `SourceFailed` + `NotFound` in phase 2's copy loop continues the run with no copy and no record — 2026-12-14
 
 ### D-629 — T-640: a target deleted between preflight and backup is a creation, not a run abort — `SourceFailed` + `NotFound` in phase 2's copy loop continues the run with no copy and no record — 2026-12-14
@@ -107036,6 +107050,165 @@ clippy --workspace --all-targets -- -D warnings` → 0;
 --test-threads=4` → 0 (2608 passed); `CARGO_BUILD_JOBS=2 cargo test
 --doc --workspace` → 0; `cargo deny check` → 0; `pnpm run
 format:check` → 0.
+
+### D-664 — T-739: eunomia-fs watcher recovers poisoned watch-map locks through a private log-less helper; the poison pin's last exemption is removed — 2026-12-15
+
+Problem (anchors re-verified by content at HEAD `c7462eb`):
+D-628 (B2) recorded `crates/eunomia-fs/src/watcher.rs` as an out-of-scope
+residual — four production `.lock().expect(LOCK_BROKEN)` sites over the
+watch map behind a by-name exemption in
+`src-tauri/src/errors_tests.rs::the_std_mutex_poison_policy_has_one_home`.
+On HEAD `c7462eb`: `LOCK_BROKEN` at `watcher.rs:647`; the four sites at
+`:843`, `:902`, `:906`, `:1133` (the card's anchors on `f2682b1` were
+`:843`, `:902`, `:906`, `:1133` beside `:647`, all still matching by
+content). The crate is dependency-constrained: `crates/eunomia-fs/Cargo.toml`
+has no `tracing` edge (`:161` is the only internal dependency,
+`eunomia-core`; there is no logging facility in the crate), and the
+layering pin `src-tauri/src/layering_tests.rs:146` holds exactly
+`eunomia-fs -> eunomia-core`. The owner's ruling for T-739 forbids any
+new dependency for `eunomia-fs` (neither `tracing` nor anything else).
+The shell's shared policy is `SessionState::lock_recovering`
+(`src-tauri/src/session_state.rs:105-130`, recover with `into_inner`,
+`clear_poison`, `logging::mutex_poison_recovered(label)`).
+
+Rule-2 evidence (installed sources at this worktree, verified by
+content):
+
+- Guarded data at all four sites is one private map:
+  `WatchedDirs = Arc<Mutex<HashMap<PathBuf, BTreeSet<OsString>>>>`
+  (`watcher.rs:644`), the live directory -> watched-names filter map
+  shared with the debouncer's event thread. Site `:843` snapshots it
+  (clone/collect); `:902` replaces it with `converged`; `:906` filters
+  `files` through `is_live_watched_name`; `:1133` is
+  `dispatch_with_probe`'s phase 1, deciding the whole debounced batch
+  into an ordered `Planned` list under one short lock (no I/O, no stat).
+- Can a panic occur inside a guarded region? None of the four regions
+  contains a panic site: no `unwrap`/`expect`, no indexing, no
+  user-provided callback, no I/O — only map lookups, `PathBuf`/`OsString`
+  clones, iterator collects, `plan.push`, and a map drop/assignment
+  (allocation failure aborts rather than unwinds). Poison is therefore
+  bug-level/future-code-level, and recovering with the pre-panic map
+  value is the honest answer rather than failing subsequent watcher
+  operations forever.
+- Shell consumers: the shell never touches `WatchedDirs` (the type is
+  private to `eunomia_fs::watcher`). `src-tauri/src/file_watch/pass.rs:263`
+  locks the outer `Arc<Mutex<TargetWatcher<B>>>` via
+  `SessionState::lock_recovering(watcher, "FileWatchWatcher")` and calls
+  `watcher.set_files(&files)` at `:274`, so the three `set_files` locks
+  (`:843`, `:902`, `:906`) nest inside that outer shell guard. The
+  fourth lock (`:1133`) runs on notify-debouncer-full's event thread via
+  the `NotifyBackend::new` closure (`watcher.rs:476-483`) — there is no
+  shell boundary on that path.
+- Std API check (rustc 1.100.0, installed toolchain): the installed
+  rust-docs (`share/doc/rust/html/std/sync/struct.Mutex.html` and
+  `struct.PoisonError.html`) document `Mutex::clear_poison` and
+  `PoisonError::into_inner`; the implementation below is compile-checked
+  in this task's chain (the same calls already compile in
+  `session_state.rs:127-129`).
+
+Readings (rule 1, decided before code):
+
+- (A4) REJECTED for this task — recover + clear in `eunomia-fs` with a
+  returned recovery flag (e.g. `(MutexGuard, bool)` or changing
+  `set_files`'s return from `BTreeMap<PathBuf, WatchRefusalKind>` to a
+  tuple) and logging at the shell boundary through
+  `logging::mutex_poison_recovered(label)`. Cost verified against the
+  sources: it changes the public crate API and every `set_files` caller
+  (shell `pass.rs:274` plus the crate's own and app tests), and it still
+  cannot log the `:1133` dispatch recovery — that lock runs on notify's
+  event thread, not behind any shell call; surfacing it would need yet
+  another reporting API (a counter/callback) or a delayed log on the
+  next `set_files`, and the shell boundary is not where the recovery
+  happens. The policy parity gained does not pay for the API churn and
+  incomplete coverage.
+- (A1) CHOSEN — one private helper in `watcher.rs`,
+  `lock_watch_map(&Mutex<HashMap<PathBuf, BTreeSet<OsString>>>)
+-> MutexGuard<'_, HashMap<PathBuf, BTreeSet<OsString>>>`: `Ok` answers
+  the guard, `Err(poisoned)` calls `mutex.clear_poison()` then
+  `poisoned.into_inner()`, with NO log line. The divergence from the
+  shell policy ("recover + clear + log") is deliberate and recorded
+  here: `eunomia-fs` has no logging facility, and a log line is
+  unreachable without a new dependency, which the owner's hard
+  constraint forbids; the recover + clear half is identical to the
+  shell policy and the log-less gap is the accepted price. The guarded
+  regions are unchanged (rule 7: the guard still lives across the whole
+  short synchronous region/expression, `.await` included by
+  construction — all four are synchronous). `LOCK_BROKEN` is deleted.
+- Pin end state: `errors_tests.rs::the_std_mutex_poison_policy_has_one_home`
+  drops the `watcher.rs` exemption entirely (array, seen-exemptions
+  assertion and exemption doc paragraphs) and its doc is rewritten
+  (rule 11). Needle coverage verified: `production_sources()`
+  (`errors_tests.rs:396-419`) scans `workspace_rust_sources()`
+  (`config_tests.rs:445-456`: `src-tauri/src`, `../crates`, `../benches`,
+  `build.rs`), skipping `*_tests.rs` files and any path with a `tests/`
+  component, through the comment strip and `strip_cfg_test_items`, so
+  `crates/*` production code — including `watcher.rs` above its
+  `#[cfg(test)]` module — is covered by the zero-expect assertion; the
+  pin's `clear_poison` home assertion is consciously updated from one
+  home to the two recorded homes (`session_state.rs` once, `watcher.rs`
+  once) so a third spelling still reddens. A new stateless test in
+  `watcher.rs`'s unit module panics a thread while holding the watch-map
+  lock through `lock_watch_map`, then asserts the next lock returns the
+  pre-panic map value without a second panic and the poison is cleared
+  (`mutex.lock()` succeeds afterwards); the mutation returning
+  `.lock().expect(...)` in the helper must redden it.
+- Docs sweep (rule 11): `docs/`, `ARCHITECTURE.md` and
+  `crates/eunomia-fs` hold no `LOCK_BROKEN` / "locked only inside short"
+  mentions beyond `watcher.rs` itself; the pin doc and watcher docs are
+  updated in this change.
+
+Completion addendum (2026-12-15, landing with the implementation):
+
+- Changes: `crates/eunomia-fs/src/watcher.rs` deletes `LOCK_BROKEN` and
+  introduces the private `lock_watch_map` (recover + clear, no log line);
+  all four production sites (`set_files` snapshot, converged replace,
+  live-watched filter, and `dispatch_with_probe` phase 1) call it with
+  the guarded regions unchanged. `src-tauri/src/errors_tests.rs`'s
+  `the_std_mutex_poison_policy_has_one_home` drops the `watcher.rs`
+  exemption array and its seen-assertion, asserts zero
+  `.lock().expect(…)` / `.lock().unwrap(` / `must not be poisoned`
+  spellings over `production_sources()` (which covers `src-tauri/src`,
+  `crates/*`, `benches`, `build.rs`, minus `*_tests.rs`, `tests/`
+  paths and `#[cfg(test)]` items), and asserts the two recorded
+  `clear_poison` homes (`session_state.rs` once, `watcher.rs` once) by
+  path with the homes sorted. The pin's doc and the watcher docs are
+  rewritten (rule 11). The new stateless test
+  `watcher::tests::a_poisoned_watch_map_lock_recovers_with_the_pre_panic_map_and_clears_the_poison`
+  panics a thread while holding the watch-map lock through
+  `lock_watch_map`, then asserts the next lock carries the pre-panic
+  map without a second panic and a plain `Mutex::lock` succeeds after
+  the poison is cleared. Rule-2 compile check satisfied by the test and
+  workspace builds (`Mutex::clear_poison`, `PoisonError::into_inner`).
+- Mutation checks (rule 4, each run red then reverted): (a) returning
+  `self.dirs.lock().expect("mutation probe: watch map")` at the
+  `set_files` snapshot site reddened
+  `errors_tests::the_std_mutex_poison_policy_has_one_home` with
+  `watcher.rs` counts `(1, 0)` vs `(0, 0)` (exit 101); restored → the
+  pin test passes (exit 0). (b) replacing `lock_watch_map`'s match
+  recovery with `dirs.lock().expect(...)` reddened
+  `a_poisoned_watch_map_lock_recovers_with_the_pre_panic_map_and_clears_the_poison`
+  (the second lock panicked at `watcher.rs:659`, exit 101); restored →
+  the test passes (exit 0).
+- Verification on the pre-review tree (real exit codes):
+  `CARGO_BUILD_JOBS=2 cargo fmt --all --check` → 0;
+  `CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D warnings`
+  → 0; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` → 0 (2614 tests passed, 0 skipped);
+  `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` → 0;
+  `cargo deny check` → 0; `pnpm run format:check` → 0 after Prettier on
+  this record.
+- Grep oracles: `git grep -n -E 'LOCK_BROKEN|locked only inside short'
+-- docs ARCHITECTURE.md crates/eunomia-fs` → no matches;
+  `git grep -n -E '\.lock\(\)\s*\.expect|\.lock\(\)\s*$' --
+crates/eunomia-fs/src/watcher.rs` → matches only inside the
+  `#[cfg(test)] mod tests` (the new test's plain-lock assertion), zero
+  in the production region; `git grep -n 'watcher.rs' --
+src-tauri/src/errors_tests.rs` → only the pin's historical/doc
+  references, no exemption.
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, APPROVE — 0×P0, 0×P1, 0×P2, 3×P3; report `/tmp/opencode/t-739/review-r1.md`, full report `/tmp/opencode/t-739/review-r1-report.md`).** The reading, pin mechanics, mutation credibility and test audit (PASSED) were accepted. P3-1 (the `WatchedDirs` doc said "every lock goes through `lock_watch_map`" while the `#[cfg(test)]` oracle at `watcher.rs:1459` deliberately uses a plain lock) fixed in the amend to "every production lock goes through [`lock_watch_map`]" — a comment-only fix, no behavior change and no pin covers prose wording. P3-2 (pre-existing D-663 record says 2608 passed vs 2613 at its parent) and P3-3 (pre-existing duplicated `### D-629` heading) are pre-existing DECISIONS.md hygiene, reported as follow-up material and left untouched in this task.
+
+**Round-2 review (`opencode-go/hy4-flash#high`, APPROVE — 0×P0, 0×P1, 0×P2, 0×P3; report `/tmp/opencode/t-739/review-r2.md`, full report `/tmp/opencode/t-739/review-r2-report.md`).** The reviewer independently re-verified the A1 reading (no dependency change, no hidden logging, the log-less divergence recorded in D-664, A4 pricing with the dispatch lock on notify's event thread and `pass.rs:263` locking only the outer watcher), the pinned guarded regions (rule 7), the poison pin's zero-exemption end state and `crates/*` coverage, the two `clear_poison` homes, the new test's poison/cleared paths and mutation credibility (test audit PASSED), and the accuracy of D-664's anchors. No new findings.
 
 ### D-665 — T-685: is_dirty's state knowledge moves from a parameter into the typed DirtyInput; an archived project has no dirty input — 2026-12-15
 
