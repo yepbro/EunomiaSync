@@ -1,6 +1,7 @@
 [toolchain]
 # Pinned, not floating (T-645, D-615): the release is built by the exact
-# compiler the CI matrix proves. Bumped on every Rust release by the
-# standing "bump toolchain" task — the channel, [workspace.package]
-# rust-version and the dtolnay/rust-toolchain CI refs move together.
+# compiler the CI matrix proves. Bumped on every Rust release: see the
+# "Toolchain currency" item in docs/release-checklist.md (D-615). The
+# channel, [workspace.package] rust-version and dtolnay/rust-toolchain CI
+# refs move together in one commit.
 channel = "1.100.0"

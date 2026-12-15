@@ -87,6 +87,26 @@ non-prerelease release (CONTRIBUTING.md, "Making a release").
       the CI regeneration (`generate.mjs --check`, T-235/D-481) and the
       npm license allow-list check is green; the shipped About window
       shows the collapsible list (manual-smoke item 8, step 8).
+- [ ] **Toolchain currency** (D-615, T-645, spec §5.3). Expected: the current
+      stable Rust release equals `channel` in `rust-toolchain.toml`. If a new
+      release is out, land ONE bump commit that moves the channel, the
+      `[workspace.package] rust-version` in the root `Cargo.toml` (all five
+      members inherit it via `rust-version.workspace = true`), and every
+      `dtolnay/rust-toolchain@` ref in `.github/workflows` — enumerate them
+      with `grep -rn 'dtolnay/rust-toolchain@' .github/workflows` (seven at
+      the last bump, T-645 / 29a7f3a; the count, not the drifting line
+      numbers, is the oracle) — plus the places naming the pinned version in
+      words, gathered with
+      `grep -rn '1\.100' CONTRIBUTING.md CHANGELOG.md docs Cargo.toml rust-toolchain.toml`
+      (the pin mentions get rewritten for the new version, while
+      cargo-behavior facts — the `cargo 1.100+` build-layout note in
+      CONTRIBUTING.md's Windows-test section — and landed CHANGELOG history
+      must not be). Confirm the action's version branch exists before pinning
+      it (rule 2, D-615), then run the usual check chain.
+      Expected: the version is identical at every point (both greps are the
+      oracle: the refs, the channel, the rust-version and the word-form
+      mentions) and CI is green on the new version. The six-week cadence and
+      the full bump recipe are recorded in D-615.
 
 ## Per-OS manual scenario runs (spec §8, §15.1, §15.5)
 
