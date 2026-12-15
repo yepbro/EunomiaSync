@@ -22,8 +22,11 @@ const eunomiaPlugin = { rules: { 'no-raw-ui-text': noRawUiText } }
 // Adding a TEST-ONLY module means adding its basename here: the gate
 // below matches import specifiers on the basename (gitignore-style,
 // bare and .ts-suffixed forms), so one entry covers the module from
-// any directory.
-const testOnlyModules = ['mount-app', 'warn-filter']
+// any directory. The list enumerates every TEST-ONLY module in the
+// tree: the header-comment modules beside their specs (mount-app,
+// warn-filter) plus every helper under src/test/ (rust-source, the
+// vitest setup vue-warn-gate; T-751).
+const testOnlyModules = ['mount-app', 'rust-source', 'vue-warn-gate', 'warn-filter']
 
 // The dynamic-import half of the gate: no-restricted-imports hears only
 // static import declarations (the rule visits no ImportExpression), so
@@ -127,8 +130,11 @@ export default tseslint.config(
     // import forms: no-restricted-imports for static import declarations
     // (gitignore-style match on the bare and .ts-suffixed basename), and
     // no-restricted-syntax below for dynamic import() (the T-510 review
-    // P2). The names must be module-unique: the basename match is
-    // tree-global, so a generic name (helpers, harness) would block
+    // P2). The list enumerates all TEST-ONLY modules: the tree's
+    // src/test/*.ts helpers without a .spec suffix (rust-source,
+    // vue-warn-gate — T-751) and the header-comment modules beside
+    // their specs. The names must be module-unique: the basename match
+    // is tree-global, so a generic name (helpers, harness) would block
     // every unrelated import carrying that segment — grep the tree
     // before adding one.
     name: 'eunomia/test-only-modules',

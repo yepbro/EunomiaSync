@@ -105541,6 +105541,46 @@ doc fix (no test pin to mutate; `pnpm run format:check` green). The
 review phase is complete (two rounds on two different models, no
 third).
 
+**2026-12-15 addendum (T-751):** the TEST-ONLY eslint gate now rules
+the two remaining TEST-ONLY modules — `rust-source` (this record's
+helper) and `vue-warn-gate` (the vitest setup, vite.config.ts:31) —
+so `eslint.config.js`'s list is
+`testOnlyModules = ['mount-app', 'rust-source', 'vue-warn-gate',
+'warn-filter']` and the config comments state that it enumerates
+every TEST-ONLY module in the tree (the header-comment modules beside
+their specs plus every non-spec `src/test/*.ts` helper). Both
+basenames are module-unique (re-verified by a tree grep: each has
+exactly one source file). The inventory of `src/test/*.ts` without a
+`.spec.ts` suffix is exactly these two modules — none left out. Rule
+11 headers: `src/test/rust-source.ts`'s header now states the
+mechanical gate (dropping the stale "does not name this basename yet"
+sentence), and `src/test/vue-warn-gate.ts` gained the TEST-ONLY
+promise header (it had none). The pin `src/eslint-config.spec.ts`
+carries the four names in `RULED_TEST_ONLY_MODULES`, the test
+renamed to "names every ruled module" with a `missingRuledModules`
+oracle, the synthetic shadow input updated to the four-name list, and
+a synthetic lost-name case (`vue-warn-gate` absent → reported).
+Mutations (rule 4, restored byte-identically via `cmp`): a production
+file static-importing `./test/rust-source` turned `pnpm run lint` red
+(exit 1, no-restricted-imports); a production file with
+`import('./test/vue-warn-gate')` turned `pnpm run lint` red (exit 1,
+no-restricted-syntax); removing `rust-source` or `vue-warn-gate` from
+the list turned `pnpm vitest run src/eslint-config.spec.ts` red (exit
+1 each, `missingRuledModules` named the removed module); restored →
+exit 0, 9/9. Checks (real exit codes): `pnpm run lint` 0,
+`pnpm vitest run src/eslint-config.spec.ts` 0 (9/9),
+`pnpm run format:check` 0, `pnpm run typecheck` 0, full
+`pnpm vitest run` 0 (120 files / 3061 tests). No production code
+change, frozen zones untouched. Round-1 review
+(`zai-coding-plan/glm-5.3#max`, APPROVE — 0×P0, 0×P1, 0×P2, 1×P3
+optional; report `/tmp/opencode/t-751/review-r1-report.md`): the
+reviewer independently verified the single commit, clean tree,
+commit-message rules, frozen zones untouched, the append-only addendum,
+reproduced all four mutations and the check chain, and passed the
+four-check test audit. P3 taken (cosmetic header reflow at
+`src/eslint-config.spec.ts:14`; fixed in the amend that added this
+review record — comment-only, no behavior pin to mutate).
+
 ### D-651 — T-728: the three shell DB-002 formatter twins retire behind the store's public `values::format_db002` — readings fixed before the code — 2026-12-14
 
 **Problem.** Follow-up T-625's round-1 P3-5 (D-616): the

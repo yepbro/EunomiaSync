@@ -1,6 +1,13 @@
 // The 0-[Vue warn] commit gate (T-501, D-433): the file's run fails on
 // any [Vue warn] line no per-site filter has swallowed.
 //
+// TEST-ONLY: this module is the vitest setup file (vite.config.ts:31);
+// nothing under src/** outside the *.spec.ts files and the test setups
+// may import it — mechanically enforced by the eslint.config.js
+// TEST-ONLY gate: a static import declaration or a dynamic `import()`
+// of this module fails `pnpm lint` (D-450, T-751) instead of passing
+// silently.
+//
 // Why the interception point is the worker's console.warn, per the
 // D-433 verification against the installed sources (vitest 4.1.12,
 // @vue/runtime-core 3.5.45):

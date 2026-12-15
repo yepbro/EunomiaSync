@@ -1,9 +1,11 @@
 // Test support for the specs that pin TS mirrors or refusal wording
 // against the backend's private Rust limit constants (D-590/T-681,
-// D-650/T-718). TEST-ONLY: specs import this module; nothing in the
-// app's production graph does. The eslint.config.js TEST-ONLY gate
-// does not name this basename yet — the D-650 follow-up card adds it
-// to `testOnlyModules` beside mount-app/warn-filter.
+// D-650/T-718). TEST-ONLY: specs import this module; nothing under
+// src/** outside the *.spec.ts files and the test setups may import
+// this module — mechanically enforced by the eslint.config.js
+// TEST-ONLY gate: a static import declaration or a dynamic `import()`
+// of this module fails `pnpm lint` (D-450, T-751) instead of passing
+// silently.
 //
 // One reader for the whole spec family: the declaration anchor, the
 // uniqueness demand and the throw messages live here once, pinned by

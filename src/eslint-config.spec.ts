@@ -7,14 +7,16 @@
 // posture proves the gate fires by mutation; nothing guarded the gate
 // itself). This pin asserts the two structural facts the card assigns it:
 // the config still declares the block, and its testOnlyModules list still
-// names BOTH ruled modules (src/components/matrix/warn-filter.ts and
-// src/mount-app.ts; the list stores basenames — the gate matches import
-// specifiers on the basename, bare and .ts-suffixed). The dynamic-import
-// half needs no separate pin: its selector is built from the same list
-// constant (the T-510 review P2), and the .vue re-declaration
-// (T-514/D-464) reuses the same constant, so a shrunk list reddens the
-// source of both halves. The gate's rule SHAPE stays out of scope — the
-// T-510/T-514 merges own it, and its oracle there is the mutation probe.
+// names EVERY ruled module — the four TEST-ONLY modules of the tree:
+// src/components/matrix/warn-filter.ts, src/mount-app.ts (T-510/D-450),
+// src/test/rust-source.ts and src/test/vue-warn-gate.ts (T-751; the list
+// stores basenames — the gate matches import specifiers on the
+// basename, bare and .ts-suffixed). The dynamic-import half needs no
+// separate pin: its selector is built from the same list constant (the
+// T-510 review P2), and the .vue re-declaration (T-514/D-464) reuses
+// the same constant, so a shrunk list reddens the source of both
+// halves. The gate's rule SHAPE stays out of scope — the T-510/T-514
+// merges own it, and its oracle there is the mutation probe.
 //
 // The oracle reads the config FROM ITS SOURCE (the version-pin.spec.ts
 // house pattern): node:fs bytes, not a bundler-transformed import, and no
@@ -54,11 +56,16 @@ const readSource = (relative: string): string =>
 
 const GATE_BLOCK_NAME = 'eunomia/test-only-modules'
 
-// The spec literals of this pin — the module basenames the D-450 ruling
-// names. New TEST-ONLY modules may join the config's list freely (the
-// gate's own extension instruction): the pin demands membership, not
-// equality.
-const RULED_TEST_ONLY_MODULES = ['mount-app', 'warn-filter']
+// The spec literals of this pin — the module basenames of the tree's
+// TEST-ONLY modules (the D-450 ruling's pair plus the two src/test/
+// helpers T-751 added). New TEST-ONLY modules may join the config's
+// list freely (the gate's own extension instruction): the pin demands
+// membership, not equality.
+const RULED_TEST_ONLY_MODULES = ['mount-app', 'rust-source', 'vue-warn-gate', 'warn-filter']
+
+/** The ruled module basenames absent from a config list, in rule order. */
+const missingRuledModules = (modules: readonly string[]): string[] =>
+  RULED_TEST_ONLY_MODULES.filter((moduleName) => !modules.includes(moduleName))
 
 /** Extracts the config's testOnlyModules entries, or throws naming the loss. */
 const readTestOnlyModules = (source: string): string[] => {
@@ -221,11 +228,10 @@ describe(`the TEST-ONLY gate pin: eslint.config.js ${GATE_BLOCK_NAME} (T-526)`, 
     expect(configSource).toMatch(new RegExp(`^\\s*name: '${GATE_BLOCK_NAME}',?$`, 'm'))
   })
 
-  it("the gate's testOnlyModules list still names both ruled modules", () => {
+  it("the gate's testOnlyModules list still names every ruled module", () => {
     const modules = readTestOnlyModules(configSource)
-    for (const moduleName of RULED_TEST_ONLY_MODULES) {
-      expect(modules, `the gate's list lost '${moduleName}'`).toContain(moduleName)
-    }
+    const missing = missingRuledModules(modules)
+    expect(missing, `the gate's list lost ruled modules: ${missing.join(', ')}`).toEqual([])
   })
 })
 
@@ -350,11 +356,24 @@ describe(`the TEST-ONLY list reader's comment awareness: readTestOnlyModules (T-
       '/*',
       "const testOnlyModules = ['stale-module']",
       '*/',
-      "const testOnlyModules = ['mount-app', 'warn-filter']",
+      "const testOnlyModules = ['mount-app', 'rust-source', 'vue-warn-gate', 'warn-filter']",
     ].join('\n')
     const modules = readTestOnlyModules(source)
     expect(modules, 'a /* */-shadowed declaration was read as alive').not.toContain('stale-module')
     expect(modules, 'the live declaration was not read').toContain('mount-app')
+    expect(modules, 'the live declaration was not read').toContain('rust-source')
+    expect(modules, 'the live declaration was not read').toContain('vue-warn-gate')
     expect(modules, 'the live declaration was not read').toContain('warn-filter')
+  })
+
+  it('flags a synthetic list that lost a ruled module', () => {
+    // The membership oracle must redden when a ruled name vanishes from
+    // the list, as the live mutation does: a synthetic list lacking
+    // vue-warn-gate is reported as missing it.
+    const source = "const testOnlyModules = ['mount-app', 'rust-source', 'warn-filter']"
+    expect(
+      missingRuledModules(readTestOnlyModules(source)),
+      'a list missing vue-warn-gate was not flagged',
+    ).toEqual(['vue-warn-gate'])
   })
 })
