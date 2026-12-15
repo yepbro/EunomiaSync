@@ -107395,3 +107395,84 @@ warnings` → 0; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
 --test-threads=4` → 0 (2615 tests passed, 0 skipped);
 `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` → 0;
 `cargo deny check` → 0; `pnpm run format:check` → 0.
+
+### D-667 — T-736: the D-629 and D-625 rule-11 wording tails closed in the spec, help mirror and ARCHITECTURE; the src-tauri tree gains its three missing modules — 2026-12-15
+
+**Problem.** Two landed code changes left rule-11 ("Docs must not
+lie") wording tails, folded into one flash/md task: (1) D-629 (T-640)
+made a target deleted between preflight and its copy a creation, not a
+run abort, but `docs/spec.md` §9.4 phase 2 step 2 still read "Any
+error: … `E_BACKUP_FAILED`", §10's `E_BACKUP_FAILED` row still said "A
+backup was not created or failed the check", and
+`src/components/help/articles/08-limits-and-common-errors.md:37`
+carried the same wide trigger; (2) D-625 (T-637) scoped the DB-022
+commit hook to the build-input tables, but `docs/spec.md:406` still
+said the recalculation runs "after each committed transaction" and
+`ARCHITECTURE.md` still said "the DB-022 commit hook recalculates the
+dirty set after every committed transaction". The folded triage
+remnant (T-638 follow-up, source commit d6d0bec): the `src-tauri/src`
+tree in `ARCHITECTURE.md` lacked `journal_mirror.rs`, `log_writer.rs`
+and `session_state.rs`. Re-verified at HEAD `340309f` (anchors had
+drifted from the card's `2682b1` reading: ARCHITECTURE's hook sentence
+sat at `:536-537`, not `:518-519`; the spec and help anchors held).
+
+**Solution (Markdown-only diff).** Behavior unchanged; the wording is
+the exact exposition of D-629 and D-625.
+
+- _Vanished-target (D-629)._ §9.4 phase 2 step 2 now reads "A copy or
+  check error: the run gets the `aborted` status with
+  `E_BACKUP_FAILED`…" and separately names the carved-out case: "A
+  target deleted between preflight and its copy is not an error
+  (D-629): the project is treated as a creation — the run continues,
+  with no copy and no `backup_records` row for it." The §10 trigger
+  narrowed to "A backup copy could not be created or failed the check
+  (a target deleted after preflight is not an error)" — the identical
+  string in the help mirror (`08-limits-and-common-errors.md:37`), so
+  the two tables stay word-for-word in step. Checked and left as-is
+  (truthful): `06-backups.md:23` ("A backup error stops the run before
+  anything is written") — a vanished target is not a backup error and
+  is the article's own line-3 creation case; `docs/manual-smoke.md`
+  S10 (real `chmod a-w` permission refusals — still aborting) and S9
+  (the edit in the scenario is a build-input commit). The UI i18n
+  string `errors.backup_failed` ("A backup could not be created or
+  verified") was inspected — user-facing message, not a §10 table
+  mirror, and truthful for every code that raises it; untouched.
+- _DB-022 hook (D-625)._ §6.6 DB-022 now names the trigger by table:
+  "150 ms after a committed transaction that touches one of the
+  build-input tables (`projects`, `library_items`,
+  `instruction_variants`, `project_instructions`), at startup, and
+  after a sync; a transaction that touches only bookkeeping tables
+  schedules no pass." The four-table list was verified against
+  `BUILD_INPUT_TABLES` in `src-tauri/src/db.rs:239-244` (D-625's
+  reading; the seven bookkeeping tables are `settings`,
+  `project_exclusions`, `revisions`, `sync_runs`, `sync_run_projects`,
+  `backup_records`, `action_log`). `ARCHITECTURE.md:536-537` carries
+  the same scope. Re-checked and truthful: the startup-wiring
+  mentions (`ARCHITECTURE.md` :1159, :1166, :1178, :1259) speak of
+  installing/running the hook and the startup pass, not of a trigger
+  scope; `docs/manual-smoke.md:2573` is a build-input edit.
+- _Tree fold-in (ARCHITECTURE.md `src-tauri/src` tree)._ Added three
+  lines in the neighbors' format, each purpose taken from the file's
+  module docs: `src/log_writer.rs` (the file log's rotation writer —
+  UTC-day + 10 MB size parts, 5-file cap; T-255, T-626/D-617 split),
+  `src/journal_mirror.rs` (the `action_log` journal's file-log mirror —
+  `MirrorBuffer` + `action_logged`; T-324/D-228, T-626/D-617 split),
+  `src/session_state.rs` (the one session-state access home —
+  missing-state + mutex-poison policies, the cancel-slot core;
+  T-633/D-628, T-638/D-633). `file_watch/` stays one directory line and
+  `*_tests.rs` stay outside the tree by design. `main.rs` decision:
+  **included** as `src/main.rs  # Binary entry point: calls
+eunomia_sync_lib::run() (working)` — the tree lists every production
+  source file of the crate (`lib.rs` included), so omitting the five-
+  line binary entry was a gap, not a stated exclusion; including it
+  makes the tree complete.
+
+**Verification (rule 4, exit codes).** md-only diff: cargo/vitest/typecheck
+suites intentionally NOT run (owner's md discipline; no code or bindings
+touched); `pnpm run format:check` → 0. Grep oracles:
+`git grep -n -E 'Any error' -- docs/spec.md` → exit 1 (zero matches);
+`git grep -n -E 'after (each|every) committed transaction' --
+docs/spec.md ARCHITECTURE.md` → exit 1 (zero matches);
+`git grep -n -E 'journal_mirror\.rs|log_writer\.rs|session_state\.rs'
+-- ARCHITECTURE.md` → the three tree lines present; `git diff --stat` →
+only `.md` files.
