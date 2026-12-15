@@ -105069,6 +105069,166 @@ and tsconfig.e2e.json (D2) reddens each pin with the corrected
 alwaysStrict rationale; A/B/C re-run red after the amend; configs
 restored byte-identically (sha256).
 
+### D-648 — T-716: `MINI_SNAPSHOT_PROJECTS` becomes `PROJECTS_PER_CHUNK` — the dead-era name retires while the value and the chunk schedule stay byte-identical — 2026-12-14
+
+**Problem.** `crates/eunomia-core/src/content_build.rs:157` spells the
+pass's pool-chunk size `MINI_SNAPSHOT_PROJECTS` (25). The mechanism the
+name was born with — D-121's chunked mini-snapshots — died in
+T-612/D-593: `bodies_of_chunk` now scopes each project through
+`group_assignments`' per-project index lists and `build_body_from`
+borrows the items, so nothing is copied, re-validated or assembled into
+a per-chunk snapshot. What survived is the chunk boundary alone — the
+parallel unit the pool consumers (the dirty service's
+`spawn_blocking` loop, the benchmark's `std::thread::scope`) spread
+their tasks over and every sequential pass reuses through
+`chunk_starts`. The name described a dead mechanism (rule 11); the
+module doc said so in so many words ("survives the D-121 era"). T-612's
+report and D-593's Board bullet left the rename to the first task
+allowed to edit the surviving sites; T-706 split it off (D-644's
+out-of-scope list) and the fold in this card absorbed the doc sweep
+plus the rename whole.
+
+**Readings recorded before the code (rule 1).**
+
+1. **The name: `PROJECTS_PER_CHUNK`.** The value is a count of
+   projects per chunk — the head noun is the counted unit and the
+   denominator is explicit, which is the fact the consumers actually
+   use: `chunk_starts` steps by it, `bodies_of_chunk` clamps a chunk's
+   end with it, and the pool consumers take one chunk per task. The
+   card's candidates were weighed and rejected: `PROJECT_POOL_CHUNK`
+   names a chunk object rather than its size and reads as a composite
+   type; `CHUNK_PROJECTS` drops the denominator (it reads as a
+   collection of projects belonging to a chunk, not a count).
+   `PROJECTS_PER_POOL_TASK` was rejected as over-narrow: the
+   sequential passes (`build_projects`, `compute_dirty_verdicts`,
+   `build_bodies`) reuse the same boundary without any pool task, so
+   the name would claim a mechanism only the parallel consumers own.
+   SCREAMING_SNAKE_CASE per `name-consts-screaming`; the role
+   (chunk size, not a mini-snapshot batch) is what the name carries —
+   no era, no dead mechanism.
+2. **The value stays 25; nothing behavioral moves.** The rename is
+   spelling-only: `step_by(PROJECTS_PER_CHUNK)`, the `start + ...`
+   clamp, the `chunk_starts` schedule and every consumer's task shape
+   compile to the same code. The §12.2 budget rows stay measured at
+   25 (D-593's numbers), so the bench tripwire's expectation is
+   unchanged (`PROJECTS_PER_CHUNK == 25`).
+3. **The mirror pin rides the same diff, by name and by value.** The
+   tripwire (`benches/eunomia-load/tests/mirror_pins.rs`) is the
+   harness's only guard against measuring a stale pass; it imports the
+   constant and pins it by value. The import, the assertion's left
+   side and the doc prose of every site move together, so the pin
+   proves the renamed constant is the one core actually uses (rule 4:
+   the compiler plus the value pin are two independent failure modes).
+4. **The dead-era wording goes with the rename.** Every live
+   phrase that describes the retired mini-snapshot machinery is
+   rewritten in the same diff — the module doc's "no mini-snapshot is
+   re-validated", the "survives the D-121 era" paragraph, the
+   constant's "the D-121 mini-snapshot era this constant was born in
+   is superseded by T-612" clause — replaced by what the code now
+   does (borrowed scoping, nothing re-validated, one chunk per pool
+   task). Historical DECISIONS entries are records and are not
+   rewritten; this entry is the only place that keeps citing the old
+   spelling, as the record of what moved.
+
+**Solution (one commit before the review round).** The constant is
+renamed at its definition and every consumer follows in the same diff:
+`crates/eunomia-core/src/content_build.rs` (the definition, the
+`chunk_starts` `step_by`, the `bodies_of_chunk` end clamp, and the
+three intra-doc links — `:51`, `:205`, `:362`),
+`benches/eunomia-load/tests/mirror_pins.rs` (the import and the value
+pin's left side — the tripwire now proves the renamed constant is the
+one core uses), `benches/eunomia-load/src/lib.rs` (the harness doc's
+tripwire sentence), `src-tauri/src/sync/phase0.rs` (the
+`build_projects` doc link) and `src-tauri/src/sync_phase0_tests.rs`
+(the chunk-boundary test's comment). Behavior, the value 25 and the
+chunk schedule are byte-identical — the compiler is the migration's
+oracle (D-556/D-593 shape): nothing but spellings changed, and `cargo
+check -p eunomia-load --benches` plus the workspace clippy run prove
+every reference moved.
+
+The dead-era prose is rewritten in the same diff (rule 11): the module
+doc's "no mini-snapshot is re-validated" becomes "nothing is
+re-validated"; the "survives the D-121 era" paragraph states the
+chunk size's present role (the parallel unit, the step the sequential
+passes walk); the constant's doc drops the "born in the D-121
+mini-snapshot era, superseded by T-612" clause for what the scoping
+does today (`group_assignments`' borrowed maps, no clones, no
+re-validation, T-612/D-593) and keeps the measurement warning. The
+constant's doc also stops crediting `build_projects` /
+`compute_dirty_verdicts` as the pool tasks directly — the per-chunk
+halves are `chunk_projects` / `chunk_verdicts`, and the sequential
+passes merely walk the same schedule.
+
+Out of scope, as the card fixes it: the chunk-pool mechanics, the value
+(25), and every other "mini" spelling (there are none left in
+`crates/`, `src-tauri/`, `benches/` — the sweep below proves it).
+
+**Falsifiability (rule 4).** Two independent failure modes, both
+observed red and then restored byte-identically (sha256 pre/post
+checked, `sha256sum -c` exit 0):
+
+- The value pin: `PROJECTS_PER_CHUNK` temporarily set to 24 in core;
+  the pin `the_production_chunk_size_is_still_twenty_five` failed with
+  `left: 24, right: 25` at `mirror_pins.rs:268`. Restored, it is green:
+  the pin reads the real constant, not a copy.
+- The rename completeness: the pin's left side temporarily reverted to
+  the old spelling; the build stopped at `error[E0425]` (the old name no
+  longer exists in scope). Restored. The stale name cannot survive the
+  rename anywhere the compiler sees it.
+- The grep oracle (the sites the compiler cannot see — code spans in
+  docs and comments): a search for the old name across `crates/`,
+  `src-tauri/` and `benches/` answers 0 matches; the same for the era
+  phrase `mini.snapshot` (case-insensitive) in those three trees, and
+  for the T-706 fold-partner files (`dirty_recalc.rs` on both sides)
+  explicitly. The pin suite is green on the new name (6/6).
+
+**Checks (all real exit 0).** `CARGO_BUILD_JOBS=2 cargo fmt --all
+--check`; `CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --
+-D warnings`; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` (2597 passed, 0 skipped); `CARGO_BUILD_JOBS=2 cargo
+test --doc --workspace`; `cargo deny check` (advisories, bans,
+licenses, sources ok); `pnpm run format:check`;
+`CARGO_BUILD_JOBS=2 cargo check -p eunomia-load --benches` (the bench
+targets compile over the renamed constant).
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, verdict "changes
+requested" — 0×P0, 0×P1, 1×P2, 1×P3; report
+`/tmp/opencode/t-716/review-r1-findings.md`).** The reviewer re-verified
+every acceptance criterion green by real exit codes on the commit
+(rename completeness repo-wide with 0 old names and 0 era phrases
+including the T-706 fold-partner files, the pin suite 6/6, bench
+compilation, fmt/prettier, clippy on the three touched crates) and
+passed the four-check test audit. Both findings were doc-truth residues,
+both accepted and amended into the single task commit:
+
+- **P2 (taken) — the phase 0 doc still claimed a pool-task shape.**
+  After the rename the sentence read "batched over chunks of
+  `PROJECTS_PER_CHUNK` projects per pool task". Phase 0's
+  `build_projects` delegates to the sequential
+  `AssignmentGroups::build_projects` inside ONE `spawn_blocking` task
+  (`phase0.rs:287`, the delegation at `:353-355` → `content_build.rs`'s
+  sequential chunk loop), so "per pool task" was false for this
+  function — a wording Predating the task that the rename touched
+  without correcting (rule 11). Reworded: the sequential pass walks
+  the chunk schedule, this build step is one `spawn_blocking` task,
+  and the pool consumers are the dirty service and the benchmark.
+- **P3 (taken) — D-648 miscounted the intra-doc links.** The entry said
+  "the four intra-doc links" inside the core-file list and the commit
+  message said "the two doc links in core"; the file has three
+  (`content_build.rs:51`, `:205`, `:362`), plus the one cross-crate
+  link in `phase0.rs`. Both corrected to three (the fourth link lives
+  outside core, and the entry now names it separately).
+
+**Mutation evidence for the amend.** The two accepted findings are
+prose: no pin can redden on a doc sentence, which is exactly why the
+review, not a test, caught them — the fixed claims are verified against
+the code lines cited above (rule 2), not by a pseudo-test (rule 11
+forbids one). The task's own oracle was re-mutated on the amended tree
+and still reddens: `PROJECTS_PER_CHUNK` set to 24 → the value pin fails
+(`left: 24, right: 25`); the pin's left side reverted to the old name →
+`error[E0425]`; both restores sha256-checked. The full check chain was
+re-run green on the amended commit.
+
 ### D-649 — T-717: Rust-side verbatim pins for the three §6.9 limit refusals — the wire reason is pinned byte-equal to an independent expected literal, one test per limit arm beside the T-506 empty pins — 2026-12-14
 
 Problem: the T-705 round-1 P3-1 follow-up. The two pass-through pins

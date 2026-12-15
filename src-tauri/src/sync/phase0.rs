@@ -345,11 +345,12 @@ pub(crate) async fn read_snapshot(database: &Db) -> Result<BuildSnapshot, AppErr
 /// pass methods.
 ///
 /// The projects come back in the snapshot's `sort_order` (the
-/// pipeline's processing order, §9.4 phase 1's "in order"), batched
-/// over chunks of
-/// [`MINI_SNAPSHOT_PROJECTS`](eunomia_core::content_build::MINI_SNAPSHOT_PROJECTS)
-/// projects per pool task (D-121's set-L arithmetic — see the module
-/// docs).
+/// pipeline's processing order, §9.4 phase 1's "in order"), built by
+/// the sequential pass over chunks of
+/// [`PROJECTS_PER_CHUNK`](eunomia_core::content_build::PROJECTS_PER_CHUNK)
+/// projects — this build step is one `spawn_blocking` task, not one
+/// task per chunk (the pool consumers are the dirty service and the
+/// benchmark; D-121's set-L arithmetic — see the module docs).
 pub(crate) fn build_projects(snapshot: BuildSnapshot) -> Vec<PreparedProject> {
     Arc::new(snapshot).group_assignments().build_projects()
 }

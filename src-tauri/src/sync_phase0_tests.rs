@@ -708,7 +708,7 @@ fn scheme_c_claude_md_and_enabled_extras_build_over_their_own_shape() {
 fn the_chunk_boundary_never_crosses_projects_wires() {
     // The batching's own proof, at the content layer: 26 projects —
     // one past the shared pass's chunk size
-    // (`eunomia_core::content_build::MINI_SNAPSHOT_PROJECTS`) —
+    // (`eunomia_core::content_build::PROJECTS_PER_CHUNK`) —
     // straddling the chunk boundary, odd projects on the `Main`
     // variant, even on `Compact`. Every project's built text must
     // follow ITS OWN assignment across the boundary; a scoping bug

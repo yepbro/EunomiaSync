@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use eunomia_core::body::build_body;
 use eunomia_core::content_build::{
-    AssignmentGroups, BuiltProject, MINI_SNAPSHOT_PROJECTS, StoredHashes,
+    AssignmentGroups, BuiltProject, PROJECTS_PER_CHUNK, StoredHashes,
 };
 use eunomia_core::hash::build_hash;
 use eunomia_core::project::ProjectId;
@@ -266,7 +266,7 @@ fn a_project_without_assignments_reads_clean() -> Result<(), LoadError> {
 #[test]
 fn the_production_chunk_size_is_still_twenty_five() {
     assert_eq!(
-        MINI_SNAPSHOT_PROJECTS, 25,
+        PROJECTS_PER_CHUNK, 25,
         "the shared pass changed its chunk size: re-measure the §12.2 \
          budget rows before this harness reports them"
     );

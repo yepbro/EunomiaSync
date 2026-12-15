@@ -133,7 +133,7 @@
 //! over the whole snapshot), the parallel pass against the sequential
 //! one id-for-id, and DB-021's semantics in both directions. The
 //! tripwire pins the shared chunk size by value
-//! (`content_build::MINI_SNAPSHOT_PROJECTS == 25`): the §12.2 budgets
+//! (`content_build::PROJECTS_PER_CHUNK == 25`): the §12.2 budgets
 //! were measured at 25, and a core change turns this harness's suite
 //! red until the budgets are re-measured.
 //!

@@ -28,8 +28,8 @@
 //! assignments builds the per-project index lists, each project's
 //! `bodies_of_chunk` step turns its list into a borrowed `HashMap`
 //! of targets, and the §9.2 walk runs over the snapshot's items by
-//! reference — nothing is cloned but the map's keys, no
-//! mini-snapshot is re-validated, and the grouping is
+//! reference — nothing is cloned but the map's keys, nothing is
+//! re-validated, and the grouping is
 //! body-equivalent by construction (filtering assignments by project
 //! id is exactly the join the walk performs; the crossing-wires test
 //! and the full-snapshot equivalence test below pin it).
@@ -48,10 +48,11 @@
 //! which keeps D-121's one-pass grouping: the map is built once per
 //! pass, never rescan per chunk.
 //!
-//! [`MINI_SNAPSHOT_PROJECTS`] survives the D-121 era as the
-//! **parallel unit** only — the chunk boundary the pool consumers
-//! (the dirty service's `spawn_blocking` loop, the benchmark's
-//! `std::thread::scope`) spread their tasks over.
+//! [`PROJECTS_PER_CHUNK`] is the pass's chunk size — the
+//! **parallel unit** the pool consumers (the dirty service's
+//! `spawn_blocking` loop, the benchmark's `std::thread::scope`)
+//! spread their tasks over, and the boundary every sequential pass
+//! reuses through [`chunk_starts`].
 //!
 //! # Boundary
 //!
@@ -138,23 +139,20 @@ use crate::project::{ProjectId, ProjectWriteSettings, target_file_name};
 use crate::snapshot::{BuildSnapshot, SnapshotProject};
 use crate::target_file::managed_text;
 
-/// How many projects one pool task of
-/// [`AssignmentGroups::build_projects`] and
-/// [`AssignmentGroups::compute_dirty_verdicts`] builds — the parallel
-/// unit of the §12.2 set-L budget: one task per chunk in the
+/// How many projects one chunk of the passes holds — the parallel
+/// unit of the §12.2 set-L budget: one pool task per chunk in the
 /// consumers' passes (the dirty service's `spawn_blocking` loop, the
 /// benchmark's `std::thread::scope`, both driving
-/// [`AssignmentGroups::chunk_verdicts`]).
+/// [`AssignmentGroups::chunk_verdicts`]), and the step
+/// [`chunk_starts`] schedules the sequential passes by.
 ///
-/// Since the per-project scoping runs through
-/// [`BuildSnapshot::group_assignments`]'s borrowed maps (no item
-/// clones, no
-/// re-validation — the D-121 mini-snapshot era this constant was born
-/// in is superseded by T-612), the value weighs only task-granularity
-/// trade-offs: smaller chunks pay more task overhead, larger ones
-/// coarsen the pool's balance. The §12.2 budget rows were measured at
-/// 25; changing it re-opens the measurement.
-pub const MINI_SNAPSHOT_PROJECTS: usize = 25;
+/// The per-project scoping runs through
+/// [`BuildSnapshot::group_assignments`]'s borrowed maps: no item
+/// clones, no re-validation (T-612/D-593). The value therefore weighs
+/// only task-granularity trade-offs: smaller chunks pay more task
+/// overhead, larger ones coarsen the pool's balance. The §12.2 budget
+/// rows were measured at 25; changing it re-opens the measurement.
+pub const PROJECTS_PER_CHUNK: usize = 25;
 
 /// The stored-hash half of the dirty pass: `last_synced_hash` per
 /// project, keyed by [`ProjectId`] (D-603 — the row id's domain
@@ -204,7 +202,7 @@ pub struct BuiltProject {
 }
 
 /// The chunk boundaries of a pass over `project_count` projects —
-/// every `start` a multiple of [`MINI_SNAPSHOT_PROJECTS`], the last
+/// every `start` a multiple of [`PROJECTS_PER_CHUNK`], the last
 /// chunk possibly shorter (the scoping clamps its end). The boundary
 /// arithmetic lives here, once: the consumers' substrates (the app's
 /// `spawn_blocking` loop, the benchmark's `std::thread::scope`, the
@@ -212,7 +210,7 @@ pub struct BuiltProject {
 /// drift from the constant the §12.2 budgets were measured at.
 #[must_use = "the starts are the pass's whole schedule — iterating nothing silently builds no project"]
 pub fn chunk_starts(project_count: usize) -> impl Iterator<Item = usize> {
-    (0..project_count).step_by(MINI_SNAPSHOT_PROJECTS)
+    (0..project_count).step_by(PROJECTS_PER_CHUNK)
 }
 
 /// The assignment half of the batching, OWNED by the snapshot it
@@ -285,7 +283,7 @@ fn bodies_of_chunk(
     // would answer None and silently drop the chunk's projects (the
     // release-suite catch D-121 records: every small fixture is one
     // partial chunk).
-    let end = (start + MINI_SNAPSHOT_PROJECTS).min(snapshot.projects().len());
+    let end = (start + PROJECTS_PER_CHUNK).min(snapshot.projects().len());
     let projects = snapshot.projects().get(start..end)?;
     let items = snapshot.items();
     let assignments = snapshot.assignments();
@@ -361,7 +359,7 @@ impl AssignmentGroups {
     }
 
     /// Builds the projects of chunk `start..` (up to
-    /// [`MINI_SNAPSHOT_PROJECTS`] of them): the §9.2 body through
+    /// [`PROJECTS_PER_CHUNK`] of them): the §9.2 body through
     /// `bodies_of_chunk`, then [`build_one`], in chunk (=`sort_order`)
     /// order — the per-chunk half of [`Self::build_projects`].
     ///
