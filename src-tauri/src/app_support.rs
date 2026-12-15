@@ -374,7 +374,7 @@ pub(crate) fn bounded_param(value: &str) -> String {
 /// Converts an [`ErrorCode`] into the store's validating §10
 /// newtype (D-553) — the typed code the sync-run writers take. Every
 /// `ErrorCode` literal is registry-shaped (pinned by the errors
-/// suite: each of the twenty-one literals round-trips through the
+/// suite: each of the twenty-two literals round-trips through the
 /// `E_*` shape), so the `expect` is the reasoned-posture conversion,
 /// never a runtime risk — the same justification the journal sites'
 /// `FailureCode::new` comments carry.

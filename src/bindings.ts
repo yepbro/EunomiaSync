@@ -306,8 +306,10 @@ export const commands = {
 	 * 
 	 *  `E_VALIDATION` for `draft`-surface text over the stored cap; the
 	 *  blocking pool's join failure maps through
-	 *  [`db::join_failure_to_app_error`] (the panic/cancellation fallback
-	 *  — the pipeline itself is total).
+	 *  [`db::join_failure_to_app_error`] — a panic answers the §10
+	 *  `E_INTERNAL` class (a blocking task panicked), while a cancellation
+	 *  or non-`JoinError` arm stays on the D-037 fallback (the pipeline
+	 *  itself is total).
 	 */
 	markdownPreview: (text: string, source: PreviewSource | null, options?: InvokeOptions) => __TAURI_INVOKE<MarkdownPreview>("markdown_preview", { text, source }, options),
 	/**
@@ -2541,7 +2543,9 @@ export type DirtyEvent = {
  *  The closed registry of error codes — the `Code` column of the spec
  *  §10 table this app's landed features reach: the twenty codes the
  *  T-013 card listed plus `E_RESTORE_SOURCE_MISSING`, whose §10 row
- *  the P0 export `backup_save` (BKP-012, T-353) turned on.
+ *  the P0 export `backup_save` (BKP-012, T-353) turned on, and
+ *  `E_INTERNAL`, the internal-failure class the join-panic refusal
+ *  answers (T-658/D-645).
  * 
  *  Each variant serializes to its spec §10 literal; those strings are
  *  the wire and log contract (§7.10, §10) and are pinned in
@@ -2594,7 +2598,12 @@ export type ErrorCode =
  */
 "E_RESTORE_SOURCE_MISSING" | 
 /**  The update check or installation failed. */
-"E_UPDATE_FAILED";
+"E_UPDATE_FAILED" | 
+/**
+ *  An internal operation failed unexpectedly (a blocking task
+ *  panicked).
+ */
+"E_INTERNAL";
 
 /**
  *  The technical half of an error — what UI-011 collapses into the

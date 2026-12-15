@@ -127,19 +127,22 @@
 //! corrupt/not-a-database (`E_DB_CORRUPT`), disk full
 //! (`E_DISK_FULL`), read-only/permission (`E_NO_WRITE_ACCESS`) and
 //! constraint violations (`E_VALIDATION`) map to their spec
-//! situations; everything else — storage-layer I/O errors, a panicked
-//! operation — surfaces as `E_DB_LOCKED` with the true reason
-//! preserved in `details.os_message`. Since the retry cycle landed,
-//! `E_DB_LOCKED` from a genuine busy means "retried three times,
-//! still busy" — which a fallback producer did not do. The fallback
-//! nevertheless stays (of the twenty-one codes its "operation rejected,
-//! retry" effect remains the least harmful lie; the revision and its
-//! mitigations are recorded in DECISIONS.md): fallback errors never
-//! enter the retry cycle (only the busy/locked class does), and
-//! `details.os_kind` separates the producers on the wire
-//! (`DatabaseBusy` from a real busy, `SystemIoFailure`/… from the
-//! fallback). The gap is revisited when the registry grows a fitting
-//! code.
+//! situations; everything else — storage-layer I/O errors — surfaces
+//! as `E_DB_LOCKED` with the true reason preserved in
+//! `details.os_message`. A blocking-pool join **panic** no longer
+//! borrows that fallback: the new §10 `E_INTERNAL` row gives it its
+//! own refusal class (T-658/D-645; see [`join_failure_to_app_error`]),
+//! while the join's non-panic arms stay on the D-037 fallback. Since
+//! the retry cycle landed, `E_DB_LOCKED` from a genuine busy means
+//! "retried three times, still busy" — which a fallback producer did
+//! not do. The fallback nevertheless stays (of the §10 codes its
+//! "operation rejected, retry" effect remains the least harmful lie;
+//! the revision and its mitigations are recorded in DECISIONS.md):
+//! fallback errors never enter the retry cycle (only the busy/locked
+//! class does), and `details.os_kind` separates the producers on the
+//! wire (`DatabaseBusy` from a real busy, `SystemIoFailure`/… from
+//! the fallback). The gap is revisited when the registry grows a
+//! fitting code for the remaining unclassifiable storage failures.
 //!
 //! This module logs two kinds of events itself: the §10/§9.5 retry
 //! attempts ([`crate::logging::db_busy_retry`], a `warn` per attempt)
@@ -722,10 +725,11 @@ impl Db {
     /// A panic inside the operation does not poison anything the next
     /// operation would notice: the unwinding rolls the transaction
     /// back, the executor recovers the mutex guard (see the module
-    /// docs), and the panic surfaces as the fallback `E_DB_LOCKED`
-    /// `AppError` carrying the panic message — in release builds the
-    /// workspace's `panic = "abort"` ends the process before this
-    /// mapping could run, so that branch is a dev/test path.
+    /// docs), and the panic surfaces as the §10 `E_INTERNAL` `AppError`
+    /// carrying the panic message — not as a database lock (T-658/
+    /// D-645) — in release builds the workspace's `panic = "abort"`
+    /// ends the process before this mapping could run, so that branch
+    /// is a dev/test path.
     pub(crate) async fn run_with_mirror<T, F>(&self, operation: F) -> Result<T, AppError>
     where
         F: FnMut(&Transaction<'_>, &mut crate::logging::MirrorBuffer) -> Result<T, AppError>
@@ -1249,37 +1253,51 @@ pub(crate) fn classify_migration_failure(
 // honest answer (the module docs' poisoning paragraph above).
 
 /// Maps a blocking-pool join failure to the §7.10 wire value,
-/// separating the two failure shapes the join can report.
+/// separating the failure shapes the join can report.
 ///
 /// A **panic** — the realistic case; release builds abort on the
-/// panic before this runs — surfaces the panic payload's own message
-/// (`panic!("…")` payloads downcast to `&str`/`String`), not the
-/// runtime's prose about it. A **cancellation** (the task aborted at
-/// runtime shutdown) is reported as cancelled, not panicked. The
-/// rollback already ran during the unwinding in the panic case (see
+/// panic before this runs — answers the §10 `E_INTERNAL` refusal
+/// class (T-658/D-645), not the borrowed `E_DB_LOCKED` fallback: a
+/// panicked task is an internal operation failure, never "the
+/// database is busy". Its `details.os_kind` carries the class-only
+/// label `"OperationPanicked"`, and `details.os_message` surfaces the
+/// panic payload's own message (`panic!("…")` payloads downcast to
+/// `&str`/`String`), not the runtime's prose about it. A
+/// **cancellation** (the task aborted at runtime shutdown) is reported
+/// as cancelled, not panicked, and the structurally unreachable
+/// non-`JoinError` arm is `OperationFailed`; neither is a panic, so
+/// both stay on the recorded D-037 fallback (`E_DB_LOCKED` with their
+/// class-only labels in `details`) — the same envelope as
+/// unclassifiable storage failures. The rollback already ran during
+/// the unwinding in the panic case (see
 /// [`SessionState::lock_recovering`](crate::session_state::SessionState::lock_recovering));
-/// what is left is not losing the
-/// failure silently. The registry has no "internal error" code
-/// (D-037's gap), so both land on the same fallback as unclassifiable
-/// storage failures. Consumed by the executor and the recovery
-/// commands' blocking closures.
+/// what is left is not losing the failure silently. Consumed by the
+/// executor, the recovery commands' blocking closures and every
+/// blocking hop that maps its join (the updater install, the preview
+/// render, scan, the sync phases, dirty recalculation, availability,
+/// the file-watch pass, backups and session paths).
 pub(crate) fn join_failure_to_app_error(error: tauri::Error) -> AppError {
-    let (os_kind, os_message) = match error {
+    match error {
         tauri::Error::JoinError(join) if join.is_panic() => {
             let payload = join.into_panic();
             let message = payload
                 .downcast_ref::<&str>()
                 .map(|text| (*text).to_owned())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "a database operation panicked".to_owned());
-            ("OperationPanicked", message)
+                .unwrap_or_else(|| "a blocking operation panicked".to_owned());
+            let mut app_error = AppError::new(ErrorCode::Internal);
+            app_error.details = Some(ErrorDetails {
+                os_code: None,
+                os_kind: Some("OperationPanicked".to_owned()),
+                os_message: Some(message),
+            });
+            app_error
         }
-        tauri::Error::JoinError(join) => ("OperationCancelled", join.to_string()),
+        tauri::Error::JoinError(join) => d037_fallback("OperationCancelled", &join.to_string()),
         // spawn_blocking joins cannot fail any other way today; keep
         // the arm total rather than unwrapping.
-        other => ("OperationFailed", other.to_string()),
-    };
-    d037_fallback(os_kind, &os_message)
+        other => d037_fallback("OperationFailed", &other.to_string()),
+    }
 }
 
 /// The base-layer classifier from SQLite failures to the §10 wire

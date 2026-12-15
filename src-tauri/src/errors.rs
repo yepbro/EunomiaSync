@@ -51,18 +51,21 @@
 //!
 //! # Scope: the §10 codes the MVP registry carries
 //!
-//! The enum carries the twenty codes of the T-013 card's registry
-//! plus `E_RESTORE_SOURCE_MISSING`: the §10 table's row for that code
-//! names `backup_save`'s export (BKP-012, a P0 feature landed with
-//! T-353) as its first user — "The backup file behind a `backup_save`
-//! export (BKP-012) or the P1 restore (BKP-007) is missing on disk" —
-//! so the code joined the registry with that command, exactly the way
-//! this module's docs anticipated ("they join the registry with their
-//! own tasks"). The one remaining P1 code of the §10 table —
+//! The enum carries the twenty codes of the T-013 card's registry plus
+//! `E_RESTORE_SOURCE_MISSING` and `E_INTERNAL`: the §10 table's row
+//! for `E_RESTORE_SOURCE_MISSING` names `backup_save`'s export
+//! (BKP-012, a P0 feature landed with T-353) as its first user — "The
+//! backup file behind a `backup_save` export (BKP-012) or the P1
+//! restore (BKP-007) is missing on disk" — so the code joined the
+//! registry with that command, exactly the way this module's docs
+//! anticipated ("they join the registry with their own tasks"), and
+//! `E_INTERNAL` closes the internal-failure class the join-panic
+//! refusal answers (T-658/D-645): a blocking task that panics is not a
+//! database lock. The one remaining P1 code of the §10 table —
 //! `E_IMPORT_INVALID`, the library import — stays **excluded** on
 //! purpose: its feature is P1 (D-18) and joins with its own task. The
 //! bindings pin enforces the boundary in both directions: all
-//! twenty-one registry literals present, no other `E_*` literal.
+//! twenty-two registry literals present, no other `E_*` literal.
 //!
 //! # What this module does *not* do
 //!
@@ -89,7 +92,9 @@ use specta::Type;
 /// The closed registry of error codes — the `Code` column of the spec
 /// §10 table this app's landed features reach: the twenty codes the
 /// T-013 card listed plus `E_RESTORE_SOURCE_MISSING`, whose §10 row
-/// the P0 export `backup_save` (BKP-012, T-353) turned on.
+/// the P0 export `backup_save` (BKP-012, T-353) turned on, and
+/// `E_INTERNAL`, the internal-failure class the join-panic refusal
+/// answers (T-658/D-645).
 ///
 /// Each variant serializes to its spec §10 literal; those strings are
 /// the wire and log contract (§7.10, §10) and are pinned in
@@ -162,6 +167,10 @@ pub(crate) enum ErrorCode {
     /// The update check or installation failed.
     #[serde(rename = "E_UPDATE_FAILED")]
     UpdateFailed,
+    /// An internal operation failed unexpectedly (a blocking task
+    /// panicked).
+    #[serde(rename = "E_INTERNAL")]
+    Internal,
 }
 
 impl ErrorCode {
@@ -195,6 +204,7 @@ impl ErrorCode {
             ErrorCode::DbTooNew => "E_DB_TOO_NEW",
             ErrorCode::RestoreSourceMissing => "E_RESTORE_SOURCE_MISSING",
             ErrorCode::UpdateFailed => "E_UPDATE_FAILED",
+            ErrorCode::Internal => "E_INTERNAL",
         }
     }
 
@@ -228,6 +238,7 @@ impl ErrorCode {
             ErrorCode::DbTooNew => "errors.db_too_new",
             ErrorCode::RestoreSourceMissing => "errors.restore_source_missing",
             ErrorCode::UpdateFailed => "errors.update_failed",
+            ErrorCode::Internal => "errors.internal",
         }
     }
 }
@@ -364,7 +375,7 @@ impl AppError {
 /// and `E_DB_CORRUPT` is the lie D-037 already rejected (one bad cell
 /// or transient I/O failure must not force the destructive recovery
 /// screen), so "operation rejected, retry" is the least harmful effect
-/// the twenty codes offer.
+/// the §10 codes offer.
 ///
 /// This is the ONE `(kind, message)` builder spelling of that
 /// envelope (D-274): the six per-module `(kind, message)` builders it
@@ -376,7 +387,10 @@ impl AppError {
 /// fixed-label inline constructions of the same envelope (the
 /// missing-state family and its kin across the sync phases, scan,
 /// session, updater and command layers; the inline `RevisionCorrupt`
-/// and its corrupt-cell cousins; `db.rs`'s join tail), and D-423
+/// and its corrupt-cell cousins; `db.rs`'s join tail — since T-658/
+/// D-645 the join mapper's panic arm carries its own `E_INTERNAL`
+/// class and only the `OperationCancelled`/`OperationFailed` arms
+/// still route through this fallback), and D-423
 /// closed that sweep's residuals (the frozen-window `sync_close` and
 /// `file_watch` sites, the out-of-zone `backups` mapper and the
 /// `recovery` `DbInitError` closure) — every foldable production
@@ -394,7 +408,9 @@ impl AppError {
 /// the inline form to the recorded homes. What remains outside the
 /// helper is kept by RULING, not by shape:
 /// `sqlite_error_to_app_error` carries the classifier's variable
-/// code verdict — that one is shape-different. (The other recorded
+/// code verdict — that one is shape-different — and the join mapper's
+/// panic arm builds its `E_INTERNAL` envelope directly (a different
+/// code, not this fallback; T-658/D-645). (The other recorded
 /// non-copy, `db.rs`'s no-message `SyncRunsJournalWrite` arm, went
 /// with T-609/D-588's removal of the never-produced
 /// `SyncRunsError::Journal` envelope — the constructor pin's home
@@ -429,12 +445,13 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// All twenty-one registry codes with their spec §10 literals —
+    /// All twenty-two registry codes with their spec §10 literals —
     /// the T-013 card's list plus `E_RESTORE_SOURCE_MISSING` (BKP-012,
-    /// T-353), in table order. This list is the test-side registry:
-    /// adding an enum variant without extending it (and the bindings
-    /// pin) is a conscious, review-visible act.
-    fn all_mvp_codes() -> [(ErrorCode, &'static str); 21] {
+    /// T-353) and `E_INTERNAL` (T-658/D-645), in table order. This
+    /// list is the test-side registry: adding an enum variant without
+    /// extending it (and the bindings pin) is a conscious,
+    /// review-visible act.
+    fn all_mvp_codes() -> [(ErrorCode, &'static str); 22] {
         [
             (ErrorCode::SyncRunning, "E_SYNC_RUNNING"),
             (ErrorCode::NotARepo, "E_NOT_A_REPO"),
@@ -457,12 +474,13 @@ mod tests {
             (ErrorCode::DbTooNew, "E_DB_TOO_NEW"),
             (ErrorCode::RestoreSourceMissing, "E_RESTORE_SOURCE_MISSING"),
             (ErrorCode::UpdateFailed, "E_UPDATE_FAILED"),
+            (ErrorCode::Internal, "E_INTERNAL"),
         ]
     }
 
     #[test]
     fn every_mvp_code_serializes_to_its_spec_literal() {
-        // Arrange & Act & Assert: each of the twenty-one codes
+        // Arrange & Act & Assert: each of the twenty-two codes
         // round-trips through its §10 literal — the wire form the UI
         // and the log see — and `as_str`, the serde output and the
         // spec literal are one and the same string. All literals are
@@ -487,8 +505,8 @@ mod tests {
         }
         assert_eq!(
             literals.len(),
-            21,
-            "the twenty-one registry literals must be distinct"
+            22,
+            "the twenty-two registry literals must be distinct"
         );
     }
 
@@ -521,6 +539,7 @@ mod tests {
             ErrorCode::DbTooNew => "errors.db_too_new",
             ErrorCode::RestoreSourceMissing => "errors.restore_source_missing",
             ErrorCode::UpdateFailed => "errors.update_failed",
+            ErrorCode::Internal => "errors.internal",
         }
     }
 
@@ -543,8 +562,8 @@ mod tests {
         }
         assert_eq!(
             keys.len(),
-            21,
-            "the registry's twenty-one message keys must be distinct"
+            22,
+            "the registry's twenty-two message keys must be distinct"
         );
     }
 

@@ -1290,8 +1290,9 @@ pub(crate) fn project_get_failed(error: &AppError) {
 /// classifier's SQL classes (`ProjectsError::Sql` through the ordered
 /// read — busy exhaustion, a corrupt database), the store fallback of
 /// a corrupt projects cell (`ProjectsCorrupt`), and the blocking-pool
-/// join failure of the availability probes (`OperationPanicked`/
-/// `OperationCancelled`/`OperationFailed`). `error` level per the
+/// join failure of the availability probes (`OperationPanicked` on the
+/// §10 `E_INTERNAL` class; `OperationCancelled`/`OperationFailed` on
+/// the D-037 fallback). `error` level per the
 /// facade contract; a successful read is never journaled and logs
 /// nothing (reading is not an event — the `activity_list` rationale).
 pub(crate) fn projects_list_failed(error: &AppError) {
@@ -2277,8 +2278,9 @@ pub(crate) fn file_watch_mutation_refresh_degraded(error: &AppError) {
 /// D-037 fallbacks, class-only text, SEC-008's rule: stored library
 /// text never reaches the log line), the project-list read's SQL
 /// classes, the executor's busy-exhaustion class, and the
-/// blocking-join fallbacks (OperationPanicked/OperationCancelled/
-/// OperationFailed — a panicked chunk's own message rides `os_message`).
+/// blocking-join answers (OperationPanicked on the §10 `E_INTERNAL`
+/// class; OperationCancelled/OperationFailed on the D-037 fallback — a
+/// panicked chunk's own message rides `os_message`).
 /// The `managed_db` refusals have no loop-side path today — a pass
 /// only runs over a managed database (the session tail's contract,
 /// D-186) — and an AWAITED pass failure is deliberately NOT logged

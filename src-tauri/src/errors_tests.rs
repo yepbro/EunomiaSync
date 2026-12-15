@@ -8,7 +8,7 @@
 //!
 //! - the committed `src/bindings.ts` (embedded at compile time, like
 //!   every file pin in `config_tests.rs`) exports the `AppError` type
-//!   with its four §7.10 fields and **all twenty-one** registry code
+//!   with its four §7.10 fields and **all twenty-two** registry code
 //!   literals — and no other `E_*` literal, so the one remaining P1
 //!   code of the §10 table (`E_IMPORT_INVALID`) stays out of the
 //!   registry until its own task adds it;
@@ -20,12 +20,13 @@
 //! from the enum — the same mutation-honesty as the `errors.rs` and
 //! `logging.rs` suites.
 
-/// The twenty-one registry error-code literals (spec §10: the T-013
+/// The twenty-two registry error-code literals (spec §10: the T-013
 /// card's twenty plus `E_RESTORE_SOURCE_MISSING`, whose row the P0
-/// export `backup_save` turned on — BKP-012, T-353), in table order.
+/// export `backup_save` turned on — BKP-012, T-353 — and `E_INTERNAL`,
+/// the join-panic refusal class — T-658/D-645), in table order.
 /// Test-side registry: the enum↔literal mapping is behavior-tested
 /// in `errors.rs`; this list pins the *exported* form.
-const MVP_CODE_LITERALS: [&str; 21] = [
+const MVP_CODE_LITERALS: [&str; 22] = [
     "E_SYNC_RUNNING",
     "E_NOT_A_REPO",
     "E_PROJECT_UNAVAILABLE",
@@ -47,6 +48,7 @@ const MVP_CODE_LITERALS: [&str; 21] = [
     "E_DB_TOO_NEW",
     "E_RESTORE_SOURCE_MISSING",
     "E_UPDATE_FAILED",
+    "E_INTERNAL",
 ];
 
 /// The one §10 code that is still a P1 feature and therefore outside
@@ -79,7 +81,7 @@ fn strip_ts_doc_comments(bindings: &str) -> String {
 }
 
 #[test]
-fn bindings_export_the_app_error_type_with_all_twenty_one_codes() {
+fn bindings_export_the_app_error_type_with_all_twenty_two_codes() {
     // Arrange: the committed bindings file, embedded at compile time.
     let bindings = include_str!("../../src/bindings.ts");
 
@@ -107,7 +109,7 @@ fn bindings_export_the_app_error_type_with_all_twenty_one_codes() {
 
     // Assert: every registry code literal is present in the exported
     // `ErrorCode` union — the frontend sees the full registry — and the
-    // union holds exactly those twenty-one literals, pinning the set in
+    // union holds exactly those twenty-two literals, pinning the set in
     // both directions (a removed or added code fails the count). The
     // union block is read from the doc-stripped text and delimited by
     // the union's own `;`, so prose in exported doc comments cannot
@@ -129,8 +131,8 @@ fn bindings_export_the_app_error_type_with_all_twenty_one_codes() {
     }
     let count = union.match_indices("\"E_").count();
     assert_eq!(
-        count, 21,
-        "the ErrorCode union must carry exactly the twenty-one registry \
+        count, 22,
+        "the ErrorCode union must carry exactly the twenty-two registry \
          error-code literals, found {count}"
     );
 }

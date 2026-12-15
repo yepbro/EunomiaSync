@@ -536,7 +536,7 @@ describe('AppErrorAlert', () => {
 // family-key override must all resolve — a new code or a remapped
 // action fails here.
 
-/** The twenty default `errors.<snake_case>` keys (`ErrorCode::message_key`). */
+/** The twenty-two default `errors.<snake_case>` keys (`ErrorCode::message_key`). */
 const DEFAULT_MESSAGE_KEYS = {
   E_SYNC_RUNNING: 'errors.sync_running',
   E_NOT_A_REPO: 'errors.not_a_repo',
@@ -559,6 +559,7 @@ const DEFAULT_MESSAGE_KEYS = {
   E_DB_TOO_NEW: 'errors.db_too_new',
   E_RESTORE_SOURCE_MISSING: 'errors.restore_source_missing',
   E_UPDATE_FAILED: 'errors.update_failed',
+  E_INTERNAL: 'errors.internal',
 } as const satisfies Record<ErrorCode, string>
 
 /** The §10 user-action column as code → action group. */
@@ -584,6 +585,7 @@ const CODE_ACTIONS: Readonly<Record<ErrorCode, string>> = {
   E_DB_TOO_NEW: 'updateApp',
   E_RESTORE_SOURCE_MISSING: 'pickAnotherCopy',
   E_UPDATE_FAILED: 'retry',
+  E_INTERNAL: 'restart',
 }
 
 describe('errors catalog (en)', () => {

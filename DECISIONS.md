@@ -104755,6 +104755,189 @@ the mutation runner was not named; the paragraph above now names
 `cargo test`. No further commit is added: the amended commit remains
 the single task commit.
 
+### D-645 — T-658: the join panic gets its own `E_INTERNAL` refusal class — a new §10 internal-error row instead of the borrowed `E_DB_LOCKED` fallback — readings fixed before the code — 2026-12-14
+
+Problem: T-627's round-1 review P3-6 (pre-existing, D-558, commit
+`a27d432`) flagged `db::join_failure_to_app_error`
+(`src-tauri/src/db.rs`): the blocking-pool join's panic arm mapped to
+`("OperationPanicked", payload)` → `d037_fallback` →
+`ErrorCode::DbLocked` (`E_DB_LOCKED`, default `message_key`
+`errors.db_locked`), so a panicked blocking task read on the wire and
+in UI-011 as "The database is busy" with the `retry` action, and the
+helper's doc named the mapping D-037's gap ("the registry has no
+'internal error' code"). The mapper's other two arms —
+`OperationCancelled` (a join cancelled by a non-panic `JoinError`) and
+`OperationFailed` (the structurally unreachable non-`JoinError`
+totality arm) — landed on the same D-037 fallback, and `db_tests.rs`
+pinned `DbLocked` for all three with their class-only labels. The
+helper has ~20 call sites (the `Db::run` executor, recovery commands,
+`markdown_preview`, the updater install, scan, sync phases, dirty
+recalc, availability, the file-watch pass, backups, session paths,
+`app_support`, commands). The card left the refusal form as a reading
+to fix before code (rule 1): (a) a new §10 code for join panics — the
+§10 table is the owner's document and the reading lands in D before
+the code; (b) keep the `DbLocked` code and carry a separate class in
+`details` — softer on the wire.
+
+Readings (recorded before the code):
+
+1. **Form — reading (a), a new §10 code `E_INTERNAL`.** Reading (b)
+   is the status quo: the panic arm already carries its own class-only
+   label `"OperationPanicked"` in `details.os_kind`, so keeping
+   `E_DB_LOCKED` would change nothing the wire or UI-011 reads (the
+   code, the `errors.db_locked` message and the `retry` action still
+   say "database busy"), the panic would still read as "database
+   locked", and the card's mutation "return `DbLocked`" could not
+   exist. The new row is added to the owner's spec §10 table in the
+   same change (rule 11) — the card explicitly authorized the reading:
+   `E_INTERNAL` — situation "An internal operation failed
+   unexpectedly (a blocking task panicked)"; effect "The operation is
+   rejected"; user action "Restart the app; report the problem if it
+   repeats". Registry: `ErrorCode::Internal`, wire literal
+   `E_INTERNAL`, default message key `errors.internal` ("An internal
+   operation failed unexpectedly"), action group `restart`
+   (`errors.actions.restart`); the closed registry's count moves
+   twenty-one → twenty-two everywhere it is stated, the help article's
+   code table gains the row, and `src/bindings.ts` is regenerated
+   (the `ErrorCode` union gains the literal).
+2. **Mapping — the panic arm answers `E_INTERNAL` with its diagnostic
+   in `details`.** `join_failure_to_app_error`'s panic arm builds
+   `AppError::new(ErrorCode::Internal)` with `details { os_code: None,
+os_kind: Some("OperationPanicked"), os_message: Some(payload) }` —
+   the class-only label and the panic payload's own message (downcast
+   `&str`/`String`, never the runtime's prose) stay as D-037 recorded
+   them (rule 8 class-only label discipline). It is built directly, not
+   through `d037_fallback`: that builder is the recorded D-037
+   `E_DB_LOCKED` envelope, and this refusal is its own class. The
+   payload-less default message is corrected from "a database operation
+   panicked" to "a blocking operation panicked": the helper serves
+   non-DB blocking hops too (`markdown_preview`, the updater install,
+   scan canonicalization, the executor).
+3. **Fate of the `OperationCancelled` / `OperationFailed` arms — they
+   stay on the recorded D-037 fallback** (`E_DB_LOCKED` with their
+   class-only labels `OperationCancelled` / `OperationFailed` in
+   `details`), unchanged: neither is a panic — cancellation is the
+   runtime-shutdown outcome D-037 reports as cancelled, not panicked
+   (§10's new row names a panic), and `OperationFailed` is the
+   structurally unreachable totality arm — and the card scopes the new
+   class to the join panic. The migrated `db_tests.rs` pin asserts the
+   panic arm's `E_INTERNAL` code + `OperationPanicked` class literal
+   and keeps the two non-panic arms asserted as `E_DB_LOCKED` +
+   their labels; the executor-level panic pin (`a_panicking_operation_
+rolls_back_and_the_next_one_still_works`) moves to `E_INTERNAL` too.
+4. **Out of scope — the D-037 fallback for the other unclassifiable
+   SQLite failures stays `E_DB_LOCKED`** (`sqlite_error_to_app_error`'s
+   fallback arm, the corrupt-cell families, the managed-state
+   missing/no-database fallbacks); no other `E_DB_LOCKED` source is
+   re-mapped. Frozen zones untouched.
+
+Solution: `src-tauri/src/errors.rs` gains `ErrorCode::Internal` at the
+end of the registry — literal `E_INTERNAL`, default `message_key`
+`errors.internal` — with the `as_str`/`message_key` arms; the registry
+test list and key map grow to 22, the module docs name the new code,
+and `d037_fallback`'s docs record that the join mapper's panic arm is
+no longer a copy of the D-037 envelope (the two non-panic arms still
+route through it). `src-tauri/src/db.rs`'s `join_failure_to_app_error`
+now matches the panic arm separately, building
+`AppError::new(ErrorCode::Internal)` with `details { os_code: None,
+os_kind: Some("OperationPanicked"), os_message: Some(payload) }` and
+the corrected payload-less default "a blocking operation panicked";
+the `OperationCancelled` and `OperationFailed` arms keep
+`d037_fallback`. Docs updated in the same change (rule 11):
+`docs/spec.md` §10 gains the `E_INTERNAL` row;
+`src/components/help/articles/08-limits-and-common-errors.md` gains
+its row; `src/locales/en.json` gains `errors.internal` and
+`errors.actions.restart`; `src/components/app-error-actions.ts` maps
+`E_INTERNAL` to the new `restart` group (counts updated);
+`src/stores/sync/mappers.ts`'s present table gains `E_INTERNAL`;
+`src/components/AppErrorAlert.spec.ts`'s catalog maps gain the code;
+`src-tauri/src/commands.rs` (`markdown_preview`'s `# Errors`),
+`src-tauri/src/updater.rs` (`install_update_with` and
+`install_release_with`), `src-tauri/src/logging.rs`
+(`projects_list_failed` and `dirty_check_failed`) and `src-tauri/src/db.rs`
+(module docs, `Db::run`, the helper doc) name the split; present-tense
+registry-size comments in `app_support.rs`, `scan.rs`, `recovery.rs`
+and `db_tests.rs` move to twenty-two. `src/bindings.ts` is
+regenerated through the D-579 export test (first run red by design,
+regenerated; second run green) — it carries the new `ErrorCode` literal
+and the updated `markdown_preview` doc. Zone note (rule 10):
+`ARCHITECTURE.md`, frozen for the parallel T-698, is deliberately left
+untouched — its "twenty-one-code registry" count is stale until T-698
+lands; follow-up for the orchestrator: update the count to twenty-two
+when the frozen window closes. The same freeze owns
+`crates/eunomia-store/src/action_log.rs`'s test-side §10 oracle list
+(found in round 2: it still enumerates the 22 pre-`E_INTERNAL` codes;
+`FailureCode` validates by shape only, so production is unaffected) —
+fold both into one follow-up card for the code-list update after T-698
+lands. No frozen-zone file was edited.
+
+Tests (touched suites, all oracles literal — never derived from the
+code under test): `db_tests.rs`'s
+`the_join_failure_mapper_labels_each_arm_class_only` is migrated: the
+panic arm asserts `E_INTERNAL` / `errors.internal` (native and
+serialized wire envelope), the class-only label `OperationPanicked`,
+empty params, `os_code: None` and the payload text; the cancelled and
+other arms keep `E_DB_LOCKED` / `errors.db_locked` and the labels
+`OperationCancelled` / `OperationFailed`.
+`a_panicking_operation_rolls_back_and_the_next_one_still_works` moves
+to the `E_INTERNAL` wire class with the same literal label/payload
+assertions and keeps the rollback and connection-recovery assertions.
+`the_join_failure_mapper_names_a_non_string_panic_with_its_class_default`
+stages a real `std::panic::panic_any(0_usize)` join (a payload that is
+neither `&str` nor `String`) and pins the mapper's default text
+`"a blocking operation panicked"` with the same `E_INTERNAL` /
+`errors.internal` / `OperationPanicked` literals (round-1 P3-1).
+`errors.rs`'s registry pins assert 22 distinct literals and message
+keys including `E_INTERNAL`/`errors.internal`; `errors_tests.rs`'s
+bindings pin asserts all 22 literals in the committed union (and
+`E_IMPORT_INVALID` still absent). Frontend catalog pins cover the new
+default key, the `restart` action group and its catalog copy. Mutation
+(named in the card): replacing the panic arm's construction with
+`d037_fallback("OperationPanicked", &message)` (returning `E_DB_LOCKED`)
+reddens both `db_tests` pins — `left: "E_DB_LOCKED", right:
+"E_INTERNAL"` — exit 100; reverting the default text to the old "a
+database operation panicked" reddens the non-string-panic pin
+(exit 100); each source restore was verified byte-identical (cp
+snapshot, `cmp`) and the pins re-ran green.
+
+Battery (exit-code gated, `CARGO_BUILD_JOBS=2`): `cargo fmt --all
+--check` 0; `cargo clippy --workspace --all-targets -- -D warnings`
+0; `cargo nextest run --no-fail-fast --test-threads=4` exit 0 —
+2584 tests, 2584 passed (7 slow), 0 skipped after the round-1 pin was
+added (the pre-fix run had 2583); `cargo test --doc --workspace` 0;
+`cargo deny check` 0; `pnpm run format:check` 0; `pnpm run typecheck`
+(vue-tsc over main, e2e and node configs) 0; `pnpm run lint` 0;
+targeted vitest (`AppErrorAlert.spec.ts`, `stores/sync/mappers.spec.ts`)
+92 passed. The chain was re-run after the final amended commit.
+
+Round-1 review addendum (report `/tmp/opencode/t-658/review-r1-report.md`,
+`zai-coding-plan/glm-5.3#max` — verdict pass, no P0/P1/P2, 3×P3):
+P3-1 (taken): the payload-less default panic message had no oracle —
+the new `the_join_failure_mapper_names_a_non_string_panic_with_its_class_default`
+pin now stages `std::panic::panic_any(0_usize)` and pins the default
+string (mutation: revert the string → red, exit 100, restored
+byte-identical and re-ran green). P3-2 (recorded, no action): a second
+`E_INTERNAL` producer should fold into one `errors.rs` builder and
+extend the structural constructor pin the way D-388/D-423 did; today
+the panic arm is the only producer and is a documented non-copy.
+P3-3 (orchestrator follow-up): the frozen `ARCHITECTURE.md` stale
+count needs a board card, not only this D-record.
+
+Round-2 review addendum (report `/tmp/opencode/t-658/review-r2-report.md`,
+`opencode-go/hy4-flash` — verdict PASS, no P0/P1/P2, 1×P3):
+P3-1 (recorded, no code change — frozen zone): the T-698-owned
+`crates/eunomia-store/src/action_log.rs` test oracle list
+(`failure_codes_accept_registry_shape_and_reject_text`) still enumerates
+the 22 pre-`E_INTERNAL` §10 codes; production accepts `E_INTERNAL`
+because `FailureCode` validates by shape only. Left untouched under
+rule 10; the orchestrator follow-up card covers the list update to 23
+codes together with the frozen `ARCHITECTURE.md` count. This amend is
+a DECISIONS.md-only doc fix (no test pin to mutate; `pnpm run
+format:check` green). The reviewer re-verified the round-1 P3-1 pin,
+the single commit, the clean tree, frozen zones, and the four-check
+test audit (all pass). The review phase is complete (two rounds on two
+different models, no third).
+
 ### D-646 — T-715: the typecheck wiring gets a pin — the three-leg `package.json` script pinned literally, in order, by a new spec; the tsconfig-node out-of-scope note lifts its wiring caveat — 2026-12-14
 
 **Problem.** The three typecheck legs live only in `package.json`'s

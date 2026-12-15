@@ -421,21 +421,31 @@ fn a_panicking_operation_rolls_back_and_the_next_one_still_works() {
     }))
     .expect_err("a panicking operation must surface as an AppError");
 
-    // Assert: the fallback of the registry gap (D-037) — E_DB_LOCKED
-    // with the panic preserved in details — nothing of the operation
-    // was committed, and the connection still works for the next
-    // operation (the poison was recovered, not propagated).
+    // Assert: the §10 `E_INTERNAL` refusal class (T-658/D-645) with
+    // the panic preserved in details — not the borrowed `E_DB_LOCKED`
+    // fallback — nothing of the operation was committed, and the
+    // connection still works for the next operation (the poison was
+    // recovered, not propagated). The expected code and key are
+    // literal oracles, never read from the enum under test.
     assert_eq!(
-        error.code,
-        crate::errors::ErrorCode::DbLocked,
-        "a panic must surface through the recorded fallback, got: {:?}",
+        error.code.as_str(),
+        "E_INTERNAL",
+        "a panic must surface as the internal-failure class, got: {:?}",
         error.code
     );
+    let wire = serde_json::to_value(&error).expect("serializing an AppError must work");
+    assert_eq!(wire["code"], serde_json::json!("E_INTERNAL"));
+    assert_eq!(wire["message_key"], serde_json::json!("errors.internal"));
+    let details = error
+        .details
+        .as_ref()
+        .expect("the panic's refusal carries details");
+    assert_eq!(details.os_code, None);
+    assert_eq!(details.os_kind.as_deref(), Some("OperationPanicked"));
     assert!(
-        error
-            .details
-            .as_ref()
-            .and_then(|details| details.os_message.as_deref())
+        details
+            .os_message
+            .as_deref()
             .is_some_and(|message| message.contains("operation bug")),
         "the panic message must stay visible in details.os_message, \
          got: {:?}",
@@ -463,7 +473,9 @@ fn the_join_failure_mapper_labels_each_arm_class_only() {
     // (the vector `logging.rs`'s degraded-probe pin uses), a
     // cancelled spawn (the runtime-shutdown cancellation D-037
     // names), and a non-`JoinError` `tauri::Error` for the total
-    // `other` arm (the mapper keeps it rather than unwrapping).
+    // `other` arm (the mapper keeps it rather than unwrapping). The
+    // panic arm answers its own `E_INTERNAL` class (T-658/D-645); the
+    // other two stay on the recorded D-037 fallback.
     let panicked = async_runtime::block_on(async {
         tauri::async_runtime::spawn_blocking(|| -> () {
             panic!("operation bug");
@@ -483,20 +495,36 @@ fn the_join_failure_mapper_labels_each_arm_class_only() {
     let cancelled = join_failure_to_app_error(cancelled);
     let other = join_failure_to_app_error(other);
 
-    // Assert: every arm lands on the recorded D-037 fallback with
-    // its OWN class-only label — literal oracles — and the join's
-    // own text in the message.
-    for (error, kind) in [
-        (&panicked, "OperationPanicked"),
-        (&cancelled, "OperationCancelled"),
-        (&other, "OperationFailed"),
+    // Assert: the panic arm answers the §10 `E_INTERNAL` refusal
+    // class (T-658/D-645) with its own class-only label; the two
+    // non-panic arms stay on the recorded D-037 fallback
+    // (`E_DB_LOCKED`) with their own labels. Every expectation is a
+    // literal oracle on the wire envelope and on details — never
+    // derived from the mapper.
+    for (error, code, key, kind) in [
+        (
+            &panicked,
+            "E_INTERNAL",
+            "errors.internal",
+            "OperationPanicked",
+        ),
+        (
+            &cancelled,
+            "E_DB_LOCKED",
+            "errors.db_locked",
+            "OperationCancelled",
+        ),
+        (&other, "E_DB_LOCKED", "errors.db_locked", "OperationFailed"),
     ] {
-        assert_eq!(error.code, crate::errors::ErrorCode::DbLocked, "{kind}");
+        assert_eq!(error.code.as_str(), code, "{kind}");
+        let wire = serde_json::to_value(error).expect("serializing an AppError must work");
+        assert_eq!(wire["code"], serde_json::json!(code), "{kind}");
+        assert_eq!(wire["message_key"], serde_json::json!(key), "{kind}");
         assert!(error.params.is_empty());
         let details = error
             .details
             .as_ref()
-            .expect("the fallback carries details");
+            .expect("the mapped error carries details");
         assert_eq!(details.os_code, None);
         assert_eq!(details.os_kind.as_deref(), Some(kind), "{kind}");
         assert!(
@@ -517,6 +545,38 @@ fn the_join_failure_mapper_labels_each_arm_class_only() {
             .is_some_and(|message| message.contains("operation bug")),
         "the panic's own text travels as the diagnostic, got: {:?}",
         panicked.details
+    );
+}
+
+#[test]
+fn the_join_failure_mapper_names_a_non_string_panic_with_its_class_default() {
+    // Arrange: a panic payload that is neither `&str` nor `String`
+    // (`panic_any`), through a REAL blocking join — the arm the
+    // payload-downcast path falls back from (T-658/D-645).
+    let payload_less = async_runtime::block_on(async {
+        tauri::async_runtime::spawn_blocking(|| -> () {
+            std::panic::panic_any(0_usize);
+        })
+        .await
+        .expect_err("a panicked task's join fails")
+    });
+
+    // Act
+    let error = join_failure_to_app_error(payload_less);
+
+    // Assert: the internal-failure class, its class-only label and
+    // the mapper's own default text — literal oracles.
+    assert_eq!(error.code.as_str(), "E_INTERNAL");
+    assert_eq!(error.message_key, "errors.internal");
+    let details = error
+        .details
+        .as_ref()
+        .expect("the mapped error carries details");
+    assert_eq!(details.os_code, None);
+    assert_eq!(details.os_kind.as_deref(), Some("OperationPanicked"));
+    assert_eq!(
+        details.os_message.as_deref(),
+        Some("a blocking operation panicked")
     );
 }
 
@@ -583,10 +643,11 @@ fn sqlite_failures_map_to_registry_codes_and_the_wire_form() {
             "errors.validation",
             "ConstraintViolation",
         ),
-        // The recorded fallback (D-037): no generic infrastructure
-        // code exists in the twenty-one-code registry — but the class and
-        // the numeric code still reach the wire (no collapse into an
-        // "other" label, no lost result code).
+        // The recorded fallback (D-037): no generic SQLite
+        // infrastructure code exists in the twenty-two-code registry
+        // (`E_INTERNAL` is the blocking-join panic class, D-645) — but
+        // the class and the numeric code still reach the wire (no
+        // collapse into an "other" label, no lost result code).
         (
             SqliteError::new(SQLITE_IOERR),
             "E_DB_LOCKED",

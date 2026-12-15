@@ -1,6 +1,6 @@
 // The "what to do" half of the UI-011 error alert (T-143): the §10
 // user-action column, grouped. Spec §10 gives each ErrorCode a user
-// action; twenty-one codes collapse onto seventeen action groups
+// action; twenty-two codes collapse onto eighteen action groups
 // wherever the §10 actions genuinely coincide:
 //
 // - `fixTarget` — `E_TARGET_IS_DIR`/`E_TARGET_BROKEN_LINK`/
@@ -10,7 +10,9 @@
 // - `retry` — `E_DB_LOCKED` ("retry") and `E_UPDATE_FAILED` ("retry
 //   later"). `E_SYNC_RUNNING` keeps its own `wait` group: §10's remedy
 //   there ("wait until it finishes") presumes a running operation the
-//   other two do not have (round-1 review P3-1).
+//   other two do not have (round-1 review P3-1);
+// - `restart` — `E_INTERNAL` ("restart the app; report the problem if
+//   it repeats", T-658/D-645).
 //
 // Every other code keeps its §10-specific action (`E_RESTORE_SOURCE_
 // MISSING`'s "Pick another copy" included, BKP-012/T-353): merging
@@ -91,6 +93,7 @@ export const ERROR_ACTION_GROUPS = {
   E_DB_CORRUPT: 'dbRecovery',
   E_DB_TOO_NEW: 'updateApp',
   E_RESTORE_SOURCE_MISSING: 'pickAnotherCopy',
+  E_INTERNAL: 'restart',
 } as const satisfies Record<ErrorCode, string>
 
 /** An action group id; the catalog key is `errors.actions.<id>`. */

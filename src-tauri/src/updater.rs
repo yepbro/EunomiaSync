@@ -617,9 +617,10 @@ pub(crate) async fn check_release<R: Runtime>(
 ///
 /// Maps a transport, signature or installer failure to the §10
 /// `E_UPDATE_FAILED` envelope; the blocking hop's join failure maps
-/// through [`db::join_failure_to_app_error`] (the panic/cancellation
-/// fallback). The installer is not called when download or
-/// verification fails.
+/// through [`db::join_failure_to_app_error`] — a panic answers the §10
+/// `E_INTERNAL` class, while a cancellation or non-`JoinError` arm
+/// stays on the D-037 fallback. The installer is not called when
+/// download or verification fails.
 pub(crate) async fn install_update_with<F>(
     mut update: Update,
     timeout: Duration,
@@ -656,8 +657,9 @@ where
 ///
 /// Returns `E_UPDATE_FAILED` for a failed check, download, signature
 /// verification or platform installation; the blocking hop's join
-/// failure maps through [`join_failure_to_app_error`] (the
-/// panic/cancellation fallback).
+/// failure maps through [`join_failure_to_app_error`] — a panic
+/// answers the §10 `E_INTERNAL` class, while a cancellation or
+/// non-`JoinError` arm stays on the D-037 fallback.
 pub(crate) async fn install_release_with<F>(
     updater: &Updater,
     install: F,

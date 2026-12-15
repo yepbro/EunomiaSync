@@ -134,6 +134,7 @@ const ERROR_CODE_PRESENT = {
   E_DB_TOO_NEW: true,
   E_RESTORE_SOURCE_MISSING: true,
   E_UPDATE_FAILED: true,
+  E_INTERNAL: true,
 } as const satisfies Record<ErrorCode, true>
 
 /** The §10 codes as a runtime list (the keys of the table above). */
@@ -142,7 +143,7 @@ const ERROR_CODES = Object.keys(ERROR_CODE_PRESENT) as ErrorCode[]
 /**
  * Narrows the wire's plain-string §10 code into the closed vocabulary;
  * an unknown literal throws (the verdict rule above — class-only).
- * The code table is 21 members, too wide to ride the message inline:
+ * The code table is 22 members, too wide to ride the message inline:
  * the sentence names the §10 table instead (the reading-2 form's
  * larger-vocabulary branch, D-452).
  */

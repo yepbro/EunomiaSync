@@ -2666,8 +2666,10 @@ pub(crate) async fn library_get<R: Runtime>(
 ///
 /// `E_VALIDATION` for `draft`-surface text over the stored cap; the
 /// blocking pool's join failure maps through
-/// [`db::join_failure_to_app_error`] (the panic/cancellation fallback
-/// — the pipeline itself is total).
+/// [`db::join_failure_to_app_error`] — a panic answers the §10
+/// `E_INTERNAL` class (a blocking task panicked), while a cancellation
+/// or non-`JoinError` arm stays on the D-037 fallback (the pipeline
+/// itself is total).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn markdown_preview(
