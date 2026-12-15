@@ -49606,6 +49606,10 @@ Readings (each a Rule-1 resolution, stated before the code):
   composes from two catalog keys (`exclusionEmpty`,
   `exclusionDuplicate` with the `{name}` param; the demo's two
   sentences verbatim).
+  **2026-12-14 addendum (T-713):** the "empty values and duplicates are
+  rejected" sentence quoted above was refined by D-598/T-689 (8243fd5) —
+  DEF-001 now also names values longer than 256 characters; the
+  component's own quote followed with T-709 (0fb1803).
 - **The ranges ride the one table; the wire re-validates on write.**
   The sections take `range` props served from the window's
   `settingNumberRanges` import (D-317's re-plug shape); the field
@@ -92945,6 +92949,11 @@ production budget). Its two non-blocking P3 notes, both taken:
 The review phase closes with this round (no third round); the
 wording fixes ride the same amended commit.
 
+**2026-12-14 addendum (T-713):** the bounded wait is sanctioned in the
+spec by T-694 (830b485); docs/spec.md:708 now reads "or after the
+confirm flow's bounded wait when the write cannot complete" — the
+budget-vs-wording fork this entry left open is closed.
+
 ### D-576 — T-606: every availability probe runs on its own bounded task — the recheck slot can no longer be held forever by a hung pass — 2026-12-12
 
 Problem: the 2026-12-10 audit (REPORT.md §3.2, part-5 P2).
@@ -94952,6 +94961,12 @@ Taken into the amended commit:
   the pre-review chain's 36.5 s/26.6 s runs; both are real
   measurements of the same static compile, the variance is run noise,
   the record's numbers are accurate as stated.
+
+**2026-12-14 addendum (T-713):** the "compiled by NOBODY in `pnpm run
+typecheck`" finding above is closed — T-703 (6cb1f69) wired the node
+project into the chain as the third typecheck leg: the `typecheck`
+script now appends `vue-tsc --noEmit -p tsconfig.node.json` and CI's
+TypeScript step gates all three projects.
 
 ### D-588 — T-609: the audit's dead surface goes — the full-dead items deleted, the test seams gated, the two fixture modules and `tempfile` behind a non-default `fixtures` feature (the fault-injection posture), and `SyncRunsError::Journal` dies with its hand-rolled `PartialEq` — 2026-12-12
 
