@@ -149,12 +149,14 @@ pub(crate) const PROBE_BUDGET: Duration = Duration::from_secs(10);
 /// fields `projects_list` already serves (D-096), single-sourced here
 /// so the command layer and this event share the reason vocabulary.
 /// The spellings are the wire's own snake_case names of the D-084
-/// verdict classes, not stored database cells — plus one spelling
-/// this service alone produces: `probe_timed_out` (T-606, D-576), a
+/// verdict classes, not stored database cells — plus one spelling the
+/// D-084 probe never produces: `probe_timed_out` (T-606, D-576), a
 /// fact about the AWAIT rather than the filesystem. [`Verdict::probe`]
-/// still answers only the four D-084 classes (`projects_list`, whose
-/// own synchronous probe carries no budget, never reports the fifth);
-/// only [`probe_one`]'s expired budget constructs it.
+/// still answers only the four D-084 classes; the fifth comes from
+/// [`Verdict::timed_out`] on a budget's expiry — here in [`probe_one`]
+/// (T-606) and, since T-700 (D-610: D-576 reading 3's command
+/// boundary closed), in the `projects_list` command's own bounded
+/// probe loop, which can therefore report `probe_timed_out` too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Verdict {
     /// Whether all four D-084 probes passed.
@@ -203,11 +205,14 @@ impl Verdict {
     }
 
     /// The budget-expiry verdict (T-606, D-576): unavailable with the
-    /// timeout reason — a fact about the await, produced only by
-    /// [`probe_one`]'s expired [`PROBE_BUDGET`], never by the D-084
-    /// probe itself. Recorded in the cache like any verdict: the
-    /// diff contract applies verbatim (a still-timed-out recheck is
-    /// silent, a mount that answers again is a change).
+    /// timeout reason — a fact about the await, never produced by the
+    /// D-084 probe itself. Constructed on a budget's expiry in
+    /// [`probe_one`] (T-606) and, since T-700 (D-610: D-576 reading
+    /// 3's command boundary closed), in the `projects_list` command's
+    /// own bounded probe loop. The service's verdict is recorded in
+    /// the cache like any verdict: the diff contract applies verbatim
+    /// (a still-timed-out recheck is silent, a mount that answers
+    /// again is a change); the command's is served in the response.
     pub(crate) fn timed_out() -> Verdict {
         Verdict {
             available: false,
