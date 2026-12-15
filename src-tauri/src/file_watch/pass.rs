@@ -8,7 +8,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime};
 use tauri_specta::Event;
 
 use eunomia_core::assignment::Assignment;
@@ -25,6 +25,7 @@ use crate::availability::Verdict;
 use crate::db::join_failure_to_app_error;
 use crate::errors::AppError;
 use crate::logging;
+use crate::session_state::SessionState;
 use crate::store_errors::build_snapshot_to_app_error;
 
 use super::verdict::classify_target_file;
@@ -259,9 +260,7 @@ fn blocking_half<B: WatchBackend>(
     let mut unwatched: Option<BTreeMap<String, WatchRefusalKind>> = None;
     if let Some(table) = &by_path {
         let files: Vec<PathBuf> = table.keys().cloned().collect();
-        let mut watcher = watcher
-            .lock()
-            .expect("the watcher is locked only inside short synchronous sections");
+        let mut watcher = SessionState::lock_recovering(watcher, "FileWatchWatcher");
         // SYS-010's observable: the wanted files the backend refused
         // (an unwatchable root, the inotify limit), WITH the refusal
         // class that explains each — re-keyed by project id here, the
@@ -569,7 +568,10 @@ fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 /// moment), run the blocking half on the pool, then diff, emit and
 /// record. `affected: None` is the full pass (subscriptions + every
 /// available project); `Some(ids)` re-checks only those projects and
-/// leaves the routing table and the pruning alone. Generic over
+/// leaves the routing table and the pruning alone. `state` is the
+/// handle the service task resolved once at its start and carries
+/// through every command arm (T-738 reading A1 — no managed-state
+/// lookup inside the loop or this function). Generic over
 /// [`WatchBackend`] only so the composite unit proof drives this
 /// half's pieces over the fake backend; production runs the real
 /// backend.
@@ -585,6 +587,7 @@ fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 /// episode ([`refused_warn_counts`] — the gate).
 pub(super) async fn refresh_pass<B: WatchBackend + Send + 'static, R: Runtime>(
     app: &AppHandle<R>,
+    state: &FileWatchState,
     watcher: &Arc<Mutex<TargetWatcher<B>>>,
     by_path: &mut HashMap<PathBuf, String>,
     affected: Option<&HashSet<String>>,
@@ -619,8 +622,7 @@ pub(super) async fn refresh_pass<B: WatchBackend + Send + 'static, R: Runtime>(
     // consumes it: the loop reads it after the bookkeeping, so the
     // extraction cannot borrow what the recording is about to take.
     let skipped_affected = std::mem::take(&mut outcome.skipped_affected);
-    let state = app.state::<FileWatchState>();
-    let changes = finish_pass(&state, outcome, full_pass, |event| event.emit(app));
+    let changes = finish_pass(state, outcome, full_pass, |event| event.emit(app));
     Ok(PassReport {
         changes,
         skipped_affected,

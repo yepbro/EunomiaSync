@@ -10,13 +10,14 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime};
 use tauri_specta::Event;
 
 use eunomia_fs::watcher::{TargetWatcher, WatchEvent, WatcherInitError};
 
 use crate::availability::ProjectAvailabilityEvent;
 use crate::logging;
+use crate::session_state::SessionState;
 
 use super::pass::refresh_pass;
 use super::{Command, FileWatchState};
@@ -69,6 +70,11 @@ pub(super) fn release_availability_slot(slot: &AtomicBool) {
 /// startup availability recheck is spawned —
 /// Rust listeners deliver synchronously inside `emit`, so a listener
 /// registered earlier cannot miss the session's first verdicts.
+///
+/// The managed state is resolved once through [`SessionState::missing`]
+/// (the reading-A lookup edge). A missing state cannot register a
+/// listener: the D-037 envelope is reported on the file-watch §10 error
+/// edge and the call returns without a listener, never a panic.
 pub(crate) fn listen_availability<R: Runtime>(app: &AppHandle<R>) {
     // The capture is the slot flag and the bus sender, cloned out of
     // the managed state — never the AppHandle itself: the closure
@@ -76,7 +82,17 @@ pub(crate) fn listen_availability<R: Runtime>(app: &AppHandle<R>) {
     // would cycle the manager through it (the round-1 review's
     // P3-3) — the Sender-only capture the pre-slot shape had, plus
     // the flag the slot needs.
-    let state = app.state::<FileWatchState>();
+    let state = match SessionState::missing::<FileWatchState, R>(
+        app,
+        "FileWatchStateMissing",
+        "the file-watch state was not managed at startup",
+    ) {
+        Ok(state) => state,
+        Err(error) => {
+            logging::file_watch_pass_failed(&error);
+            return;
+        }
+    };
     let slot = Arc::clone(&state.refresh_pending);
     let trigger = state.trigger.clone();
     <ProjectAvailabilityEvent as Event>::listen(app, move |_diff| {
@@ -187,8 +203,13 @@ fn stop_ack_of(command: &Command) -> Option<Option<tauri::async_runtime::Sender<
 /// degrade arm), the pump thread that turns debounced
 /// [`WatchEvent`]s into commands, and the single consumer task that
 /// serializes every pass (the no-ticket guarantee of the diff
-/// contract). The startup `Refresh` permit is dropped before the
-/// spawn (the dirty service's precedent).
+/// contract). The startup `Refresh` permit is dropped at the service
+/// task's start, before its loop's first receive — the permit cannot
+/// race that receive, and the pump thread and startup permit begin
+/// only after the task has resolved the managed state through
+/// [`SessionState::missing`] (T-738 reading A1; a missing state
+/// reports the D-037 envelope on the file-watch §10 edge and ends the
+/// task).
 ///
 /// # Errors
 ///
@@ -203,25 +224,44 @@ pub(crate) fn spawn_service<R: Runtime>(
 ) -> Result<(), WatcherInitError> {
     let (event_sender, event_receiver) = std::sync::mpsc::channel::<WatchEvent>();
     let watcher = Arc::new(Mutex::new(TargetWatcher::new(debounce, event_sender)?));
-    app.state::<FileWatchState>()
-        .trigger(Command::Refresh { done: None });
-
-    // The pump: the debouncer's closure delivers onto a std channel
-    // from its own thread; this thread is the async side's bridge.
-    // It exits when the watcher drops (the channel closes) — with the
-    // service task at app teardown, or never in between. The
-    // event→command step itself lives in [`pump_event`], extracted so
-    // the mapping is testable without notify's event thread (the
-    // `dispatch` precedent, D-139).
-    let pump_trigger = app.state::<FileWatchState>().trigger.clone();
-    std::thread::spawn(move || {
-        while let Ok(event) = event_receiver.recv() {
-            pump_event(event, &pump_trigger);
-        }
-    });
 
     let service_watcher = Arc::clone(&watcher);
     tauri::async_runtime::spawn(async move {
+        // The managed state is resolved once at the task's start through
+        // `SessionState::missing` (the reading-A lookup edge) and carried
+        // as the borrow handle through the whole service loop; a missing
+        // state reports the D-037 envelope on the file-watch §10 edge and
+        // ends the task, dropping the receiver, watcher and channel —
+        // the same degrade as a refused watcher start, never a panic.
+        let state = match SessionState::missing::<FileWatchState, R>(
+            &app,
+            "FileWatchStateMissing",
+            "the file-watch state was not managed at startup",
+        ) {
+            Ok(state) => state,
+            Err(error) => {
+                logging::file_watch_pass_failed(&error);
+                return;
+            }
+        };
+        // The startup Refresh permit is dropped before the loop's first
+        // receive (the dirty service's precedent: it cannot race that
+        // first `recv`). The pump thread starts before the first pass's
+        // `set_files` can arm any watch, so no watch event can be lost:
+        // the debouncer's closure delivers onto a std channel from its
+        // own thread, and this thread is the async side's bridge. It
+        // exits when the watcher drops (the channel closes) — with the
+        // service task at app teardown, or never in between. The
+        // event→command step itself lives in [`pump_event`], extracted
+        // so the mapping is testable without notify's event thread (the
+        // `dispatch` precedent, D-139).
+        state.trigger(Command::Refresh { done: None });
+        let pump_trigger = state.trigger.clone();
+        std::thread::spawn(move || {
+            while let Ok(event) = event_receiver.recv() {
+                pump_event(event, &pump_trigger);
+            }
+        });
         let mut commands = commands;
         let mut by_path: HashMap<PathBuf, String> = HashMap::new();
         // D-581's coalescing flag (the round-1 review's P3-2): at most
@@ -245,7 +285,9 @@ pub(crate) fn spawn_service<R: Runtime>(
         'service: while let Some(command) = commands.recv().await {
             match command {
                 Command::Refresh { done } => {
-                    let result = refresh_pass(&app, &service_watcher, &mut by_path, None).await;
+                    let result =
+                        refresh_pass(&app, state.inner(), &service_watcher, &mut by_path, None)
+                            .await;
                     // The §10 every-error line, only for the
                     // fire-and-forget trigger (startup, the
                     // lost-events signal, and — since T-589/D-532 —
@@ -257,7 +299,7 @@ pub(crate) fn spawn_service<R: Runtime>(
                     if let (Err(error), None) = (&result, done.as_ref()) {
                         logging::file_watch_pass_failed(error);
                     }
-                    app.state::<FileWatchState>().note_pass();
+                    state.note_pass();
                     // A completed full pass pays the re-arm debt
                     // (D-581's coalescing flag).
                     rearm_follow_up_outstanding = false;
@@ -280,15 +322,17 @@ pub(crate) fn spawn_service<R: Runtime>(
                     // forget `Refresh` and must not free a slot whose
                     // permit may still be queued (the round-1 review's
                     // P2-1 identity rule).
-                    app.state::<FileWatchState>().release_availability_refresh();
-                    let result = refresh_pass(&app, &service_watcher, &mut by_path, None).await;
+                    state.release_availability_refresh();
+                    let result =
+                        refresh_pass(&app, state.inner(), &service_watcher, &mut by_path, None)
+                            .await;
                     // Fire-and-forget like the permit: the §10
                     // every-error line is this arm's own durable half
                     // (D-155).
                     if let Err(error) = &result {
                         logging::file_watch_pass_failed(error);
                     }
-                    app.state::<FileWatchState>().note_pass();
+                    state.note_pass();
                     // A completed full pass pays the re-arm debt
                     // (D-581's coalescing flag).
                     rearm_follow_up_outstanding = false;
@@ -314,14 +358,16 @@ pub(crate) fn spawn_service<R: Runtime>(
                         .filter_map(|path| by_path.get(path).cloned())
                         .collect();
                     logging::file_watch_dir_removed(paths.len());
-                    let result = refresh_pass(&app, &service_watcher, &mut by_path, None).await;
+                    let result =
+                        refresh_pass(&app, state.inner(), &service_watcher, &mut by_path, None)
+                            .await;
                     // Fire-and-forget like every watch-driven pass:
                     // the §10 every-error line is this arm's own
                     // durable half (D-155).
                     if let Err(error) = &result {
                         logging::file_watch_pass_failed(error);
                     }
-                    app.state::<FileWatchState>().note_pass();
+                    state.note_pass();
                     // A completed full pass pays the re-arm debt
                     // (D-581's coalescing flag); the schedule below is
                     // therefore the ONE outstanding follow-up again.
@@ -337,7 +383,6 @@ pub(crate) fn spawn_service<R: Runtime>(
                     let skipped = affected.iter().any(|id| !covered.contains(id.as_str()));
                     if skipped {
                         rearm_follow_up_outstanding = true;
-                        let state = app.state::<FileWatchState>();
                         schedule_rearm_follow_up(state.trigger.clone(), state.rearm_delay);
                     }
                 }
@@ -380,7 +425,7 @@ pub(crate) fn spawn_service<R: Runtime>(
                                 // same before-the-pass rule as the
                                 // direct arm.
                                 refresh_seen = true;
-                                app.state::<FileWatchState>().release_availability_refresh();
+                                state.release_availability_refresh();
                                 break;
                             }
                             // A stop queued behind a file batch ends
@@ -404,14 +449,16 @@ pub(crate) fn spawn_service<R: Runtime>(
                         if !dir_removed_paths.is_empty() {
                             logging::file_watch_dir_removed(dir_removed_paths.len());
                         }
-                        let result = refresh_pass(&app, &service_watcher, &mut by_path, None).await;
+                        let result =
+                            refresh_pass(&app, state.inner(), &service_watcher, &mut by_path, None)
+                                .await;
                         // Same every-error-once rule as the Refresh
                         // arm: warn here only when no caller awaits
                         // the failure (D-155).
                         if let (Err(error), None) = (&result, refresh_done.as_ref()) {
                             logging::file_watch_pass_failed(error);
                         }
-                        app.state::<FileWatchState>().note_pass();
+                        state.note_pass();
                         // A completed full pass pays the re-arm debt
                         // (D-581's coalescing flag); the schedule below
                         // is therefore the ONE outstanding follow-up.
@@ -424,7 +471,6 @@ pub(crate) fn spawn_service<R: Runtime>(
                                 .any(|id| !covered.contains(id.as_str()));
                             if skipped {
                                 rearm_follow_up_outstanding = true;
-                                let state = app.state::<FileWatchState>();
                                 schedule_rearm_follow_up(state.trigger.clone(), state.rearm_delay);
                             }
                         }
@@ -445,13 +491,18 @@ pub(crate) fn spawn_service<R: Runtime>(
                         // A partial pass carries no ack by construction
                         // — fire-and-forget like its trigger, so the
                         // durable half of a failure is here (D-155).
-                        let result =
-                            refresh_pass(&app, &service_watcher, &mut by_path, Some(&affected))
-                                .await;
+                        let result = refresh_pass(
+                            &app,
+                            state.inner(),
+                            &service_watcher,
+                            &mut by_path,
+                            Some(&affected),
+                        )
+                        .await;
                         if let Err(error) = &result {
                             logging::file_watch_pass_failed(error);
                         }
-                        app.state::<FileWatchState>().note_pass();
+                        state.note_pass();
                         // D-581's trigger: the pass skipped an affected
                         // id — its root was unavailable AT PASS TIME,
                         // the one fact a partial pass cannot act on
@@ -473,7 +524,6 @@ pub(crate) fn spawn_service<R: Runtime>(
                             && !rearm_follow_up_outstanding
                         {
                             rearm_follow_up_outstanding = true;
-                            let state = app.state::<FileWatchState>();
                             schedule_rearm_follow_up(state.trigger.clone(), state.rearm_delay);
                         }
                     }
@@ -527,6 +577,71 @@ mod tests {
     use super::*;
     use eunomia_core::project::{BaseName, Scheme, target_file_name};
     use eunomia_fs::watcher::WatchRefusalKind;
+    use tauri::Manager;
+
+    #[test]
+    fn an_availability_listener_without_the_state_reports_the_missing_edge() {
+        // Reading A's fire-and-forget listener edge (T-738, D-662): a
+        // stateless app cannot register the listener; the call reports
+        // the D-037 missing-state envelope on the file-watch §10 edge
+        // and returns without panicking.
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("the stateless mock app must build");
+        let capture = crate::ipc_tests::WarnCapture::new();
+        let subscriber = crate::ipc_tests::warn_capture_subscriber(&capture);
+
+        tracing::subscriber::with_default(subscriber, || {
+            listen_availability(app.handle());
+        });
+
+        let log = capture.text();
+        assert!(
+            log.contains("ERROR")
+                && log.contains("code=\"E_DB_LOCKED\"")
+                && log.contains("FileWatchStateMissing")
+                && log.contains("the file-watch state was not managed at startup"),
+            "the missing state must reach the file-watch §10 edge with its \
+             recorded label and sentence, got: {log}"
+        );
+        assert_eq!(
+            log.matches("FileWatchStateMissing").count(),
+            1,
+            "one call logs exactly one line, got: {log}"
+        );
+    }
+
+    #[test]
+    fn spawning_without_the_state_ends_the_task_and_drops_the_bus_receiver() {
+        // Reading A's task-start missing-state edge (T-738, D-662): with
+        // no FileWatchState managed, `spawn_service` builds the watcher
+        // and the spawned task reports the missing state on the
+        // file-watch §10 edge and returns, dropping the command-bus
+        // receiver (and the watcher/channel) instead of panicking or
+        // looping forever. The failure direction: keeping the receiver
+        // alive (e.g. falling through to the command loop) never closes
+        // the cloned trigger before the deadline.
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("the stateless mock app must build");
+        let (state, commands) = FileWatchState::new();
+        let trigger = state.trigger.clone();
+        drop(state);
+        crate::file_watch::spawn_service(
+            app.handle().clone(),
+            commands,
+            crate::ipc_tests::WATCH_DEBOUNCE,
+        )
+        .expect("the watcher backend must start");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !trigger.is_closed() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            trigger.is_closed(),
+            "the missing-state task must return and drop the bus receiver"
+        );
+    }
 
     // ---- the pump mapping (D-139's round-1 P2-2, the dispatch
     // precedent) ---------------------------------------------------

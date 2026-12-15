@@ -1540,15 +1540,19 @@ pub(crate) struct StartupDbRefusal(pub(crate) crate::errors::AppError);
 ///
 /// # Panics
 ///
-/// Panics if [`StateServices`], [`dirty_recalc::DirtyState`],
-/// [`file_watch::FileWatchState`] or
+/// Panics if [`StateServices`], [`dirty_recalc::DirtyState`] or
 /// [`availability::AvailabilityState`] is not managed — impossible
 /// in production: the `setup` hook manages all four before the open
 /// can fail into recovery mode, and a test harness that forgets one
-/// is a broken fixture, not a state to run on. Also panics if the
-/// parked start is already spent at a successful publication — only
-/// this function spends it, right after publishing, so that is a
-/// broken composition of the module, not a data condition.
+/// is a broken fixture, not a state to run on. (The two
+/// [`file_watch::FileWatchState`] seams — `listen_availability` and
+/// `spawn_service`'s task — resolve their state through
+/// `SessionState::missing` and report a missing state on the
+/// file-watch §10 edge instead of panicking, T-738/D-662.) Also
+/// panics if the parked start is already spent at a successful
+/// publication — only this function spends it, right after
+/// publishing, so that is a broken composition of the module, not a
+/// data condition.
 pub(crate) fn start_database_session<R: Runtime>(app: &AppHandle<R>, mut database: db::Db) {
     match database.mark_interrupted_runs(&eunomia_store::values::now_utc()) {
         Ok(0) => {}

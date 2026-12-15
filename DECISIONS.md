@@ -101339,6 +101339,27 @@ and every mutation named was run red before being reverted):
   11); the doc now shows `missing::<ScanCancelSlot, _>` with
   the E0107 note.
 
+Addendum 2026-12-15 (T-738/D-662, after T-737/D-660): the deferred
+"managed-once SessionState aggregate" trigger pair has now landed —
+T-737 (app_support lookups) and T-738 (file_watch locks and 17
+production lookups) both completed, closing both recorded residuals of
+D-628 (B1)/(B2) in `file_watch` and `app_support`. The aggregate
+follow-up is nevertheless NOT warranted as a card without a fresh
+owner ruling on the Option-parts design: the D-628 (A) structural
+objection stands unchanged — a single aggregate cannot hold
+`Db`/`StartupDbRefusal` (published conditionally after the database
+open / in the typed-refusal arms) without `Option` fields, recreating
+the missing-state problem inside the struct and requiring a new
+accessor discipline for those parts; and it would rewrite the 257 raw
+`.manage(` text matches on HEAD `91fa798` (251 calls + 6 prose
+mentions: 20 production calls all in `lib.rs` — 21 raw matches there
+counting one doc line — and 231 test-harness calls) plus every
+`state::<T>`/`try_state::<T>` consumer. None of the two trigger tasks changes that calculus; unless
+the owner reopens the Option-parts design, the follow-up stays
+recorded and no card is opened.
+
+### D-629 — T-640: a target deleted between preflight and backup is a creation, not a run abort — `SourceFailed` + `NotFound` in phase 2's copy loop continues the run with no copy and no record — 2026-12-14
+
 ### D-629 — T-640: a target deleted between preflight and backup is a creation, not a run abort — `SourceFailed` + `NotFound` in phase 2's copy loop continues the run with no copy and no record — 2026-12-14
 
 Problem: the 2026-12-10 backend audit (REPORT.md part-5 P3, taken as
@@ -106693,3 +106714,264 @@ round-1 mutation evidence stands (the probe re-confirmed the 12 text
 nodes: 10 non-empty interpolations + 2 empty result-fragment
 anchors). The amended commit remains the single task commit; the
 review phase is complete after two rounds on two different models.
+
+### D-662 — T-738: file_watch routes its lock-expects and managed-state lookups through SessionState's shared policies; poison-pin exemptions removed; structural no-lookup pin — 2026-12-15
+
+Problem (anchors re-verified by content at HEAD `91fa798`; the card's
+anchors were verified at `f2682b1` and two counts drifted from the
+sources): D-628 (B2) left `file_watch`'s production `.lock().expect(...)`
+sites as a recorded residual behind a by-name exemption in the poison
+pin (`errors_tests.rs::the_std_mutex_poison_policy_has_one_home`), and
+D-628 (B1) left the service's panicking `app.state::<FileWatchState>()`
+internal lookups in place by ruling (renamed as follow-up). The card
+names 7 lock sites (`mod.rs:590,611,633,647,679`, `pass.rs:263,844`):
+the first six are production; `pass.rs:844` sits inside
+`#[cfg(test)] mod tests` (starts at `:740`, `RefusingBackend::watch`'s
+test-plan lock beside `:968`) — the production count is 6, matching the
+pin's own exemption tuples `mod.rs (5, 0)` + `pass.rs (1, 0)` and
+`crates/eunomia-fs/src/watcher.rs (4, 0)`. The card names 32
+`app.state::<FileWatchState>()` lookups (service 28, seam 3, pass 1):
+the verified total on HEAD is 25 — `service.rs` 21 (13 production +
+8 in its `cfg(test)` tests), `seam.rs` 3 production, `pass.rs` 1
+production — i.e. 17 production lookup sites, all in scope; the 8
+`cfg(test)` test-fixture lookups stay broken-fixture test code (the
+D-628 B2 test-code posture). `SessionState::lock_recovering` lives at
+`session_state.rs:103-111`, `SessionState::missing` at `:77-84`.
+
+Readings (rule 1, decided before code; verified by source content):
+
+- (A) lookups — **A1 chosen**: resolve `FileWatchState` once at each
+  entry point that can answer, carry the handle onward, and leave zero
+  `.state::<` lookups inside the pass loop. Concretely: (1) the
+  service task resolves `SessionState::missing::<FileWatchState, R>(&app,
+"FileWatchStateMissing", "the file-watch state was not managed at
+startup")` once at its start; on `Err` it logs through the existing
+  §10 edge `logging::file_watch_pass_failed` (no new facade edge: the
+  logging family is parallel-owned by T-730 in this window) and
+  returns; on `Ok` it pushes the startup `Refresh` permit, spawns the
+  pump thread, and carries the `tauri::State<'_, FileWatchState>` (its
+  `inner()`) through the whole command loop and into `refresh_pass` as
+  a new `&FileWatchState` parameter — the former `app.state` at
+  `pass.rs:622` and all ten loop lookups are gone. The pump spawn and
+  the startup permit move from `spawn_service`'s sync body to the
+  task's resolved start: the permit still lands before the loop's first
+  `recv` (the dirty precedent), the pump thread exists before pass 1's
+  `set_files` can arm a watch (no watch exists before `set_files`, so
+  no event can be lost), and a missing state degrades exactly like a
+  failed service start. (2) `listen_availability` resolves once and
+  logs/returns on `Err` (no listener). (3) `refresh_after_sync`
+  resolves once and logs/returns on `Err` (no permit). (4)
+  `refresh_after_mutation` resolves once at its start and propagates
+  the missing-state `AppError` with `?` to its awaiting caller (the
+  existing `file_watch_mutation_refresh_degraded` line); the state
+  lookup precedes `managed_db` (in every reachable state
+  `FileWatchState` is managed before the DB publication, so recovery
+  still answers `NoDatabase`; only the both-missing broken fixture now
+  answers `FileWatchStateMissing` instead of `NoDatabase`), and
+  `send_refresh_command` takes `&FileWatchState` instead of looking up
+  again. (5) `refresh_pass` takes the carried `state: &FileWatchState`
+  and does not look it up. Cost/tie verified against the sources
+  (rule 2): in tauri 2.12.6 `State<'r, T>` is `struct State<'r, T>(&'r T)`
+  (`state.rs:20`) — a plain reference (Clone, Deref), not a lock guard
+  — so carrying it across `.await` holds no mutex (rule 7/async rule);
+  `Manager::state` panics while `try_state` returns `Option` and
+  `SessionState::missing` builds the D-037 envelope (`lib.rs:756-775`,
+  `session_state.rs:77-84`). It cannot be moved out of the borrow of
+  `app` into the `'static` task on its own, so the resolution happens
+  inside the spawned task where `app` and the borrowing `State` live
+  together (the borrow ends at the loop's last use, so the stop tail's
+  `drop(app)` compiles without an explicit `drop(state)`); no
+  `Arc` clone is needed because `FileWatchState` is managed as its
+  concrete type and changing that would rewrite every harness's
+  `app.state::<FileWatchState>()` and `app.manage(...)`. Missing-state
+  literals stay at each call site per D-628 (B1), class-only (rule 8):
+  label `"FileWatchStateMissing"`, message `"the file-watch state was
+not managed at startup"`. A2 (propagating `Result` through the loop)
+  was rejected: the loop's `note_pass`/slot-release/rearm duties have
+  no wire to answer on and the async task has no caller; a per-arm
+  error would only turn the same §10 edge into repeated plumbing.
+
+- (B) lock labels — static class literal per mutex class, matching the
+  landed T-633 form `SessionState::lock_recovering(&mutex, "…")`
+  (`dirty_recalc.rs` `"DirtyCache"`, `session_paths.rs`
+  `"SessionPaths"`, `db.rs` `"DbConnection"`, …): `last` →
+  `"FileWatchCache"` at `mod.rs:590,647,679` (snapshot,
+  diff_against_last, record); `unwatched` → `"FileWatchUnwatched"` at
+  `mod.rs:611,633` (unwatched_projects, note_unwatched); the pass
+  watcher mutex → `"FileWatchWatcher"` at `pass.rs:263`. All literals
+  are `&'static str` at the call sites (rule 8: never stored text);
+  the recovery log rides the existing `logging::mutex_poison_recovered`
+  inside `lock_recovering`. The guarded region of every site is
+  unchanged (rule 7: the guard still covers the whole short
+  synchronous section/expression).
+
+- (C) boundaries — production `file_watch` lock sites are the 6 above
+  (`mod.rs` 5 + `pass.rs:263`); `pass.rs:844` is `cfg(test)`-only and
+  keeps its test expect per D-628 (B2) and the card's own grep oracle
+  ("zero in the production region, above `#[cfg(test)]`"); `pass.rs:968`
+  and `service.rs:1837` are test locks untouched. The
+  `crates/eunomia-fs/src/watcher.rs` poison-pin exemption stays (4
+  `LOCK_BROKEN` sites, separate task T-739). Production lookup sites
+  are the 17 above; the 8 `cfg(test)` service lookups stay (broken
+  fixture test posture). The new structural pin "the file_watch
+  production region has no `.state::<`" scans the comment-stripped,
+  `cfg(test)`-cut production sources of all five `file_watch` modules
+  (`config_tests::strip_comments` + `strip_cfg_test_items` over
+  `include_str!`), so the test lookups do not count and a reintroduced
+  production lookup reddens. The poison pin drops both file_watch
+  exemptions (its `exemptions` array, `seen_exemptions`, and doc
+  paragraphs); only `watcher.rs` remains exempt. No frozen T-730 file
+  is touched (`logging.rs` stays; the existing file_watch §10 edge is
+  reused). `lib.rs`'s `start_database_session` `# Panics` doc and the
+  `file_watch`/`session_state`/`errors_tests` docs are updated in the
+  same change (rule 11). The stateless-mock behavior test covers the
+  reading-A recorded answer (missing state → the D-037 envelope, never
+  a panic); the service/pass/seam suites stay green unchanged.
+
+Completion addendum (2026-12-15, landing with the implementation):
+
+- Changes: the six production lock sites now call
+  `SessionState::lock_recovering` with their mutex-class literal —
+  `file_watch/mod.rs` `"FileWatchCache"` (`snapshot`,
+  `diff_against_last`, `record`) and `"FileWatchUnwatched"`
+  (`unwatched_projects`, `note_unwatched`), `file_watch/pass.rs:263`
+  `"FileWatchWatcher"` — with every guarded region byte-for-byte the
+  same expression/scope. The 17 production lookups migrated:
+  `listen_availability` resolves once via `SessionState::missing` and
+  logs/returns on `Err`; `spawn_service`'s task resolves once at its
+  start (startup permit and pump spawn moved after the resolution but
+  still before the loop's first `recv` / pass-1 `set_files`), carries
+  `state.inner()` through the loop and into `refresh_pass`'s new
+  `state: &FileWatchState` parameter (the former `pass.rs:622` lookup
+  is gone); `refresh_after_sync` resolves once and logs via
+  `file_watch_pass_failed` on `Err`; `refresh_after_mutation` resolves
+  once before `managed_db` and propagates the envelope with `?`, and
+  `send_refresh_command` takes `&FileWatchState`. Every state literal
+  is `"FileWatchStateMissing"` / `"the file-watch state was not managed
+at startup"`. The 8 `cfg(test)` service lookups stay test-fixture
+  code. `errors_tests.rs::the_std_mutex_poison_policy_has_one_home`
+  drops the `file_watch/{mod,pass}.rs` exemptions (array, seen array,
+  doc paragraphs; only `watcher.rs` `(4, 0)` remains). The new pin
+  `errors_tests.rs::the_file_watch_production_region_has_no_panicking_state_lookup`
+  scans all five `file_watch` modules with
+  `strip_cfg_test_items(strip_comments(include_str!(...)))`, asserts
+  each production region's own anchor and the absence of the
+  `.state::<` needle (built via `joined_needle`). Many doc claims were
+  updated in the same change (rule 11): `seam.rs`'s `# Panics` /
+  `# Errors`, `service.rs`'s `listen_availability` and task-start
+  comments, `pass.rs`'s `refresh_pass` doc, `lib.rs`'s
+  `start_database_session` `# Panics`, `session_state.rs`'s module doc,
+  and the poison pin's doc. No frozen T-730 file was touched.
+
+- Behavioral oracles: all existing `file_watch` suites stay green
+  verbatim (the full workspace run below includes them); the new
+  stateless-mock tests pin the reading-A edges —
+  `seam::tests::the_mutation_seam_answers_a_missing_state_with_the_d037_envelope`
+  (full D-037 envelope: `E_DB_LOCKED`, `errors.db_locked`, empty params,
+  `os_code: None`, `os_kind: FileWatchStateMissing`, `os_message`
+  verbatim), `seam::tests::the_after_sync_seam_reports_a_missing_state_on_the_file_watch_edge`
+  (one ERROR line on the file-watch §10 edge with the code, label and
+  sentence), and
+  `service::tests::an_availability_listener_without_the_state_reports_the_missing_edge`
+  (same edge for the listener). The lock policy's own behavior pin
+  (`session_state::tests::lock_recovering_recovers_a_poisoned_mutex_and_clears_the_poison`)
+  is unchanged; the migrated file_watch methods keep their existing
+  behavior tests in `mod.rs`/`pass.rs`/`service.rs`.
+
+- Mutation checks (rule 4, each run red then reverted): (a) replacing
+  `mod.rs::snapshot`'s `SessionState::lock_recovering(&self.last,
+"FileWatchCache")` with `self.last.lock().expect("probe mutation:
+file-watch cache")` reddened
+  `errors_tests::the_std_mutex_poison_policy_has_one_home` (left
+  `(1, 0)` vs `(0, 0)` for `file_watch/mod.rs`); restored → green.
+  (b) planting `let _probe = app.state::<FileWatchState>();` (with the
+  temporary `Manager` import) in `service.rs`'s task body reddened
+  `errors_tests::the_file_watch_production_region_has_no_panicking_state_lookup`
+  on `file_watch/service.rs`; restored → green. Grep oracles on the
+  landing tree: `git grep -n -E '\.lock\(\)\s*$|\.lock\(\)\.expect' --
+src-tauri/src/file_watch/mod.rs src-tauri/src/file_watch/pass.rs`
+  shows only `pass.rs:846` and `pass.rs:970`, both inside `#[cfg(test)]
+mod tests` (zero in the production regions);
+  `git grep -c '\.state::<FileWatchState>()' -- src-tauri/src/file_watch`
+  is `service.rs:8`, all eight inside its `#[cfg(test)] mod tests`
+  (zero production; the structural pin scans the cut production
+  regions).
+
+- Folded trigger (the same assessment as the D-628 addendum above):
+  T-737 and T-738 have both landed, so the named trigger pair is
+  complete, but no card for the managed-once aggregate is warranted —
+  the D-628 (A) Option-parts objection stands and the census on HEAD
+  `91fa798` is unchanged at 257 raw `.manage(` matches (251 calls + 6
+  prose mentions: 20 production calls all in `lib.rs` — 21 raw matches
+  counting one doc line — and 231 test-harness calls). The matter
+  returns to the owner only if the Option-parts design is reopened.
+
+- Verification (real exit codes, all green on the pre-review tree):
+  `CARGO_BUILD_JOBS=2 cargo fmt --all --check` → 0;
+  `CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D
+warnings` → 0; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` → 0 (2612 tests passed, 0 skipped);
+  `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` → 0;
+  `cargo deny check` → 0; `pnpm run format:check` → 0 (after Prettier
+  on this record). The chain is re-run after the review-round amend.
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, REQUEST CHANGES —
+0×P0, 0×P1, 1×P2, 5×P3; report
+`/tmp/opencode/t-738/review-r1-report.md`).** The migration, pin
+mechanics, mutation credibility and test audit were accepted (test
+audit PASSED except P3-1). P2-1 (rule-11 stale docs: `spawn_service`'s
+doc and `mod.rs`'s startup bullet still said the startup permit is
+dropped "before the spawn" while T-738 moved it into the task start)
+fixed in this amend: both sentences now describe the task-start resolve
+/ permit drop before the first `recv`, with the `SessionState::missing`
+edge noted. P3-1 (missing behavior test for the task-start
+missing-state branch) fixed in this amend: new
+`service::tests::spawning_without_the_state_ends_the_task_and_drops_the_bus_receiver`
+(stateless mock app, `FileWatchState::new` bus with a cloned trigger,
+asserts the cloned sender observes the receiver closed after the task
+returns — the failure direction is a task that keeps the receiver
+alive; the error-line forward is the same one-line §10 call pinned at
+the two synchronous edges). P3-2 (Cyrillic option letters used as the
+mutation markers in D-662) fixed to Latin `(a)`/`(b)`. P3-3 (missing-state class reuses
+`file_watch_pass_failed`'s pass-specific sentence) accepted for this
+window because `logging.rs` is frozen by T-730: the envelope fields
+carry the true `FileWatchStateMissing` label/message, `mod.rs`'s §10
+diagnostic-edge inventory now names the reused callers, and the
+dedicated missing-state edge/message is reported to the orchestrator as
+follow-up material for when the logging family unfreezes. P3-4 (census
+bucket nit: 236 included prose mentions) fixed: the exact breakdown is
+recorded in D-662 and the D-628 addendum (257 raw matches = 251 calls +
+6 prose; 20 production calls in `lib.rs`, 231 test-harness calls).
+P3-5 (structural pin hardcoded the five modules) fixed: the pin now
+asserts the `file_watch` directory holds exactly those five `.rs`
+modules beside the include_str scan. Review-fix mutations (rule 4):
+adding a 10 s sleep inside the task's missing-state branch reddened
+`spawning_without_the_state_ends_the_task_and_drops_the_bus_receiver`
+at its 5 s deadline (assert `the missing-state task must return and
+drop the bus receiver`), restored → green; touching
+`file_watch/probe_extra.rs` reddened
+`the_file_watch_production_region_has_no_panicking_state_lookup` (left
+six names vs expected five), removed → green. Checks re-run green
+after the amend (see the final verification lines of the landing
+report).
+
+**Round-2 review (`opencode-go/hy4-flash#high`, APPROVE — 0×P0,
+0×P1, 0×P2, 1×P3; report
+`/tmp/opencode/t-738/review-r2-report.md`).** The reviewer
+re-verified the round-1 fixes, independently re-checked the
+reading-A implementation (no lock across `.await`, startup permit
+before the first `recv`, pump before the first `set_files`, the
+`managed_db` priority and static lock labels), the pins/boundaries,
+the test audit (PASSED) and the record. P3-1 (the round-1 sentence
+quoted the Cyrillic option letters it described) fixed in this amend by
+rewording the sentence; D-662 and the D-628 addendum now hold no
+Cyrillic bytes.
+
+Final verification after the round-2 amend (real exit codes, all
+green): `CARGO_BUILD_JOBS=2 cargo fmt --all --check` → 0;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D
+warnings` → 0; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` → 0 (2613 tests passed, 0 skipped);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` → 0;
+`cargo deny check` → 0; `pnpm run format:check` → 0. No code change
+beside the record edit; `git status` clean; one commit.

@@ -2,10 +2,12 @@
 //! fire-and-forget after-sync trigger and the one bounded awaited
 //! mutation seam. The service-wide docs live in the parent module.
 
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Runtime};
 
 use crate::app_support::managed_db;
 use crate::errors::{AppError, d037_fallback};
+use crate::logging;
+use crate::session_state::SessionState;
 
 use super::{Command, FileWatchState, ProjectFileChange};
 
@@ -44,11 +46,19 @@ use super::{Command, FileWatchState, ProjectFileChange};
 ///
 /// # Panics
 ///
-/// Never: the send is the whole body, and `try_send` onto a full or
-/// dead bus is the intended drop, not an error path.
+/// Never: the state is resolved through [`SessionState::missing`] (a
+/// missing state is reported on the file-watch §10 error edge and the
+/// seam returns without a permit), and `try_send` onto a full or dead
+/// bus is the intended drop, not an error path.
 pub(crate) fn refresh_after_sync<R: Runtime>(app: &AppHandle<R>) {
-    app.state::<FileWatchState>()
-        .trigger(Command::Refresh { done: None });
+    match SessionState::missing::<FileWatchState, R>(
+        app,
+        "FileWatchStateMissing",
+        "the file-watch state was not managed at startup",
+    ) {
+        Ok(state) => state.trigger(Command::Refresh { done: None }),
+        Err(error) => logging::file_watch_pass_failed(&error),
+    }
 }
 
 /// The BOUNDED awaited seam for INTERACTIVE mutation callers
@@ -85,15 +95,25 @@ pub(crate) fn refresh_after_sync<R: Runtime>(app: &AppHandle<R>) {
 /// The pass's [`AppError`] when the pass answered within the budget;
 /// [`send_error()`]'s `FileWatchGone` when the bus itself is gone
 /// (no service — the fast refusal, unchanged by the budget);
-/// [`mutation_refresh_timeout`] when the budget expires. Recovery
-/// mode is answered HERE with the honest `NoDatabase` through
-/// [`managed_db`], never a wait (the after-sync seam, fire-and-forget
-/// since T-589/D-532, has no answer to give and no wait to arm).
+/// [`mutation_refresh_timeout`] when the budget expires; the
+/// missing-state D-037 envelope through [`SessionState::missing`] when
+/// the file-watch state was never managed (the uninitialized-app
+/// wiring bug, answered before any wait). Recovery mode is answered
+/// with the honest `NoDatabase` through [`managed_db`], never a wait
+/// (the after-sync seam, fire-and-forget since T-589/D-532, has no
+/// answer to give and no wait to arm): `FileWatchState` is managed
+/// before the database can be published, so the state lookup answers
+/// in recovery mode too and `managed_db` still answers `NoDatabase`.
 pub(crate) async fn refresh_after_mutation<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<Vec<ProjectFileChange>, AppError> {
+    let state = SessionState::missing::<FileWatchState, R>(
+        app,
+        "FileWatchStateMissing",
+        "the file-watch state was not managed at startup",
+    )?;
     managed_db(app)?;
-    let budget = app.state::<FileWatchState>().mutation_budget;
+    let budget = state.mutation_budget;
     let (done_sender, mut done) =
         tauri::async_runtime::channel::<Result<Vec<ProjectFileChange>, AppError>>(1);
     // The region bounded is send + ack BOTH (the doc above): one
@@ -102,7 +122,7 @@ pub(crate) async fn refresh_after_mutation<R: Runtime>(
     // dependency of this crate (D-054's retention tick; no new
     // feature crosses the rule 9 line — D-156).
     let bounded = async {
-        send_refresh_command(app, done_sender).await?;
+        send_refresh_command(&state, done_sender).await?;
         await_ack(&mut done).await
     };
     match tokio::time::timeout(budget, bounded).await {
@@ -115,12 +135,13 @@ pub(crate) async fn refresh_after_mutation<R: Runtime>(
 /// ([`refresh_after_mutation`]): one `Refresh` with an ack, onto
 /// the single service task's bus — there is no second refresh path
 /// (D-144), and since T-589 no second WAIT POLICY either (the
-/// after-sync trigger is fire-and-forget).
-async fn send_refresh_command<R: Runtime>(
-    app: &AppHandle<R>,
+/// after-sync trigger is fire-and-forget). Takes the state handle
+/// resolved once by the seam (the reading-A carry, no second lookup).
+async fn send_refresh_command(
+    state: &FileWatchState,
     done: tauri::async_runtime::Sender<Result<Vec<ProjectFileChange>, AppError>>,
 ) -> Result<(), AppError> {
-    app.state::<FileWatchState>()
+    state
         .trigger
         .clone()
         .send(Command::Refresh { done: Some(done) })
@@ -164,9 +185,78 @@ fn mutation_refresh_timeout() -> AppError {
 #[cfg(test)]
 mod tests {
     //! The seam's two not-answering answers, pinned as full
-    //! envelopes (moved verbatim, D-626).
+    //! envelopes (moved verbatim, D-626), and the reading-A
+    //! stateless-mock edges (T-738, D-662).
 
     use super::*;
+    use crate::errors::ErrorCode;
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+
+    fn stateless_app() -> tauri::App<tauri::test::MockRuntime> {
+        mock_builder()
+            .build(mock_context(noop_assets()))
+            .expect("the stateless mock app must build")
+    }
+
+    #[test]
+    fn the_mutation_seam_answers_a_missing_state_with_the_d037_envelope() {
+        // Reading A's stateless-mock behavior pin (T-738, D-662): with
+        // no FileWatchState managed the awaited mutation seam answers
+        // the recorded D-037 missing-state envelope — E_DB_LOCKED with
+        // the seam's class-only label/message and no OS fact — instead
+        // of panicking on the old `app.state` lookup.
+        let app = stateless_app();
+
+        let error = tauri::async_runtime::block_on(refresh_after_mutation(app.handle()))
+            .expect_err("a stateless app cannot run the mutation refresh");
+
+        assert_eq!(error.code, ErrorCode::DbLocked);
+        assert_eq!(error.message_key, "errors.db_locked");
+        assert!(error.params.is_empty(), "no params ride the fallback");
+        let details = error.details.expect("the fallback carries details");
+        assert_eq!(details.os_code, None);
+        assert_eq!(
+            details.os_kind.as_deref(),
+            Some("FileWatchStateMissing"),
+            "the seam's own class label travels verbatim"
+        );
+        assert_eq!(
+            details.os_message.as_deref(),
+            Some("the file-watch state was not managed at startup"),
+            "the seam's class-only sentence travels verbatim"
+        );
+    }
+
+    #[test]
+    fn the_after_sync_seam_reports_a_missing_state_on_the_file_watch_edge() {
+        // The fire-and-forget twin of the pin above: no caller waits on
+        // this seam, so a missing state is reported on the existing
+        // file-watch §10 edge (the error carries the D-037 envelope's
+        // label and sentence) and no permit can be pushed — the call
+        // returns without panicking.
+        let app = stateless_app();
+        let capture = crate::ipc_tests::WarnCapture::new();
+        let subscriber = crate::ipc_tests::warn_capture_subscriber(&capture);
+
+        tracing::subscriber::with_default(subscriber, || {
+            refresh_after_sync(app.handle());
+        });
+
+        let log = capture.text();
+        assert!(
+            log.contains("ERROR")
+                && log.contains("code=\"E_DB_LOCKED\"")
+                && log.contains("FileWatchStateMissing")
+                && log.contains("the file-watch state was not managed at startup"),
+            "the missing state must reach the file-watch §10 edge with its \
+             recorded label and sentence, got: {log}"
+        );
+        assert_eq!(
+            log.matches("FileWatchStateMissing").count(),
+            1,
+            "one call logs exactly one line, got: {log}"
+        );
+    }
 
     #[test]
     fn the_two_not_answering_answers_carry_the_d037_envelope() {

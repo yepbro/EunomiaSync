@@ -586,26 +586,30 @@ fn the_std_mutex_poison_policy_has_one_home() {
     // (`unwrap_or_else(|poisoned| …)`) is zero: one policy, one
     // form, recover + clear + log.
     //
-    // Two exempted paths, each asserted loudly (the exemption counts
+    // T-738 migrated the former `file_watch` exemption
+    // (`src-tauri/src/file_watch/{mod,pass}.rs`, six production sites
+    // left parallel-owned by T-633): its `FileWatchCache`,
+    // `FileWatchUnwatched` and `FileWatchWatcher` locks now route
+    // through `SessionState::lock_recovering`, and the exemption is
+    // gone — the pins' assertions hold ZERO expect-locks there, so a
+    // reintroduced spelling reddens like anywhere else in `src-tauri`.
+    // The test-only lock in `file_watch/pass.rs`'s `RefusingBackend`
+    // is inside `#[cfg(test)]` and cut by the shared reader; its
+    // expect stays per D-628 (B2)'s test-code posture.
+    //
+    // One exempted path remains, asserted loudly (the exemption counts
     // what it exempts, so a migration or a new site forces a
     // conscious pin edit, and a MISSING exempt file — a rename, a
     // split into a directory — fails the seen-assertion below
     // instead of silently narrowing the scan):
     //
-    // - `src-tauri/src/file_watch/{mod,pass}.rs` — parallel-owned in
-    //   T-633's window (rule 10): the production expect-locks stay;
-    //   the migration is a reported follow-up. (T-633's window held
-    //   the single `file_watch.rs` with six sites; T-641's split,
-    //   merged before this branch, moved them into the directory —
-    //   the merge-time re-base re-pointed the exemption, and the
-    //   per-file counts are re-calibrated by this pin's own
-    //   assertions);
     // - `crates/eunomia-fs/src/watcher.rs` — the fs crate's own
     //   watcher, a module outside T-633's file ownership (and
     //   outside the audit's src-tauri scope): four production
     //   `.lock().expect(LOCK_BROKEN)` sites over its local constant.
     //   D-628's reading did not record it; the completion addendum
-    //   does — the correction this pin's first run surfaced.
+    //   does — the correction this pin's first run surfaced. Its
+    //   migration is the separate task T-739.
     //
     // Recorded blind spots (stated, not hidden): the lock needle is
     // the METHOD spelling — a fully-qualified `Mutex::lock(&m)`
@@ -619,25 +623,15 @@ fn the_std_mutex_poison_policy_has_one_home() {
     // D-274 rule).
     let sources = production_sources();
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let exemptions: [(std::path::PathBuf, (usize, usize)); 3] = [
-        (
-            src.join("file_watch").join("mod.rs"),
-            (5, 0), // the parallel-owned cache/watcher locks
-        ),
-        (
-            src.join("file_watch").join("pass.rs"),
-            (1, 0), // the parallel-owned pass-plan lock
-        ),
-        (
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../crates")
-                .join("eunomia-fs")
-                .join("src")
-                .join("watcher.rs"),
-            (4, 0), // the fs crate's own module (D-628 addendum)
-        ),
-    ];
-    let mut seen_exemptions = [false; 3];
+    let exemptions: [(std::path::PathBuf, (usize, usize)); 1] = [(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates")
+            .join("eunomia-fs")
+            .join("src")
+            .join("watcher.rs"),
+        (4, 0), // the fs crate's own module (D-628 addendum)
+    )];
+    let mut seen_exemptions = [false; 1];
     let mut clear_poison_homes = Vec::new();
     for (file, scanned) in &sources {
         let counts = (
@@ -658,7 +652,7 @@ fn the_std_mutex_poison_policy_has_one_home() {
                 counts,
                 (0, 0),
                 "a production `.lock().expect(…)` or `must not be \
-                 poisoned` spelling outside the three exempted files is \
+                 poisoned` spelling outside the exempted watcher.rs is \
                  the drift class T-633 closed — route the lock through \
                  `SessionState::lock_recovering` (D-628 B2): {file:?}"
             );
@@ -682,9 +676,9 @@ fn the_std_mutex_poison_policy_has_one_home() {
     // policy's own home.
     assert!(
         seen_exemptions.iter().all(|seen| *seen),
-        "an exempted file (file_watch/{{mod,pass}}.rs / watcher.rs) is not in the \
+        "the exempted file (crates/eunomia-fs/src/watcher.rs) is not in the \
          walked sources — a rename or split moved it; re-point the \
-         pin's exemptions consciously"
+         pin's exemption consciously"
     );
     assert_eq!(
         clear_poison_homes,
@@ -693,4 +687,90 @@ fn the_std_mutex_poison_policy_has_one_home() {
          policy's home (session_state.rs) — a second spelling of the \
          recover is the drift class T-633 closed"
     );
+}
+
+#[test]
+fn the_file_watch_production_region_has_no_panicking_state_lookup() {
+    // The structural pin for Reading A (T-738, D-662): the file_watch
+    // service's production managed-state lookups route through
+    // `SessionState::missing` once at their entry point and carry the
+    // handle onward, so the production regions of all five modules
+    // hold no `.state::<` (Tauri's panicking lookup). The eight
+    // test-fixture `app.state::<FileWatchState>()` lookups in
+    // `service.rs`'s `#[cfg(test)] mod tests` are test code (the
+    // D-628 B2 test-code posture) and are cut by the shared cfg(test)
+    // reader; the comments are stripped through the house helper, so
+    // prose about the lookup cannot satisfy or trip the pin. Each
+    // module's production region is asserted non-empty with an anchor
+    // from its own text (a broken `include_str!` path or an over-wide
+    // cfg(test) cut reddens the anchor half instead of passing
+    // vacuously). Falsifiable by the card's mutation (б): returning
+    // one `.state::<FileWatchState>()` to any production module above
+    // its `#[cfg(test)]` boundary reddens the needle half.
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("file_watch");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .expect("the file_watch directory must be readable")
+        .map(|entry| {
+            entry
+                .expect("a file_watch entry must be readable")
+                .file_name()
+                .into_string()
+                .expect("file names must be UTF-8")
+        })
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["mod.rs", "pass.rs", "seam.rs", "service.rs", "verdict.rs"]
+            .map(str::to_owned)
+            .to_vec(),
+        "the file_watch directory holds exactly the five modules this pin \
+         scans — a new sibling module must join the scan and its anchor \
+         consciously"
+    );
+    let modules = [
+        (
+            "file_watch/mod.rs",
+            include_str!("file_watch/mod.rs"),
+            "pub(crate) struct FileWatchState",
+        ),
+        (
+            "file_watch/pass.rs",
+            include_str!("file_watch/pass.rs"),
+            "async fn refresh_pass",
+        ),
+        (
+            "file_watch/seam.rs",
+            include_str!("file_watch/seam.rs"),
+            "fn refresh_after_mutation",
+        ),
+        (
+            "file_watch/service.rs",
+            include_str!("file_watch/service.rs"),
+            "fn spawn_service",
+        ),
+        (
+            "file_watch/verdict.rs",
+            include_str!("file_watch/verdict.rs"),
+            "fn classify_target_file",
+        ),
+    ];
+    for (name, source, anchor) in modules {
+        let prod =
+            crate::config_tests::strip_cfg_test_items(&crate::config_tests::strip_comments(source));
+        assert!(
+            prod.contains(anchor),
+            "{name}'s production region must carry its own anchor `{anchor}` \
+             — the scan is not allowed to pass over an emptied or over-cut region"
+        );
+        let needle = crate::config_tests::joined_needle(&[".state", "::<"]);
+        assert!(
+            !prod.contains(needle.as_str()),
+            "{name}'s production region must hold no panicking `.state::<` \
+             lookup — resolve the managed state through `SessionState::missing` \
+             once at the entry point and carry the handle onward (T-738, D-662)"
+        );
+    }
 }

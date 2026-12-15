@@ -35,10 +35,10 @@
 //!
 //! - **Startup** — the shared session tail (`start_database_session`,
 //!   D-186: run by the `setup` hook and, since T-322, by the recovery
-//!   commands' path alike) spawns [`spawn_service`], which
-//!   drops the first `Refresh` permit before its spawn (the dirty
-//!   service's precedent: the permit cannot race the task's first
-//!   `recv`).
+//!   commands' path alike) spawns [`spawn_service`]; the service task
+//!   resolves the managed state through `SessionState::missing` and
+//!   drops the first `Refresh` permit at its start, before the loop's
+//!   first `recv` (so the permit cannot race that receive).
 //! - **Availability changes** — [`listen_availability`] subscribes to
 //!   T-079's `state://project-availability` event; every diff (either
 //!   direction) requests a refresh through the availability slot
@@ -233,9 +233,13 @@
 //! the pass-failure error (`file_watch_pass_failed`, §10's
 //! every-error rule — logged by the service loop for the
 //! FIRE-AND-FORGET triggers (startup, the lost-events signal, and the
-//! after-sync seam's permit since T-589/D-532); an awaited mutation
-//! seam failure's durable half is the caller's own line, so every
-//! failure logs exactly once — the callers' degrade warn
+//! after-sync seam's permit since T-589/D-532), and reused since
+//! T-738 for the missing-state edge at the service task start, the
+//! availability listener and the after-sync seam while `logging.rs`
+//! stays frozen — the D-037 envelope's own code and `os_kind`
+//! (`FileWatchStateMissing`) / `os_message` carry the real cause); an
+//! awaited mutation seam failure's durable half is the caller's own
+//! line, so every failure logs exactly once — the callers' degrade warn
 //! (`file_watch_mutation_refresh_degraded`, T-278, landed) covers the
 //! three awaited classes: the gone service, the pass's §10 failure,
 //! and the budget expiry (the D-156 boundary — a pass failure the
@@ -277,6 +281,7 @@ use tauri_specta::Event;
 use eunomia_fs::watcher::WatchRefusalKind;
 
 use crate::errors::AppError;
+use crate::session_state::SessionState;
 
 /// SYS-007's debounce: every watch delivery waits this window before
 /// the service sees it. A parameter of [`spawn_service`] only so the
@@ -585,10 +590,7 @@ impl FileWatchState {
     /// is the event's own [`ProjectFileChange`], so the carrier is a
     /// read, not a redesign.
     pub(crate) fn snapshot(&self) -> Vec<ProjectFileChange> {
-        let last = self
-            .last
-            .lock()
-            .expect("the file-watch cache is locked only inside short synchronous sections");
+        let last = SessionState::lock_recovering(&self.last, "FileWatchCache");
         let mut entries: Vec<ProjectFileChange> = last
             .iter()
             .map(|(id, flags)| ProjectFileChange {
@@ -607,10 +609,7 @@ impl FileWatchState {
     /// counts and the non-blocking notice serves per row (empty
     /// until the first full pass records).
     pub(crate) fn unwatched_projects(&self) -> BTreeMap<String, WatchRefusalKind> {
-        self.unwatched
-            .lock()
-            .expect("the file-watch cache is locked only inside short synchronous sections")
-            .clone()
+        SessionState::lock_recovering(&self.unwatched, "FileWatchUnwatched").clone()
     }
 
     /// Records the unwatched set (full passes only; a partial pass
@@ -628,10 +627,7 @@ impl FileWatchState {
         unwatched: BTreeMap<String, WatchRefusalKind>,
     ) -> BTreeMap<String, WatchRefusalKind> {
         std::mem::replace(
-            &mut *self
-                .unwatched
-                .lock()
-                .expect("the file-watch cache is locked only inside short synchronous sections"),
+            &mut *SessionState::lock_recovering(&self.unwatched, "FileWatchUnwatched"),
             unwatched,
         )
     }
@@ -642,10 +638,7 @@ impl FileWatchState {
     /// it was never observed this session. The verdicts keep the
     /// snapshot's `sort_order`, so the diff does too.
     fn diff_against_last(&self, verdicts: &[(String, FileFlags)]) -> Vec<ProjectFileChange> {
-        let last = self
-            .last
-            .lock()
-            .expect("the file-watch cache is locked only inside short synchronous sections");
+        let last = SessionState::lock_recovering(&self.last, "FileWatchCache");
         verdicts
             .iter()
             .filter_map(|(id, flags)| {
@@ -674,10 +667,7 @@ impl FileWatchState {
     /// only its projects: the rest of the world was not re-read, and
     /// dropping it would reset live verdicts to the baseline.
     fn record(&self, verdicts: &[(String, FileFlags)], prune_to: Option<&[String]>) {
-        let mut last = self
-            .last
-            .lock()
-            .expect("the file-watch cache is locked only inside short synchronous sections");
+        let mut last = SessionState::lock_recovering(&self.last, "FileWatchCache");
         if let Some(covered) = prune_to {
             let live: HashSet<&str> = covered.iter().map(String::as_str).collect();
             last.retain(|id, _| live.contains(id.as_str()));

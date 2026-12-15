@@ -27,9 +27,11 @@
 //! predicates, RAII `Drop` cleanups and the dirty commit hook's
 //! background read answer by option and have no wire to answer
 //! on; the panicking internal lookups (`app.state::<T>()` in
-//! the services, where `setup` managed the type before anything
-//! could fail and the site documents the broken-fixture
-//! panic); and the DB-row invariant refusals
+//! the remaining services, where `setup` managed the type before
+//! anything could fail and the site documents the broken-fixture
+//! panic — the `file_watch` service's lookups joined the
+//! missing-state home in T-738/D-662); and the DB-row invariant
+//! refusals
 //! (`SyncRunRowMissing`, the fingerprint refusals), which are
 //! not managed-state lookups. The `app_support.rs` accessors
 //! (`data_root`, `managed_db`, `managed_sync_flag`) were the
