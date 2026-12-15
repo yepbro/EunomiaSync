@@ -301,12 +301,14 @@ jobs:
       # candidate D-563 noted for the same ruling): the budget
       # assert's eprintln ("the set-L startup sequence took …") is
       # captured by libtest whenever the suite is green, so no
-      # per-runner history of the share exists in any prior windows
-      # log — the red run 48962195582 was diagnosable only through
-      # its own failure message. This step re-runs exactly that one
-      # test with --nocapture on the windows leg (the leg whose
-      # margin D-609 recalibrated to ×3), so every green run's log
-      # carries the share as an observable series — an isolated
+      # per-runner history of the share existed in any prior log —
+      # the red run 48962195582 was diagnosable only through its own
+      # failure message. The channel re-runs exactly that one test
+      # with --nocapture on the windows leg (the leg whose margin
+      # D-609 recalibrated to ×3) and — same mechanics, T-722 — on
+      # the ubuntu-latest leg (the ×2 branch's series), so every
+      # green run's log on those legs carries the share as an
+      # observable series — an isolated
       # single-test baseline, systematically at or below the suite's
       # own in-suite draw (the gated run executes under the whole
       # suite's parallel load), read as the margin's trend line, not
@@ -318,7 +320,7 @@ jobs:
       # step costs one extra compile-and-run of a single
       # deterministic test — the set-L generation dominates the
       # run, ~40 s on the runners; the compile is ~1m20s (run
-      # 49181960117 measured 26 crates). The rerun CANNOT reuse the
+      # 49181960117 measured 26 crates). The windows rerun CANNOT reuse the
       # exe the DLL-staging prerequisite above built and served
       # (D-613): -p eunomia-sync --lib selects this package alone,
       # so the shared dependencies resolve without the --workspace
@@ -330,7 +332,7 @@ jobs:
       # external v6 manifest sit — a manifest-less lib harness dies
       # at load with 0xc0000139 (the T-241 mechanism;
       # WebView2Loader.dll is not even a static import, the v6
-      # manifest is the gate). So the step compiles first
+      # manifest is the gate). So the windows step compiles first
       # (--no-run), re-stages the DLL and the manifest beside the
       # exe(s) cargo just linked — the staging step's own sources,
       # globs and loud-if-empty posture, both build-dir layouts —
@@ -376,6 +378,19 @@ jobs:
             cp -f "${dlls[0]}" "$(dirname "${exe}")/WebView2Loader.dll"
             cp -f src-tauri/windows/app.manifest "${exe}.manifest"
           done
+          cargo test -p eunomia-sync --lib startup_on_set_l_fits_the_ci_budget_bound -- --nocapture \
+            2>&1 | tee startup-nocapture.log
+          grep -F "the set-L startup sequence took" startup-nocapture.log
+      # The ubuntu-latest half of the observability channel (T-722):
+      # the ×2 legs' series the D-609 follow-up noted. Same step
+      # mechanics as the windows leg above, gated to the one leg like
+      # the transaction-contract pin below; Linux needs none of the
+      # Windows DLL/manifest staging (D-613), so the plain command is
+      # the whole step.
+      - name: Startup budget observability (Ubuntu, --nocapture)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
           cargo test -p eunomia-sync --lib startup_on_set_l_fits_the_ci_budget_bound -- --nocapture \
             2>&1 | tee startup-nocapture.log
           grep -F "the set-L startup sequence took" startup-nocapture.log
