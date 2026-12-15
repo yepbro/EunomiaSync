@@ -105809,3 +105809,114 @@ and the implicit-member-walk P3 is out of the ТЗ's current-members
 scope and reported to the orchestrator as a follow-up candidate.
 DECISIONS.md-only amend after review: no test pin to mutate; the full
 check chain was re-run green after the amend.
+
+### D-656 — T-731: the export's truncation Size arm is pinned before and at the dialog — 2026-12-14
+
+Problem (anchors re-verified at HEAD `e548f1f`): T-650/D-621 left the
+export surface with two mismatch tests that both substitute SAME-SIZE
+bytes (`b"xyz"` for the FIPS "abc" vector), so both hit the Digest arm:
+`backup_save_refuses_when_the_copy_is_not_the_records_bytes`
+(`src-tauri/src/backups_tests.rs:1230`) and
+`backup_save_refuses_a_copy_corrupted_after_the_verify` (`:1435`).
+The fs level already pinned the Size arm
+(`a_truncated_copy_is_caught_by_the_size_check`,
+`crates/eunomia-fs/src/backup.rs:1616`;
+`check_copy_matches_is_non_destructive_on_a_size_mismatch_and_passes_intact`,
+`:1683`), and the tee's pre-publish Size arm had the fs pin
+`a_streamed_size_mismatch_refuses_before_the_publish`
+(`crates/eunomia-fs/src/atomic.rs:3159`). Nothing on the shell surface
+pinned a TRUNCATED copy: redirecting the
+`BackupVerifyMismatch::Size` arm in `src-tauri/src/backups.rs:460` to
+`source_read_refusal` stayed green.
+
+Pins (rule 1 reading fixed before code; pure test addition, production
+code untouched):
+
+1. `backup_save_refuses_a_truncated_copy_before_the_dialog`
+   (`backups_tests.rs:1284`, modeled on `:1230`): the copy is truncated
+   to `b"ab"` BEFORE `backup_save`; asserts `VerifyFailed`,
+   `params.id == id`, `details.os_kind == BackupExportVerifyFailed`,
+   the picker recording is empty, the destination does not exist, the
+   truncated copy is left untouched, the journal is empty; Windows
+   teardown `drop(app); drop(temp)`.
+2. `backup_save_refuses_a_copy_truncated_after_the_verify`
+   (`backups_tests.rs:1560`, modeled on the base-commit `:1435` test,
+   now `:1502`): the picker truncates
+   the copy to `b"ab"` at the consultation instant; asserts
+   `E_VERIFY_FAILED`, the destination does not exist, the journal is
+   empty (same teardown). The comment names the tee's written-bytes
+   COUNT check (Size arm) in contrast to the same-size swap above
+   (Digest arm).
+
+Mutation probes (rule 4, each restored byte-identically before the
+next; baseline sha256: `backups.rs`
+`b944f90e452e75aab98ad5bf5bf647036f18daad8608e3613c91ff538e067794`,
+`atomic.rs`
+`bd26461feaedf2fe976c6a18d44d5ad82ed1a855cbe51ba9a382bed24c75331a`,
+`backups_tests.rs`
+`ba4d4d97eab025abe7f45f9475442eb0cfba56678175b60f1fcbb8aa2118dabd`):
+
+- (a) Splitting the combined arm at `backups.rs:460` and redirecting
+  the `Size` arm to `source_read_refusal` (synthetic `InvalidData`
+  io error) reddens the new before-dialog pin:
+  `FAIL backups_tests::backup_save_refuses_a_truncated_copy_before_the_dialog`,
+  assertion `left: RestoreSourceMissing`, `right: VerifyFailed`
+  (`backups_tests.rs:1315`); summary `1 test run: 0 passed, 1 failed`,
+  exit 100. Restored: sha matches baseline, pin passes, exit 0.
+- (b) Weakening the tee's count comparison at `atomic.rs:854`
+  (`written_size != *expected_size` -> `written_size > *expected_size`,
+  so a short stream passes the count arm) reddens the fs pin
+  `a_streamed_size_mismatch_refuses_before_the_publish` (`the size arm
+reports the tee'd count, got: Digest { actual_sha256_hex: "fb8e20fc..." }`,
+  exit 100). The new at-dialog shell pin stays GREEN under a count-only
+  weakening: the gate then falls through to its Digest arm and still
+  refuses the truncated stream `E_VERIFY_FAILED` with the destination
+  untouched, and `atomic_write_refusal` carries no mismatch
+  discriminant on the wire, so the two pre-publish arms are identical
+  at the shell envelope. The at-dialog pin's falsifiable half is the
+  destination-not-exists assertion, proved by (b'): replacing the
+  tee's mismatch computation with `None` (the D-621 M1 shape) lets the
+  short bytes land; step 6 still refuses `E_VERIFY_FAILED` after the
+  fact, and the pin reds at `nothing was written to the chosen path`
+  (`backups_tests.rs:1603`), exit 100. Restored: sha matches baseline,
+  fs pin and both shell pins green, exit 0. The count comparison
+  itself is pinned at fs level by the existing Size pin; the shell
+  dialog pin pins the pre-publish destination-untouched contract.
+
+Verification (real exit codes): targeted module
+`CARGO_BUILD_JOBS=2 cargo nextest run -p eunomia-sync -E
+'test(backups_tests)'` 28/28 passed, exit 0; `cargo fmt --all --
+--check` exit 0; `cargo clippy --workspace --all-targets -- -D
+warnings` exit 0; `cargo nextest run --no-fail-fast --test-threads=4`
+2602 passed, 0 skipped, exit 0; `cargo test --doc --workspace` 93+11
+passed, exit 0; `cargo deny check` exit 0; `pnpm format:check` exit 0
+(all Rust commands prefixed `CARGO_BUILD_JOBS=2`).
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, APPROVE — 0×P0, 0×P1,
+0×P2, 1×P3; report `/tmp/opencode/t-731/review-r1.md` and
+`/tmp/opencode/t-731/review-r1-report.md`).** The reviewer independently
+re-ran the targeted module (28/28, exit 0) and `cargo fmt --all --
+--check` (exit 0), recomputed the three baseline sha256s and the
+sha256("ab")/FIPS oracles, confirmed the wire-envelope fact in code
+(`atomic.rs:2646-2653` and `:2592-2597`: `VerifyFailed`'s `io_error()`
+is `None` for both arms), checked commit hygiene (at the reviewed
+commit: single commit on base `e548f1f`, two expected files, pure
+addition 124/0 + 81/0, clean tree, 73-char English subject with
+`(T-731)`), confirmed D-656 is append-only
+and Cyrillic-free (the lone hit in `git show` was git's hunk-header
+suffix quoting pre-existing D-655 text), and passed the four-check
+test audit (real coverage of the Size-arm mapping end-to-end and the
+dialog-seam destination-untouched contract; exact match to the card;
+both pins have demonstrated falsifiers; no evasion — pure addition).
+The reviewer sustained the executor's correction of the card's
+count-only-mutation expectation: test 2 cannot redden under a
+count-only weakening because both tee arms share one wire envelope,
+and the substitute probe (b') proves its falsifiable half. P3-1 fixed
+in this amend: item 2's model-test anchor now names the HEAD position
+`:1502` beside the base-commit `:1435`. P3-2 (an optional `params.id`
+assertion in test 2) and P3-3 (a wire-discriminant idea, out of scope
+per the card) are not taken. Doc-only amend after review: no behavior
+change, so no unit pin can redden — its falsifiability rides this
+record (the D-537/D-650 precedent); the full check chain was re-run
+green after the amend. The review phase is complete (one round per
+this session's flash profile).

@@ -1281,6 +1281,73 @@ fn backup_save_refuses_when_the_copy_is_not_the_records_bytes() {
 }
 
 #[test]
+fn backup_save_refuses_a_truncated_copy_before_the_dialog() {
+    // The Size-arm twin of the same-size substitution above: the
+    // record still names the FIPS "abc" bytes (3 bytes), but the
+    // stored copy on disk is truncated to two BEFORE `backup_save`.
+    // `check_copy_matches` refuses the short copy by its size arm
+    // (BKP-010's size first), and the shell maps BOTH mismatch arms
+    // through `export_verify_refusal` — E_VERIFY_FAILED with the
+    // record id and the class-only kind, before the dialog and
+    // before any destination byte moves. Mutation arm: redirecting
+    // the `Size` arm to `source_read_refusal` reds this test.
+    let (temp, app, _exports) = save_app();
+    let data_root = temp.path().to_path_buf();
+    let database = database_of(&app);
+    let seeded = tauri::async_runtime::block_on(database.run(move |tx| {
+        let project = seed_project(tx, 1)?;
+        let run = seed_run(tx, &project, 1)?;
+        seed_verifiable_copy(tx, &data_root, &project, "Project 1", &run)
+    }))
+    .expect("the seed transaction commits");
+    let (id, _backup_path, copy_path) = seeded;
+    // Truncated BEFORE the command runs: the record still claims the
+    // 3-byte FIPS vector, the file holds only two bytes.
+    std::fs::write(&copy_path, b"ab").expect("the truncated copy writes");
+
+    let destination = temp.path().join("never.md");
+    let picker = RecordingPicker::new(Some(destination.clone()));
+    let seen = picker.recording();
+    let refusal = picker
+        .drive(&app, id.clone())
+        .expect_err("a truncated copy refuses before the dialog");
+
+    assert_eq!(refusal.code, crate::errors::ErrorCode::VerifyFailed);
+    assert_eq!(
+        refusal.params.get("id").map(String::as_str),
+        Some(id.as_str())
+    );
+    assert_eq!(
+        refusal
+            .details
+            .as_ref()
+            .and_then(|details| details.os_kind.as_deref()),
+        Some("BackupExportVerifyFailed")
+    );
+    assert!(
+        seen.lock().expect("the recording lock").is_empty(),
+        "the refusal precedes the dialog — no destination was ever asked for"
+    );
+    assert!(
+        !destination.exists(),
+        "nothing was written to the refused destination"
+    );
+    // The truncated copy is left exactly as the disk holds it (the
+    // export refuses; it does not "clean up" a copy it does not own).
+    assert_eq!(
+        std::fs::read(&copy_path).expect("the copy is untouched"),
+        b"ab"
+    );
+    assert!(
+        journal_of(&database).is_empty(),
+        "the refusal journals nothing"
+    );
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
 fn backup_save_refuses_when_the_ok_rows_file_is_gone_from_disk() {
     // The honest arm §10's row names: the row still says `ok`, the
     // file is gone — the export refuses with E_RESTORE_SOURCE_MISSING
@@ -1474,6 +1541,63 @@ fn backup_save_refuses_a_copy_corrupted_after_the_verify() {
         },
     ));
     let refusal = result.expect_err("a copy corrupted after the verify must refuse");
+
+    assert_eq!(refusal.code, crate::errors::ErrorCode::VerifyFailed);
+    assert!(
+        !destination.exists(),
+        "nothing was written to the chosen path"
+    );
+    assert!(
+        journal_of(&database).is_empty(),
+        "the refusal journals nothing"
+    );
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn backup_save_refuses_a_copy_truncated_after_the_verify() {
+    // The Size-arm twin of `backup_save_refuses_a_copy_corrupted_after_the_verify`
+    // above: the picker truncates the copy at the dialog instant (the
+    // between-passes interleave the dialog models), so the tee counts
+    // two written bytes against the record's three. The written-bytes
+    // COUNT check — the tee's Size arm — is what catches the short
+    // stream before the publish, in contrast to the same-size swap
+    // above, which passes the count and hits the tee's DIGEST arm.
+    // Both arms refuse on the wire as `E_VERIFY_FAILED` with the
+    // destination untouched; a regression that lets the tee's
+    // pre-publish gate pass publishes the short bytes and step 6 only
+    // reports the mismatch AFTER the destination exists — the
+    // destination-not-exists pin is the falsifiable half.
+    let (temp, app, exports) = save_app();
+    let data_root = temp.path().to_path_buf();
+    std::fs::create_dir(&exports).expect("the exports folder creates");
+    let database = database_of(&app);
+    let seeded = tauri::async_runtime::block_on(database.run(move |tx| {
+        let project = seed_project(tx, 1)?;
+        let run = seed_run(tx, &project, 1)?;
+        seed_verifiable_copy(tx, &data_root, &project, "Project 1", &run)
+    }))
+    .expect("the seed transaction commits");
+    let (id, _backup_path, copy_path) = seeded;
+
+    let destination = exports.join("chosen-name.md");
+    let copy_for_picker = copy_path.clone();
+    let destination_for_picker = destination.clone();
+    let result = tauri::async_runtime::block_on(crate::backups::backup_save_with(
+        app.handle().clone(),
+        id,
+        move |_app: &tauri::AppHandle<tauri::test::MockRuntime>, _suggested: &str| {
+            // Truncated at the dialog instant: fewer bytes than the
+            // record's 3-byte FIPS "abc" vector — the tee's written-
+            // bytes count (Size arm) fires.
+            std::fs::write(&copy_for_picker, b"ab")
+                .expect("truncating the copy at the dialog instant must work");
+            Ok(Some(destination_for_picker))
+        },
+    ));
+    let refusal = result.expect_err("a copy truncated after the verify must refuse");
 
     assert_eq!(refusal.code, crate::errors::ErrorCode::VerifyFailed);
     assert!(
