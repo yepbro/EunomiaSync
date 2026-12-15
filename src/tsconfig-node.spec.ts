@@ -25,9 +25,10 @@
 //   MERGES with `include` (D-585) — it can only add, never
 //   un-compile;
 //
-// Out of scope (the card's): the typecheck chain wiring itself
-// (package.json — whether and how the chain compiles this project is
-// the D-record's finding, not this pin's claim), the node project's
+// The typecheck chain wiring (package.json — whether and how the chain
+// compiles this project) is pinned separately by
+// src/typecheck-wiring.spec.ts (T-715); this pin's claim stays the
+// config itself. Out of scope (the card's): the node project's
 // compilerOptions, and both configs' contents.
 //
 // The config is read FROM ITS SOURCE with node:fs (the version-pin /

@@ -104754,3 +104754,72 @@ historical D-640 figure stands as recorded. The reviewer also noted
 the mutation runner was not named; the paragraph above now names
 `cargo test`. No further commit is added: the amended commit remains
 the single task commit.
+
+### D-646 — T-715: the typecheck wiring gets a pin — the three-leg `package.json` script pinned literally, in order, by a new spec; the tsconfig-node out-of-scope note lifts its wiring caveat — 2026-12-14
+
+**Problem.** The three typecheck legs live only in `package.json`'s
+`scripts.typecheck` (`vue-tsc --noEmit && vue-tsc --noEmit -p
+tsconfig.e2e.json && vue-tsc --noEmit -p tsconfig.node.json`). The
+live pins (`src/tsconfig.spec.ts` T-702, `src/tsconfig-e2e.spec.ts`
+T-676, `src/tsconfig-node.spec.ts` T-677) guard the CONFIGS, not the
+script; `tsconfig-node.spec.ts` explicitly declares the chain wiring
+out of scope (D-587's record). A dropped leg or a dropped script can
+go silent — D-587's "never compiled the node project" precedent.
+
+**Readings recorded before the code (rule 1).**
+
+1. **Pin file and placement: `src/typecheck-wiring.spec.ts`.** The
+   src root (D-367's ruling: no src/ subdirectory owns repo-root
+   manifests; vitest collects only `src/**/*.spec.ts`). Named for the
+   wiring it pins, beside the tsconfig family.
+2. **Oracle form: the exact ordered leg list.** `scripts.typecheck`
+   is read from shipped bytes with `node:fs` through the
+   `new URL(relative, import.meta.url)` variable indirection (the
+   version-pin house pattern; a literal URL would be rewritten by
+   vite into an asset reference), parsed as plain JSON, then split on
+   `&&` with each leg trimmed. The oracle is the spec-literal three-leg
+   list — app, e2e, node — in that order. Unlike
+   the tsconfig `include` membership oracles, the whole ordered chain
+   is exact: every leg is a gate and any change to the chain
+   (dropping, replacing, reordering, or adding a leg) is a conscious
+   wiring edit that must update this pin.
+3. **Failure shape.** A missing/non-object `scripts`, a missing or
+   empty/non-string `typecheck` throws a load-time error naming the
+   loss ("nothing to read"); observed legs are pinned by position so
+   a red run names the drifted leg, and a length oracle rejects extra
+   or empty trailing legs. The reader's degraded shapes are exercised
+   on synthetic inputs (the tsconfig-node.spec.ts house style).
+4. **Family doc update in the same diff.** The
+   `tsconfig-node.spec.ts` out-of-scope note (lines 28–31) stops
+   claiming the wiring is outside the pins and points at this new
+   pin; the project's own config scope is unchanged.
+
+**Falsifiability (rule 4 — mutation runner `pnpm vitest run
+src/typecheck-wiring.spec.ts`, each mutation restored from the backup
+and the restore checked by sha256).** Drop app leg → exit 1 (leg 1/2/3
+and length fail); drop e2e leg → exit 1 (leg 2/3 and length fail);
+drop node leg → exit 1 (leg 3 and length fail); replace the node leg
+with `-p tsconfig.other.json` → exit 1 (only leg 3 fails); reorder e2e
+and node → exit 1 (legs 2/3 fail); delete the `typecheck` script line
+→ exit 1 at load time ("must be a non-empty string — the pin has
+nothing to read"). Restored tree: 6/6 green (`package.json` byte-
+identical, `git diff -- package.json` empty).
+
+Checks (all real exit 0): `pnpm lint`; `pnpm run format:check`;
+`pnpm run typecheck`; `pnpm vitest run src/typecheck-wiring.spec.ts
+src/tsconfig-node.spec.ts src/tsconfig-e2e.spec.ts src/tsconfig.spec.ts
+src/version-pin.spec.ts` (5 files, 23 tests). No other file changed:
+`package.json` (read only by the pin), CI and the tsconfig configs are
+outside scope.
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, APPROVE — 0×P0, 0×P1,
+0×P2, 1×P3; report `/tmp/opencode/t-715/review-r1-report.md`).** The
+reviewer re-derived all six mutations, confirmed the
+`@ts-expect-error` is load-bearing and D-646 accurate, checked frozen
+zones/scope and passed the four-check test audit. The single P3 was an
+inverted comment on the length oracle (said an extra leg "must pass
+this pin"); the accepted fix changes it to "must redden this pin". The
+fixed comment's claim was mutation-proven (rule 4): appending a fourth
+leg (`configcheck`) to `package.json`'s `typecheck` script reddened the
+length oracle (`observed 4` vs 3), then `package.json` was restored
+byte-identically (sha256-checked). Amended into the single task commit.
