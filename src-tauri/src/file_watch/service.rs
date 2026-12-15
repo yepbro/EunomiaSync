@@ -830,8 +830,8 @@ mod tests {
         // delay is the whole point (an immediate follow-up probes
         // the same dead world the partial pass just probed and arms
         // nothing), so the window check pins it on wall-clock
-        // grounds — 100 ms is orders of magnitude above any task
-        // wake-up latency and a quarter of the 400 ms delay. The
+        // grounds — 100 ms is 100× a 1 ms task wake-up latency
+        // and a quarter of the 400 ms delay. The
         // bus stays silent after the command: no second send, no
         // stray variant. A dropped sleep reddens the window check;
         // a permit-shaped scheduler reddens the match; a doubled

@@ -108351,3 +108351,44 @@ whose oracle is the code text itself, so no test pin changes. The
 Rust bytes are those the chain ran green on (the amend touches this
 entry only; `git diff` between the reviewed and amended trees is
 DECISIONS.md-only).
+
+### D-674 — T-747: the five "orders of magnitude" claims in src-tauri audited against the actual numbers — one overstated (the file_watch window check) rewritten to 100× — 2026-12-15
+
+Problem: the T-712 follow-up (commit `e1a6923`, itself comment-only
+and with no DECISIONS record; `git show e1a6923`) asked to verify the
+remaining five "orders of magnitude" wordings in `src-tauri/src`.
+Threshold per the T-712 idiom: one order = 10×; plural "orders" =
+not less than two orders (≥ 100×).
+
+Verification at HEAD `f1cf56a` (sites re-located by grep, each claim
+read whole, the compared numbers read from the code/spec):
+
+| Site                        | Numbers                                                                                                                                                               | Ratio                                                                                                                          | Verdict                                  |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
+| `file_watch/service.rs:833` | 100 ms sleep vs "any task wake-up latency" (unpinned; the only anchor is the post-delay "within milliseconds") and the 400 ms delay (`schedule_rearm_follow_up` call) | 4× vs the delay (a quarter); 100× at a 1 ms wake-up, under 2 orders at plural milliseconds; "any" unbounded on a loaded runner | overstated                               |
+| `scan.rs:1850`              | gate mutated away: 1,000 emissions in a 1 s window vs the ≤ 10 bound (`PROGRESS_MIN_INTERVAL` = 100 ms); total 10,001 vs the pinned 101                               | 100× in the window sweep (99× in the count assert)                                                                             | accurate (exactly 2 orders)              |
+| `startup_tests.rs:1778`     | `L_DATABASE_FLOOR` = 30 MiB (31,457,280 B) vs an empty database "tens of kB" and the ~38 MB set-L database (D-239)                                                    | 315×–3,146× above the empty DB; 1.22× below the L DB                                                                           | accurate (≥ 2 orders; "just below" true) |
+| `sync/close.rs:505`         | `CONFIRM_EXIT_WAIT_BUDGET` = 15 s vs a local write plus verdict transaction "milliseconds to tens of milliseconds" (D-575; §12.2's 50 ms assignment-toggle p95 row)   | 150×–1,500× (15 s / 100 ms..10 ms; 300× at 50 ms)                                                                              | accurate (≥ 2 orders)                    |
+| `sync/progress.rs:346`      | gate mutated away: 1,000 emissions in a 1 s window vs the ≤ 10 bound (`SYNC_PROGRESS_MIN_INTERVAL` = 100 ms); total 10,001 vs the pinned 101                          | 100× in the window sweep (99× in the count assert)                                                                             | accurate (exactly 2 orders)              |
+
+Change: only the overstated site is rewritten, name the compared
+numbers exactly — `file_watch/service.rs` now reads "100 ms is 100×
+a 1 ms task wake-up latency and a quarter of the 400 ms delay" (was
+"100 ms is orders of magnitude above any task wake-up latency and a
+quarter of the 400 ms delay"). The other four sites are untouched.
+
+Verification (md/comment-only discipline — the test suites were NOT
+run, declared instead; the diff is one `//` line pair in
+`file_watch/service.rs` plus this entry, no `///`/`//!` doc comment,
+so the specta-export and rustdoc gates are not triggered):
+`git grep -n 'orders of magnitude' -- src-tauri/src` leaves exactly
+the four sites backed by the table above (the file_watch site
+removed); `CARGO_BUILD_JOBS=2 cargo fmt --all --check` exit 0;
+`pnpm run format:check` exit 0.
+
+Out-of-scope follow-up found: `startup_tests.rs:1364-1366`'s const
+doc still says "an order of magnitude above the one and below the
+other" (singular, no "just"), while the in-test comment at :1778 and
+the D-239 P3-2 record say "orders of magnitude ... just below" —
+a wording drift outside this card's five grep sites; reported to the
+orchestrator.
