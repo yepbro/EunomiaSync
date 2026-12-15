@@ -1571,7 +1571,8 @@ pub fn move_item(
 /// The input must be an exact permutation of the current `library_items`
 /// ids. Length, duplicate and unknown-id refusals happen before the
 /// first write. The schema has no UNIQUE index on `position`
-/// (`docs/spec.md:258-269`), so each row may be updated independently;
+/// (spec §6.2: the `library_items` DDL and the non-unique
+/// `ix_items_position`), so each row may be updated independently;
 /// intermediate duplicate positions inside the transaction are invisible
 /// to other connections and the final sequence is dense. Position-only
 /// writes never restamp `updated_at` (D-16).

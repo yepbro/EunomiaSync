@@ -108571,3 +108571,93 @@ other" (singular, no "just"), while the in-test comment at :1778 and
 the D-239 P3-2 record say "orders of magnitude ... just below" —
 a wording drift outside this card's five grep sites; reported to the
 orchestrator.
+
+### D-676 — T-753: §6.2 recites the three missing explicit indexes and the library.rs doc drops its line anchor — 2026-12-15
+
+Problem (T-724 follow-up, re-verified at HEAD `adfdd80`, where the
+card's `f2682b1` anchors hold verbatim — `docs/spec.md` changed between
+the two commits only in the §5.2 module table): (A) `set_item_order`'s doc comment at
+`crates/eunomia-store/src/library.rs:1573-1574` anchored "the schema
+has no UNIQUE index on `position`" to `docs/spec.md:258-269`, which at
+HEAD covers the `library_items` table only — the proving
+`CREATE INDEX ix_items_position` sits outside the range (the claim is
+true, the line anchor fragile); (B) the §6.2 DDL omitted three explicit
+indexes of the final schema: `ix_backup_records_pair_lookup`
+(migration 0002, D-142) and
+`ix_project_instructions_instruction_id` /
+`ix_project_instructions_variant_id` (migration 0001; recreated by the
+0003/0004/0005 rebuilds). T-724 left no DECISIONS record (verified:
+`8cb1648` touched `ARCHITECTURE.md`, `docs/spec.md` and
+`src-tauri/src/db_verify.rs` only; no `T-724` occurrence in this
+file), so this entry is new, not an addendum to a missing record.
+
+Solution (Markdown + doc-comment only; behavior unchanged):
+
+- _§6.2 DDL._ Added the three missing `CREATE INDEX` lines beside their
+  tables, definitions copied from the migrations: `project_instructions`
+  gets `ix_project_instructions_instruction_id ON
+project_instructions(instruction_id)` and
+  `ix_project_instructions_variant_id ON
+project_instructions(variant_id)` (0001_init.sql:142-143; both plain
+  non-partial indexes), `backup_records` gets
+  `ix_backup_records_pair_lookup ON backup_records (project_id,
+source_path, status, created_at)` (0002_backup_records_pair_index.sql:27;
+  plain non-partial — no WHERE clause — recreated identically by
+  0005:265-266) ahead of `ix_backup_records_sync_run` in the migration's
+  order. The 0001 order in the final schema was also verified against
+  the exhaustive index pins (`tests/schema_v1.rs:349`,
+  `tests/schema_v2.rs:58`, `tests/schema_v5.rs:688`).
+- _Intro paragraph._ Names the folded index origins: the two version-1
+  `project_instructions` lookup indexes (migration 0001), the
+  version-2 pair-lookup index (migration 0002, D-142) and the
+  version-5 floors and sync-run index (migration 0005, D-614); "full
+  index set" replaces
+  "constraint strengthenings" as the folding subject so the indexes are
+  accurate. The closing paragraph's sentence on the `project_instructions`
+  extra indexes was kept: it is still true and D-036 / `0001_init.sql`
+  cite it as the requirement.
+- _library.rs doc._ Replaced the line anchor with a symbolic reference:
+  "(spec §6.2: the `library_items` DDL and the non-unique
+  `ix_items_position`)". Other line anchors in the repo were left
+  untouched (out of scope; reported to the orchestrator): `crates/` has
+  none left; `src/` has 13 pre-existing occurrences across 9 files (12
+  already stale at base `adfdd80`, `FreshDbNotice.spec.ts:67`'s
+  `spec.md:190` accurate and unaffected — it precedes the edit).
+
+Consistency table (§6.2 DDL after the edit vs the final schema 0005,
+all eight explicit indexes; implicit `sqlite_autoindex_*` excluded as
+in `tests/schema_v1.rs:349`):
+
+| Index                                    | Table                  | Columns                                                          | §6.2 |
+| ---------------------------------------- | ---------------------- | ---------------------------------------------------------------- | ---- |
+| `ix_backup_records_pair_lookup`          | `backup_records`       | `(project_id, source_path, status, created_at)`, non-partial     | yes  |
+| `ix_backup_records_sync_run`             | `backup_records`       | `(sync_run_id)`                                                  | yes  |
+| `ix_items_position`                      | `library_items`        | `(position)`                                                     | yes  |
+| `ix_log_ts`                              | `action_log`           | `(ts)`                                                           | yes  |
+| `ix_project_instructions_instruction_id` | `project_instructions` | `(instruction_id)`                                               | yes  |
+| `ix_project_instructions_variant_id`     | `project_instructions` | `(variant_id)`                                                   | yes  |
+| `ux_variant_main`                        | `instruction_variants` | `(instruction_id)` WHERE `is_main = 1 AND state = 'active'`      | yes  |
+| `ux_variant_name`                        | `instruction_variants` | `(instruction_id, name COLLATE NOCASE)` WHERE `state = 'active'` | yes  |
+
+Verification (md/comment-only discipline — the test suites were NOT
+run, declared instead; no specta-exported item touched, no bindings
+change): `git grep -n -E
+'ix_backup_records_pair_lookup|ix_project_instructions_(instruction|variant)_id'
+-- docs/spec.md` → the three lines at :300, :301, :340; `git grep -n
+'spec.md:258' -- crates` → exit 1 (zero); `pnpm run format:check` →
+exit 0; `CARGO_BUILD_JOBS=2 cargo fmt --all -- --check` → exit 0;
+`CARGO_BUILD_JOBS=2 cargo doc --no-deps -p eunomia-store` → exit 0,
+zero warnings (same as baseline). Rule 11: `ARCHITECTURE.md` already
+names the 0002 pair index and the 0005 sync-run index (storage
+paragraph) and does not retell the `project_instructions` list; no
+other doc claims a shorter index set.
+
+Review (round 1, `zai-coding-plan/glm-5.3#max`, CHANGES REQUESTED —
+one P1, two P3; report `/tmp/opencode/t-753/review-r1-report.md`):
+P1 "the card's `f2682b1` anchors had drifted" was false (the anchors
+hold verbatim at `adfdd80`) — reworded in the amend; P3-1 the intro's
+0005 fold item now names the sync-run index too — applied; P3-2 the
+remaining-anchor enumeration is now in the bullet above. The reviewer
+re-ran all oracles and the md-discipline checks and verified the three
+index definitions, the 8/8 consistency table, the symbolic reference,
+the T-724-record-absence reasoning and the D-676 counter issue.

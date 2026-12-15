@@ -223,7 +223,7 @@ The app watches the target files of active, available projects (`AGENTS.md` and 
 
 ### 6.2. Schema (DDL)
 
-Below is the conceptually approved version 1 schema, with the constraint strengthenings added by later migrations folded into the DDL: the two version-1 hardenings (D-036) and the version-5 state/order floors (migration 0005, D-614). Column names can be adjusted during implementation; constraints and relations cannot be weakened — those migrations strengthen them with the owner's approval.
+Below is the conceptually approved version 1 schema, with the full index set and the constraint strengthenings added by later migrations folded into the DDL: the two version-1 hardenings (D-036), the two version-1 `project_instructions` lookup indexes (migration 0001), the version-2 pair-lookup index (migration 0002, D-142) and the version-5 state/order floors and sync-run index (migration 0005, D-614). Column names can be adjusted during implementation; constraints and relations cannot be weakened — those migrations strengthen them with the owner's approval.
 
 ```sql
 CREATE TABLE settings (
@@ -297,6 +297,8 @@ CREATE TABLE project_instructions (
   CHECK ((variant_id IS NOT NULL AND custom_text IS NULL)
       OR (variant_id IS NULL AND custom_text IS NOT NULL)
       OR (variant_id IS NOT NULL AND custom_text IS NOT NULL)));
+CREATE INDEX ix_project_instructions_instruction_id ON project_instructions(instruction_id);
+CREATE INDEX ix_project_instructions_variant_id ON project_instructions(variant_id);
 
 CREATE TABLE revisions (
   id TEXT PRIMARY KEY,
@@ -335,6 +337,8 @@ CREATE TABLE backup_records (
   size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('ok','pruned','missing','discarded')),
   created_at TEXT NOT NULL);
+CREATE INDEX ix_backup_records_pair_lookup
+  ON backup_records (project_id, source_path, status, created_at);
 CREATE INDEX ix_backup_records_sync_run
   ON backup_records (sync_run_id);
 
