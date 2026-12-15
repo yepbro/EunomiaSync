@@ -105176,6 +105176,39 @@ the single commit, the clean tree, frozen zones, and the four-check
 test audit (all pass). The review phase is complete (two rounds on two
 different models, no third).
 
+**2026-12-15 addendum (T-750):** P3-3 is closed — the frozen-zone
+follow-up landed once T-698 ended the freeze. `ARCHITECTURE.md`'s
+registry paragraph now states the twenty-two-code registry and the
+table range `E_SYNC_RUNNING` … `E_INTERNAL` (the `E_IMPORT_INVALID`
+exclusion caveat unchanged). `crates/eunomia-store/src/action_log.rs`'s
+test-side §10 oracle list gains `E_INTERNAL` in table order and now
+enumerates the full §10 table — 23 codes, `E_IMPORT_INVALID` included
+(the app layer's registry stays the 22-code MVP subset, D-034) — with
+its comment updated to 23. The list is lifted to `FAILURE_CODE_ORACLE`
+and pinned to the spec table itself by the new
+`failure_code_oracle_matches_the_spec_section_10_table` test
+(`docs/spec.md`'s §10 code rows extracted in order and compared with
+the oracle). Mutation (rule 4): deleting `E_INTERNAL` from the oracle
+(23 → 22) reddens the new pin (exit 101, the assert's left/right diff
+names the missing code); restored and re-ran green (exit 0). The
+other §10 lists agree: `src-tauri/src/errors_tests.rs`'s
+`MVP_CODE_LITERALS` is the 22-code registry including `E_INTERNAL`
+with `E_IMPORT_INVALID` kept in `P1_CODE_LITERALS`; the help mirror
+(`src/components/help/articles/08-limits-and-common-errors.md`) already
+carries its `E_INTERNAL` row, so no mirror edit was needed. One review
+round (report `/tmp/opencode/t-750/review-r1-report.md`,
+`zai-coding-plan/glm-5.3#max` — verdict PASS WITH FINDINGS, no
+P0/P1/P2, 2×P3): P3-1 (taken, comment fix): the pin's comment said
+three rows pack codes in the first cell; the table has two such rows
+(spec.md:758 with three codes, :764 with two) — corrected. P3-2
+(taken): the extraction scanned the whole spec for table rows whose
+first cell begins with a backticked `E_` code; it is now scoped to
+the "10. Errors and Conflicts" section so a stray E_-opening table
+elsewhere cannot redden the pin. Both fixes are
+amended into the single task commit; the mutation (delete `E_INTERNAL`)
+was re-run red and restored green, and the affected checks re-ran
+green.
+
 ### D-646 — T-715: the typecheck wiring gets a pin — the three-leg `package.json` script pinned literally, in order, by a new spec; the tsconfig-node out-of-scope note lifts its wiring caveat — 2026-12-14
 
 **Problem.** The three typecheck legs live only in `package.json`'s

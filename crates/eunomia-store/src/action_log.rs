@@ -1700,39 +1700,43 @@ mod tests {
         }
     }
 
+    /// The full §10 error table (23 codes), hardcoded from the spec —
+    /// an oracle independent of the app layer's registry (which carries
+    /// only the MVP subset, 22 codes: the P1 `E_IMPORT_INVALID` waits
+    /// for its own task, D-034). Pinned to the spec table itself by
+    /// `failure_code_oracle_matches_the_spec_section_10_table`.
+    const FAILURE_CODE_ORACLE: [&str; 23] = [
+        "E_SYNC_RUNNING",
+        "E_NOT_A_REPO",
+        "E_PROJECT_UNAVAILABLE",
+        "E_NO_WRITE_ACCESS",
+        "E_TARGET_IS_DIR",
+        "E_TARGET_BROKEN_LINK",
+        "E_TARGET_OUTSIDE_ROOT",
+        "E_MARKERS_INVALID",
+        "E_NOT_UTF8",
+        "E_BACKUP_FAILED",
+        "E_DISK_FULL",
+        "E_FILE_LOCKED",
+        "E_WRITE_FAILED",
+        "E_VERIFY_FAILED",
+        "E_CONTENT_RESERVED",
+        "E_VALIDATION",
+        "E_DB_LOCKED",
+        "E_DB_CORRUPT",
+        "E_DB_TOO_NEW",
+        "E_RESTORE_SOURCE_MISSING",
+        "E_IMPORT_INVALID",
+        "E_UPDATE_FAILED",
+        "E_INTERNAL",
+    ];
+
     /// The §10 registry shape: every code of the spec's §10 table
     /// passes; everything instruction-shaped fails (SEC-008's boundary
     /// for the code field).
     #[test]
     fn failure_codes_accept_registry_shape_and_reject_text() {
-        // The full §10 error table (22 codes), hardcoded from the
-        // spec — an oracle independent of the app layer's registry
-        // (which carries only the MVP subset, D-034).
-        let registry = [
-            "E_SYNC_RUNNING",
-            "E_NOT_A_REPO",
-            "E_PROJECT_UNAVAILABLE",
-            "E_NO_WRITE_ACCESS",
-            "E_TARGET_IS_DIR",
-            "E_TARGET_BROKEN_LINK",
-            "E_TARGET_OUTSIDE_ROOT",
-            "E_MARKERS_INVALID",
-            "E_NOT_UTF8",
-            "E_BACKUP_FAILED",
-            "E_DISK_FULL",
-            "E_FILE_LOCKED",
-            "E_WRITE_FAILED",
-            "E_VERIFY_FAILED",
-            "E_CONTENT_RESERVED",
-            "E_VALIDATION",
-            "E_DB_LOCKED",
-            "E_DB_CORRUPT",
-            "E_DB_TOO_NEW",
-            "E_RESTORE_SOURCE_MISSING",
-            "E_IMPORT_INVALID",
-            "E_UPDATE_FAILED",
-        ];
-        for code in registry {
+        for code in FAILURE_CODE_ORACLE {
             assert_eq!(
                 FailureCode::new(code).expect(code).as_str(),
                 code,
@@ -1769,6 +1773,51 @@ mod tests {
                 other => panic!("{rejected:?} must be rejected, got {other:?}"),
             }
         }
+    }
+
+    /// The §10 oracle list is pinned to the spec table itself: every
+    /// code of the spec's §10 table (and no other) is in
+    /// `FAILURE_CODE_ORACLE`, in table order — a code dropped from the
+    /// list or added to the table fails here instead of silently
+    /// narrowing the shape test above.
+    #[test]
+    fn failure_code_oracle_matches_the_spec_section_10_table() {
+        // Arrange: the §10 error table in docs/spec.md, scoped to the
+        // "10. Errors and Conflicts" section (the spec's other tables
+        // are not the error-code registry). Each code row opens with
+        // a backticked `E_` cell; two rows pack two or three codes
+        // into that first cell, so take every backticked token from
+        // the cell.
+        let spec = include_str!("../../../docs/spec.md");
+        let section_10 = spec
+            .split_once("## 10. Errors and Conflicts")
+            .expect("the spec carries the §10 Errors and Conflicts section")
+            .1;
+        let section_10 = section_10
+            .split_once("\n## ")
+            .map_or(section_10, |(section, _)| section);
+        let mut spec_codes = Vec::new();
+        for line in section_10.lines().filter(|line| line.starts_with("| `E_")) {
+            let first_cell = line
+                .split('|')
+                .nth(1)
+                .expect("a §10 table row opens with a cell");
+            for token in first_cell.split('`').skip(1).step_by(2) {
+                assert!(
+                    is_registry_shape(token),
+                    "the §10 table's code cell must hold registry codes, got {token:?}"
+                );
+                spec_codes.push(token);
+            }
+        }
+
+        // Act & Assert: the hardcoded oracle list equals the spec
+        // table's code list, order included.
+        assert_eq!(
+            spec_codes.as_slice(),
+            FAILURE_CODE_ORACLE.as_slice(),
+            "the §10 oracle list must match the spec §10 table"
+        );
     }
 
     /// The error Display shapes callers log at the journal's edges —

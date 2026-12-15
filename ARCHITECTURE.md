@@ -751,8 +751,8 @@ the process's effective-uid fact, and managed state only, any mode).
 
 The error half of the contract — `AppError` (spec §7.10: every command
 returns `Result<T, AppError>`) — lives in `src-tauri/src/errors.rs`: the
-twenty-one-code registry of the spec §10 table (`E_SYNC_RUNNING` …
-`E_UPDATE_FAILED`, including `E_RESTORE_SOURCE_MISSING`, whose row
+twenty-two-code registry of the spec §10 table (`E_SYNC_RUNNING` …
+`E_INTERNAL`, including `E_RESTORE_SOURCE_MISSING`, whose row
 names `backup_save`'s export as its P0 user; the one remaining P1 code
 of that table, `E_IMPORT_INVALID`, is deliberately excluded until its
 task lands), the stable default `message_key` per
