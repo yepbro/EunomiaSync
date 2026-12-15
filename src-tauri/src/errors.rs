@@ -281,6 +281,19 @@ pub(crate) struct ErrorDetails {
     pub(crate) os_message: Option<String>,
 }
 
+/// The one `os_message` clamp (T-742/D-669): D-553's 1024-code-point
+/// `bounded_param` spelling (over the D-622 `clamp_code_points`
+/// device, marker `(+N more code points)`). Every dynamic `os_message`
+/// producer routes its text through here — the field feeds both the
+/// §10 log line and UI-011's copyable Details section, so the single
+/// producer-side bound keeps the wire and the log on one value. The
+/// shared clamp device lives in [`crate::app_support`] (the D-622
+/// consolidation); this thin spelling names the diagnostic's cap
+/// without a second clamp copy.
+pub(crate) fn bounded_os_message(value: &str) -> String {
+    crate::app_support::bounded_param(value)
+}
+
 impl ErrorDetails {
     /// Captures the OS-level facts of an I/O failure: the raw OS code
     /// when there is one, plus the portable kind and the message (which
@@ -290,7 +303,7 @@ impl ErrorDetails {
         ErrorDetails {
             os_code: error.raw_os_error(),
             os_kind: Some(format!("{:?}", error.kind())),
-            os_message: Some(error.to_string()),
+            os_message: Some(bounded_os_message(&error.to_string())),
         }
     }
 }
@@ -428,7 +441,7 @@ pub(crate) fn d037_fallback(kind: &str, message: &str) -> AppError {
     app_error.details = Some(ErrorDetails {
         os_code: None,
         os_kind: Some(kind.to_owned()),
-        os_message: Some(message.to_owned()),
+        os_message: Some(bounded_os_message(message)),
     });
     app_error
 }

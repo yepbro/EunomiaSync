@@ -109,7 +109,7 @@ use eunomia_store::settings::{self, SettingKey};
 
 use crate::app_support::{bounded_echo, clamp_code_points, managed_db, reject_during_sync};
 use crate::db::join_failure_to_app_error;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, ErrorDetails, bounded_os_message};
 use crate::logging;
 use crate::session_state::SessionState;
 use crate::store_errors::{StorageFamily, storage_to_app_error};
@@ -445,7 +445,7 @@ pub(crate) fn updater_error_to_app_error(error: &tauri_plugin_updater::Error) ->
     app_error.details = Some(ErrorDetails {
         os_code: None,
         os_kind: Some("UpdaterError".to_owned()),
-        os_message: Some(error.to_string()),
+        os_message: Some(bounded_os_message(&error.to_string())),
     });
     app_error
 }

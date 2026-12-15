@@ -84,7 +84,7 @@ use crate::data_dirs;
 use crate::db::Db;
 use crate::db::sync_runs_app_error_for_tests;
 use crate::dirty_recalc::library_seed_error_for_tests;
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, ErrorDetails, bounded_os_message};
 use crate::sync::phase0;
 use crate::sync::phase1::{self, Phase1Outcome};
 use crate::sync::phase2;
@@ -813,7 +813,7 @@ fn a_source_matching_the_last_copy_dedups_into_the_existing_record() {
             app_error.details = Some(ErrorDetails {
                 os_code: None,
                 os_kind: Some("SeedRecord".to_owned()),
-                os_message: Some(error.to_string()),
+                os_message: Some(bounded_os_message(&error.to_string())),
             });
             app_error
         })
@@ -860,7 +860,7 @@ fn a_source_matching_the_last_copy_dedups_into_the_existing_record() {
                     app_error.details = Some(ErrorDetails {
                         os_code: None,
                         os_kind: Some("LookupRecord".to_owned()),
-                        os_message: Some(error.to_string()),
+                        os_message: Some(bounded_os_message(&error.to_string())),
                     });
                     app_error
                 },
@@ -967,7 +967,7 @@ fn a_climbing_corrupt_cell_neither_probes_outside_nor_false_dedups() {
                     app_error.details = Some(ErrorDetails {
                         os_code: None,
                         os_kind: Some("LookupRecord".to_owned()),
-                        os_message: Some(error.to_string()),
+                        os_message: Some(bounded_os_message(&error.to_string())),
                     });
                     app_error
                 },
@@ -1122,7 +1122,7 @@ fn seed_earlier_record(
             app_error.details = Some(ErrorDetails {
                 os_code: None,
                 os_kind: Some("SeedRecord".to_owned()),
-                os_message: Some(error.to_string()),
+                os_message: Some(bounded_os_message(&error.to_string())),
             });
             app_error
         })?;

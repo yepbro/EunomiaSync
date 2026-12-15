@@ -138,7 +138,7 @@ fn seed_verifiable_copy(
             error.details = Some(crate::errors::ErrorDetails {
                 os_code: source.raw_os_error(),
                 os_kind: Some("TestSetup".to_owned()),
-                os_message: Some(source.to_string()),
+                os_message: Some(crate::errors::bounded_os_message(&source.to_string())),
             });
             error
         },
@@ -148,7 +148,7 @@ fn seed_verifiable_copy(
         error.details = Some(crate::errors::ErrorDetails {
             os_code: source.raw_os_error(),
             os_kind: Some("TestSetup".to_owned()),
-            os_message: Some(source.to_string()),
+            os_message: Some(crate::errors::bounded_os_message(&source.to_string())),
         });
         error
     })?;
@@ -1109,7 +1109,7 @@ fn backup_save_refuses_terminal_status_rows_before_the_dialog_opens() {
                     error.details = Some(crate::errors::ErrorDetails {
                         os_code: source.raw_os_error(),
                         os_kind: Some("TestSetup".to_owned()),
-                        os_message: Some(source.to_string()),
+                        os_message: Some(crate::errors::bounded_os_message(&source.to_string())),
                     });
                     error
                 })?;
@@ -1118,7 +1118,7 @@ fn backup_save_refuses_terminal_status_rows_before_the_dialog_opens() {
                 error.details = Some(crate::errors::ErrorDetails {
                     os_code: source.raw_os_error(),
                     os_kind: Some("TestSetup".to_owned()),
-                    os_message: Some(source.to_string()),
+                    os_message: Some(crate::errors::bounded_os_message(&source.to_string())),
                 });
                 error
             })?;

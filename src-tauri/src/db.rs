@@ -186,7 +186,7 @@ use tauri::async_runtime;
 // `ErrorCode` (crate::errors) the classifier maps onto.
 use rusqlite::ErrorCode as SqliteCode;
 
-use crate::errors::{AppError, ErrorCode, ErrorDetails, d037_fallback};
+use crate::errors::{AppError, ErrorCode, ErrorDetails, bounded_os_message, d037_fallback};
 use eunomia_store::backup_records::BackupRecordsError;
 use eunomia_store::storage::{DailyBackupOutcome, StorageError};
 use eunomia_store::sync_runs::SyncRunsError;
@@ -1289,7 +1289,7 @@ pub(crate) fn join_failure_to_app_error(error: tauri::Error) -> AppError {
             app_error.details = Some(ErrorDetails {
                 os_code: None,
                 os_kind: Some("OperationPanicked".to_owned()),
-                os_message: Some(message),
+                os_message: Some(bounded_os_message(&message)),
             });
             app_error
         }
@@ -1361,7 +1361,7 @@ pub(crate) fn sqlite_error_to_app_error(error: rusqlite::Error) -> AppError {
     app_error.details = Some(ErrorDetails {
         os_code: None,
         os_kind: Some(os_kind),
-        os_message: Some(os_message),
+        os_message: Some(bounded_os_message(&os_message)),
     });
     app_error
 }

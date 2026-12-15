@@ -1543,8 +1543,15 @@ D-553: the sync edges take closed enums — the store's
 (T-661, D-632: the error envelope's interpolation map renders through
 `logging.rs`'s private `bounded_params`, every key and value clamped
 at D-553's 1024 code points with the cut named — byte-identical below
-the cap, bounded above it, whatever the constructors let in), and the
-facade's
+the cap, bounded above it, whatever the constructors let in), the
+§10 lines' `os_message` is clamped at every dynamic producer through
+`errors::bounded_os_message` at the same 1024 code points (T-742,
+D-669; the `?`-Debug spelling quotes and control-escapes its text),
+every §10 path field uses the house path-field spelling
+(`logging.rs`'s private `bounded_path`: quoted, control-escaped and
+clamped at 1024 code points, so a raw newline in a path stays one log
+line — all 16 edges plus `LogInitError`'s Display; T-742, D-669), and
+the facade's
 `file_event` primitive has no parameter that could carry instruction
 text or file content. The primitive is a tested, still-unused facet
 (`#[allow(dead_code)]`, the keep ruling D-163): the sync and backup

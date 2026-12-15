@@ -186,7 +186,7 @@ use eunomia_store::sync_runs::{
 
 use crate::app_support::registry_code;
 use crate::db::{Db, join_failure_to_app_error, sync_runs_to_app_error};
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, ErrorDetails, bounded_os_message};
 use crate::logging;
 use crate::store_errors::{StorageFamily, storage_to_app_error};
 use crate::sync::phase0::PreparedProject;
@@ -564,7 +564,7 @@ where
         error.details = Some(ErrorDetails {
             os_code: None,
             os_kind: Some("NotEnoughSpace".to_owned()),
-            os_message: Some(numbers),
+            os_message: Some(bounded_os_message(&numbers)),
         });
         return Err(error);
     }

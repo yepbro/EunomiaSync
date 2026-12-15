@@ -202,7 +202,7 @@ use crate::app_support::{path_text_or_fallback, registry_code};
 use crate::db::{
     Db, backup_records_to_app_error, join_failure_to_app_error, sync_runs_to_app_error,
 };
-use crate::errors::{AppError, ErrorCode, ErrorDetails};
+use crate::errors::{AppError, ErrorCode, ErrorDetails, bounded_os_message};
 use crate::sync::phase1::{Phase1Outcome, PreflightVerdict};
 use crate::sync::spawn_blocking;
 
@@ -963,7 +963,7 @@ fn backup_failed_envelope(
     envelope.details = Some(ErrorDetails {
         os_code: error.os_code(),
         os_kind: Some(error_kind(error).to_owned()),
-        os_message: Some(message),
+        os_message: Some(bounded_os_message(&message)),
     });
     envelope
 }

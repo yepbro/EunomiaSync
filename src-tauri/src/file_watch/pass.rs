@@ -1314,7 +1314,7 @@ mod tests {
             .expect("the fixture root must canonicalize")
             .join("AGENTS.md");
         assert!(
-            log.contains(&format!("file={}", huge_canonical.display())),
+            log.contains(&format!("file={:?}", huge_canonical.display().to_string())),
             "the freeze warn must carry the frozen target's resolved \
              path, got: {log}"
         );

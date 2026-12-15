@@ -107631,6 +107631,191 @@ edge) declined per the card's one-home-per-crate shape. No code
 change came out of the review; the amended commit carries the review
 record and the P3-1 record clarification only.
 
+### D-669 — T-742: free text in the §10 lines bounded — `os_message` clamped at its producers, refusal paths kept whole on the wire, and every §10 path field quoted, escaped and clamped through one `&Path` facade helper — 2026-12-15
+
+**Problem.** Two follow-ups folded into one task (owner ruling at the
+2026-12-14 triage): (A) `details.os_message` is logged verbatim in
+the §10 lines (the `failure_edge!`/`degraded_edge!` macros and the
+hand-written §10 shapes print `os_message = ?…`), and its dynamic
+producers range from an `io::Error`/SQLite display through
+`d037_fallback`'s free `&str` up to a blocking-panic payload and the
+composed `E_BACKUP_FAILED` message — D-632 bounded only `params` and
+named `os_message` plus the refusal path field non-goals; (B) the
+refusal path field sits in `params["path"]` (sync/phase2.rs:962,
+backups.rs:598) and D-553's recorded carve-out keeps paths legal
+there; (C) the 16 §10 path edges of `logging.rs` (lines 444, 576,
+672, 736, 923, 924, 936, 950, 951, 976, 1598, 1609, 1730, 1760,
+2200, 2340 at HEAD `705c79b`) log `= %x.display()` — a path carrying
+a raw newline or carriage return physically breaks one log line
+(D-638 round-1 P3-1), and `LogInitError`'s `Display` (logging.rs:164)
+interpolates its path the same way. Anchors re-verified by content at
+HEAD `705c79b` (rule 2; the card's `f2682b1` line numbers drifted
+through T-730/T-735/T-736).
+
+**Readings (rule 1, recorded before code).**
+
+- **R1 — `os_message` is clamped at each producer, through one
+  shared helper.** The house 1024-code-point cap (D-553/D-632's
+  `bounded_param` over `clamp_code_points`, marker `(+N more code
+points)`) is reused through a named `errors::bounded_os_message`
+  spelling. Every dynamic producer clamps its text before it becomes
+  `details.os_message`: `ErrorDetails::from_io_error`
+  (`errors.rs:293`), `d037_fallback` (`errors.rs:431`), the blocking
+  join panic payload and the SQLite message (`db.rs:1292`, `:1364`),
+  phase 1's free-space numbers (`sync/phase1.rs:567`), phase 2's
+  composed backup abort line (`sync/phase2.rs:966`) and the updater
+  plugin display (`updater.rs:448`). Static class-only literals
+  (`backups.rs:613`, `errors.rs`/`updater.rs` literals) are bounded
+  by construction and unchanged. Reasoning for producer-side rather
+  than a log-point clamp: the wire `details.os_message` is a UI-011
+  diagnostic surface as well, and one clamp at construction keeps
+  the wire and the log line on the same bounded value (unlike
+  `params`, the field is `Option<String>` built at one constructor
+  per producer, not a shared map the log point alone can bound); the
+  card's grep oracle (`os_message: Some(x.to_string())` → zero)
+  checks exactly these producer spellings. The blocking-panic
+  diagnostic keeps the **full text** (clamped at 1024 code points),
+  never class-only: T-658/D-645 pinned the payload's visibility as
+  the bug's own diagnostic (the existing `db_tests.rs` pin
+  `operation bug` stays green), and rule 8's concern is bounded
+  length and stored text — the clamp bounds the former while the
+  panic payload remains a developer diagnostic, not a user-content
+  channel. The §10 log line keeps its `?Option<&str>` Debug
+  rendering, which quotes and escapes control characters (`\n`,
+  `\r`) — the existing one-line guarantee is pinned by a test.
+- **R2 — (a): the full refusal path stays on the wire; only the
+  log line is bounded/quoted.** D-553's qualifying string-field
+  carve-out ("paths, ids and digests") stands: `AppErrorAlert.vue`
+  renders `params.path` in the UI-011 Where row (the
+  `E_BACKUP_FAILED` Cause row renders `details.os_message`, the
+  composed line that embeds the paths), and the tests
+  `sync_phase2_tests.rs:1225`/`sync_pipeline_tests.rs:2731`/
+  `backups_tests.rs:1834` assert the full canonical path. The wire
+  `params` are untouched; the §10 log line bounds the path through
+  the `bounded_params` bounded view (standard failure edges) and
+  through the bounded view of the `E_BACKUP_FAILED` carve-out below.
+- **R3 — paths in §10 lines are quoted, control-escaped and clamped,
+  through one `&Path` facade helper.** `logging.rs` gains a private
+  `bounded_path(path: &Path) -> String`: it takes the path's display
+  text (`path.display().to_string()`), clamps it at the same 1024
+  code points via `bounded_param`, then renders it `{:?}`-escaped and
+  quoted (`path="/data/…"`, `\n`/`\r` as `\n`/`\r` literals, the cut
+  marker inside the quoted form), the D-632 «renders quoted»
+  spelling. The helper takes `&Path`, not `&str`, so the D-553
+  structural facade pin stays green with no new sanctioned
+  parameter. All 16 `= %x.display()` edges route through it, and
+  `LogInitError`'s `Display` uses it too. The `E_BACKUP_FAILED`
+  hand-written carve-out (`sync_run_failed`) already logs its
+  `path = ?error.params.get("path")` field quoted/escaped via the
+  Option's Debug; its inner value is wrapped with `bounded_param` so
+  it is bounded as well while the below-cap golden shape
+  (`path=Some("…")`) stays byte-identical. The D-617 byte-compat
+  golden, the `db_backup_retention_failed`/`sync_tmp_sweep_*` pins,
+  the `sync_project_refused` format pin and the other `path=`/`folder=`
+  pins in `logging.rs`, `src-tauri/src/file_watch/pass.rs:1317` and
+  the two `ipc_tests.rs` lines are migrated consciously in the same
+  diff.
+- **R4 — boundaries.** Only `logging.rs`'s §10 path edges (plus the
+  `LogInitError` Display the card names) are changed. `log_writer.rs`'s
+  rotation degradation line (`path = %path.display()`),
+  `config.rs`/`data_dirs.rs` path Display outside §10 and the store
+  Display (T-729) are out of scope; the card names the logging.rs
+  family surface only.
+
+**Forced deviation (rule 10).** `src-tauri/src/ipc_tests.rs` is
+T-741's window-frozen file; exactly two pin lines are edited:
+`:13834` (`let path_field = format!("path={}", target.display());` →
+the quoted-escaped `{:?}` spelling) and `:13865` (`path={}` →
+`{:?}`). The orchestrator verified T-741's live hunk is a single
+region at `@@ -213` (~13,600 lines away) — the hunks are disjoint
+and sequential rebases auto-merge in either order. Nothing else in
+that file is touched; any other needed change there stops the task.
+`src-tauri/src/file_watch/pass.rs:1317` is not T-741's file and is
+migrated freely; `layering_tests.rs` (T-741's WIP) is untouched.
+
+**Solution.** `app_support` keeps the one clamp device; `errors.rs`
+adds `bounded_os_message` (delegating to `bounded_param` — the one
+reciprocal module edge to the shared clamp, the same normal Rust
+sibling reference the crate already uses) and the seven dynamic
+producers plus the eight test-fixture sites clamp through it;
+`logging.rs` gains private `bounded_path`, all 16 edges and
+`LogInitError`'s Display use it, and `sync_run_failed`'s carve-out
+wraps its inner path with `bounded_param`; golden/format pins
+migrate; module docs and `ARCHITECTURE.md` state the house path-field
+spelling and the `os_message` bound; addenda to
+D-553/D-617/D-632/D-638 record the closure. **Tests (rule 4):** a path with raw `\n` and `\r` → one log
+line and the escaped form; `os_message` over 1024 code points →
+truncated with the marker and no tail; a 1025-code-point multibyte
+`中` `os_message` → 1024 whole characters plus the marker (no panic
+or split); an `os_message` with `\n`/`\r` → one log line; plus the
+at-cap control and the over-cap path clamp. The exported
+`ErrorDetails.os_message` field's doc comment is left byte-identical
+so `src/bindings.ts` stays untouched (out of scope; the
+`export_bindings_are_up_to_date` pin is green). **Mutation evidence
+(rule 4, applied then restored byte-identical, green after restore):**
+M1 — `bounded_path` returns the raw display string (escaping, quoting
+and clamp removed) → `a_path_with_a_raw_newline_or_carriage_return_stays_on_one_log_line`
+RED (2 lines: the raw newline split the record) and the over-cap
+path pin also reddens; M2 — `bounded_os_message` returns
+`value.to_owned()` (clamp removed) → `an_os_message_over_the_cap_is_clamped_with_the_marker`
+RED (the whole 2000-code-point string including its `Q` tail rides
+the log) and the multibyte boundary pin reddens; restored → both
+pins green. **Grep oracles:** `git grep -n -E '= %[a-z_]+\.display\(\)'
+-- src-tauri/src/logging.rs` → exit 1 (zero); `git grep -n -E
+'os_message: Some\([a-z_]+\.to_string\(\)\)' -- src-tauri/src` → exit
+1 (zero; the eight test-fixture spellings also route through the
+clamp helper).
+
+**Verification (exit-code gated, this worktree, CARGO_BUILD_JOBS=2):**
+`cargo fmt --all --check` 0; `cargo clippy --workspace --all-targets
+-- -D warnings` 0; `cargo nextest run --no-fail-fast --test-threads=4`
+0 (2621 passed, 0 failed, 0 skipped); `cargo test --doc --workspace` 0;
+`cargo deny check` 0 (no new ignores); `pnpm run format:check` 0; the
+D-631 rustdoc gate (`RUSTDOCFLAGS='-D warnings' cargo doc --no-deps
+--workspace --exclude eunomia-fs --exclude eunomia-store --exclude
+eunomia-load`) 0.
+
+**Review (round 1, `zai-coding-plan/glm-5.3#max`: PASS — no
+P0/P1/P2, four P3s; test audit PASSED).** The reviewer independently
+verified both grep oracles (exit 1), all 16 edges plus `LogInitError`
+through `bounded_path`, all seven dynamic `os_message` producers
+clamped, clamp/escape linearity and control-character safety, the
+D-553 facade pin green unchanged, the conscious golden/format pin
+migrations (full-field assertions retained), R2 against the wire
+consumers, the panic-diagnostic ruling against the T-658/D-645 pin,
+rule-11 docs/addenda accuracy, the forced-deviation scope in
+`ipc_tests.rs` (exactly two lines), and re-ran the full check chain
+(2621 passed) and rustdoc gate. P3 handling: P3-3 (prose
+inaccuracies — "four" test-fixture sites undercounted the eight, and
+the `E_BACKUP_FAILED` Cause row renders `details.os_message`, not
+`params.path`) fixed in this amend — a pure rule-11 wording correction
+whose oracle is the code text itself, so no test pin changes; P3-1
+(machine pin for the `display()` field spelling) and P3-2 (the
+out-of-scope `log_writer.rs`/`config.rs`/`data_dirs.rs` path
+Displays) are reported as follow-up material for the board; P3-4
+(the `file_event` test's literal path instead of a temp-derived one)
+declined: the literal path is the stronger independent oracle and the
+test's SEC-008 assertions are unchanged. The commit is amended
+documentation-only; the code bytes are those the chain ran green on.
+
+**Review (round 2, `opencode-go/hy4-flash#high`: PASS — no P0/P1/P2,
+one P3; test audit PASSED).** The reviewer independently verified both
+grep oracles, the 16 `%bounded_path(...)` sites plus `LogInitError`'s
+Display, all seven dynamic `os_message` producers, the unchanged
+D-553 facade pin (`bounded_path(&Path)` private), the wire `params.path`
+consumers, the conscious golden migration with the below-cap
+`E_BACKUP_FAILED` line byte-identical, the forced-deviation scope
+(exactly two lines in `ipc_tests.rs`), clamp/escape linearity and the
+installed std `char::escape_debug` behavior (no raw newline/control
+character can split a line), and re-ran the full check chain (2621
+passed, 0 skipped) — all exit 0. One P3 reported as follow-up material
+for the board (not a defect, the recorded D-669 R1 trade-off): the
+producer clamp can cut the composed `E_BACKUP_FAILED` Cause
+`os_message` tail when two long paths push it past 1024 code points;
+clamping the embedded paths individually would change the wire shape
+and needs its own ruling. No accepted fixes; the commit stands with
+this documentation-only review record.
+
 ### D-670 — T-740: the frontend IPC mock mirrors the class-only Member/Shape wire texts and scopes the recalc commit seam to the build-input tables — 2026-12-15
 
 Problem: two deferred follow-ups on HEAD `5692a2d` (T-684's wire wave

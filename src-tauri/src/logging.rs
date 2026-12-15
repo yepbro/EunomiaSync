@@ -90,10 +90,20 @@
 //!   code points with the cut named by its marker — below the cap the
 //!   rendering is byte-identical to the recorded golden, and no
 //!   producer can put an unbounded param on a §10 log line, whatever
-//!   the constructors let into the map. The bound is on THIS field:
-//!   the lines' other error-vocabulary members (the OS facts in
-//!   `details`, the `E_BACKUP_FAILED` arm's path carve-out) keep
-//!   their own recorded producer discipline (D-632's non-goals).
+//!   the constructors let into the map. The `os_message` member is
+//!   bounded at its producers (T-742, D-669): every dynamic producer
+//!   clamps the text through `errors::bounded_os_message` at the same
+//!   1024 code points, and the §10 line's `?`-Debug spelling quotes
+//!   and escapes its control characters, so a newline in the text
+//!   cannot split a line. Every §10 **path field** uses the house
+//!   path-field spelling (T-742, D-669): the private [`bounded_path`]
+//!   takes the `&Path`, clamps its display text at 1024 code points
+//!   and renders it Debug-quoted and control-escaped — `path="/…"`,
+//!   a raw `\n`/`\r` as the two-character escape — so a path carrying
+//!   a newline stays one log line; `LogInitError`'s Display and the
+//!   `E_BACKUP_FAILED` arm's bounded path use the same discipline.
+//!   The static class-only literals and the lines' other closed
+//!   vocabulary members are unchanged.
 //! - The one intentional exception is [`config_load_warning`]: a config
 //!   parse error may quote the offending bytes of `config.toml` itself, per
 //!   D-028 ("the warning points at the exact bytes that failed") — the
@@ -165,8 +175,8 @@ impl fmt::Display for LogInitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "failed to initialize the file log in `{}`: {}",
-            self.path.display(),
+            "failed to initialize the file log in {}: {}",
+            bounded_path(&self.path),
             self.source
         )
     }
@@ -399,6 +409,19 @@ fn bounded_params(params: &BTreeMap<String, String>) -> String {
     out
 }
 
+/// The house §10 path-field spelling (T-742, D-669): the path's
+/// display text clamped at D-553's 1024 code points (the cut named by
+/// its `(+N more code points)` marker) and rendered `{:?}`-quoted and
+/// control-escaped, so `path="/data/…"` logs whole below the cap and a
+/// raw `\n` or `\r` rides as the two-character escape — one physical
+/// log line whatever the path carries. The helper takes `&Path`, not
+/// `&str`, so the D-553 structural facade-signature pin stays green;
+/// the clamp is one `bounded_param` call and the rendering one Debug
+/// formatting, linear in the path's display length (rule 6).
+fn bounded_path(path: &Path) -> String {
+    format!("{:?}", bounded_param(&path.display().to_string()))
+}
+
 /// The `error`-level failure-edge body — 56 edges: the command or
 /// operation itself failed. Expands to the five-field §10 payload; the
 /// per-edge doc comment above the calling function stays the edge's own
@@ -441,7 +464,7 @@ macro_rules! degraded_edge {
 /// worth one line so a log file self-documents how verbose it is.
 pub(crate) fn startup(data_dir: &Path, level: LogLevel) {
     tracing::info!(
-        data_dir = %data_dir.display(),
+        data_dir = %bounded_path(data_dir),
         log_level = %level,
         "startup complete"
     );
@@ -573,7 +596,7 @@ pub(crate) fn db_corrupt(error: &AppError) {
 pub(crate) fn db_backup_daily(path: &Path) {
     tracing::info!(
         target: "eunomia::db",
-        path = %path.display(),
+        path = %bounded_path(path),
         "daily database copy written (VACUUM INTO)"
     );
 }
@@ -669,7 +692,7 @@ pub(crate) fn db_backup_retention(counts: &crate::retention::BackupRetentionCoun
 pub(crate) fn db_backup_retention_failed(path: &Path, error: &std::io::Error) {
     tracing::warn!(
         target: "eunomia::db",
-        path = %path.display(),
+        path = %bounded_path(path),
         error = %error,
         "protective-copy retention failed; continuing without it (retried at the next open)"
     );
@@ -733,7 +756,7 @@ pub(crate) fn backup_orphans_failed(error: &eunomia_store::backup_records::Backu
 pub(crate) fn backup_orphans_unreadable(path: &Path, error: &std::io::Error) {
     tracing::warn!(
         target: "eunomia::db",
-        path = %path.display(),
+        path = %bounded_path(path),
         error = %error,
         "orphan backup report could not list backups/; continuing without it"
     );
@@ -920,8 +943,8 @@ pub(crate) fn update_install_failed(error: &AppError) {
 pub(crate) fn recovery_preserved(from: &Path, to: &Path) {
     tracing::info!(
         target: "eunomia::db",
-        from = %from.display(),
-        to = %to.display(),
+        from = %bounded_path(from),
+        to = %bounded_path(to),
         "recovery: the damaged database was preserved (renamed, not deleted)"
     );
 }
@@ -933,7 +956,7 @@ pub(crate) fn recovery_preserved(from: &Path, to: &Path) {
 pub(crate) fn recovery_recreated(db_path: &Path) {
     tracing::info!(
         target: "eunomia::db",
-        path = %db_path.display(),
+        path = %bounded_path(db_path),
         "recovery: started with an empty database (the damaged file is in db-backups/)"
     );
 }
@@ -947,8 +970,8 @@ pub(crate) fn recovery_recreated(db_path: &Path) {
 pub(crate) fn recovery_restored(backup: &Path, db_path: &Path) {
     tracing::info!(
         target: "eunomia::db",
-        backup = %backup.display(),
-        path = %db_path.display(),
+        backup = %bounded_path(backup),
+        path = %bounded_path(db_path),
         "recovery: the chosen copy replaced the database (the copy itself is untouched)"
     );
 }
@@ -973,7 +996,7 @@ pub(crate) fn recovery_failed(error: &AppError) {
 pub(crate) fn data_folder_opened(path: &Path) {
     tracing::info!(
         target: "eunomia::system",
-        path = %path.display(),
+        path = %bounded_path(path),
         "data directory opened in the file manager"
     );
 }
@@ -1342,7 +1365,7 @@ pub(crate) fn sync_run_failed(error: &AppError) {
         tracing::error!(
             target: "eunomia::sync",
             code = error.code.as_str(),
-            path = ?error.params.get("path"),
+            path = ?error.params.get("path").map(|path| bounded_param(path)),
             os_code = ?error.details.as_ref().and_then(|details| details.os_code),
             os_kind = ?error.details.as_ref().and_then(|details| details.os_kind.as_deref()),
             "running a sync failed"
@@ -1595,7 +1618,7 @@ pub(crate) fn sync_project_refused(
             target: "eunomia::sync",
             code = code.as_str(),
             project,
-            path = %path.display(),
+            path = %bounded_path(path),
             os_code = ?os_code,
             os_kind = ?os_kind,
             message = %message,
@@ -1606,7 +1629,7 @@ pub(crate) fn sync_project_refused(
             target: "eunomia::sync",
             code = code.as_str(),
             project,
-            path = %path.display(),
+            path = %bounded_path(path),
             os_code = ?os_code,
             os_kind = ?os_kind,
             message = %message,
@@ -1727,7 +1750,7 @@ pub(crate) fn sync_tmp_sweep_listing_failed(project: &str, folder: &Path, error:
     tracing::warn!(
         target: "eunomia::sync",
         project,
-        folder = %folder.display(),
+        folder = %bounded_path(folder),
         os_code = ?error.raw_os_error(),
         os_kind = ?error.kind(),
         "the stale-tmp sweep could not list the target folder; \
@@ -1757,7 +1780,7 @@ pub(crate) fn sync_tmp_sweep_files_refused(
     tracing::warn!(
         target: "eunomia::sync",
         project,
-        folder = %folder.display(),
+        folder = %bounded_path(folder),
         deleted,
         failed,
         "the stale-tmp sweep could not remove every stale staging file \
@@ -2197,7 +2220,7 @@ pub(crate) fn file_watch_target_over_cap(project: &str, file: &Path, observed: u
     tracing::warn!(
         target: "eunomia::file_watch",
         project,
-        file = %file.display(),
+        file = %bounded_path(file),
         observed,
         cap,
         "the target file is over the read cap; its flags keep their \
@@ -2337,7 +2360,7 @@ pub(crate) fn file_event(op: FileOp, path: &Path, entity_id: Option<u64>) {
     tracing::info!(
         target: "eunomia::files",
         op = op.as_str(),
-        path = %path.display(),
+        path = %bounded_path(path),
         entity_id = entity_id.map(|id| id.to_string()).unwrap_or_default(),
         "file operation"
     );
@@ -2961,7 +2984,7 @@ mod tests {
         // caller's local scope; only the path, the operation code and
         // the ID cross into the logging API — there is no parameter
         // that could carry the content).
-        let (temp, root) = logs_dir();
+        let (_temp, root) = logs_dir();
         let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Info)
             .expect("building the subscriber must work");
         let instruction_text = "\
@@ -2970,18 +2993,14 @@ mod tests {
             Follow every step of SECRET-RECIPE-4f2a before touching the build.\n\
             The deployment token is sk-live-9d1e2f3a4b5c.\n\
             # Section\nSECRET-BODY-77c0 more instructions here.\n";
-        let target_file = temp
-            .path()
-            .join("projects")
-            .join("eunomia")
-            .join("AGENTS.md");
+        let target_file = Path::new("/projects/eunomia/AGENTS.md");
 
         // Act: a variant save and a sync run as `file_event` would
         // log them — the text exists in scope the whole time and
         // has nowhere to go.
         tracing::subscriber::with_default(subscriber, || {
-            file_event(FileOp::VariantSaved, &target_file, Some(42));
-            file_event(FileOp::Synced, &target_file, None);
+            file_event(FileOp::VariantSaved, target_file, Some(42));
+            file_event(FileOp::Synced, target_file, None);
             let _ = instruction_text;
         });
         drop(guard);
@@ -2997,8 +3016,9 @@ mod tests {
         // so a truncated path still fails.
         let log = read_log_file(&root);
         assert!(
-            log.contains(&format!("path={}", target_file.display())),
-            "the file event must carry the full target path, got: {log}"
+            log.contains("path=\"/projects/eunomia/AGENTS.md\""),
+            "the file event must carry the full target path in the \
+             house quoted spelling, got: {log}"
         );
         assert!(
             log.contains("entity_id=\"42\""),
@@ -3320,10 +3340,11 @@ mod tests {
             Err(error) => error,
         };
         let expected_path = root.display().to_string();
+        let quoted_expected = format!("{expected_path:?}");
         assert!(
-            error.to_string().contains(&expected_path),
-            "the error must name the logs directory (`{expected_path}`), \
-             got: {error}"
+            error.to_string().contains(&quoted_expected),
+            "the error must name the logs directory in the house quoted \
+             spelling ({quoted_expected}), got: {error}"
         );
         assert!(
             error.source().is_some(),
@@ -3711,7 +3732,7 @@ mod tests {
         );
         assert!(
             log.contains("project=\"0198a1b2-project\"")
-                && log.matches("folder=/repos/alpha").count() == 2,
+                && log.matches("folder=\"/repos/alpha\"").count() == 2,
             "both lines must carry §10's project and path fields, got: {log}"
         );
         assert!(
@@ -3772,7 +3793,7 @@ mod tests {
         assert!(
             log.contains(" WARN ")
                 && log.contains("project=\"0198a1b2-watch\"")
-                && log.contains("file=/repos/alpha/AGENTS.md")
+                && log.contains("file=\"/repos/alpha/AGENTS.md\"")
                 && log.contains("observed=16777217")
                 && log.contains("cap=16777216")
                 && log.contains(
@@ -3811,8 +3832,8 @@ mod tests {
 
         let log = read_log_file(&root);
         assert!(
-            log.contains("from=/data/db/eunomiasync.sqlite3")
-                && log.contains("to=/data/db-backups/pre-recovery-20261118T120000000Z.sqlite3")
+            log.contains("from=\"/data/db/eunomiasync.sqlite3\"")
+                && log.contains("to=\"/data/db-backups/pre-recovery-20261118T120000000Z.sqlite3\"")
                 && log.contains("preserved"),
             "the preserve line must carry both paths, got: {log}"
         );
@@ -3821,7 +3842,7 @@ mod tests {
             "the recreate line must name the action, got: {log}"
         );
         assert!(
-            log.contains("backup=/data/db-backups/daily-20261117.sqlite3")
+            log.contains("backup=\"/data/db-backups/daily-20261117.sqlite3\"")
                 && log.contains("the chosen copy replaced the database"),
             "the restore line must name the copy and the action, got: {log}"
         );
@@ -4000,6 +4021,12 @@ mod tests {
         // `E_BACKUP_FAILED` class-only arm of `sync_run_failed`, the
         // warn-level degraded line, the multi-line-continuation message,
         // and the 5-line Display shape (db_backup_retention_failed).
+        // T-742 (D-669) consciously migrated the 5-line
+        // `db_backup_retention_failed` path field to the house quoted
+        // spelling (`path="/data/db-backups"`); every other line here
+        // is unchanged below the cap (`params` byte-identical since
+        // D-632; the E_BACKUP_FAILED `Some("…")` shape stays
+        // byte-identical).
         // The first token of each line — the RFC3339 UTC timestamp — is
         // run-dependent and stripped (split at the first space);
         // everything from the level column through the last field is
@@ -4089,7 +4116,7 @@ mod tests {
              os_code=None os_kind=None os_message=None",
             // The 5-line Display shape (stays hand-written): path + error.
             " WARN eunomia::db: protective-copy retention failed; continuing \
-             without it (retried at the next open) path=/data/db-backups \
+             without it (retried at the next open) path=\"/data/db-backups\" \
              error=the disk is full",
         ];
         assert_eq!(
@@ -4154,12 +4181,12 @@ mod tests {
         let expected = [
             " WARN eunomia::sync: a project of the run was skipped \
              code=\"E_PROJECT_UNAVAILABLE\" project=\"0198a1b2-project-alpha\" \
-             path=/repos/alpha/AGENTS.md os_code=Some(13) \
+             path=\"/repos/alpha/AGENTS.md\" os_code=Some(13) \
              os_kind=Some(\"PermissionDenied\") \
              the target entry is not a regular file",
             "ERROR eunomia::sync: a project's write of the run was refused \
              code=\"E_WRITE_FAILED\" project=\"0198a1b2-project-beta\" \
-             path=/repos/beta/AGENTS.md os_code=Some(32) \
+             path=\"/repos/beta/AGENTS.md\" os_code=Some(32) \
              os_kind=Some(\"ResourceBusy\") \
              project path is not a directory",
         ];
@@ -4243,6 +4270,194 @@ mod tests {
              not reach the log, got: {log}"
         );
         drop(temp);
+    }
+
+    #[test]
+    fn a_path_with_a_raw_newline_or_carriage_return_stays_on_one_log_line() {
+        // T-742 (D-669) rule-4 oracle: the house path-field spelling
+        // quotes and control-escapes the path, so a raw `\n`/`\r` in
+        // a directory name cannot split one log record into two. The
+        // line count is the independent oracle (raw newlines produce
+        // extra lines), and the literal escaped field pins the exact
+        // quoted form. A mutation that drops the escaping/quoting
+        // reddens both asserts.
+        let (_temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Warn)
+            .expect("building the subscriber must work");
+
+        tracing::subscriber::with_default(subscriber, || {
+            sync_tmp_sweep_listing_failed(
+                "0198a1b2-sweep",
+                Path::new("/repos/bad\nline\rfolder"),
+                &std::io::Error::other("probe"),
+            );
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        let lines: Vec<&str> = log.lines().filter(|line| !line.trim().is_empty()).collect();
+        assert_eq!(
+            lines.len(),
+            1,
+            "a path carrying a raw newline or carriage return must stay one \
+             log line, got {} lines: {log}",
+            lines.len()
+        );
+        assert!(
+            log.contains("folder=\"/repos/bad\\nline\\rfolder\""),
+            "the path field must render quoted with the control characters \
+             escaped (\\n, \\r), got: {log}"
+        );
+    }
+
+    #[test]
+    fn an_over_cap_path_is_clamped_with_the_marker() {
+        // T-742 (D-669) rule 6: the path helper is linear and bounded —
+        // a path over the 1024-code-point cap logs its first 1024 code
+        // points plus the exact remaining count inside the quoted form,
+        // and its tail never reaches the log. The count is an
+        // independent literal (1100 - 1024 = 76); the `Q` tail is a
+        // letter the line's furniture never carries.
+        let (_temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Info)
+            .expect("building the subscriber must work");
+        let over_cap = format!("{}{}", "x".repeat(1024), "Q".repeat(76));
+        assert_eq!(over_cap.chars().count(), 1100);
+        let kept = "x".repeat(1024);
+
+        tracing::subscriber::with_default(subscriber, || {
+            db_backup_daily(Path::new(&over_cap));
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains(&format!("path=\"{kept} (+76 more code points)\"")),
+            "an over-cap path must log its first 1024 code points plus the \
+             exact remaining-count marker in the quoted form, got: {log}"
+        );
+        assert!(
+            !log.contains('Q'),
+            "the path's tail past the cap must not reach the log, got: {log}"
+        );
+    }
+
+    #[test]
+    fn an_os_message_over_the_cap_is_clamped_with_the_marker() {
+        // T-742 (D-669) rule-4 oracle: an `os_message` produced by the
+        // shared producer constructor (the `io::Error` display path) and
+        // logged through a real §10 edge is clamped at 1024 code points
+        // with the exact remaining-count marker, and its tail never
+        // reaches the log. The remaining count is an independent literal
+        // (2000 - 1024 = 976); `Q` is a tail letter the line's furniture
+        // never carries.
+        let (_temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        let over_cap = format!("{}{}", "a".repeat(1024), "Q".repeat(976));
+        assert_eq!(over_cap.chars().count(), 2000);
+        let source = std::io::Error::other(over_cap);
+        let mut error = AppError::new(ErrorCode::DbLocked);
+        error.details = Some(crate::errors::ErrorDetails::from_io_error(&source));
+
+        tracing::subscriber::with_default(subscriber, || {
+            scan_start_failed(&error);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        let kept = "a".repeat(1024);
+        assert!(
+            log.contains(&format!(
+                "os_message=Some(\"{kept} (+976 more code points)\")"
+            )),
+            "an over-cap os_message must log its first 1024 code points plus \
+             the exact remaining-count marker, got: {log}"
+        );
+        assert!(
+            !log.contains('Q'),
+            "the os_message tail past the cap must not reach the log, got: {log}"
+        );
+    }
+
+    #[test]
+    fn an_os_message_at_the_multibyte_cap_boundary_clamps_whole_code_points() {
+        // T-742 (D-669) rule-4 oracle: the clamp counts CODE POINTS, not
+        // bytes and never splits a character. A 1024-code-point value of
+        // the 3-byte `中` rides whole with no marker (off-by-one
+        // control); 1025 of them keep exactly 1024 whole characters and
+        // name the single code point left over. A byte-based clamp
+        // would either panic or split `中` and redden the literal.
+        let at_cap = "中".repeat(1024);
+        let at_cap_error = crate::errors::d037_fallback("TestKind", &at_cap);
+        let (_temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        tracing::subscriber::with_default(subscriber, || {
+            scan_start_failed(&at_cap_error);
+        });
+        drop(guard);
+        let log = read_log_file(&root);
+        assert!(
+            log.contains(&format!("os_message=Some(\"{at_cap}\")")),
+            "exactly 1024 code points ride whole with no marker, got: {log}"
+        );
+        assert!(
+            !log.contains("more code points"),
+            "the at-cap control must show no cut marker, got: {log}"
+        );
+
+        let over_cap = "中".repeat(1025);
+        let over_cap_error = crate::errors::d037_fallback("TestKind", &over_cap);
+        let (_temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        tracing::subscriber::with_default(subscriber, || {
+            scan_start_failed(&over_cap_error);
+        });
+        drop(guard);
+        let log = read_log_file(&root);
+        assert!(
+            log.contains(&format!(
+                "os_message=Some(\"{at_cap} (+1 more code points)\")"
+            )),
+            "1025 three-byte code points must keep 1024 whole characters plus \
+             the exact marker, got: {log}"
+        );
+    }
+
+    #[test]
+    fn an_os_message_with_a_newline_logs_one_line() {
+        // T-742 (D-669) rule-4 oracle: the §10 line's os_message field
+        // keeps its `?Option<&str>` Debug spelling, which quotes and
+        // escapes control characters — a raw newline/carriage return in
+        // the message stays inside one log line and renders as the
+        // two-character escapes. The line count is the independent
+        // oracle; the literal escapes pin the rendering.
+        let (_temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        let error = crate::errors::d037_fallback("TestKind", "first line\nsecond line\rthird");
+
+        tracing::subscriber::with_default(subscriber, || {
+            scan_start_failed(&error);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        let lines: Vec<&str> = log.lines().filter(|line| !line.trim().is_empty()).collect();
+        assert_eq!(
+            lines.len(),
+            1,
+            "an os_message carrying raw newlines must stay one log line, got \
+             {} lines: {log}",
+            lines.len()
+        );
+        assert!(
+            log.contains("os_message=Some(\"first line\\nsecond line\\rthird\")"),
+            "the os_message field must keep its quoted, control-escaped \
+             rendering, got: {log}"
+        );
     }
 
     #[test]
@@ -5828,7 +6043,7 @@ mod tests {
 
         let log = read_log_file(&root);
         assert!(
-            log.contains("path=/data") && log.contains("data directory opened"),
+            log.contains("path=\"/data\"") && log.contains("data directory opened"),
             "the success line must carry the path, got: {log}"
         );
         assert!(

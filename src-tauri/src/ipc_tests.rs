@@ -13795,7 +13795,7 @@ fn five_unavailable_projects_log_five_distinguishable_skip_lines_and_failure_car
     );
     for (project, target) in &unavailable {
         let id_field = format!("project=\"{project}\"");
-        let path_field = format!("path={}", target.display());
+        let path_field = format!("path={:?}", target.display().to_string());
         let mut matching = skip_lines
             .iter()
             .filter(|line| line.contains(&id_field) && line.contains(&path_field));
@@ -13826,7 +13826,7 @@ fn five_unavailable_projects_log_five_distinguishable_skip_lines_and_failure_car
     let failure_line = failure_lines[0];
     assert!(
         failure_line.contains(&format!("project=\"{failed}\""))
-            && failure_line.contains(&format!("path={}", failed_target.display()))
+            && failure_line.contains(&format!("path={:?}", failed_target.display().to_string()))
             && failure_line.contains("code=\"E_FILE_LOCKED\"")
             && failure_line.contains("os_code=Some(32)"),
         "the failure line carries §10's code, project, frozen target path \
