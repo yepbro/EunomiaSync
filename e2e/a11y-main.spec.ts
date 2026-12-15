@@ -33,6 +33,17 @@ import { collectPageErrors, expectNoFindings, removeDevGallery, WCAG_21_AA_TAGS 
 // The DEV-only screen gallery (T-363) is dev chrome, not app UI: it is
 // removed before every scan exactly like the smoke specs remove it.
 
+// The file's timeout ceiling (T-764): the full-page axe scan in the
+// light theme measures ~25–30 s on a loaded host (the T-740 workup),
+// right at Playwright's 30 s default. 120 s is ×4 the measured worst
+// band (the required floor is ×3): a ceiling for the measured load
+// band, not an oracle and not a licence to be slow (the
+// ActivityDialog.spec.ts ceiling discipline, D-577 residual). The
+// scans, their axe scope and every assertion stay untouched. The call
+// is test.setTimeout, not test.slow: it pins the ceiling explicitly
+// instead of tripling whatever the default happens to be.
+const A11Y_TIMEOUT_MS = 120_000
+
 /** The settled-load gate (the smoke spec's order): the counter renders
  *  only once the stores' loads have settled, so the scans below mean
  *  the served world's steady state, not the pre-load skeleton. */
@@ -43,6 +54,7 @@ async function settledShell(page: Page): Promise<void> {
 }
 
 test('the shell at rest has no WCAG 2.1 AA violations in the light theme', async ({ page }) => {
+  test.setTimeout(A11Y_TIMEOUT_MS)
   const pageErrors = collectPageErrors(page)
   await settledShell(page)
   await expectNoFindings(
@@ -55,6 +67,7 @@ test('the shell at rest has no WCAG 2.1 AA violations in the light theme', async
 test('the shell at rest has no WCAG 2.1 AA violations in the dark theme (UI-021)', async ({
   page,
 }) => {
+  test.setTimeout(A11Y_TIMEOUT_MS)
   const pageErrors = collectPageErrors(page)
   await page.emulateMedia({ colorScheme: 'dark' })
   await settledShell(page)
@@ -68,6 +81,7 @@ test('the shell at rest has no WCAG 2.1 AA violations in the dark theme (UI-021)
 test('the matrix grid has no WCAG 2.1 AA violations in either theme (NFR-019)', async ({
   page,
 }) => {
+  test.setTimeout(A11Y_TIMEOUT_MS)
   const pageErrors = collectPageErrors(page)
   await settledShell(page)
   await expectNoFindings(
@@ -85,6 +99,7 @@ test('the matrix grid has no WCAG 2.1 AA violations in either theme (NFR-019)', 
 test('the shell with the create-instruction dialog open has no WCAG 2.1 AA violations', async ({
   page,
 }) => {
+  test.setTimeout(A11Y_TIMEOUT_MS)
   const pageErrors = collectPageErrors(page)
   await settledShell(page)
   // The user's own entry: the toolbar's "+ New instruction" (LIB-002's
@@ -116,6 +131,7 @@ test('the shell with the create-instruction dialog open has no WCAG 2.1 AA viola
 // rule's second arm). The rule is disabled by default, hence the
 // dedicated sweep (see this file's header).
 test('the shell meets the 24px tap-target floor (NFR-019, axe target-size)', async ({ page }) => {
+  test.setTimeout(A11Y_TIMEOUT_MS)
   const pageErrors = collectPageErrors(page)
   await settledShell(page)
   await expectNoFindings(

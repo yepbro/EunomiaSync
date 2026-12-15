@@ -40,6 +40,18 @@ import { collectPageErrors, expectNoFindings, WCAG_21_AA_TAGS } from './a11y'
 // shapes, swept through ui-confirm, projects-archive and
 // projects-restore.
 
+// The file's timeout ceiling (T-764): the same load class as the main
+// window's sweeps — each test runs one full AxeBuilder…analyze() — and
+// the full-page scan measures ~25–30 s on a loaded host (the T-740
+// workup), right at Playwright's 30 s default. 120 s is ×4 the
+// measured worst band (the required floor is ×3): a ceiling for the
+// measured load band, not an oracle and not a licence to be slow (the
+// ActivityDialog.spec.ts ceiling discipline, D-577 residual). The
+// scans, their axe scope and every assertion stay untouched. The
+// call is test.setTimeout, not test.slow: it pins the ceiling
+// explicitly instead of tripling whatever the default happens to be.
+const A11Y_TIMEOUT_MS = 120_000
+
 type ScreenKind = 'showcase' | 'dialog'
 
 /** The scanned screens: id, what mounts, and the spec surface it
@@ -153,6 +165,7 @@ async function mountScreen(
 
 for (const screen of SCREENS) {
   test(`"${screen.id}" has no WCAG 2.1 AA violations in the light theme`, async ({ page }) => {
+    test.setTimeout(A11Y_TIMEOUT_MS)
     const pageErrors = await mountScreen(page, screen)
     await expectNoFindings(
       new AxeBuilder({ page }).withTags([...WCAG_21_AA_TAGS]),
@@ -164,6 +177,7 @@ for (const screen of SCREENS) {
   test(`"${screen.id}" has no WCAG 2.1 AA violations in the dark theme (UI-021)`, async ({
     page,
   }) => {
+    test.setTimeout(A11Y_TIMEOUT_MS)
     await page.emulateMedia({ colorScheme: 'dark' })
     const pageErrors = await mountScreen(page, screen)
     await expectNoFindings(
@@ -176,6 +190,7 @@ for (const screen of SCREENS) {
   test(`"${screen.id}" meets the 24px tap-target floor (NFR-019, axe target-size)`, async ({
     page,
   }) => {
+    test.setTimeout(A11Y_TIMEOUT_MS)
     const pageErrors = await mountScreen(page, screen)
     await expectNoFindings(
       new AxeBuilder({ page }).withRules(['target-size']),
