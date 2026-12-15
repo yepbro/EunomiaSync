@@ -106905,6 +106905,21 @@ hypothetical concurrent `manage(Db)` race at the accessor's re-check)
 is recorded in Changes above; no code action. The review phase is
 complete (one round, flash profile).
 
+**2026-12-15 addendum (T-757):** P3-2 is closed — the
+`SyncRunningMissing` `os_message` literal is pinned.
+`ipc_tests::the_gate_answers_the_honest_fallback_without_the_flag_state`
+now asserts `error["details"]["os_message"] == "the sync-running flag
+was not managed at startup"`, alongside the existing `code` and
+`os_kind` asserts (the `SyncCloseStateMissing` exemplar's shape; the
+class-only sentence is D-660's byte-identity literal oracle at message
+granularity). The literal has exactly two sites in `src-tauri/src`:
+production `app_support.rs:141` and the pin at `ipc_tests.rs:9989`.
+Mutation check (rule 4): rephrasing the production literal to "not
+managed at launch" reddened the test on `os_message` (nextest exit
+100); restored byte-identically (sha256
+`35bc4b6da27d0e6f51fd6e766c6381054651bde2219e2094d05889ea5e908ef4`)
+and the test is green again (exit 0). Production code unchanged.
+
 ### D-661 — T-743: the 500-row Activity render-cost oracle gains a deterministic DOM node-count pin (F1); a wall-time band (F2/mixed) is rejected on measured within-run spread and D-609's platform-split margins — 2026-12-15
 
 **Problem (D-636 P3-4 follow-up).** The T-711 drift oracle

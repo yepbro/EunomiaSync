@@ -9984,6 +9984,12 @@ fn the_gate_answers_the_honest_fallback_without_the_flag_state() {
         serde_json::json!("SyncRunningMissing"),
         "the diagnostic names the state, got {error}"
     );
+    assert_eq!(
+        error["details"]["os_message"],
+        serde_json::json!("the sync-running flag was not managed at startup"),
+        "the class-only sentence names the state's wiring stage (D-660's \
+         byte-identity oracle at message granularity), got {error}"
+    );
     // The read side never touches the gate: `exclusions_list` answers
     // the healthy empty list over the healthy database.
     assert_eq!(
