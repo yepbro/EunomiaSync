@@ -107630,3 +107630,138 @@ future touches; P3-3 (single workspace definition via the app dev
 edge) declined per the card's one-home-per-crate shape. No code
 change came out of the review; the amended commit carries the review
 record and the P3-1 record clarification only.
+
+### D-670 — T-740: the frontend IPC mock mirrors the class-only Member/Shape wire texts and scopes the recalc commit seam to the build-input tables — 2026-12-15
+
+Problem: two deferred follow-ups on HEAD `5692a2d` (T-684's wire wave
+landed since the card's `f2682b1`; all anchors re-verified by content):
+(A) D-634's follow-up — the mock's `src/ipc/mock/commands.ts`
+`memberOf` (then :200-205) and `extraHintValue` (then :231-252) still
+spelled the pre-T-660 interpolating `Member`/`Shape` sentences
+(`"D" is not an allowed value`, `malformed object: unknown field
+"typo"`, `unknown fields "a", "z"`) and `commands.spec.ts` pinned
+them (:2810/:2827/:2945/:2959); (B) D-625's follow-up — `journal()`
+(then :307-314) called `armMockDirtyRecalc()` on every journal write,
+claiming the journal write was the mock's committed row change and
+mirrored the old `total_changes` predicate, while production after
+T-637/D-625 scopes the commit hook to the four build-input tables.
+
+Rule-2 wire facts (read from the installed store sources, not
+guessed):
+
+- `crates/eunomia-store/src/settings.rs:543-557` Display:
+  `SettingsError::Member` (:552) is `the value is outside the allowed set`;
+  `SettingsError::Shape { problem }` (:553) is `malformed object: {problem}`,
+  whose `ShapeProblem` Display (:587-595) spells `missing field "enabled"`,
+  `missing field "position"` and `{count} unknown field(s)` (count only,
+  never caller field names).
+- The extra-hint `position` value is a `Member`, not a `Shape`:
+  `extra_file_from_json` parses it with
+  `Position::try_from(...).map_err(|_| SettingsError::Member)`
+  (`settings.rs:704`) — so an invalid position arrives on the wire
+  as `the value is outside the allowed set`. Unknown fields go through
+  `ShapeProblem::UnknownFields { count }` (`settings.rs:713-723`). The
+  missing-field arms and the `Type`/`Range` arms are unchanged
+  (`settings.rs:545-551`, :590-591; store tests :1465-1496).
+- D-634's other family neighbors are not modelled as settings wire
+  mirrors in the mock: `FailureCode`/`TsCell` belong to the store's
+  `action_log` read path (corrupt cells), which the mock never serves
+  (its journal entries are generated internally with fixed field
+  literals; `activityList`'s query validation uses its own fixed
+  boundary reasons, not a store Display mirror). Only `Member` and
+  `Shape` of the D-634 list are affected here.
+- Build-input tables: `src-tauri/src/db.rs:239-244`
+  `BUILD_INPUT_TABLES = ["projects", "library_items",
+"instruction_variants", "project_instructions"]`; the SQLite update
+  hook raises the per-attempt flag only for those tables
+  (`db.rs:463-481`) and `attempt_once` reads it after `COMMIT`
+  (`db.rs:886-890`).
+
+Form choice (no reading fork): the card's two forms differ on one
+real consumer-visible behavior — the mock's same-value field-present
+`variantUpdate` restamps `updatedAt` on an `instruction_variants` row
+without writing a journal entry (the store's landed `update_variant`
+semantics). Option A (arm at the build-input row mutation points)
+matches the production predicate ("row changed in an input table") and
+captures that no-journal restamp; Option B (a flag on `journal()`)
+would miss it. `journal()` is now a pure `action_log` append, the
+scope rule lives in one documented wrapper
+`armDirtyRecalcForBuildInput()` (`commands.ts:310-322`), and every
+build-input row write calls it at the write site (30 call sites);
+settings, exclusions, revisions, the sync-run memory and verified
+no-ops stay silent. `syncRun`'s written/unchanged branch writes
+`projects` rows and arms (`commands.ts:3472`) beside its explicit
+after-sync pass; skipped/failed rows journal only and do not arm.
+Same-value `variantUpdate` arms in its restamp branch
+(`commands.ts:4270`).
+
+Solution:
+
+- `src/ipc/mock/commands.ts`: `memberOf` returns the class-only literal
+  (:205); `extraHintValue` returns the `Member` literal for an invalid
+  `position` (:244) and the count sentence `malformed object: N unknown
+field(s)` (:250); doc comments rewritten; `journal()` no longer arms
+  and the commit-seam comment is replaced by
+  `armDirtyRecalcForBuildInput()` plus call sites at every
+  `projects`/`library_items`/`instruction_variants`/`project_instructions`
+  row mutation.
+- `src/ipc/mock/commands.spec.ts`: the four stale pins updated to the
+  class-only texts (:2811, :2828, :2946, :2960) and the stale comments
+  re-trued; new describe at :6683 pins bookkeeping silence (settings +
+  exclusion writes arm nothing), arming for each of the four
+  build-input tables, a verified no-op staying silent, and the
+  no-journal same-value `variantUpdate` restamp arming.
+- `src/ipc/mock/state.ts`, `src/ipc/mock/events.spec.ts`: stale
+  journal-armed commit-seam comments/test title re-trued to the
+  table-scoped mock twin (rule 11).
+
+Tests and mutation evidence (rule 4; each mutation temp-applied,
+red run observed, byte-identical restore, green re-run):
+
+- M1 `memberOf` re-interpolates the value → scheme pin red (vitest
+  exit 1, expected reason vs `"D" is not an allowed value`); restored
+  green.
+- M2 `extraHintValue` position re-interpolates → extra-hint member pin
+  red (exit 1, `"End" is not an allowed value`); restored green.
+- M3 unknown-field arm lists sorted names → both unknown-field pins red
+  (exit 1, `unknown field "typo"` / `unknown fields "a", "z"`);
+  restored green.
+- M4 `journal()` arms on every write → bookkeeping-silence pin red
+  (exit 1, a `state://dirty` event arrives on `settingsSet`); restored
+  green.
+- M5 remove the arm after `projectUpdate`'s row write → four-table pin
+  red on the `projects` case (exit 1, `projects must arm the pass`);
+  restored green.
+- M6 remove the arm in the same-value `variantUpdate` restamp branch →
+  restamp-arm pin red (exit 1); restored green.
+- M7 arm the fieldless `variantUpdate` no-op branch → verified-no-op
+  silence pin red (exit 1); restored green.
+
+Grep oracles: ``git grep -n -E 'is not an allowed value|unknown field\(s\)?[ `"]' -- src/ipc/mock/commands.ts``
+→ one match, the class-only count sentence at :250 (no caller value or
+name interpolation anywhere); `git grep -n 'total_changes' --
+src/ipc/mock` → exit 1 (zero matches).
+
+Checks (exit 0 on the pre-review tree and again after the review
+fixes): `pnpm run format:check`; `pnpm run lint`; `pnpm run typecheck`;
+`pnpm vitest run` (120 files, 3059 tests pre-review, 3060 after the
+added no-op pin); `pnpm run e2e` (154 passed in 8.0 min pre-review and
+5.1 min post-fix — the mock participates: `playwright.config.ts`
+starts all four Vite servers with `VITE_IPC_MOCK: '1'`).
+
+Round-1 review (`zai-coding-plan/glm-5.3#max`, ACCEPT — 0×P0, 0×P1,
+0×P2, 2×P3; report `/tmp/opencode/t-740/review-r1-report.md`). The
+reviewer independently verified the store Display literals and the
+`Position::try_from` Member arm, the `db::BUILD_INPUT_TABLES` scope
+and all 30 mutation sites (no missed build-input write, no false
+arming), reproduced M1–M6 in a throwaway copy, re-ran the full chain
+(vitest 3059 passed, e2e 154 passed in 7.4 min), the grep oracles and
+the test audit (all four AGENTS.local.md checks PASS). Both P3s were
+taken and folded into this amend: P3-1 tightened the four loose line
+ranges in this entry (`settings.rs:543-557`, `:587-595`, `:713-723`,
+`commands.ts:310-322`); P3-2 added the verified-no-op silence pin
+(fieldless `variantUpdate` arms nothing — mutation M7 reddens it,
+restored green). A consistency nit in `state.ts`'s bookkeeping list
+("the sync-run memory") was folded in too. The full check chain
+re-ran green after the fixes (format:check, lint, typecheck, vitest
+3060/3060, e2e 154 passed).

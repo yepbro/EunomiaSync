@@ -2798,7 +2798,8 @@ describe('settingsGet / settingsSet', () => {
     // The real `reason` is the store's `SettingsError` Display text
     // (the single validation boundary's own sentence, commands.rs's
     // `rejected_setting(key.as_str(), &change.value, &source.to_string())`):
-    // a closed-vocabulary member error quotes the sent member.
+    // a closed-vocabulary member error is class-only (T-660/D-634) —
+    // the sent member never travels.
     await expect(
       commands.settingsSet([{ key: 'default.scheme', value: '"D"' }]),
     ).rejects.toMatchObject({
@@ -2807,7 +2808,7 @@ describe('settingsGet / settingsSet', () => {
       params: {
         key: 'default.scheme',
         value: '"D"',
-        reason: '"D" is not an allowed value',
+        reason: 'the value is outside the allowed set',
       },
     })
   })
@@ -2824,7 +2825,7 @@ describe('settingsGet / settingsSet', () => {
       params: {
         key: 'default.extra_local',
         value: '{"enabled":true,"position":"start","typo":1}',
-        reason: 'malformed object: unknown field "typo"',
+        reason: 'malformed object: 1 unknown field(s)',
       },
     })
     expect(mockState().activity).toHaveLength(before)
@@ -2942,12 +2943,12 @@ describe('settingsGet / settingsSet', () => {
       code: 'E_VALIDATION',
       params: {
         key: 'default.extra_project',
-        reason: '"End" is not an allowed value',
+        reason: 'the value is outside the allowed set',
       },
     })
-    // The plural form lists the unknown fields SORTED (the store's
-    // `serde_json::Map` iterates its BTreeMap in key order — the
-    // review round 1's P2-2).
+    // The unknown-field refusal carries only the COUNT, never the
+    // caller's field names (the store's `ShapeProblem::UnknownFields`,
+    // T-660/D-634).
     await expect(
       commands.settingsSet([
         { key: 'default.extra_project', value: '{"enabled":true,"position":"end","z":1,"a":2}' },
@@ -2956,7 +2957,7 @@ describe('settingsGet / settingsSet', () => {
       code: 'E_VALIDATION',
       params: {
         key: 'default.extra_project',
-        reason: 'malformed object: unknown fields "a", "z"',
+        reason: 'malformed object: 2 unknown field(s)',
       },
     })
   })
@@ -6678,3 +6679,129 @@ function liveVariantOf(state: ReturnType<typeof mockState>, variantId: string) {
 function activeVariantOf(instruction: ReturnType<typeof firstInstructionOf>) {
   return instruction.variants.find((row) => row.state === 'active') ?? null
 }
+
+describe('the dirty recalc commit seam is scoped to the build-input tables (D-625)', () => {
+  /** Turns a bounded number of macrotasks — the debounced pass rides a
+   * `setTimeout(0)` (the capacity-1 latch's macrotask twin). */
+  const drainMacrotasks = async (turns = 3): Promise<void> => {
+    for (let round = 0; round < turns; round += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+  }
+
+  /** Stages one dirty active row and collects the pass's `state://dirty`
+   * events — an armed seam publishes the staged verdict, an unarmed one
+   * stays silent. */
+  const stageDirtyWorld = () => {
+    const rows = mockState().projects
+    for (const row of rows) row.dirty = false
+    const dirtyRow = rows.find((row) => row.state === 'active')
+    if (!dirtyRow) throw new Error('the fixture world must hold an active project')
+    dirtyRow.dirty = true
+    const events: unknown[] = []
+    const stop = mockEvents.stateDirty.on((payload) => events.push(payload))
+    return { dirtyRow, events, stop }
+  }
+
+  it('settings and exclusion writes are bookkeeping and do not arm the pass', async () => {
+    const { events, stop } = stageDirtyWorld()
+    try {
+      const fresh = await commands.settingsSet([{ key: 'scan.max_depth', value: '7' }])
+      expect(fresh.find((s) => s.key === 'scan.max_depth')?.value).toBe('7')
+      await drainMacrotasks()
+      expect(events).toEqual([])
+
+      const exclusion = mockState().exclusions[0]
+      if (!exclusion) throw new Error('the fixture world must hold an exclusion')
+      await commands.exclusionRemove(exclusion.id)
+      expect(mockState().exclusions.some((row) => row.id === exclusion.id)).toBe(false)
+      await drainMacrotasks()
+      expect(events).toEqual([])
+    } finally {
+      stop()
+    }
+  })
+
+  it('each build-input table row write arms the pass', async () => {
+    const cases: Array<{ table: string; mutate: (projectId: string) => Promise<unknown> }> = [
+      {
+        table: 'projects',
+        mutate: (projectId) =>
+          commands.projectUpdate(
+            projectId,
+            patch('Seam project', null, null, null, null, null, null, null),
+          ),
+      },
+      {
+        table: 'library_items',
+        mutate: () => commands.headingCreate('Seam heading', 2, null),
+      },
+      {
+        table: 'instruction_variants',
+        mutate: () => {
+          const instruction = firstInstructionOf(mockState())
+          const variant = mainVariantOf(instruction)
+          return commands.variantUpdate(variant.id, null, `${variant.content}\nseam`)
+        },
+      },
+      {
+        table: 'project_instructions',
+        mutate: () => {
+          const assignment = mockState().assignments[0]
+          if (!assignment) throw new Error('the fixture world must hold an assignment')
+          return commands.assignmentSet(assignment.projectId, assignment.instructionId, false, null)
+        },
+      },
+    ]
+    for (const { table, mutate } of cases) {
+      resetMockState(PROFILE)
+      const { dirtyRow, events, stop } = stageDirtyWorld()
+      try {
+        await mutate(dirtyRow.id)
+        for (let round = 0; round < 50 && events.length === 0; round += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        }
+        expect(events, `${table} must arm the pass`).toEqual([
+          { changes: [{ project_id: dirtyRow.id, dirty: true }] },
+        ])
+      } finally {
+        stop()
+      }
+    }
+  })
+
+  it('a verified no-op leaves the pass unarmed', async () => {
+    const { events, stop } = stageDirtyWorld()
+    try {
+      const instruction = firstInstructionOf(mockState())
+      const variant = mainVariantOf(instruction)
+      const journalBefore = mockState().activity.length
+      await commands.variantUpdate(variant.id, null, null)
+      expect(mockState().activity).toHaveLength(journalBefore)
+      await drainMacrotasks()
+      expect(events).toEqual([])
+    } finally {
+      stop()
+    }
+  })
+
+  it('a field-present same-value variant save restamps instruction_variants and arms the pass', async () => {
+    // The row write happens without a journal entry (ALG-070's no-op
+    // journal): the pass is armed by the table write itself, like the
+    // production update hook (D-625) — not by the journal.
+    const { dirtyRow, events, stop } = stageDirtyWorld()
+    try {
+      const instruction = firstInstructionOf(mockState())
+      const variant = mainVariantOf(instruction)
+      const journalBefore = mockState().activity.length
+      const updatedAtBefore = variant.updatedAt
+      await commands.variantUpdate(variant.id, null, variant.content)
+      expect(mockState().activity).toHaveLength(journalBefore)
+      expect(liveVariantOf(mockState(), variant.id)?.updatedAt).not.toBe(updatedAtBefore)
+      await drainMacrotasks()
+      expect(events).toEqual([{ changes: [{ project_id: dirtyRow.id, dirty: true }] }])
+    } finally {
+      stop()
+    }
+  })
+})

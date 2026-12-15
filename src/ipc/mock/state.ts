@@ -888,13 +888,17 @@ function disarmMockFileWatchRefresh(): void {
 // SERVICE derives it; the mock's derivation input is absent).
 //
 // The three triggers mirror the service's:
-// - the commit seam: `journal()` in `./commands` — the mock's committed-
-//   row-change choke point (LOG-001; a verified no-op journals nothing,
-//   the zero-row rule) — arms the debounced pass. The debounce is the
-//   capacity-1 latch + one macrotask (the 150 ms floor unmodelled, the
-//   D-298 reading-2 spelling: the mock models the fix's semantics, not
-//   the delay), so a burst of mutations yields ONE pass that observes
-//   the rows as of the pass.
+// - the commit seam: the mock twin of the table-scoped commit hook
+//   (T-637/D-625) — a build-input row mutation (`projects`,
+//   `library_items`, `instruction_variants`, `project_instructions`,
+//   `db::BUILD_INPUT_TABLES`) in `./commands` arms the debounced pass;
+//   bookkeeping writes (the journal, settings, exclusions, revisions,
+//   the sync-run memory) and verified no-ops stay silent. The debounce
+//   is the capacity-1
+//   latch + one macrotask (the 150 ms floor unmodelled, the D-298
+//   reading-2 spelling: the mock models the fix's semantics, not the
+//   delay), so a burst of mutations yields ONE pass that observes the
+//   rows as of the pass.
 // - the after-sync seam: `syncRun` runs the pass itself beside the watch
 //   pass (§9.4 phase 4 step 5's awaited `recalc_and_emit`).
 // - the startup pass: stays a test-driven seam — `runMockDirtyRecalc()`
@@ -1008,11 +1012,12 @@ export function runMockDirtyRecalc(): DirtyEventWire | null {
 let dirtyRecalcTimer: ReturnType<typeof setTimeout> | null = null
 
 /**
- * Arms the debounced dirty pass — the commit seam. Called by `journal()`
- * in `./commands` after every committed mock mutation (the row-change
- * predicate's twin; a verified no-op journals nothing and fires
- * nothing). Exported for that call site alone; consumer tests drive the
- * world through mutations or [`runMockDirtyRecalc`] directly.
+ * Arms the debounced dirty pass — the commit seam's debounce latch.
+ * Called at the mock's build-input row mutation points in `./commands`
+ * (the table-scoped hook's twin, T-637/D-625); bookkeeping-only writes
+ * and verified no-ops leave it unarmed. Exported for those call sites
+ * alone; consumer tests drive the world through mutations or
+ * [`runMockDirtyRecalc`] directly.
  */
 export function armMockDirtyRecalc(): void {
   if (dirtyRecalcTimer !== null) return

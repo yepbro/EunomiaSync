@@ -778,7 +778,7 @@ describe('runMockDirtyRecalc (the dirty recalc twin, T-423)', () => {
   })
 })
 
-describe('the dirty commit seam (the journal-armed debounce, D-121)', () => {
+describe('the dirty commit seam (the build-input-armed debounce, D-121/D-625)', () => {
   beforeEach(() => {
     resetMockState(PROFILE)
   })
@@ -875,10 +875,11 @@ describe('the dirty commit seam (the journal-armed debounce, D-121)', () => {
   })
 
   it('a pass fired after the record is silent (the follow-up after a syncRun publish)', async () => {
-    // The debounced latch armed by syncRun's own journals fires after
-    // the command's explicit after-sync passes recorded the world: the
-    // follow-up pass diffs empty and emits nothing (the publish is
-    // exactly-once on the wire). The dirty verdicts are STAGED observed
+    // The debounced latch armed by syncRun's own project-row writes
+    // (a `projects` build-input write, D-625) fires after the command's
+    // explicit after-sync passes recorded the world: the follow-up pass
+    // diffs empty and emits nothing (the publish is exactly-once on the
+    // wire). The dirty verdicts are STAGED observed
     // before the subscription (the real service has always seen them —
     // its startup and commit passes ran before the sync), or the
     // clearing would diff against the clean baseline and be honestly

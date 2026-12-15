@@ -196,13 +196,13 @@ function jsonKind(v: unknown): string {
 const typeError = (expected: string, found: unknown): string =>
   `expected ${expected}, found ${jsonKind(found)}`
 
-/** The closed-vocabulary member check (the `Member` sentence; the
- * quoted spelling is the store's `{:?}` — JSON's escaping). */
+/** The closed-vocabulary member check (the store's class-only
+ * `Member` sentence, T-660/D-634). */
 const memberOf =
   (allowed: readonly string[]): SettingValueValidator =>
   (v) => {
     if (!isString(v)) return typeError('string', v)
-    return allowed.includes(v) ? null : `${JSON.stringify(v)} is not an allowed value`
+    return allowed.includes(v) ? null : 'the value is outside the allowed set'
   }
 
 /** The inclusive-range integer check (the `Range` sentence). */
@@ -227,7 +227,9 @@ const stringListValue: SettingValueValidator = (v) => {
  * The store's `extra_file_from_json` shape: EXACTLY `enabled` (bool)
  * and `position` (start|end) — checked in the store's own order
  * (enabled, position, then the unknown fields), any other field or
- * type answering the `Shape`/`Type` sentence there.
+ * type answering the store's `Shape`/`Type`/`Member` sentence there.
+ * The reasons are class-only (T-660/D-634): the required schema words
+ * and the unknown-field COUNT, never caller field names.
  */
 const extraHintValue: SettingValueValidator = (v) => {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) {
@@ -239,15 +241,13 @@ const extraHintValue: SettingValueValidator = (v) => {
   if (!('position' in fields)) return 'malformed object: missing field "position"'
   if (!isString(fields.position)) return typeError('string ("start" or "end")', fields.position)
   if (fields.position !== 'start' && fields.position !== 'end') {
-    return `${JSON.stringify(fields.position)} is not an allowed value`
+    return 'the value is outside the allowed set'
   }
-  const unknown = Object.keys(fields)
-    .filter((name) => name !== 'enabled' && name !== 'position')
-    .sort()
-  if (unknown.length > 0) {
-    const listed = unknown.map((name) => JSON.stringify(name)).join(', ')
-    const plural = unknown.length === 1 ? '' : 's'
-    return `malformed object: unknown field${plural} ${listed}`
+  const unknownCount = Object.keys(fields).filter(
+    (name) => name !== 'enabled' && name !== 'position',
+  ).length
+  if (unknownCount > 0) {
+    return `malformed object: ${unknownCount} unknown field(s)`
   }
   return null
 }
@@ -305,12 +305,19 @@ function journal(
     details: fields.details ?? null,
   }
   state.activity.push(entry)
-  // The commit seam's twin (D-121): a journal write IS the mock's
-  // committed row change (LOG-001 — every mutating command journals,
-  // a verified no-op journals nothing and fires nothing, the
-  // zero-row-write rule), so the entry's append arms the debounced
-  // dirty recalculation pass exactly like the backend's commit hook
-  // fires the service on a moved `total_changes`.
+}
+
+/**
+ * The table-scoped commit hook's mock twin (T-637/D-625): the
+ * production hook arms the debounced dirty recalculation pass iff the
+ * commit changed a row in one of the four build-input tables —
+ * `db::BUILD_INPUT_TABLES`: `projects`, `library_items`,
+ * `instruction_variants`, `project_instructions`. Every build-input
+ * row mutation below calls this at the write site; bookkeeping writes
+ * (the journal, settings, exclusions, revisions, the sync-run memory)
+ * and verified no-ops stay silent.
+ */
+function armDirtyRecalcForBuildInput(): void {
   armMockDirtyRecalc()
 }
 
@@ -808,6 +815,7 @@ function appendProjectRow(
     writeFails: false,
   }
   state.projects.push(row)
+  armDirtyRecalcForBuildInput()
   journal('project.added', { entityType: 'project', entityId: row.id, projectId: row.id })
   return row
 }
@@ -1701,6 +1709,7 @@ export const mockCommands: IpcCommands = {
     rows.splice(target - 1, 0, row)
     renumberLibrary(rows)
     state.library = rows
+    armDirtyRecalcForBuildInput()
     journal('heading.created', { entityType: 'heading', entityId: row.id })
     return toHeadingRecord(row)
   },
@@ -1727,6 +1736,7 @@ export const mockCommands: IpcCommands = {
       if (renamed === row.title) return toHeadingRecord(row)
       row.title = renamed
       row.updatedAt = now
+      armDirtyRecalcForBuildInput()
       journal('heading.changed', { entityType: 'heading', entityId: row.id })
       return toHeadingRecord(row)
     }
@@ -1743,6 +1753,7 @@ export const mockCommands: IpcCommands = {
       if (validLevel === row.headingLevel) return toHeadingRecord(row)
       row.headingLevel = validLevel
       row.updatedAt = now
+      armDirtyRecalcForBuildInput()
       journal('heading.changed', { entityType: 'heading', entityId: row.id })
       return toHeadingRecord(row)
     }
@@ -1780,6 +1791,7 @@ export const mockCommands: IpcCommands = {
         ? { ...candidate, headingLevel: shifted, updatedAt: now }
         : candidate
     })
+    armDirtyRecalcForBuildInput()
     journal('heading.changed', {
       entityType: 'heading',
       entityId: id,
@@ -1802,6 +1814,7 @@ export const mockCommands: IpcCommands = {
     if (index instanceof Promise) return index
     state.library.splice(index, 1)
     renumberLibrary(state.library)
+    armDirtyRecalcForBuildInput()
     journal('heading.deleted', { entityType: 'heading', entityId: id })
     return null
   },
@@ -1920,6 +1933,7 @@ export const mockCommands: IpcCommands = {
     if (sameStructure(rows, moved)) return null
     moved = moved.map((row, index) => ({ ...row, position: index + 1 }))
     state.library = moved
+    armDirtyRecalcForBuildInput()
     journal(sourceIsHeading ? 'heading.changed' : 'instruction.changed', {
       entityType: sourceIsHeading ? 'heading' : 'instruction',
       entityId: id,
@@ -1980,6 +1994,7 @@ export const mockCommands: IpcCommands = {
       const row = state.projects.find((p) => p.id === id)
       if (row) row.sortOrder = position
     }
+    armDirtyRecalcForBuildInput()
     journal('project.changed', { details: JSON.stringify({ changed }) })
     return null
   },
@@ -2061,6 +2076,7 @@ export const mockCommands: IpcCommands = {
     // writes the column — `projectGet` serves it to the archive
     // window's stamp.
     row.archivedAt = new Date().toISOString()
+    armDirtyRecalcForBuildInput()
     if (row.addedVia === 'scan') {
       const key = pathKeyOf(row.path)
       const existing = state.exclusions.find((exclusion) => exclusion.path_key === key)
@@ -2187,6 +2203,7 @@ export const mockCommands: IpcCommands = {
     // the state (the real store's `restore` writes NULL), so a
     // later `projectGet` answers the active row's `null` honestly.
     row.archivedAt = null
+    armDirtyRecalcForBuildInput()
     const key = pathKeyOf(row.path)
     state.exclusions = state.exclusions.filter((exclusion) => exclusion.path_key !== key)
     journal('project.restored', {
@@ -2286,6 +2303,7 @@ export const mockCommands: IpcCommands = {
     // the moved-folder marking clears.
     row.available = true
     row.unavailableReason = null
+    armDirtyRecalcForBuildInput()
     journal('project.changed', {
       entityType: 'project',
       entityId: row.id,
@@ -2492,6 +2510,7 @@ export const mockCommands: IpcCommands = {
       return null
     }
     Object.assign(row, change)
+    armDirtyRecalcForBuildInput()
     journal('project.changed', {
       entityType: 'project',
       entityId: row.id,
@@ -2901,6 +2920,7 @@ export const mockCommands: IpcCommands = {
       item.position = index + 1
     })
     state.library = ordered
+    armDirtyRecalcForBuildInput()
     journal('instruction.created', { entityType: 'instruction', entityId: row.id })
     await recordMockRevision(
       'instruction',
@@ -2960,6 +2980,7 @@ export const mockCommands: IpcCommands = {
     }
     row.title = validated.trimmed
     row.updatedAt = new Date().toISOString()
+    armDirtyRecalcForBuildInput()
     journal('instruction.changed', { entityType: 'instruction', entityId: row.id })
     await recordMockRevision(
       'instruction',
@@ -2989,6 +3010,7 @@ export const mockCommands: IpcCommands = {
     if (row.state === 'hidden') return updatedInstructionRow(state, id)
     row.state = 'hidden'
     row.updatedAt = new Date().toISOString()
+    armDirtyRecalcForBuildInput()
     journal('instruction.hidden', { entityType: 'instruction', entityId: row.id })
     await recordMockRevision(
       'instruction',
@@ -3024,6 +3046,7 @@ export const mockCommands: IpcCommands = {
     }
     row.state = 'active'
     row.updatedAt = new Date().toISOString()
+    armDirtyRecalcForBuildInput()
     journal('instruction.restored', { entityType: 'instruction', entityId: row.id })
     await recordMockRevision(
       'instruction',
@@ -3446,6 +3469,7 @@ export const mockCommands: IpcCommands = {
         row.externalChanged = false
         row.fileDeleted = false
         row.lastSyncedAt = now
+        armDirtyRecalcForBuildInput()
         journal('sync.project_result', {
           entityType: 'project',
           entityId: row.id,
@@ -3785,6 +3809,7 @@ export const mockCommands: IpcCommands = {
     if (!enabled) {
       if (!current) return null
       state.assignments = state.assignments.filter((row) => row !== current)
+      armDirtyRecalcForBuildInput()
       journalAssignment(projectId, instructionId, 1)
       return null
     }
@@ -3818,6 +3843,7 @@ export const mockCommands: IpcCommands = {
     if (current) {
       current.target = target
       current.updatedAt = now
+      armDirtyRecalcForBuildInput()
       journalAssignment(projectId, instructionId, 1)
       return toAssignmentRecord(current)
     }
@@ -3829,6 +3855,7 @@ export const mockCommands: IpcCommands = {
       updatedAt: now,
     }
     state.assignments.push(row)
+    armDirtyRecalcForBuildInput()
     journalAssignment(projectId, instructionId, 1)
     return toAssignmentRecord(row)
   },
@@ -3869,6 +3896,7 @@ export const mockCommands: IpcCommands = {
       // active MAIN — not the extend cell's base.
       current.target = { kind: 'variant', value: main.id }
       current.updatedAt = new Date().toISOString()
+      armDirtyRecalcForBuildInput()
       journalAssignment(projectId, instructionId, 1)
       return toAssignmentRecord(current)
     }
@@ -3901,6 +3929,7 @@ export const mockCommands: IpcCommands = {
     if (current) {
       current.target = target
       current.updatedAt = now
+      armDirtyRecalcForBuildInput()
       journalAssignment(projectId, instructionId, 1)
       return toAssignmentRecord(current)
     }
@@ -3912,6 +3941,7 @@ export const mockCommands: IpcCommands = {
       updatedAt: now,
     }
     state.assignments.push(row)
+    armDirtyRecalcForBuildInput()
     journalAssignment(projectId, instructionId, 1)
     return toAssignmentRecord(row)
   },
@@ -4010,7 +4040,10 @@ export const mockCommands: IpcCommands = {
         }
       }
     }
-    if (changed > 0) journalAssignment(null, null, changed)
+    if (changed > 0) {
+      armDirtyRecalcForBuildInput()
+      journalAssignment(null, null, changed)
+    }
     const result: BulkAssignmentResultWire = { changed, already_assigned: already }
     return result
   },
@@ -4151,6 +4184,7 @@ export const mockCommands: IpcCommands = {
       deletedAt: null,
     }
     instruction.variants.push(row)
+    armDirtyRecalcForBuildInput()
     journal('variant.created', { entityType: 'variant', entityId: row.id })
     await recordMockRevision(
       'variant',
@@ -4233,12 +4267,14 @@ export const mockCommands: IpcCommands = {
       // real change, mock and real alike.
       if (name !== null || content !== null) {
         row.updatedAt = new Date().toISOString()
+        armDirtyRecalcForBuildInput()
       }
       return toVariantRecord(instruction, row)
     }
     row.name = newName
     row.content = newContent
     row.updatedAt = new Date().toISOString()
+    armDirtyRecalcForBuildInput()
     journal('variant.changed', { entityType: 'variant', entityId: row.id })
     await recordMockRevision(
       'variant',
@@ -4293,6 +4329,7 @@ export const mockCommands: IpcCommands = {
       if (other.id !== row.id) other.isMain = false
     }
     row.isMain = true
+    armDirtyRecalcForBuildInput()
     journal('variant.changed', { entityType: 'variant', entityId: row.id })
     return toVariantRecord(instruction, row)
   },
@@ -4380,6 +4417,7 @@ export const mockCommands: IpcCommands = {
     row.deletedAt = now
     row.updatedAt = now
     if (wasMain) successor.isMain = true
+    armDirtyRecalcForBuildInput()
     await recordMockRevision(
       'variant',
       row.id,
@@ -4419,6 +4457,7 @@ export const mockCommands: IpcCommands = {
     row.state = 'active'
     row.deletedAt = null
     row.updatedAt = new Date().toISOString()
+    armDirtyRecalcForBuildInput()
     await recordMockRevision(
       'variant',
       row.id,
