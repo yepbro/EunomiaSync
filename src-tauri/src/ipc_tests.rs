@@ -215,6 +215,7 @@ use tauri::test::{mock_builder, mock_context, noop_assets};
 
 use std::time::{Duration, Instant};
 
+use eunomia_core::project::Color;
 use eunomia_core::project_validators::ProjectFieldError;
 use eunomia_store::values::{is_db002_shape, now_utc};
 
@@ -3578,7 +3579,7 @@ fn projects_list_serves_active_columns_in_sort_order_over_ipc() {
     assert_eq!(first.project.id, alpha_id);
     assert_eq!(first.project.name, "Alpha");
     assert_eq!(first.project.label, "ALP");
-    assert_eq!(first.project.color, "red");
+    assert_eq!(first.project.color, Color::Red);
     assert_eq!(first.project.state, "active");
     assert!(first.available, "a real repository folder is available");
     assert_eq!(first.unavailable_reason, None);
@@ -3789,7 +3790,7 @@ fn a_hung_mount_degrades_the_projects_list_read_within_the_budget() {
         "/omega",
         "Omega",
         "OME",
-        "purple",
+        "violet",
     );
     // gamma: the folder that is genuinely ABSENT — the D-084
     // `missing` verdict, the healthy probe's own answer class.
@@ -4581,27 +4582,33 @@ fn project_get_answers_the_stored_row_field_by_field() {
     assert_eq!(answer.id, id);
     assert_eq!(answer.name, "Prefill Demo");
     assert_eq!(answer.label, "PREF");
-    assert_eq!(answer.color, "teal");
+    assert_eq!(answer.color, Color::Teal);
     assert_eq!(answer.description, "stored prose the modal must prefill");
     assert_eq!(answer.path, "/repos/prefill-1");
     assert_eq!(answer.added_via, "scan");
-    assert_eq!(answer.scheme, "B");
-    assert_eq!(answer.base_name, "CLAUDE.md");
     assert_eq!(
-        answer.extra_local,
-        crate::commands::ProjectExtraFile {
-            enabled: true,
-            position: "start".to_owned(),
-        },
-        "the extra-local option rides the write side's object shape"
+        answer.write_settings.scheme,
+        eunomia_store::settings::Scheme::B
     );
     assert_eq!(
-        answer.extra_project,
-        crate::commands::ProjectExtraFile {
+        answer.write_settings.base_name,
+        eunomia_store::settings::BaseName::ClaudeMd
+    );
+    assert_eq!(
+        answer.write_settings.extra_local,
+        eunomia_core::project::ExtraFile {
             enabled: true,
-            position: "start".to_owned(),
+            position: eunomia_core::project::ExtraFilePosition::Start,
         },
-        "the extra-project option rides the write side's object shape"
+        "the extra-local option is core's canonical ExtraFile"
+    );
+    assert_eq!(
+        answer.write_settings.extra_project,
+        eunomia_core::project::ExtraFile {
+            enabled: true,
+            position: eunomia_core::project::ExtraFilePosition::Start,
+        },
+        "the extra-project option is core's canonical ExtraFile"
     );
     assert_eq!(answer.state, "active");
     assert_eq!(
@@ -4619,21 +4626,27 @@ fn project_get_answers_the_stored_row_field_by_field() {
     let stored = stored_project(&database, &id).expect("the seeded row exists");
     assert_eq!(answer.name, stored.name);
     assert_eq!(answer.label, stored.label);
-    assert_eq!(answer.color, stored.color);
+    assert_eq!(answer.color.as_str(), stored.color);
     assert_eq!(answer.description, stored.description);
     assert_eq!(answer.path, stored.path);
     assert_eq!(answer.added_via, stored.added_via.as_str());
-    assert_eq!(answer.scheme, stored.scheme.as_str());
-    assert_eq!(answer.base_name, stored.base_name.as_str());
-    assert_eq!(answer.extra_local.enabled, stored.extra_local.enabled);
+    assert_eq!(answer.write_settings.scheme, stored.scheme);
+    assert_eq!(answer.write_settings.base_name, stored.base_name);
     assert_eq!(
-        answer.extra_local.position,
-        stored.extra_local.position.as_str()
+        answer.write_settings.extra_local.enabled,
+        stored.extra_local.enabled
     );
-    assert_eq!(answer.extra_project.enabled, stored.extra_project.enabled);
     assert_eq!(
-        answer.extra_project.position,
-        stored.extra_project.position.as_str()
+        answer.write_settings.extra_local.position,
+        stored.extra_local.position
+    );
+    assert_eq!(
+        answer.write_settings.extra_project.enabled,
+        stored.extra_project.enabled
+    );
+    assert_eq!(
+        answer.write_settings.extra_project.position,
+        stored.extra_project.position
     );
     assert_eq!(answer.archived_at, stored.archived_at);
     assert_eq!(answer.last_synced_at, stored.last_synced_at);
@@ -4726,10 +4739,15 @@ fn the_project_dto_flattens_and_the_add_outcomes_are_tagged() {
         updated_at: "2026-11-20T04:05:06.000Z".to_owned(),
         archived_at: None,
     };
-    let dto = crate::commands::ProjectDto::from_store(&row);
+    let dto =
+        crate::commands::ProjectDto::from_store(&row).expect("the fixture row shapes into its DTO");
     assert_eq!(dto.sort_order, 7);
-    assert_eq!(dto.extra_local.position, "start", "the nested extras shape");
-    assert!(!dto.extra_project.enabled);
+    assert_eq!(
+        dto.write_settings.extra_local.position,
+        eunomia_core::project::ExtraFilePosition::Start,
+        "the nested extras shape"
+    );
+    assert!(!dto.write_settings.extra_project.enabled);
 
     // The column entry: DTO fields at the top level, verdicts
     // beside them, and NO nested carrier object.
@@ -4777,7 +4795,8 @@ fn the_project_dto_flattens_and_the_add_outcomes_are_tagged() {
     // The added arm: tag + payload only; the payload flattens the
     // DTO and adds the warning beside it.
     let added = crate::commands::ProjectAddResult::Added {
-        project: crate::commands::AddedProject::from_store(&row, Some("file_read_only".to_owned())),
+        project: crate::commands::AddedProject::from_store(&row, Some("file_read_only".to_owned()))
+            .expect("the fixture row shapes into its added payload"),
     };
     let added_json = serde_json::to_value(&added).expect("the added arm serializes");
     assert_eq!(added_json["outcome"], serde_json::json!("added"));
@@ -4850,7 +4869,8 @@ fn the_project_dto_flattens_and_the_add_outcomes_are_tagged() {
         project: crate::commands::AddedProject::from_store(
             &row,
             Some("folder_not_writable".to_owned()),
-        ),
+        )
+        .expect("the fixture row shapes into its scan added payload"),
     };
     let scan_added_json =
         serde_json::to_value(&scan_added).expect("the scan added entry serializes");
@@ -4907,8 +4927,14 @@ fn project_get_answers_an_archived_project_as_stored() {
         .expect("an archived project is READ, not refused (D-293 reading 1)");
     assert_eq!(answer.state, "archived", "`state` says which");
     assert_eq!(answer.name, "Prefill Demo", "the fields are as stored");
-    assert_eq!(answer.scheme, "B");
-    assert_eq!(answer.base_name, "CLAUDE.md");
+    assert_eq!(
+        answer.write_settings.scheme,
+        eunomia_store::settings::Scheme::B
+    );
+    assert_eq!(
+        answer.write_settings.base_name,
+        eunomia_store::settings::BaseName::ClaudeMd
+    );
     assert_eq!(answer.added_via, "scan");
     assert!(
         answer.last_synced_at.is_some(),
@@ -4916,7 +4942,10 @@ fn project_get_answers_an_archived_project_as_stored() {
     );
     let stored = stored_project(&database, &id).expect("the archived row exists");
     assert_eq!(answer.description, stored.description);
-    assert_eq!(answer.extra_local.enabled, stored.extra_local.enabled);
+    assert_eq!(
+        answer.write_settings.extra_local.enabled,
+        stored.extra_local.enabled
+    );
     assert_eq!(
         answer.archived_at, stored.archived_at,
         "the archive stamp rides the answer as the transition wrote it (D-446)"
@@ -4925,6 +4954,50 @@ fn project_get_answers_an_archived_project_as_stored() {
         answer.archived_at.is_some(),
         "the archived row's stamp is served, not dropped — the window renders it"
     );
+}
+
+#[test]
+fn a_stored_color_outside_the_palette_answers_the_projects_corrupt_fallback() {
+    // The palette gate now runs on the wire side (T-684, D-655):
+    // `projects.color` has no schema CHECK, so an out-of-palette
+    // stored cell is corruption — the read fails under the class-only
+    // `ProjectsCorrupt` fallback, never a guessed Color and never the
+    // stored text in an envelope (rule 8).
+    let (temp, app, database) = project_get_app();
+    let id = seed_prefilled_project(&database, 1);
+    let tampered_id = id.clone();
+    tauri::async_runtime::block_on(database.run(move |tx| {
+        tx.execute(
+            "UPDATE projects SET color = 'purple' WHERE id = ?1",
+            [&tampered_id],
+        )
+        .map(|_| ())
+        .map_err(crate::db::sqlite_error_to_app_error)
+    }))
+    .expect("tampering the color cell through the executor must work");
+    let webview = main_webview(&app);
+
+    let error =
+        invoke_project_get(&webview, &id).expect_err("an out-of-palette stored color must refuse");
+
+    assert_eq!(error["code"], serde_json::json!("E_DB_LOCKED"));
+    assert_eq!(error["message_key"], serde_json::json!("errors.db_locked"));
+    assert_eq!(
+        error["params"],
+        serde_json::json!({}),
+        "no raw cell travels"
+    );
+    assert_eq!(
+        error["details"]["os_kind"],
+        serde_json::json!("ProjectsCorrupt")
+    );
+    assert_eq!(
+        error["details"]["os_message"],
+        serde_json::json!("a stored color cell is outside its palette")
+    );
+    // Windows teardown rule: the app's managed `Db` closes first.
+    drop(app);
+    drop(temp);
 }
 
 #[test]
@@ -5025,15 +5098,15 @@ fn the_project_get_prefill_feeds_project_update_as_a_no_op_patch() {
                 "label": answer.label,
                 "color": answer.color,
                 "description": answer.description,
-                "scheme": answer.scheme,
-                "base_name": answer.base_name,
+                "scheme": answer.write_settings.scheme,
+                "base_name": answer.write_settings.base_name,
                 "extra_local": {
-                    "enabled": answer.extra_local.enabled,
-                    "position": answer.extra_local.position,
+                    "enabled": answer.write_settings.extra_local.enabled,
+                    "position": answer.write_settings.extra_local.position,
                 },
                 "extra_project": {
-                    "enabled": answer.extra_project.enabled,
-                    "position": answer.extra_project.position,
+                    "enabled": answer.write_settings.extra_project.enabled,
+                    "position": answer.write_settings.extra_project.position,
                 },
             },
         }),
@@ -6728,18 +6801,30 @@ fn project_add_manual_registers_a_repository_root_with_all_fields_and_the_journa
     assert!(
         palette.contains(&first.dto.color.as_str()),
         "{}",
-        first.dto.color
+        first.dto.color.as_str()
     );
     assert_eq!(first.dto.added_via, "manual");
     assert_eq!(first.dto.sort_order, 1, "the first row appends at 1");
     // PRJ-012/§6.5: the four write settings, straight from the
     // untouched defaults.
-    assert_eq!(first.dto.scheme, "A");
-    assert_eq!(first.dto.base_name, "AGENTS.md");
-    assert!(!first.dto.extra_local.enabled);
-    assert_eq!(first.dto.extra_local.position, "end");
-    assert!(!first.dto.extra_project.enabled);
-    assert_eq!(first.dto.extra_project.position, "end");
+    assert_eq!(
+        first.dto.write_settings.scheme,
+        eunomia_store::settings::Scheme::A
+    );
+    assert_eq!(
+        first.dto.write_settings.base_name,
+        eunomia_store::settings::BaseName::AgentsMd
+    );
+    assert!(!first.dto.write_settings.extra_local.enabled);
+    assert_eq!(
+        first.dto.write_settings.extra_local.position,
+        eunomia_core::project::ExtraFilePosition::End
+    );
+    assert!(!first.dto.write_settings.extra_project.enabled);
+    assert_eq!(
+        first.dto.write_settings.extra_project.position,
+        eunomia_core::project::ExtraFilePosition::End
+    );
     // The writable fixture carries no §6.9 warning.
     assert_eq!(first.write_access_warning, None);
 
@@ -6828,12 +6913,12 @@ fn the_new_project_copies_its_write_settings_from_the_changed_defaults() {
     )
     .dto;
 
-    assert_eq!(project.scheme, "B");
-    assert_eq!(project.base_name, "CLAUDE.md");
-    assert!(project.extra_local.enabled);
-    assert_eq!(project.extra_local.position, "start");
-    assert!(project.extra_project.enabled);
-    assert_eq!(project.extra_project.position, "end");
+    assert_eq!(project.write_settings.scheme, Scheme::B);
+    assert_eq!(project.write_settings.base_name, BaseName::ClaudeMd);
+    assert!(project.write_settings.extra_local.enabled);
+    assert_eq!(project.write_settings.extra_local.position, Position::Start);
+    assert!(project.write_settings.extra_project.enabled);
+    assert_eq!(project.write_settings.extra_project.position, Position::End);
 
     // PRJ-012's second clause (AC = DEF-005's): changing the defaults
     // does NOT change existing projects — the row keeps its copied
@@ -9325,7 +9410,7 @@ fn projects_reorder_keeps_the_archived_rows_at_their_own_slots() {
         "/archived-tail",
         "Archived Tail",
         "ART",
-        "purple",
+        "violet",
     );
     archive_project(&database, archived_middle.clone());
     archive_project(&database, archived_tail.clone());

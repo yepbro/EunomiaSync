@@ -105,23 +105,31 @@ describe('settingsFactsFromAdded (the opener payload, D-285)', () => {
     // Anchored pin (rule 8, D-452): the new sentence is a PREFIX of the
     // old interpolating message, so only the ^…$ form reds it — the
     // offending hex never interpolates.
-    expect(() => settingsFactsFromAdded(addedWire({ color: '#10b981' }))).toThrowError(
-      /^the added-project answer carries an unknown palette color$/,
-    )
+    expect(() =>
+      settingsFactsFromAdded(addedWire({ color: '#10b981' } as unknown as Partial<ProjectDtoWire>)),
+    ).toThrowError(/^the added-project answer carries an unknown palette color$/)
   })
 
   it('throws on a scheme, base_name, added_via or position outside the closed vocabularies', () => {
-    expect(() => settingsFactsFromAdded(addedWire({ scheme: 'X' }))).toThrowError(
-      /^the added-project answer carries an unknown scheme$/,
-    )
-    expect(() => settingsFactsFromAdded(addedWire({ base_name: 'README.md' }))).toThrowError(
-      /^the added-project answer carries an unknown base_name$/,
-    )
-    expect(() => settingsFactsFromAdded(addedWire({ added_via: 'magic' }))).toThrowError(
-      /^the added-project answer carries an unknown added_via$/,
-    )
     expect(() =>
-      settingsFactsFromAdded(addedWire({ extra_project: { enabled: false, position: 'middle' } })),
+      settingsFactsFromAdded(addedWire({ scheme: 'X' } as unknown as Partial<ProjectDtoWire>)),
+    ).toThrowError(/^the added-project answer carries an unknown scheme$/)
+    expect(() =>
+      settingsFactsFromAdded(
+        addedWire({ base_name: 'README.md' } as unknown as Partial<ProjectDtoWire>),
+      ),
+    ).toThrowError(/^the added-project answer carries an unknown base_name$/)
+    expect(() =>
+      settingsFactsFromAdded(
+        addedWire({ added_via: 'magic' } as unknown as Partial<ProjectDtoWire>),
+      ),
+    ).toThrowError(/^the added-project answer carries an unknown added_via$/)
+    expect(() =>
+      settingsFactsFromAdded(
+        addedWire({
+          extra_project: { enabled: false, position: 'middle' },
+        } as unknown as Partial<ProjectDtoWire>),
+      ),
     ).toThrowError(/^the added-project answer carries an unknown extra_project_position$/)
   })
 })
@@ -176,16 +184,26 @@ describe('settingsFactsFromGet (the pencil payload, T-511 — D-304 reading 6\u2
   })
 
   it('throws on a color, scheme, base_name, added_via or position outside the closed vocabularies', () => {
-    expect(() => settingsFactsFromGet(getWire({ color: '#ef4444' }))).toThrow(
-      /unknown palette color/,
-    )
-    expect(() => settingsFactsFromGet(getWire({ scheme: 'X' }))).toThrow(/unknown scheme/)
-    expect(() => settingsFactsFromGet(getWire({ base_name: 'README.md' }))).toThrow(
-      /unknown base_name/,
-    )
-    expect(() => settingsFactsFromGet(getWire({ added_via: 'magic' }))).toThrow(/unknown added_via/)
     expect(() =>
-      settingsFactsFromGet(getWire({ extra_local: { enabled: true, position: 'middle' } })),
+      settingsFactsFromGet(getWire({ color: '#ef4444' } as unknown as Partial<ProjectDtoWire>)),
+    ).toThrow(/unknown palette color/)
+    expect(() =>
+      settingsFactsFromGet(getWire({ scheme: 'X' } as unknown as Partial<ProjectDtoWire>)),
+    ).toThrow(/unknown scheme/)
+    expect(() =>
+      settingsFactsFromGet(
+        getWire({ base_name: 'README.md' } as unknown as Partial<ProjectDtoWire>),
+      ),
+    ).toThrow(/unknown base_name/)
+    expect(() =>
+      settingsFactsFromGet(getWire({ added_via: 'magic' } as unknown as Partial<ProjectDtoWire>)),
+    ).toThrow(/unknown added_via/)
+    expect(() =>
+      settingsFactsFromGet(
+        getWire({
+          extra_local: { enabled: true, position: 'middle' },
+        } as unknown as Partial<ProjectDtoWire>),
+      ),
     ).toThrow(/unknown extra_local_position/)
   })
 })

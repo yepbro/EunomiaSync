@@ -41,6 +41,8 @@
 
 use std::time::{Duration, Instant};
 
+use eunomia_core::library::{HeadingLevel, InstructionState};
+use eunomia_core::project::Color;
 use eunomia_store::values::{is_db002_shape, now_utc};
 use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
@@ -398,7 +400,7 @@ fn library_get_serves_the_position_ordered_tree_with_the_full_instruction_shape(
     // "a skip", the level says WHICH level the skip leaves behind.
     let style_entry = heading_of(&tree[0]);
     assert_eq!(style_entry.title, "Style");
-    assert_eq!(style_entry.level, 2);
+    assert_eq!(style_entry.level, HeadingLevel::H2);
     assert!(!style_entry.level_skipped, "the first heading has no pair");
     assert_eq!(
         style_entry.from_level, None,
@@ -406,11 +408,11 @@ fn library_get_serves_the_position_ordered_tree_with_the_full_instruction_shape(
     );
     let tone_entry = heading_of(&tree[2]);
     assert_eq!(tone_entry.title, "Tone");
-    assert_eq!(tone_entry.level, 4);
+    assert_eq!(tone_entry.level, HeadingLevel::H4);
     assert!(tone_entry.level_skipped, "H4 arriving after H2 is a skip");
     assert_eq!(
         tone_entry.from_level,
-        Some(2),
+        Some(HeadingLevel::H2),
         "the skip's other half: the H2 it arrived from"
     );
 
@@ -441,7 +443,7 @@ fn library_get_serves_the_position_ordered_tree_with_the_full_instruction_shape(
     };
     let entry = instruction_of(&tree[1]);
     assert_eq!(entry.title, "Be concise");
-    assert_eq!(entry.state, "active");
+    assert_eq!(entry.state, InstructionState::Active);
     assert_eq!(entry.variant_count, 3);
     assert!(entry.project_labels.is_empty());
     assert_eq!(entry.variants.len(), 3);
@@ -586,7 +588,7 @@ fn library_get_labels_match_the_assignments() {
             project_id: alpha.clone(),
             name: "Alpha".to_owned(),
             label: "ALP".to_owned(),
-            color: "red".to_owned(),
+            color: Color::Red,
             variant_id: Some(terse_empty),
             // D-268: the full-equality pin carries the variant
             // shape's mode — the one struct literal checks the
@@ -618,7 +620,7 @@ fn library_get_labels_match_the_assignments() {
     );
     assert_eq!(wide_entry.project_labels[0].name, "Beta");
     assert_eq!(wide_entry.project_labels[0].label, "BET");
-    assert_eq!(wide_entry.project_labels[0].color, "green");
+    assert_eq!(wide_entry.project_labels[0].color, Color::Green);
     assert_eq!(wide_entry.project_labels[1].label, "ALP");
 
     // "Orphan" carries no labels at all.
@@ -839,7 +841,14 @@ fn library_get_marks_level_skips_on_the_arriving_headings_only() {
     // DIFFERENT skipped-from values, so a constant or first-gap
     // implementation cannot pass; every non-skip row carries no level
     // at all.
-    let expected_from = [None, Some(2u8), None, None, Some(3u8), None];
+    let expected_from = [
+        None,
+        Some(HeadingLevel::H2),
+        None,
+        None,
+        Some(HeadingLevel::H3),
+        None,
+    ];
     let webview = main_webview(&app);
     for scope in [serde_json::Value::Null, serde_json::json!(true)] {
         let tree = invoke_library_get(&webview, scope.clone())
@@ -887,7 +896,10 @@ fn library_get_marks_level_skips_on_the_arriving_headings_only() {
         .expect("the widened read must succeed")
         .tree;
     assert_eq!(widened.len(), 7);
-    assert_eq!(instruction_by_title(&widened, "Shy").state, "hidden");
+    assert_eq!(
+        instruction_by_title(&widened, "Shy").state,
+        InstructionState::Hidden
+    );
 
     drop(app);
     drop(temp);
@@ -1019,7 +1031,7 @@ fn library_get_hides_hidden_instructions_behind_the_flag_and_keeps_their_labels(
         .tree;
     assert_eq!(widened.len(), 2);
     let keeper_entry = instruction_by_title(&widened, "Keeper");
-    assert_eq!(keeper_entry.state, "hidden");
+    assert_eq!(keeper_entry.state, InstructionState::Hidden);
     assert_eq!(
         keeper_entry
             .project_labels
@@ -1030,6 +1042,77 @@ fn library_get_hides_hidden_instructions_behind_the_flag_and_keeps_their_labels(
         "a hidden instruction keeps its assignments and its labels (DB-013)"
     );
 
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn a_stored_color_outside_the_palette_answers_the_library_corrupt_fallback() {
+    // The label half of the read parses the stored project color
+    // through core's palette gate (T-684, D-655): an out-of-palette
+    // cell (no schema CHECK on `projects.color`) answers the same
+    // class-only LibraryCorrupt fallback the sibling stored-data arms
+    // use, with the offending text kept out of the envelope.
+    let (temp, app) = library_app();
+    let database = app.state::<crate::db::Db>().inner().clone();
+    let project = seed_project(
+        &database,
+        "/repos/poisoned-label".to_owned(),
+        "/poisoned-label",
+        "Poisoned label",
+        "POI",
+        "red",
+    );
+    let instruction = seed_instruction(&database, "Assigned");
+    let instruction_for_read = instruction.clone();
+    let variant = tauri::async_runtime::block_on(database.run(move |tx| {
+        eunomia_store::library::list_variants(tx, &instruction_for_read)
+            .map(|variants| {
+                variants
+                    .into_iter()
+                    .next()
+                    .expect("the seeded instruction has its main variant")
+                    .id
+            })
+            .map_err(|error| {
+                crate::store_errors::library_to_app_error(
+                    error,
+                    crate::store_errors::LibraryFamily::Instructions,
+                )
+            })
+    }))
+    .expect("reading the seeded variants must work");
+    seed_assignment(&database, project.clone(), instruction, variant);
+    let poisoned_project = project.clone();
+    tauri::async_runtime::block_on(database.run(move |tx| {
+        tx.execute(
+            "UPDATE projects SET color = 'purple' WHERE id = ?1",
+            [&poisoned_project],
+        )
+        .map(|_| ())
+        .map_err(crate::db::sqlite_error_to_app_error)
+    }))
+    .expect("tampering the color cell through the executor must work");
+
+    let webview = main_webview(&app);
+    let error = invoke_library_get(&webview, serde_json::Value::Null)
+        .expect_err("an out-of-palette label color must fail the read");
+
+    assert_eq!(error["code"], serde_json::json!("E_DB_LOCKED"));
+    assert_eq!(error["message_key"], serde_json::json!("errors.db_locked"));
+    assert_eq!(
+        error["params"],
+        serde_json::json!({}),
+        "no raw cell travels"
+    );
+    assert_eq!(
+        error["details"]["os_kind"],
+        serde_json::json!("LibraryCorrupt")
+    );
+    assert_eq!(
+        error["details"]["os_message"],
+        serde_json::json!("a stored color cell is outside its palette")
+    );
     drop(app);
     drop(temp);
 }
@@ -1524,7 +1607,7 @@ fn instruction_update_answers_the_updated_row_matching_the_stored_post_state() {
         row.title, stored.title,
         "the stored form is the trimmed one"
     );
-    assert_eq!(row.state, "active");
+    assert_eq!(row.state, InstructionState::Active);
     assert_eq!(
         row.created_at, stored.created_at,
         "the creation stamp never moves"
@@ -1607,7 +1690,7 @@ fn instruction_hide_answers_the_hidden_row_with_labels_kept() {
 
     let webview = main_webview(&app);
     let before = served_row(&webview, &alpha);
-    assert_eq!(before.state, "active");
+    assert_eq!(before.state, InstructionState::Active);
     // One tick of the DB-002 clock (the D-546 helper, D-630): the
     // restamp `assert_ne!` below is blind while the whole IPC round
     // trip fits inside `before`'s millisecond.
@@ -1617,7 +1700,7 @@ fn instruction_hide_answers_the_hidden_row_with_labels_kept() {
 
     // The post-state facts against the STORE's own read.
     let stored = stored_item(&database, &alpha);
-    assert_eq!(row.state, "hidden");
+    assert_eq!(row.state, InstructionState::Hidden);
     assert_eq!(stored.state, eunomia_store::library::ItemState::Hidden);
     assert_eq!(row.title, "Alpha", "the hide writes nothing but the state");
     assert_eq!(row.created_at, stored.created_at);
@@ -1699,7 +1782,7 @@ fn instruction_restore_answers_the_restored_row() {
 
     // The post-state facts against the STORE's own read.
     let stored = stored_item(&database, &alpha);
-    assert_eq!(row.state, "active");
+    assert_eq!(row.state, InstructionState::Active);
     assert_eq!(stored.state, eunomia_store::library::ItemState::Active);
     assert_eq!(
         row.created_at, stored.created_at,

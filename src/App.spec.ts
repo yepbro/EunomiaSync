@@ -744,7 +744,8 @@ describe('App: the column pencil opens the settings over the served read (T-511)
       // would surface as the unhandled rejection this suite fails on).
       const activeId = mockState().projects.find((row) => row.state === 'active')!.id
       const truthful = await real(activeId)
-      ipc.commands.projectGet = async () => ({ ...truthful, color: '#ef4444' })
+      ipc.commands.projectGet = async () =>
+        ({ ...truthful, color: '#ef4444' }) as unknown as typeof truthful
       await shell.get('.grid-head .c-proj .proj-edit').trigger('click')
       await flushPromises()
       expect(useAnyDialogOpen().value).toBe(false)

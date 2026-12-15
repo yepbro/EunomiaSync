@@ -8,6 +8,8 @@
 //! (T-356): the extend mode's base resolution, the ALG-023 build
 //! composition and the custom-cell carry-over.
 
+use eunomia_core::assignment::AssignmentTarget as CoreAssignmentTarget;
+use eunomia_core::library::VariantId;
 use eunomia_store::action_log::{Action, LogRecord};
 use eunomia_store::library::{
     AssignmentTarget, LibraryItem, NewAssignment, NewLibraryItem, NewVariant, Variant, assign,
@@ -18,9 +20,7 @@ use eunomia_store::projects::{AddedVia, NewProject};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use tauri::Manager;
 
-use crate::assignments::{
-    AssignmentPair, AssignmentRecord, AssignmentTargetRecord, BulkAssignmentResult,
-};
+use crate::assignments::{AssignmentPair, AssignmentRecord, BulkAssignmentResult};
 
 fn assignments_app() -> (tempfile::TempDir, tauri::App<tauri::test::MockRuntime>) {
     let temp = tempfile::tempdir().expect("failed to create a temp directory");
@@ -428,8 +428,8 @@ fn assignment_set_switches_only_one_project_and_never_touches_project_files() {
         .expect("variant switch succeeds")
         .expect("enabled cell returns its row");
     assert_eq!(
-        changed.target,
-        AssignmentTargetRecord::Variant(alt.id.clone())
+        changed.assignment.target,
+        CoreAssignmentTarget::Variant(VariantId::new(alt.id.clone()))
     );
     assert_eq!(
         stored_assignment(&database, &p2, &instruction.id).as_ref(),
@@ -476,8 +476,8 @@ fn assignment_set_defaults_to_main_toggles_off_and_refuses_invalid_variants() {
         .expect("main default succeeds")
         .expect("row exists");
     assert_eq!(
-        enabled.target,
-        AssignmentTargetRecord::Variant(main.id.clone())
+        enabled.assignment.target,
+        CoreAssignmentTarget::Variant(VariantId::new(main.id.clone()))
     );
     let before = stored_assignment(&database, &project, &instruction.id).expect("row exists");
     let same = invoke_assignment_set(&webview, &project, &instruction.id, true, None)
@@ -564,8 +564,8 @@ fn assignment_set_enable_without_a_variant_preserves_an_existing_custom_cell() {
         .expect("enable re-send succeeds")
         .expect("custom row remains");
     assert_eq!(
-        answer.target,
-        AssignmentTargetRecord::Custom("keep custom".to_owned())
+        answer.assignment.target,
+        CoreAssignmentTarget::Custom("keep custom".to_owned())
     );
     assert_eq!(
         stored_assignment(&database, &project, &instruction.id).as_ref(),
@@ -579,7 +579,10 @@ fn assignment_set_enable_without_a_variant_preserves_an_existing_custom_cell() {
     let explicit = invoke_assignment_set(&webview, &project, &instruction.id, true, Some(&main.id))
         .expect("explicit variant selection succeeds")
         .expect("row remains");
-    assert_eq!(explicit.target, AssignmentTargetRecord::Variant(main.id));
+    assert_eq!(
+        explicit.assignment.target,
+        CoreAssignmentTarget::Variant(VariantId::new(main.id))
+    );
     assert_eq!(
         assignment_journal(&database).len(),
         1,
@@ -875,8 +878,8 @@ fn assignment_set_custom_is_idempotent_never_forks_and_builds_only_that_projects
     .expect("custom edit succeeds")
     .expect("custom row exists");
     assert_eq!(
-        first.target,
-        AssignmentTargetRecord::Custom("project one\n".to_owned())
+        first.assignment.target,
+        CoreAssignmentTarget::Custom("project one\n".to_owned())
     );
     let first_row = stored_assignment(&database, &p1, &instruction.id).expect("custom row exists");
     let same =
@@ -954,8 +957,8 @@ fn assignment_set_custom_is_idempotent_never_forks_and_builds_only_that_projects
         .expect("clear succeeds")
         .expect("row remains assigned");
     assert_eq!(
-        cleared.target,
-        AssignmentTargetRecord::Variant(shared_before.id)
+        cleared.assignment.target,
+        CoreAssignmentTarget::Variant(VariantId::new(shared_before.id))
     );
     assert_eq!(
         assignment_journal(&database).len(),
@@ -995,7 +998,10 @@ fn assignment_set_custom_validates_text_before_the_database_and_never_echoes_it(
     let empty = invoke_assignment_set_custom(&webview, &project, &instruction.id, Some(""), None)
         .expect("empty custom text is legal")
         .expect("row exists");
-    assert_eq!(empty.target, AssignmentTargetRecord::Custom(String::new()));
+    assert_eq!(
+        empty.assignment.target,
+        CoreAssignmentTarget::Custom(String::new())
+    );
 
     let app_without_db = assignments_app_without_db();
     let webview_without_db = main_webview(&app_without_db);
@@ -1029,9 +1035,9 @@ fn assignment_set_custom_extend_keeps_the_base_composes_at_build_time_and_clears
     .expect("extend write succeeds")
     .expect("row exists");
     assert_eq!(
-        extend.target,
-        AssignmentTargetRecord::Extend {
-            base: alt.id.clone(),
+        extend.assignment.target,
+        CoreAssignmentTarget::Extend {
+            base: VariantId::new(alt.id.clone()),
             supplement: "supplement\n".to_owned()
         },
         "the assigned variant becomes the base, the supplement is folded"
@@ -1097,7 +1103,10 @@ fn assignment_set_custom_extend_keeps_the_base_composes_at_build_time_and_clears
         invoke_assignment_set_custom(&webview, &p1, &instruction.id, None, Some("extend"))
             .expect("clear succeeds")
             .expect("row remains assigned");
-    assert_eq!(cleared.target, AssignmentTargetRecord::Variant(main.id));
+    assert_eq!(
+        cleared.assignment.target,
+        CoreAssignmentTarget::Variant(VariantId::new(main.id))
+    );
     // Two real changes journaled: the extend write and the clear (the
     // raw library edit is a test fixture, not a command).
     assert_eq!(assignment_journal(&database).len(), 2);
@@ -1140,9 +1149,9 @@ fn assignment_set_custom_extend_validates_the_supplement_and_adopts_the_main_for
     .expect("extend on an unassigned cell succeeds")
     .expect("row exists");
     assert_eq!(
-        unassigned.target,
-        AssignmentTargetRecord::Extend {
-            base: main.id.clone(),
+        unassigned.assignment.target,
+        CoreAssignmentTarget::Extend {
+            base: VariantId::new(main.id.clone()),
             supplement: "supplement".to_owned()
         }
     );
@@ -1154,8 +1163,8 @@ fn assignment_set_custom_extend_validates_the_supplement_and_adopts_the_main_for
             .expect("replace write succeeds")
             .expect("row exists");
     assert_eq!(
-        replaced.target,
-        AssignmentTargetRecord::Custom("whole cell".to_owned())
+        replaced.assignment.target,
+        CoreAssignmentTarget::Custom("whole cell".to_owned())
     );
     let extended = invoke_assignment_set_custom(
         &webview,
@@ -1167,9 +1176,9 @@ fn assignment_set_custom_extend_validates_the_supplement_and_adopts_the_main_for
     .expect("extend over a replace cell succeeds")
     .expect("row exists");
     assert_eq!(
-        extended.target,
-        AssignmentTargetRecord::Extend {
-            base: main.id.clone(),
+        extended.assignment.target,
+        CoreAssignmentTarget::Extend {
+            base: VariantId::new(main.id.clone()),
             supplement: "supplement".to_owned()
         }
     );
@@ -1227,9 +1236,9 @@ fn assignment_set_and_bulk_treat_an_extend_cell_as_a_custom_cell() {
         .expect("null variant is a no-op")
         .expect("row exists");
     assert_eq!(
-        no_op.target,
-        AssignmentTargetRecord::Extend {
-            base: alt.id.clone(),
+        no_op.assignment.target,
+        CoreAssignmentTarget::Extend {
+            base: VariantId::new(alt.id.clone()),
             supplement: "supplement".to_owned()
         }
     );
@@ -1245,8 +1254,8 @@ fn assignment_set_and_bulk_treat_an_extend_cell_as_a_custom_cell() {
         .expect("explicit variant converts the extend cell")
         .expect("row exists");
     assert_eq!(
-        converted.target,
-        AssignmentTargetRecord::Variant(main.id.clone())
+        converted.assignment.target,
+        CoreAssignmentTarget::Variant(VariantId::new(main.id.clone()))
     );
     assert_eq!(
         stored_assignment(&database, &p1, &instruction.id)

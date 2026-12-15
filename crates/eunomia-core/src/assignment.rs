@@ -14,6 +14,7 @@ use crate::project::ProjectId;
 /// assignment always carries a target, and only the extend shape holds
 /// both a variant and text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum AssignmentTarget {
     /// The selected active variant of the assignment's instruction.
@@ -60,6 +61,7 @@ pub enum AssignmentTarget {
 /// assert!(matches!(assignment.target, AssignmentTarget::Variant(_)));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Assignment {
     /// The assigned project.
     pub project_id: ProjectId,

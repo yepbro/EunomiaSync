@@ -216,6 +216,16 @@ diff task. `src-tauri` swapped its path dependency
 `eunomia-core` → `eunomia-store` (it had no code referencing core; core comes back with the
 first command that needs its types).
 
+Addendum (2026-12-14, T-684/D-655): the allow-list as it stands after the time
+and wire-bridge tasks is `serde`, `sha2`, `thiserror`, `jiff` (time/zone for the
+marker, D-035/D-104) and the optional, non-default `specta` dependency behind the
+`specta` feature (T-684/D-655: the canonical serde forms' `specta::Type` bridge to
+the shell wire DTOs and the generated TS types). `specta` is the same exact pin
+already resolved in the workspace graph (`=2.0.0-rc.28`), optional and off by
+default, so no new crate version, license row or advisory joins cargo-deny and
+store/fs/bench stay feature-free. Any further dependency still needs its own
+DECISIONS.md decision.
+
 ### D-018 — Frontend package manager switched from npm to pnpm — 2026-11-17
 
 Problem: npm made every worktree expensive. Each `git worktree add` needed a full
@@ -105809,6 +105819,236 @@ and the implicit-member-walk P3 is out of the ТЗ's current-members
 scope and reported to the orchestrator as a follow-up candidate.
 DECISIONS.md-only amend after review: no test pin to mutate; the full
 check chain was re-run green after the amend.
+
+### D-655 — T-684: the core canonical forms bridge to specta through a non-default `specta` feature — the wire DTOs consume core types directly, the duplicate shell enum wrapper dies — 2026-12-14
+
+Problem: the 2026-12-13 DRAFT triage accepted the follow-up
+"serde-canonical core forms — bridge to specta" as T-684, with the
+owner's ruling: core's canonical forms become the source of the wire
+(TS) types and the enum duplication between core and shell is
+eliminated. Verified on HEAD `e548f1f` (the card's anchors were taken
+at `44656b0`; re-located by meaning before editing): core's dependency
+allow-list is pinned by spec §5.2 / D-017 (`crates/eunomia-core/src/lib.rs`
+module docs, `Cargo.toml` dependencies) and `specta` has 0 mentions in
+`crates/eunomia-core/src` (`rg -c 'specta' crates/eunomia-core/src`
+returns exit 1, no output). The serde derives carrying the canonical
+forms live in `project.rs` (`Scheme`, `BaseName`,
+`ExtraFilePosition`, `ExtraFile`, `ProjectWriteSettings`, `Color`),
+`library.rs` (`HeadingLevel`, `InstructionState`, `Heading`,
+`Instruction`, `Variant`, `LibraryItem`, plus the id newtypes) and
+`assignment.rs` (`AssignmentTarget`, `Assignment`). Their only
+consumers today are in-crate round-trip tests; the shell's wire DTOs
+re-spell the same vocabularies as plain strings and a local
+`AssignmentTargetRecord` / `ProjectExtraFile` duplicate, and
+`src-tauri/src/lib.rs`'s `specta_builder()` generates
+`src/bindings.ts` from those shell types.
+
+Readings (rule 1, decided before code):
+
+1. **The bridge fork — variant (a), the feature-gated optional
+   `specta` dependency in core, CHOSEN.** Core declares
+   `specta = { version = "=2.0.0-rc.28", optional = true }` and a
+   non-default `[features] specta = ["dep:specta"]`; the canonical
+   types carry `#[cfg_attr(feature = "specta", derive(specta::Type))]`
+   beside their serde derives. The shell enables the feature on its
+   existing `eunomia-core` dependency edge
+   (`features = ["specta"]`), so the wire DTOs may embed core types
+   directly. Pros: one definition per vocabulary for the whole
+   project; specta reads the serde attributes itself (rename rules,
+   newtype transparency, `HeadingLevel`'s `into`/`try_from = u8` —
+   verified against the installed `specta` 2.0.0-rc.28 and
+   `specta-serde` 0.0.15 sources, rule 2); the crate and exact version
+   are already in the workspace graph through `src-tauri`, so no new
+   crate version, license row or advisory enters
+   `cargo-deny`; the feature is additive and non-default, so
+   store/fs/bench stay feature-free and a standalone core build is
+   unchanged. Cost accepted: core's dependency allow-list grows by
+   one optional dependency, so spec §5.2, D-017 and ARCHITECTURE.md
+   are updated in the same change. REJECTED variant (b), the shell
+   adapter layer with specta mirror types: it would reintroduce a
+   second definition of every vocabulary (`SchemeWire`, `BaseNameWire`,
+   `ColorWire`, …) in the shell — exactly the duplication the ruling
+   removes — and every future wire-type migration would keep two
+   spellings in lockstep. With the shell wire-type migration wave
+   ahead, variant (a) makes core the single source the wire types
+   derive from, while variant (b) pushes the second vocabulary one
+   layer up.
+2. **Wire outputs consume core types; raw input patches keep their
+   validation boundary.** `ProjectDto` carries core `Color`, `Scheme`,
+   `BaseName` and the two core `ExtraFile` values (its four write
+   settings are the flattened core `ProjectWriteSettings`; wire JSON
+   stays flat and byte-identical), and `ProjectExtraFile` dies.
+   `AssignmentRecord` flattens core `Assignment` (wire fields
+   `project_id`, `instruction_id`, `target` unchanged) and takes core
+   `AssignmentTarget` with its `VariantId` newtype; the duplicate
+   `AssignmentTargetRecord` dies. `ProjectLabelEntry.color` is core
+   `Color`; `HeadingRecord.level` and `LibraryHeadingEntry.level` /
+   `from_level` are core `HeadingLevel`; `LibraryInstructionEntry.state`
+   is core `InstructionState`. `ProjectUpdatePatch`'s
+   `scheme`/`base_name`/`color` strings and `ExtraFilePatch.position`
+   stay raw strings parsed through core's `TryFrom`/`validate_color`:
+   D-204 reading 1 deliberately keeps the typed `E_VALIDATION` refusal
+   naming the field (a specta-typed argument would move the refusal to
+   Tauri's argument deserialization, an untyped error with no
+   `message_key` for UI-011); the same boundary rule keeps
+   `HeadingUpdate`'s widened i32 and `ProjectUpdatePatch`'s patch
+   shape. The output wire JSON is unchanged (core serde renames/forms
+   are the canonical literals; `HeadingLevel` still serializes as the
+   schema integer; newtypes serialize as their inner string).
+3. **Stored text becomes a core enum through the recorded corrupt-cell
+   fallbacks.** The store's `Project.color` stays a stored string
+   (D-543's vocabulary consolidation left the DB-040 palette to
+   `validate_color`; the store's dynamic Value serialization is out of
+   scope). `ProjectDto::from_store` and the library-tree label builder
+   parse it through `validate_color`, answering the same class-only
+   `ProjectsCorrupt` / `LibraryCorrupt` fallback the sibling
+   `occupied_colors` path already uses ("a stored color cell is outside
+   its palette"), never a guess, never a panic and never the stored
+   value. `stored_heading_level` returns the core `HeadingLevel` (its
+   callers read `as_u8()` where arithmetic needs the integer).
+4. **The library tree enum is a projection, not a duplicate.** Core
+   `LibraryItem` is an externally tagged minimal-row enum
+   (`{"heading": {...}}` / `{"instruction": {...}}`), while
+   `library_get` serves enriched rows under an internal `kind` tag
+   (`LibraryInstructionEntry` / `LibraryHeadingEntry` with stamps,
+   counts, labels and skip flags) — the wire shape the UI consumes
+   and the canonical core form must not change. `LibraryTreeItem`
+   therefore stays the projection enum; it carries core vocabulary
+   (`HeadingLevel`, `InstructionState`) instead of strings, and core
+   `LibraryItem` and its payload types gain the `Type` bridge so a
+   future consumer can put them on the wire without a mirror. (The
+   card's "duplicating enum wrappers" are the shell's actual
+   duplicates — `AssignmentTargetRecord`, `ProjectExtraFile` — which
+   die.)
+5. **Scope guards.** The serde-deletion branch is rejected (owner
+   ruling); `version_snapshot` byte-compat (manual emitter, D-042),
+   the store's dynamic `Value` serialization and UI code over
+   `bindings.ts` stay out of scope. `ProjectDto::from_store` and its
+   callers become fallible for the color parse; `AddedProject` /
+   `ProjectAddResult` / scan's `commit_result` propagate that
+   `Result` up to their command boundaries.
+
+Grep oracle before the code: `rg -c 'specta' crates/eunomia-core/src`
+→ exit 1 (0 hits); `rg -n 'enum AssignmentTargetRecord|struct ProjectExtraFile' src-tauri/src`
+→ both hits (the duplicates to delete).
+
+Planned falsifiability (rule 4, recorded with the actual runs on the
+commit): the regenerated `src/bindings.ts` exports the core type names
+and expected TS shapes (a test pins the concrete declarations and
+wire-DTO field types; mutation — reverting a DTO field to `String`
+reddens it); the round-trip pins of the canonical serde forms stay
+green; `export_bindings_are_up_to_date` red-first on stale bindings
+then green; the corrupt stored-color arm gets its own fallback test
+(red when the fallback is bypassed); grep pins confirm no duplicate
+shell enum/struct and a non-zero `specta` count in core; cargo-deny
+stays green with no new ignores; the full check chain runs after the
+code.
+
+Verification record (pre-review, all exit-code gated in the worktree):
+
+- Grep oracle after: `rg -c 'specta' crates/eunomia-core/src` → 20
+  matching lines across five files (before: 0, exit 1); the
+  `AssignmentTargetRecord` / `ProjectExtraFile` shell duplicates
+  return no production hits (`rg -n 'struct ProjectExtraFile|enum
+AssignmentTargetRecord' src-tauri/src` empty), and the shell has no
+  `enum Scheme|BaseName|Color|ExtraFilePosition|ExtraFile|HeadingLevel|
+InstructionState|LibraryItem|Assignment|AssignmentTarget` of its
+  own. (`crates/eunomia-store/src/library.rs`'s row-model
+  `AssignmentTarget` stays by D-543 reading 5 — store rows are not the
+  core/shell duplication this task removes.)
+- Canonical forms unchanged: `CARGO_BUILD_JOBS=2 cargo test -p
+eunomia-core --lib` exit 0 — 494 passed, including the serde
+  round-trip pins of `project.rs`, `library.rs`, `assignment.rs`.
+- Bindings (D-579 mechanics): the first
+  `CARGO_BUILD_JOBS=2 cargo test -p eunomia-sync export_bindings_are_up_to_date`
+  regenerated `src/bindings.ts` and failed by design (exit 101); after
+  the `LibraryItem` typ registration a second regeneration run failed
+  by design once (exit 101), and the final run is green (exit 0, with
+  `bindings_export_the_core_vocabulary_types` and the AppError pin in
+  the same 3/3 run). The regenerated bindings export the core types
+  (`Scheme`, `BaseName`, `Color`, `ExtraFile`, `ExtraFilePosition`,
+  `ProjectWriteSettings`, `HeadingLevel`, `InstructionState`,
+  `LibraryItem`, `Assignment`, `AssignmentTarget`, `ProjectId`,
+  `ItemId`, `VariantId`) and the wire DTOs consume them
+  (`ProjectDto_Serialize = { … } & ProjectWriteSettings`,
+  `AssignmentRecord = { … } & Assignment`, `LibraryHeadingEntry.level:
+HeadingLevel`, `LibraryInstructionEntry.state: InstructionState`,
+  `ProjectLabelEntry.color: Color`).
+- New-test mutation proofs (rule 4, each restored byte-identically —
+  sha256 checked against the backups under `/tmp/opencode/t-684/mut/`):
+  M1 projects color fallback bypassed (`validate_color(..).unwrap_or(Color::Red)`)
+  → `a_stored_color_outside_the_palette_answers_the_projects_corrupt_fallback`
+  FAILED (exit 101); restored, green. M2 library label color fallback
+  bypassed the same way → `…_answers_the_library_corrupt_fallback`
+  FAILED (exit 101); restored, green. M3 `AssignmentRecord`'s
+  `#[serde(flatten)]` dropped → `assignment_record_flattens_the_core_assignment_onto_the_wire`
+  FAILED (exit 101, fields nested under `assignment`); restored, green.
+  M4 the generated bindings' `ProjectWriteSettings.scheme` mutated to
+  `string` → `bindings_export_the_core_vocabulary_types` FAILED (exit
+  101); restored, green.
+- Check chain after the final state: `CARGO_BUILD_JOBS=2 cargo fmt --all
+-- --check` 0; `CARGO_BUILD_JOBS=2 cargo clippy --workspace
+--all-targets -- -D warnings` 0; `CARGO_BUILD_JOBS=2 cargo nextest
+run --no-fail-fast --test-threads=4` exit 0 — 2604 tests, 0 failed;
+  `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0; `cargo-deny
+check` 0 (no new ignores; same resolved specta version); `pnpm
+format:check && pnpm lint && pnpm typecheck && pnpm test` — all exit
+  0 (3055 tests, 120 files). The one first-run nextest failure
+  (`a_hung_mount_degrades_the_projects_list_read_within_the_budget`)
+  was a fixture seed using the off-palette word `"purple"` as an
+  arbitrary row color; the two such placeholder fixtures were changed
+  to the palette member `"violet"` (behavior under test untouched —
+  the test pins the hung-probe budget, not colors).
+
+Review round 1 (`zai-coding-plan/glm-5.3#max`, APPROVE WITH FIXES —
+1×P1, 2×P3; test audit PASS 4/4; report `/tmp/opencode/t-684/review-r1.md`):
+the reviewer re-ran the full chain green (2604/2604 at that commit),
+verified the specta-serde behavior against the installed sources, the
+wire compatibility, the fork and the test audit. Findings processed:
+
+- P1 (fixed) — core's `specta` feature was not self-contained:
+  `specta = ["dep:specta"]` did not forward `specta/derive`, so
+  `cargo check -p eunomia-core --features specta` failed with 17 ×
+  E0433 "cannot find `Type` in `specta`" and the workspace compiled
+  only through feature unification from the shell's tauri-specta edge.
+  Fixed the feature to `specta = ["dep:specta", "specta/derive"]` with
+  the comment naming the gap; added the structural pin
+  `core_specta_feature_forwards_specta_derive` in `layering_tests.rs`
+  (reads the embedded core manifest and asserts the exact two entries).
+  Proof: `CARGO_BUILD_JOBS=2 cargo check -p eunomia-core --features
+specta` exit 0 (was 17 errors); the new pin green in the suite; M5 —
+  dropping `specta/derive` from the feature reddens the pin (exit 101,
+  `left: ["dep:specta"]`), restored byte-identically (sha256 checked),
+  green. The check chain after the fix: fmt 0, clippy 0, nextest 2605
+  passed / 0 failed, doc tests 0, cargo-deny 0, pnpm format/lint/
+  typecheck/test 0 (3055 tests).
+- P3 (taken) — ARCHITECTURE.md's IPC `specta::Type` list was
+  non-exhaustive: extended with "plus the id newtypes and payload
+  structs they carry: `ProjectId`, `ItemId`, `VariantId`, `Heading`,
+  `Instruction`, `Variant`".
+- P3 (declined as in-scope edit) — the store's row-model
+  `AssignmentTarget` remains a second spelling: deliberate per D-543
+  reading 5 and already documented in the verification record above;
+  retained as a follow-up candidate for the next wave, not this task's
+  core/shell duplication.
+
+Review round 2 (`opencode-go/hy4-flash#high`, APPROVE — 0×P0/P1/P2,
+no new P3; test audit PASS 4/4; report `/tmp/opencode/t-684/review-r2.md`):
+the reviewer independently confirmed the P1 fix with a fresh-target
+`cargo check -p eunomia-core --features specta --target-dir /tmp/opencode/t684-fresh-target`
+(exit 0, no feature unification from the shell), re-verified the pin
+test green, checked specta's installed manifest (`default = ["std"]`, no
+`derive`) against the fix, re-ran `cargo deny check` (all ok,
+`deny.toml` untouched), `cargo nextest run --no-fail-fast
+--test-threads=4` (2605 passed / 0 failed / 0 skipped), `cargo test
+--doc --workspace` (exit 0), `pnpm typecheck` 0, `pnpm format:check` 0
+and `pnpm test` (3055 passed / 120 files), verified the generated
+bindings' 17 core type exports and all DTO consumption shapes, the
+round-1 P3 ARCHITECTURE list, the declined P3 rationale, and the
+test-audit four checks. Working tree clean before and after; no third
+round per the two-round cycle. Final check chain after this record-only
+amend: fmt 0, clippy 0, nextest 2605 passed / 0 failed, doc tests 0,
+cargo-deny 0, pnpm format/lint/typecheck/test 0 (3055 tests).
 
 ### D-656 — T-731: the export's truncation Size arm is pinned before and at the dialog — 2026-12-14
 

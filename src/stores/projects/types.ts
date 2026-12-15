@@ -48,14 +48,15 @@ export type MatrixProject = Project | ProjectColumn
 /** Where a project came from (the wire's `added_via` vocabulary). */
 export type ProjectOrigin = 'manual' | 'scan'
 
-/** The managed-block scheme (spec 5.x; the wire's `scheme`). */
-export type ProjectScheme = 'A' | 'B' | 'C'
+/** The managed-block scheme (spec 5.x; derived from the core wire type). */
+export type ProjectScheme = import('../../ipc/contract').Scheme
 
 /**
  * Which position an extra file takes in the built document (the wire's
- * `extra_local_position`/`extra_project_position`).
+ * `extra_local_position`/`extra_project_position`; derived from the
+ * core wire type).
  */
-export type ExtraFilePosition = 'start' | 'end'
+export type ExtraFilePosition = import('../../ipc/contract').ExtraFilePosition
 
 /**
  * The per-project column state the matrix header shows as a sub-line:

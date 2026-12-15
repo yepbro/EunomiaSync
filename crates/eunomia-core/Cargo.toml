@@ -12,6 +12,19 @@ publish = false
 # Cargo.toml): no eprintln!/println! in production code.
 workspace = true
 
+[features]
+# The non-default specta bridge (T-684, D-655): turns on the
+# `specta::Type` derives on the canonical serde forms so the shell's
+# wire DTOs consume the core vocabulary as the source of the generated
+# TypeScript types (spec §5.2 / D-017). Off by default — store, fs,
+# bench and a standalone core build stay specta-free; only the shell
+# enables it on its `eunomia-core` edge. `specta/derive` is forwarded
+# here so the feature is self-contained: `Type`'s derive macro is
+# re-exported only under specta's `derive` feature, and relying on
+# feature unification from the shell would make a standalone
+# `--features specta` core build fail to compile (T-684 review r1 P1).
+specta = ["dep:specta", "specta/derive"]
+
 [dependencies]
 # Dependency allow-list pinned by the spec (docs/spec.md 5.2): core stays
 # pure logic with no I/O — database code lives in `eunomia-store`. `serde`
@@ -26,6 +39,14 @@ workspace = true
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 thiserror = "2"
+# The optional, non-default bridge to the TS wire (T-684, D-655; the
+# owner's ruling): the canonical serde forms derive `specta::Type`
+# under the `specta` feature so the shell wire DTOs use core types
+# directly. Same exact pin as `src-tauri`'s `specta` edge — the crate
+# is already resolved in the workspace graph and lock, so no new
+# version, license row or advisory is added; cargo-deny stays green
+# with no new ignores.
+specta = { version = "=2.0.0-rc.28", optional = true }
 # The creation-marker clock (ALG-032: time "taken once per run"; DECISIONS.md
 # entry for this task). jiff is the project time library (D-035 replaced
 # chrono); this is the D-035-predicted feature turn-on for the marker task:

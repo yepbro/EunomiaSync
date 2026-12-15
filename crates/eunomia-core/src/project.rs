@@ -44,6 +44,7 @@ use serde::{Deserialize, Serialize};
 /// assert_eq!(id.to_string(), "0193f1a0-6d6d-7cce-a3c0-3d1f2a4b5c6d");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProjectId(String);
 
 impl ProjectId {
@@ -88,6 +89,7 @@ impl From<String> for ProjectId {
 /// assert!(serde_json::from_str::<Scheme>("\"a\"").is_err());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum Scheme {
     /// Full overwrite of the main file (`AGENTS.md` / `CLAUDE.md`).
     A,
@@ -126,6 +128,7 @@ impl Scheme {
 /// assert_eq!(serde_json::to_string(&BaseName::AgentsMd).unwrap(), "\"AGENTS.md\"");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum BaseName {
     /// `AGENTS.md`.
     #[serde(rename = "AGENTS.md")]
@@ -243,6 +246,7 @@ pub fn target_file_name(scheme: Scheme, base_name: BaseName) -> &'static str {
 /// assert!(serde_json::from_str::<ExtraFilePosition>("\"middle\"").is_err());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ExtraFilePosition {
     /// Before the managed content.
     #[serde(rename = "start")]
@@ -289,6 +293,7 @@ impl ExtraFilePosition {
 /// );
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct ExtraFile {
     /// Whether the line is added.
@@ -357,6 +362,7 @@ pub struct ExtraFilePair {
 /// assert_eq!(settings.base_name.stem(), "AGENTS");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProjectWriteSettings {
     /// The write scheme (§2 "Write scheme").
     pub scheme: Scheme,
@@ -410,6 +416,7 @@ impl ProjectWriteSettings {
 /// [`project_validators::validate_color`]:
 /// crate::project_validators::validate_color
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum Color {
     /// `red`.
     #[serde(rename = "red")]

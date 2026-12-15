@@ -134,6 +134,8 @@ use crate::sync::run::{SyncRunOutcome, SyncRunSeams, sync_run_with};
 use crate::sync::state::CancelToken;
 
 use eunomia_core::library_validators::VARIANT_TEXT_LIMIT;
+use eunomia_core::project::{Color, ProjectWriteSettings};
+use eunomia_core::project_validators::validate_color;
 use eunomia_store::action_log::{
     Action, ActivityQuery, Details, Entity, EntityType, Outcome, Visibility,
 };
@@ -962,20 +964,21 @@ fn rejected_setting(key: &str, value: &str, reason: &str) -> AppError {
 /// wire fields, spelled exactly once — the identity every later
 /// project command addresses, the §6.9 editable fields, the
 /// read-only `path`/`added_via` facts, the PRJ-012 write
-/// configuration in the nested [`ProjectExtraFile`] shape, and the
-/// row's stamps. Every project read serves this DTO (flattened
-/// where a command adds its own non-row facts — the
-/// `projects_list` verdicts, the add flows'
+/// configuration as core [`ProjectWriteSettings`] (flattened onto the
+/// wire, so the four fields stay top-level and the canonical literals
+/// come from core, T-684/D-655), and the row's stamps. Every project
+/// read serves this DTO (flattened where a command adds its own
+/// non-row facts — the `projects_list` verdicts, the add flows'
 /// `write_access_warning`); the DB types never cross the boundary
-/// (the `ActivityEntry` rule): every field is a wire primitive,
-/// with the closed vocabularies in their stored spellings.
-/// `path_key` and `last_synced_hash` stay internal — no DTO ever
-/// carried them. The field set is the union of the four shapes
-/// this DTO replaced (`ProjectColumnEntry`, `ProjectGetResult`,
-/// `AddedProject`, `ExistingProject` — all deleted, D-627
-/// reading A); the write twin's patch vocabulary matches
-/// member-for-member, so the settings modal's prefill feeds its
-/// patch without a conversion.
+/// (the `ActivityEntry` rule): the closed vocabularies are the core
+/// types (`Color`, `Scheme`, `BaseName`, `ExtraFile`), with the
+/// remaining strings in their stored spellings. `path_key` and
+/// `last_synced_hash` stay internal — no DTO ever carried them. The
+/// field set is the union of the four shapes this DTO replaced
+/// (`ProjectColumnEntry`, `ProjectGetResult`, `AddedProject`,
+/// `ExistingProject` — all deleted, D-627 reading A); the write twin's
+/// patch vocabulary matches member-for-member, so the settings modal's
+/// prefill feeds its patch without a conversion.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub(crate) struct ProjectDto {
     /// The row id (UUIDv7 TEXT, DB-002) — the identity every later
@@ -989,7 +992,7 @@ pub(crate) struct ProjectDto {
     /// The color-badge label, 1–6 visible characters (DB-042).
     pub(crate) label: String,
     /// The palette color (DB-040) as its stored member string.
-    pub(crate) color: String,
+    pub(crate) color: Color,
     /// The free-text description (§6.9, ≤1000 characters) — the
     /// modal's textarea prefill (`project_get`); created rows carry
     /// the empty constant.
@@ -1001,17 +1004,11 @@ pub(crate) struct ProjectDto {
     /// How the project was registered (§6.2): `"manual"` or `"scan"`
     /// — PRJ-008's other read-only fact, in its stored spelling.
     pub(crate) added_via: String,
-    /// The project's own scheme (PRJ-012) — `"A"`, `"B"` or `"C"`.
-    pub(crate) scheme: String,
-    /// The project's own target file (PRJ-012) — `"AGENTS.md"` or
-    /// `"CLAUDE.md"`.
-    pub(crate) base_name: String,
-    /// The `AGENTS.local.md` hint option (PRJ-012), the write side's
-    /// object shape.
-    pub(crate) extra_local: ProjectExtraFile,
-    /// The `AGENTS.project.md` hint option (PRJ-012), the write
-    /// side's object shape.
-    pub(crate) extra_project: ProjectExtraFile,
+    /// The project's own write configuration (PRJ-012): scheme, target
+    /// file and the two extra-file options — core's canonical form,
+    /// flattened onto this wire object so the four keys stay top-level.
+    #[serde(flatten)]
+    pub(crate) write_settings: ProjectWriteSettings,
     /// `active` or `archived` (§6.2 CHECK vocabulary) — answered AS
     /// STORED (D-293 reading 1, the D-198 analogy): an archived row
     /// is served with its stored fields and this flag telling which.
@@ -1038,31 +1035,36 @@ impl ProjectDto {
     /// Shapes a stored row into its wire form: every field read
     /// straight off the store's own row (nothing is derived or
     /// defaulted — the DTO IS the row, minus the internal
-    /// `path_key`/`last_synced_hash`).
-    pub(crate) fn from_store(project: &eunomia_store::projects::Project) -> Self {
-        ProjectDto {
+    /// `path_key`/`last_synced_hash`). The stored color cell passes
+    /// the core palette gate: an out-of-palette cell is the class-only
+    /// `ProjectsCorrupt` fallback the sibling `occupied_colors` path
+    /// uses (the column has no schema CHECK), never a guess or a panic.
+    pub(crate) fn from_store(project: &eunomia_store::projects::Project) -> Result<Self, AppError> {
+        let color = validate_color(&project.color).map_err(|_| {
+            d037_fallback(
+                "ProjectsCorrupt",
+                "a stored color cell is outside its palette",
+            )
+        })?;
+        Ok(ProjectDto {
             id: project.id.clone(),
             name: project.name.clone(),
             label: project.label.clone(),
-            color: project.color.clone(),
+            color,
             description: project.description.clone(),
             path: project.path.clone(),
             added_via: project.added_via.as_str().to_owned(),
-            scheme: project.scheme.as_str().to_owned(),
-            base_name: project.base_name.as_str().to_owned(),
-            extra_local: ProjectExtraFile {
-                enabled: project.extra_local.enabled,
-                position: project.extra_local.position.as_str().to_owned(),
-            },
-            extra_project: ProjectExtraFile {
-                enabled: project.extra_project.enabled,
-                position: project.extra_project.position.as_str().to_owned(),
+            write_settings: ProjectWriteSettings {
+                scheme: project.scheme,
+                base_name: project.base_name,
+                extra_local: project.extra_local,
+                extra_project: project.extra_project,
             },
             state: project.state.as_str().to_owned(),
             archived_at: project.archived_at.clone(),
             last_synced_at: project.last_synced_at.clone(),
             sort_order: narrow_u32(project.sort_order),
-        }
+        })
     }
 }
 
@@ -1380,17 +1382,17 @@ pub(crate) async fn projects_list_impl<R: Runtime>(
                 &project,
                 available,
             );
-            ProjectColumnEntry {
-                project: ProjectDto::from_store(&project),
+            Ok(ProjectColumnEntry {
+                project: ProjectDto::from_store(&project)?,
                 available,
                 unavailable_reason,
                 dirty,
                 external_changed,
                 file_deleted,
                 unwatched_reason: lost_watch,
-            }
+            })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, AppError>>()?;
     Ok(entries)
 }
 
@@ -1538,23 +1540,6 @@ fn availability_of(root: &Path) -> (bool, Option<String>) {
 // widening D-446/T-481)
 // ---------------------------------------------------------------------------
 
-/// One extra-file option on the `project_get` wire (§7.5 scheme A,
-/// §6.5): the include flag and where the "read this file" line goes —
-/// the WRITE side's [`crate::project_update::ExtraFilePatch`] shape
-/// mirrored serializable, so the modal's prefill feeds its patch
-/// member-for-member without a conversion (D-293 reading 3). The
-/// `position` travels in its stored spelling (`"start"`/`"end"`), the
-/// way every closed vocabulary crosses this boundary
-/// ([`ProjectColumnEntry`] rule).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ProjectExtraFile {
-    /// Whether the line is added at all.
-    pub(crate) enabled: bool,
-    /// Where the line is added — the stored `"start"` or `"end"`.
-    pub(crate) position: String,
-}
-
 /// Reads the project with this id for the settings modal's prefill
 /// (§7.10 Projects module `project_get`; PRJ-008/PRJ-012; the
 /// readings D-293): the per-entity read of the `variant_get` house
@@ -1639,7 +1624,7 @@ async fn project_get_impl<R: Runtime>(
                         "no project has this id",
                     )
                 })?;
-            Ok(ProjectDto::from_store(&project))
+            ProjectDto::from_store(&project)
         })
         .await
 }
@@ -1702,10 +1687,13 @@ pub(crate) enum ProjectAddResult {
 impl ProjectAddResult {
     /// The `Added` arm around a freshly created row and the §6.9
     /// write-access warning the post-commit probe answered (if any).
-    fn added(project: &eunomia_store::projects::Project, warning: Option<String>) -> Self {
-        ProjectAddResult::Added {
-            project: AddedProject::from_store(project, warning),
-        }
+    fn added(
+        project: &eunomia_store::projects::Project,
+        warning: Option<String>,
+    ) -> Result<Self, AppError> {
+        Ok(ProjectAddResult::Added {
+            project: AddedProject::from_store(project, warning)?,
+        })
     }
 
     /// The `RepoRootOffered` arm (PRJ-003): nothing was written.
@@ -1719,15 +1707,15 @@ impl ProjectAddResult {
     /// repository's key already belongs to — active is the "message is
     /// shown" case, archived is the "offer to restore" case; the
     /// stored `state` cell tells the two apart. Nothing was written.
-    fn duplicate_of(existing: &eunomia_store::projects::Project) -> Self {
-        match existing.state {
+    fn duplicate_of(existing: &eunomia_store::projects::Project) -> Result<Self, AppError> {
+        Ok(match existing.state {
             ProjectState::Active => ProjectAddResult::DuplicateActive {
-                existing: ProjectDto::from_store(existing),
+                existing: ProjectDto::from_store(existing)?,
             },
             ProjectState::Archived => ProjectAddResult::ArchivedDuplicate {
-                existing: ProjectDto::from_store(existing),
+                existing: ProjectDto::from_store(existing)?,
             },
-        }
+        })
     }
 }
 
@@ -1759,11 +1747,11 @@ impl AddedProject {
     pub(crate) fn from_store(
         project: &eunomia_store::projects::Project,
         warning: Option<String>,
-    ) -> Self {
-        AddedProject {
-            dto: ProjectDto::from_store(project),
+    ) -> Result<Self, AppError> {
+        Ok(AddedProject {
+            dto: ProjectDto::from_store(project)?,
             write_access_warning: warning,
-        }
+        })
     }
 }
 
@@ -1947,7 +1935,7 @@ pub(crate) async fn project_add_manual_impl<R: Runtime>(
             {
                 return Ok(AddOutcome::Refused(ProjectAddResult::duplicate_of(
                     &existing,
-                )));
+                )?));
             }
             // The shared create step (see the command docs, step 4):
             // the PRJ-012 copy and D-29's input are read HERE, inside
@@ -1974,7 +1962,7 @@ pub(crate) async fn project_add_manual_impl<R: Runtime>(
                     // would invite a retry (the round-1 review finding
                     // of D-103). Convergence, never a masked conflict.
                     Registered::Existing(existing) => {
-                        AddOutcome::Refused(ProjectAddResult::duplicate_of(&existing))
+                        AddOutcome::Refused(ProjectAddResult::duplicate_of(&existing)?)
                     }
                 },
             )
@@ -2040,7 +2028,7 @@ pub(crate) async fn project_add_manual_impl<R: Runtime>(
             if let Err(refused) = file_watch::refresh_after_mutation(&app).await {
                 logging::file_watch_mutation_refresh_degraded(&refused);
             }
-            Ok(ProjectAddResult::added(&project, warning))
+            ProjectAddResult::added(&project, warning)
         }
     }
 }

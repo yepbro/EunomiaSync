@@ -10,7 +10,9 @@ use specta::Type;
 use tauri::{AppHandle, Runtime};
 
 use eunomia_core::gaps::heading_level_gaps;
-use eunomia_core::library::LibraryItem as CoreLibraryItem;
+use eunomia_core::library::{HeadingLevel, InstructionState, LibraryItem as CoreLibraryItem};
+use eunomia_core::project::Color;
+use eunomia_core::project_validators::validate_color;
 
 use crate::app_support::{managed_db, narrow_u32, projects_store_to_app_error};
 use crate::errors::{AppError, d037_fallback};
@@ -73,9 +75,10 @@ pub(crate) struct LibraryInstructionEntry {
     pub(crate) id: String,
     /// The instruction's main name (§6.9, 1–200 after trimming).
     pub(crate) title: String,
-    /// `"active"` or `"hidden"` — the §6.4 state the "Show hidden"
-    /// filter (D-14) and the dashed chip (MAIN-013) read.
-    pub(crate) state: String,
+    /// The §6.4 visibility state (core [`InstructionState`]: `active`
+    /// or `hidden`) the "Show hidden" filter (D-14) and the dashed
+    /// chip (MAIN-013) read.
+    pub(crate) state: InstructionState,
     /// The number of ACTIVE variants (DB-010's own scope; a
     /// soft-deleted variant is not counted) — the card's LIB-001
     /// field, derived in the same pass that builds
@@ -172,7 +175,7 @@ pub(crate) struct ProjectLabelEntry {
     /// The color-badge label, 1–6 characters (DB-042).
     pub(crate) label: String,
     /// The palette member (DB-040) the chip renders.
-    pub(crate) color: String,
+    pub(crate) color: Color,
     /// The variant the assignment names — a variant target's variant
     /// (MAIN-001) or an extend cell's base (MAIN-034) — or `None` when
     /// this project carries replace-mode per-project custom text
@@ -194,8 +197,9 @@ pub(crate) struct LibraryHeadingEntry {
     pub(crate) id: String,
     /// The heading's title (§6.9, 1–200 after trimming).
     pub(crate) title: String,
-    /// The heading level, 2–6 (`##`…`######`).
-    pub(crate) level: u8,
+    /// The heading level, 2–6 (`##`…`######`), as core's canonical
+    /// [`HeadingLevel`] (serialized on the wire as the schema integer).
+    pub(crate) level: HeadingLevel,
     /// The LIB-032 skip flag: this heading ARRIVES more than one
     /// level deeper than the heading before it (`##` then `####`).
     /// Legal input marked with the warning icon — never a validation
@@ -207,7 +211,7 @@ pub(crate) struct LibraryHeadingEntry {
     /// this row IS the deep half of a gap (the same rows
     /// `level_skipped` is true for); `None` for every other heading.
     /// One report (`heading_level_gaps`) builds both facts.
-    pub(crate) from_level: Option<u8>,
+    pub(crate) from_level: Option<HeadingLevel>,
 }
 
 /// The `library_get` command's read, gathered by the one transaction
@@ -373,6 +377,16 @@ pub(crate) fn assemble_library_tree(read: LibraryRead) -> Result<Vec<LibraryTree
                     "an assignment's project is missing from the same snapshot's active list",
                 )
             })?;
+        // The stored color cell passes the core palette gate: the
+        // column has no schema CHECK, so an out-of-palette cell is
+        // corruption (the same class-only fallback the sibling
+        // stored-data arms answer), never a guess or a panic.
+        let color = validate_color(&project.color).map_err(|_| {
+            d037_fallback(
+                "LibraryCorrupt",
+                "a stored color cell is outside its palette",
+            )
+        })?;
         labels_by_instruction
             .entry(assignment.instruction_id.as_str())
             .or_default()
@@ -398,7 +412,7 @@ pub(crate) fn assemble_library_tree(read: LibraryRead) -> Result<Vec<LibraryTree
                     project_id: project.id.clone(),
                     name: project.name.clone(),
                     label: project.label.clone(),
-                    color: project.color.clone(),
+                    color,
                     variant_id,
                     mode,
                 }
@@ -429,9 +443,9 @@ pub(crate) fn assemble_library_tree(read: LibraryRead) -> Result<Vec<LibraryTree
     // `level_skipped` and `from_level` cannot disagree, because they
     // are two reads of the same map.
     let gaps = heading_level_gaps(&core_items);
-    let from_levels: std::collections::HashMap<usize, u8> = gaps
+    let from_levels: std::collections::HashMap<usize, HeadingLevel> = gaps
         .iter()
-        .map(|gap| (gap.to_index, u8::from(gap.from_level)))
+        .map(|gap| (gap.to_index, gap.from_level))
         .collect();
 
     let mut tree = Vec::with_capacity(read.items.len());
@@ -446,12 +460,12 @@ pub(crate) fn assemble_library_tree(read: LibraryRead) -> Result<Vec<LibraryTree
                 tree.push(LibraryTreeItem::Heading(LibraryHeadingEntry {
                     id: item.id.clone(),
                     title: item.title.clone(),
-                    level: u8::from(heading.level),
+                    level: heading.level,
                     level_skipped: from_levels.contains_key(&index),
                     from_level: from_levels.get(&index).copied(),
                 }));
             }
-            CoreLibraryItem::Instruction(_) => {
+            CoreLibraryItem::Instruction(instruction) => {
                 let variants = variants_by_instruction
                     .remove(item.id.as_str())
                     .unwrap_or_default();
@@ -459,7 +473,7 @@ pub(crate) fn assemble_library_tree(read: LibraryRead) -> Result<Vec<LibraryTree
                 tree.push(LibraryTreeItem::Instruction(LibraryInstructionEntry {
                     id: item.id.clone(),
                     title: item.title.clone(),
-                    state: item.state.as_str().to_owned(),
+                    state: instruction.state,
                     variant_count: narrow_u32(variant_count),
                     created_at: item.created_at.clone(),
                     updated_at: item.updated_at.clone(),

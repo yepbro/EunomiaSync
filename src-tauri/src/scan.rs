@@ -1134,7 +1134,7 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
                     slots.push(CommitSlot::Entry(duplicate_entry(
                         &candidate.path,
                         &existing,
-                    )));
+                    )?));
                     continue;
                 }
                 if let Some(exclusion) = eunomia_store::projects::find_exclusion_by_path_key(
@@ -1181,7 +1181,7 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
                         // with the lift (which DID happen) still
                         // journaled.
                         Registered::Existing(existing) => {
-                            CommitSlot::Entry(duplicate_entry(&candidate.path, &existing))
+                            CommitSlot::Entry(duplicate_entry(&candidate.path, &existing)?)
                         }
                     };
                     // The attribution: the row created in the same
@@ -1217,7 +1217,7 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
                     // transaction; honest anyway — the same typed
                     // duplicate answer the check would have built.
                     Registered::Existing(existing) => slots.push(CommitSlot::Entry(
-                        duplicate_entry(&candidate.path, &existing),
+                        duplicate_entry(&candidate.path, &existing)?,
                     )),
                 }
             }
@@ -1272,7 +1272,7 @@ pub(crate) async fn scan_commit_impl<R: Runtime>(
         .await;
         probe_verdicts(joined)
     };
-    let result = commit_result(slots, warnings, probe_failed);
+    let result = commit_result(slots, warnings, probe_failed)?;
 
     // Step 7 — one watch refresh for the whole batch, never fatal
     // (the `project_add_manual` step 6 posture: the rows ARE added
@@ -1316,19 +1316,19 @@ fn commit_result(
     slots: Vec<CommitSlot>,
     warnings: Vec<Option<String>>,
     probe_failed: bool,
-) -> ScanCommitResult {
+) -> Result<ScanCommitResult, AppError> {
     let mut warnings = warnings.into_iter();
     let entries = slots
         .into_iter()
         .map(|slot| match slot {
             CommitSlot::Created(project) => added_entry(&project, warnings.next().flatten()),
-            CommitSlot::Entry(entry) => entry,
+            CommitSlot::Entry(entry) => Ok(entry),
         })
-        .collect();
-    ScanCommitResult {
+        .collect::<Result<Vec<_>, AppError>>()?;
+    Ok(ScanCommitResult {
         entries,
         probe_failed,
-    }
+    })
 }
 
 /// One candidate's result inside the commit's transaction: a typed
@@ -1343,27 +1343,27 @@ enum CommitSlot {
 }
 
 /// The `Added` entry around a created row and its §6.9 warning.
-fn added_entry(project: &Project, warning: Option<String>) -> ScanCommitEntry {
-    ScanCommitEntry::Added {
+fn added_entry(project: &Project, warning: Option<String>) -> Result<ScanCommitEntry, AppError> {
+    Ok(ScanCommitEntry::Added {
         path: project.path.clone(),
-        project: AddedProject::from_store(project, warning),
-    }
+        project: AddedProject::from_store(project, warning)?,
+    })
 }
 
 /// The duplicate entry: the variant is the existing row's own state
 /// — `AlreadyAdded` for an active row, `Archived` for the DB-015
 /// restore offer.
-fn duplicate_entry(path: &str, existing: &Project) -> ScanCommitEntry {
-    match existing.state {
+fn duplicate_entry(path: &str, existing: &Project) -> Result<ScanCommitEntry, AppError> {
+    Ok(match existing.state {
         ProjectState::Active => ScanCommitEntry::AlreadyAdded {
             path: path.to_owned(),
-            existing: ProjectDto::from_store(existing),
+            existing: ProjectDto::from_store(existing)?,
         },
         ProjectState::Archived => ScanCommitEntry::Archived {
             path: path.to_owned(),
-            existing: ProjectDto::from_store(existing),
+            existing: ProjectDto::from_store(existing)?,
         },
-    }
+    })
 }
 
 /// Whether `root` is `folder` itself, by DB-030's identity — the ONE
@@ -1711,12 +1711,13 @@ mod tests {
             CommitSlot::Created(project("first")),
             CommitSlot::Entry(ScanCommitEntry::AlreadyAdded {
                 path: "/repos/known".to_owned(),
-                existing: ProjectDto::from_store(&project("known")),
+                existing: ProjectDto::from_store(&project("known"))
+                    .expect("the known fixture row shapes into its DTO"),
             }),
             CommitSlot::Created(project("second")),
         ];
         let warnings = vec![None, Some("folder_not_writable".to_owned())];
-        let result = commit_result(slots, warnings, false);
+        let result = commit_result(slots, warnings, false).expect("the commit result assembles");
         assert!(!result.probe_failed);
         assert_eq!(result.entries.len(), 3);
         // The middle entry rides through untouched (the tagged
@@ -1746,7 +1747,8 @@ mod tests {
         // The degraded assembly: no verdicts arrived, the marker is
         // on, every created row's warning is None because unchecked.
         let slots = vec![CommitSlot::Created(project("first"))];
-        let result = commit_result(slots, Vec::new(), true);
+        let result =
+            commit_result(slots, Vec::new(), true).expect("the degraded commit result assembles");
         assert!(result.probe_failed);
         assert_eq!(
             added_warning(&result.entries[0]),

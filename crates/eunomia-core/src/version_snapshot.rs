@@ -65,8 +65,9 @@
 //! # Why the emitter is hand-rolled (the dependency ruling)
 //!
 //! Building JSON at runtime normally means `serde_json`, but the
-//! spec pins core's dependencies (§5.2: "only `serde`, `sha2`,
-//! `thiserror`"; DECISIONS.md D-017; D-042 kept `serde_json`
+//! spec pins core's dependencies (§5.2: `serde`, `sha2`,
+//! `thiserror`, `jiff`, and the optional non-default `specta` bridge;
+//! DECISIONS.md D-017, D-655; D-042 kept `serde_json`
 //! dev-only for exactly this kind of test-side pinning). Adopting it
 //! at runtime would breach the allow-list, and for two fixed
 //! two-field shapes a general JSON library is not needed: the

@@ -29,7 +29,7 @@ function wireEntry(overrides: Partial<ProjectColumnEntryWire>): ProjectColumnEnt
     id: '0197c0b1-0000-7000-8000-000000000001',
     name: 'frontend',
     label: 'FE',
-    color: '#1e6b52',
+    color: 'teal',
     description: '',
     path: '/home/dev/repos/frontend',
     added_via: 'manual',
@@ -165,7 +165,7 @@ describe('toProjectColumn', () => {
     expect(column.id).toBe('0197c0b1-0000-7000-8000-000000000001')
     expect(column.name).toBe('frontend')
     expect(column.label).toBe('FE')
-    expect(column.color).toBe('#1e6b52')
+    expect(column.color).toBe('teal')
     expect(column.status).toBe('dirty')
     expect(column.unavailableReason).toBeNull()
     expect(column.dirty).toBe(true)
@@ -215,25 +215,25 @@ describe('toProjectList (ALG-001: the wire order is the contract)', () => {
 
 describe('toArchivedRows (T-439/D-396 reading 1: the include_archived fold)', () => {
   it('keeps the archived rows only, in the served order, with the three identity facts', () => {
-    const active = wireEntry({ id: 'id-a', name: 'active-one', color: '#1e6b52' })
+    const active = wireEntry({ id: 'id-a', name: 'active-one', color: 'teal' })
     const archivedFirst = wireEntry({
       id: 'id-b',
       name: 'old-one',
-      color: '#8b5cf6',
+      color: 'violet',
       state: 'archived',
     })
     const archivedSecond = wireEntry({
       id: 'id-c',
       name: 'older-two',
-      color: '#f59e0b',
+      color: 'amber',
       state: 'archived',
       dirty: true,
       available: false,
     })
     const rows = toArchivedRows([active, archivedFirst, archivedSecond])
     expect(rows).toEqual([
-      { id: 'id-b', name: 'old-one', color: '#8b5cf6' },
-      { id: 'id-c', name: 'older-two', color: '#f59e0b' },
+      { id: 'id-b', name: 'old-one', color: 'violet' },
+      { id: 'id-c', name: 'older-two', color: 'amber' },
     ])
   })
 

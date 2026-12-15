@@ -36,6 +36,7 @@ import {
   toTreeRows,
   variantRowFromRecord,
 } from './mappers'
+import type { InstructionState } from '../../ipc/contract'
 import type { LibraryInstructionRow, LibraryVariantRow, ProjectLabel } from './types'
 
 /** A wire variant entry with every field stated. */
@@ -55,7 +56,7 @@ function wireLabel(overrides: Partial<ProjectLabelEntry>): ProjectLabelEntry {
     project_id: '0197c0b1-0000-7000-8000-000000000001',
     name: 'frontend',
     label: 'FE',
-    color: '#1e6b52',
+    color: 'teal',
     variant_id: null,
     mode: 'replace',
     ...overrides,
@@ -205,7 +206,7 @@ describe("labelFromRecord (a write command's record maps back into the label fac
     id: '0197c0b1-0000-7000-8000-000000000001',
     name: 'frontend',
     label: 'FE',
-    color: '#1e6b52',
+    color: 'teal',
   }
 
   const cases: readonly {
@@ -394,7 +395,7 @@ describe('toTreeRow (the wire item → the row view-model)', () => {
         projectId: '0197c0b1-0000-7000-8000-000000000001',
         name: 'frontend',
         label: 'FE',
-        color: '#1e6b52',
+        color: 'teal',
         variantId: MAIN_ID,
         mode: 'variant',
       },
@@ -423,7 +424,7 @@ describe('toTreeRow (the wire item → the row view-model)', () => {
         kind: 'instruction',
         id: '0197c0b3-0000-7000-8000-000000000001',
         title: 'x',
-        state: 'archived',
+        state: 'archived' as unknown as InstructionState,
         variant_count: 0,
         created_at: '2026-11-28T10:00:00.000Z',
         updated_at: '2026-11-28T10:00:00.000Z',

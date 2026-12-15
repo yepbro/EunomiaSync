@@ -66,6 +66,7 @@ import type {
   BackupCopyPageWire,
   BulkAssignmentResultWire,
   AppInfo,
+  Color,
   DbVerifyViolationWire,
   ExclusionEntry,
   HeadingRecordWire,
@@ -314,13 +315,13 @@ function journal(
 }
 
 /** D-29's rule: the least-used palette color among ACTIVE projects. */
-function pickColor(projects: readonly MockProjectRow[]): string {
+function pickColor(projects: readonly MockProjectRow[]): Color {
   const used = new Map<string, number>()
   for (const row of projects) {
     if (row.state !== 'active') continue
     used.set(row.color, (used.get(row.color) ?? 0) + 1)
   }
-  let best = PALETTE[0] as string
+  let best = PALETTE[0] as Color
   let bestCount = Infinity
   for (const color of PALETTE) {
     const count = used.get(color) ?? 0
@@ -2376,16 +2377,17 @@ export const mockCommands: IpcCommands = {
       }
       validatedDescription = verdict.stripped
     }
-    let validatedColor: string | undefined
+    let validatedColor: Color | undefined
     if (color !== null) {
-      if (!PALETTE.includes(color)) {
+      const member = PALETTE.find((candidate) => candidate === color)
+      if (member === undefined) {
         return rejectWith('E_VALIDATION', 'errors.validation', {
           field: 'color',
           value: boundedEcho(color),
           reason: 'the color is not one of the 12 palette colors (DB-040)',
         })
       }
-      validatedColor = color
+      validatedColor = member
     }
     // The PRJ-012 half (D-204 point 2): scheme, file name, then the
     // two extra files — the same order the Rust command validates
@@ -2452,7 +2454,7 @@ export const mockCommands: IpcCommands = {
     const change: {
       name?: string
       label?: string
-      color?: string
+      color?: Color
       description?: string
       scheme?: MockProjectScheme
       baseName?: MockProjectBaseName

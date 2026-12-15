@@ -507,6 +507,13 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         // reachable from commands or events; the type (and its
         // `ErrorCode`/`ErrorDetails` dependencies) reaches
         // `src/bindings.ts` through it, pinned by `errors_tests.rs`.
+        // The core `LibraryItem` canonical form joins for the same
+        // reason (T-684, D-655): the `library_get` tree serves the
+        // enriched shell projection `LibraryTreeItem`, not core's
+        // externally tagged minimal row, so the bridge's canonical
+        // type is registered directly and exported as a TS type from
+        // its single core definition.
+        .typ::<eunomia_core::library::LibraryItem>()
         .typ::<errors::AppError>()
 }
 
@@ -1928,5 +1935,108 @@ mod tests {
              what the registered commands and types generate — commit the \
              regenerated file"
         );
+    }
+
+    /// The core canonical forms bridge's TypeScript side (T-684,
+    /// D-655): the committed bindings export the core vocabulary types
+    /// themselves with their canonical serde literals/shapes, and the
+    /// wire DTOs consume them (no shell mirror type left). The oracle
+    /// is the canonical serde form — the literals below are the
+    /// schema's §6.2/§6.5/DB-040 words, not a re-echo of the
+    /// generator: a DTO field reverting to `string`, a Type derive
+    /// dropped from core, or a shell mirror enum returning reddens it
+    /// once the bindings are regenerated.
+    #[test]
+    fn bindings_export_the_core_vocabulary_types() {
+        let raw = include_str!("../../src/bindings.ts").replace("\r\n", "\n");
+        // Comments stripped first: specta exports the Rust doc
+        // comments (examples included, semicolons and all), and the
+        // type-shape comparison must see only the type.
+        let mut bindings = String::with_capacity(raw.len());
+        let mut rest = raw.as_str();
+        while let Some(open) = rest.find("/*") {
+            bindings.push_str(&rest[..open]);
+            let close = rest[open..]
+                .find("*/")
+                .expect("bindings.ts has an unterminated block comment");
+            rest = &rest[open + close + 2..];
+        }
+        bindings.push_str(rest);
+
+        // One `export type <name> = <body>;` body, whitespace removed —
+        // the shape comparison is about the type, not its formatting.
+        let definition = |name: &str| -> String {
+            let marker = format!("export type {name} =");
+            let start = bindings
+                .find(&marker)
+                .unwrap_or_else(|| panic!("bindings.ts must export `{name}`"))
+                + marker.len();
+            let rest = &bindings[start..];
+            let end = rest
+                .find(";\n")
+                .unwrap_or_else(|| panic!("`{name}` must end with a top-level semicolon"));
+            rest[..end].chars().filter(|c| !c.is_whitespace()).collect()
+        };
+
+        assert_eq!(definition("Scheme"), r#""A"|"B"|"C""#);
+        assert_eq!(definition("BaseName"), r#""AGENTS.md"|"CLAUDE.md""#);
+        assert_eq!(
+            definition("Color"),
+            r#""red"|"orange"|"amber"|"lime"|"green"|"teal"|"cyan"|"blue"|"indigo"|"violet"|"pink"|"slate""#
+        );
+        assert_eq!(definition("ExtraFilePosition"), r#""start"|"end""#);
+        assert_eq!(definition("InstructionState"), r#""active"|"hidden""#);
+        // `#[serde(into = "u8", try_from = "u8")]` — the schema
+        // integer, not a string union of variant names.
+        assert_eq!(definition("HeadingLevel"), "number");
+        assert_eq!(
+            definition("ExtraFile"),
+            "{enabled:boolean,position:ExtraFilePosition,}"
+        );
+        assert_eq!(
+            definition("ProjectWriteSettings"),
+            "{scheme:Scheme,base_name:BaseName,extra_local:ExtraFile,extra_project:ExtraFile,}"
+        );
+        assert_eq!(
+            definition("AssignmentTarget"),
+            r#"{kind:"variant";value:VariantId}|{kind:"custom";value:string}|{kind:"extend";value:{base:VariantId,supplement:string,}}"#
+        );
+        assert_eq!(
+            definition("Assignment"),
+            "{project_id:ProjectId,instruction_id:ItemId,target:AssignmentTarget,}"
+        );
+
+        // The wire DTOs consume the core types (flattened where the
+        // core struct is the row's canonical half) and the shell's
+        // duplicate wrappers are gone.
+        let project = definition("ProjectDto_Serialize");
+        assert!(project.contains("color:Color,"), "{project}");
+        assert!(project.ends_with("}&ProjectWriteSettings"), "{project}");
+        let assignment_record = definition("AssignmentRecord");
+        assert_eq!(
+            assignment_record,
+            "{created_at:string,updated_at:string,}&Assignment"
+        );
+        assert!(
+            definition("ProjectLabelEntry_Serialize").contains("color:Color,"),
+            "ProjectLabelEntry must carry core Color"
+        );
+        let heading = definition("LibraryHeadingEntry_Serialize");
+        assert!(heading.contains("level:HeadingLevel,"), "{heading}");
+        assert!(
+            heading.contains("from_level:HeadingLevel|null"),
+            "{heading}"
+        );
+        assert!(
+            definition("LibraryInstructionEntry_Serialize").contains("state:InstructionState,"),
+            "LibraryInstructionEntry must carry core InstructionState"
+        );
+        assert!(
+            definition("LibraryItem")
+                == "({heading:Heading})&{instruction?:never}|({instruction:Instruction})&{heading?:never}",
+            "core LibraryItem exports its canonical externally tagged form"
+        );
+        assert!(!bindings.contains("export type AssignmentTargetRecord"));
+        assert!(!bindings.contains("export type ProjectExtraFile"));
     }
 }

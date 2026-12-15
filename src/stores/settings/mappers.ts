@@ -42,7 +42,7 @@ import {
 
 /** The wire's `{ enabled, position }` object shape (§6.5's
  * `enabled + position` pair, exactly two fields). */
-type ExtraHintWire = { enabled: boolean; position: 'start' | 'end' }
+type ExtraHintWire = { enabled: boolean; position: ExtraFilePosition }
 
 function isString(value: unknown): value is string {
   return typeof value === 'string'

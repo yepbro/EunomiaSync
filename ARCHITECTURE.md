@@ -237,7 +237,13 @@ each asserted exactly — an extra tracked edge and a dropped one are
 both a red pin:
 
 - **`eunomia-core` → ∅** — no workspace sibling, no Tauri, no SQLite:
-  pure logic, the dependency allow-list of D-017.
+  pure logic, the dependency allow-list of D-017. Its canonical serde
+  forms carry `specta::Type` derives behind the non-default `specta`
+  feature (D-655): the shell enables that feature on its `eunomia-core`
+  edge so the wire DTOs consume core types as the source of the typed
+  TS bindings (`ProjectDto`, `AssignmentRecord`, `HeadingLevel`,
+  `InstructionState`, …); store/fs/bench stay feature-free and a core
+  build without the feature is unchanged.
 - **`eunomia-fs` → `eunomia-core`** — the file-system vocabulary of the
   project-target side.
 - **`eunomia-store` → `eunomia-core` + `eunomia-fs`**, plus its own
@@ -311,7 +317,19 @@ shape.
 
 ## IPC contract
 
-Rust commands are registered through `tauri-specta`:
+Rust commands are registered through `tauri-specta`. The closed
+vocabularies on the wire are the core canonical types (D-655):
+`eunomia-core`'s `Scheme`, `BaseName`, `Color`, `ExtraFile`,
+`ExtraFilePosition`, `ProjectWriteSettings`, `HeadingLevel`,
+`InstructionState`, `LibraryItem`, `Assignment` and `AssignmentTarget`
+(plus the id newtypes and payload structs they carry: `ProjectId`,
+`ItemId`, `VariantId`, `Heading`, `Instruction`, `Variant`; more as the
+vocabulary grows) implement `specta::Type` under core's
+non-default `specta` feature — the shell enables it and embeds the
+types directly in its wire DTOs, so `src/bindings.ts` derives them from
+the single core definition instead of a shell mirror. Input patch
+fields keep their raw-string validation boundary where a typed refusal
+naming the field is the contract (D-204).
 
 1. A command in a `src-tauri/src` module (`src-tauri/src/commands.rs`,
    added back by the recovery task after D-037's removal of the

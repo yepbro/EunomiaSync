@@ -477,6 +477,49 @@ fn no_non_dev_dependency_table_enables_fixtures() {
     }
 }
 
+/// The core `specta` feature's self-containment pin (T-684, D-655,
+/// round-1 P1): the optional `specta` dependency does not enable the
+/// `derive` feature by default, while `specta::Type` (the derive
+/// macro re-export) exists only under `specta/derive` — without the
+/// feature forwarding, `cargo check -p eunomia-core --features specta`
+/// fails to compile and the workspace only survives through feature
+/// unification from the shell's tauri-specta edge. This pin holds the
+/// core manifest's `[features].specta` list to its exact two entries
+/// so dropping `specta/derive` reddens here even though the workspace
+/// build stays green.
+#[test]
+fn core_specta_feature_forwards_specta_derive() {
+    let core = member_manifests()
+        .into_iter()
+        .find(|(member, _)| *member == "eunomia-core")
+        .expect("the core manifest is embedded")
+        .1;
+    let parsed: Value = toml::from_str(core).expect("the core manifest must parse as TOML");
+    let features = parsed
+        .get("features")
+        .and_then(Value::as_table)
+        .expect("eunomia-core must carry a [features] table for the specta bridge");
+    let members: Vec<&str> = features
+        .get("specta")
+        .and_then(Value::as_array)
+        .expect("eunomia-core's specta feature must be an array")
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .expect("the specta feature entries are strings")
+        })
+        .collect();
+    assert_eq!(
+        members,
+        ["dep:specta", "specta/derive"],
+        "eunomia-core's specta feature must stay self-contained: \
+         `dep:specta` pulls the optional crate and `specta/derive` \
+         exposes the `Type` derive macro, so a standalone core build \
+         with --features specta compiles (T-684, D-655)"
+    );
+}
+
 /// The SQL rule's shell-side pin (T-698, D-643): the store owns every
 /// schema read, so the `db_verify` shell carries no statement text —
 /// it reads through `eunomia_store::invariants` and stays the

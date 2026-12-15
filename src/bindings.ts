@@ -2011,6 +2011,43 @@ export type AppInfo = {
 	running_as_root: boolean,
 };
 
+/**
+ *  A "project — instruction — selected variant or custom text" link.
+ * 
+ *  One instruction has at most one assignment in one project (spec D-02):
+ *  the schema §6.2 `project_instructions` primary key enforces it, and the
+ *  build snapshot re-checks it at assembly. A variant target must name an
+ *  active variant of the referenced instruction (DB-012); an extend
+ *  target's base is held to the same rule. Assignments to
+ *  hidden instructions are valid and kept — the build excludes them
+ *  (D-11, DB-013).
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::assignment::{Assignment, AssignmentTarget};
+ *  use eunomia_core::library::{ItemId, VariantId};
+ *  use eunomia_core::project::ProjectId;
+ * 
+ *  let assignment = Assignment {
+ *      project_id: ProjectId::new("p1".to_owned()),
+ *      instruction_id: ItemId::new("i1".to_owned()),
+ *      target: AssignmentTarget::Variant(VariantId::new("v1".to_owned())),
+ *  };
+ *  assert_eq!(assignment.project_id.as_str(), "p1");
+ *  assert_eq!(assignment.instruction_id.as_str(), "i1");
+ *  assert!(matches!(assignment.target, AssignmentTarget::Variant(_)));
+ *  ```
+ */
+export type Assignment = {
+	/**  The assigned project. */
+	project_id: ProjectId,
+	/**  The assigned instruction. */
+	instruction_id: ItemId,
+	/**  The assignment's single content target. */
+	target: AssignmentTarget,
+};
+
 /**  One project/instruction pair returned by a bulk operation. */
 export type AssignmentPair = {
 	/**  The project that already carried the instruction. */
@@ -2019,40 +2056,44 @@ export type AssignmentPair = {
 	instruction_id: string,
 };
 
-/**  One assignment row as it stands after the command. */
+/**
+ *  One assignment row as it stands after the command. The row's
+ *  identity and content target are the canonical core [`CoreAssignment`]
+ *  (flattened onto the wire — the generated TS fields and JSON keys are
+ *  unchanged, T-684/D-655); the two DB-002 stamps ride beside it.
+ */
 export type AssignmentRecord = {
-	/**  The assigned project. */
-	project_id: string,
-	/**  The assigned instruction. */
-	instruction_id: string,
-	/**  The single content target (DB-012). */
-	target: AssignmentTargetRecord,
 	/**  Creation time, DB-002 UTC. */
 	created_at: string,
 	/**  Last real write of this row, DB-002 UTC. */
 	updated_at: string,
-};
+} & Assignment;
 
 /**
- *  The assignment's one content target on the wire. The tagged enum keeps
- *  "neither" unrepresentable (DB-012): a variant, replace-mode text, or
- *  MAIN-034's extend pair (a base variant beside the supplement).
+ *  The one content target of an assignment (DB-012): an active variant of
+ *  the instruction, per-project custom text instead of a variant
+ *  (MAIN-007's replace mode), or MAIN-034's extend cell — a base variant
+ *  kept beside the supplement text.
+ * 
+ *  The enum makes the database's CHECK representable in Rust: an
+ *  assignment always carries a target, and only the extend shape holds
+ *  both a variant and text.
  */
-export type AssignmentTargetRecord = 
-/**  An active variant of the assignment's instruction. */
-{ kind: "variant"; value: string } | 
-/**
- *  Per-project custom text stored on the assignment itself (replace
- *  mode, MAIN-007).
- */
+export type AssignmentTarget = 
+/**  The selected active variant of the assignment's instruction. */
+{ kind: "variant"; value: VariantId } | 
+/**  Text stored on this project's assignment itself (MAIN-007). */
 { kind: "custom"; value: string } | 
 /**
  *  MAIN-034's extend cell: the base variant the cell keeps beside the
- *  supplement text; ALG-023 composes the two at build time.
+ *  supplement text. The build composes the base's CURRENT text with
+ *  the supplement (ALG-023), so library edits to the base flow into
+ *  the cell until its mode changes or the custom instruction is
+ *  deleted.
  */
 { kind: "extend"; value: {
-	/**  The base variant's id. */
-	base: string,
+	/**  The base variant of the assignment's instruction. */
+	base: VariantId,
 	/**  The per-project supplement text. */
 	supplement: string,
 } };
@@ -2266,6 +2307,27 @@ export type BackupsListQuery_Serialize = {
 };
 
 /**
+ *  The target file base name (spec §2 "File name (base name)", D-03).
+ * 
+ *  The serde form is the schema §6.2 `projects.base_name` CHECK literal.
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::project::BaseName;
+ * 
+ *  assert_eq!(BaseName::AgentsMd.as_str(), "AGENTS.md");
+ *  assert_eq!(BaseName::ClaudeMd.stem(), "CLAUDE");
+ *  assert_eq!(serde_json::to_string(&BaseName::AgentsMd).unwrap(), "\"AGENTS.md\"");
+ *  ```
+ */
+export type BaseName = 
+/**  `AGENTS.md`. */
+"AGENTS.md" | 
+/**  `CLAUDE.md`. */
+"CLAUDE.md";
+
+/**
  *  The `project_build_preview` answer (§7.10, MAIN-033): where the
  *  next sync would write, and the managed content it would lay down
  *  there minus the creation marker.
@@ -2302,6 +2364,60 @@ export type BulkAssignmentResult = {
 	 */
 	already_assigned: AssignmentPair[],
 };
+
+/**
+ *  A project color from the fixed palette (spec §6.8 DB-040).
+ * 
+ *  The palette is closed — twelve colors, no more — and each one
+ *  passes a label-text contrast check of at least 4.5:1 in both
+ *  themes; that check was done when the palette was fixed, and core
+ *  only carries its words. The serde form is the palette literal,
+ *  case-sensitive in both directions, like every schema literal.
+ * 
+ *  The §6.2 `projects.color` column stores this literal with NO
+ *  CHECK constraint, so nothing at the database level enforces the
+ *  palette — [`project_validators::validate_color`] is the gate
+ *  (DECISIONS.md D-075).
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::project::Color;
+ * 
+ *  assert_eq!(Color::Teal.as_str(), "teal");
+ *  assert_eq!(serde_json::to_string(&Color::Slate).unwrap(), "\"slate\"");
+ *  // Case-sensitive, like the palette literal:
+ *  assert!(serde_json::from_str::<Color>("\"Red\"").is_err());
+ *  ```
+ * 
+ *  [`project_validators::validate_color`]:
+ *  crate::project_validators::validate_color
+ */
+export type Color = 
+/**  `red`. */
+"red" | 
+/**  `orange`. */
+"orange" | 
+/**  `amber`. */
+"amber" | 
+/**  `lime`. */
+"lime" | 
+/**  `green`. */
+"green" | 
+/**  `teal`. */
+"teal" | 
+/**  `cyan`. */
+"cyan" | 
+/**  `blue`. */
+"blue" | 
+/**  `indigo`. */
+"indigo" | 
+/**  `violet`. */
+"violet" | 
+/**  `pink`. */
+"pink" | 
+/**  `slate`. */
+"slate";
 
 /**
  *  The cell's mode on the `assignment_set_custom` wire (§7.10, D-203
@@ -2742,6 +2858,40 @@ export type ExclusionEntry = {
 };
 
 /**
+ *  One extra-file option of a project (spec §7.5 "Scheme A", D-01):
+ *  whether the "read this file" line for `<STEM>.local.md` or
+ *  `<STEM>.project.md` is added to the main file at all, and where.
+ * 
+ *  The serde shape is the §6.5 JSON object
+ *  `{"enabled": <bool>, "position": "start" | "end"}` — the same form
+ *  the settings table stores (DECISIONS.md D-039). A disabled option
+ *  still carries a position: the schema columns are `NOT NULL` with a
+ *  default, and the position is simply ignored while `enabled` is
+ *  false.
+ * 
+ *  The options apply to scheme A only (ALG-030); under schemes B and C
+ *  the builder ignores them, mirroring the spec.
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::project::{ExtraFile, ExtraFilePosition};
+ * 
+ *  let extra = ExtraFile { enabled: true, position: ExtraFilePosition::Start };
+ *  assert_eq!(
+ *      serde_json::to_string(&extra).unwrap(),
+ *      r#"{"enabled":true,"position":"start"}"#
+ *  );
+ *  ```
+ */
+export type ExtraFile = {
+	/**  Whether the line is added. */
+	enabled: boolean,
+	/**  Where the line is added. */
+	position: ExtraFilePosition,
+};
+
+/**
  *  One extra-file option of the `project_update` patch (§7.5 scheme A,
  *  D-01): the include flag and where the "read this file" line goes,
  *  in the §6.5 JSON object shape `{"enabled": …, "position": …}` the
@@ -2772,6 +2922,28 @@ export type ExtraFilePatch = {
 };
 
 /**
+ *  Where an extra file's "read this file" line goes (spec §6.2
+ *  `extra_local_position` / `extra_project_position`, §6.5).
+ * 
+ *  The serde form is the schema CHECK literal.
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::project::ExtraFilePosition;
+ * 
+ *  assert_eq!(ExtraFilePosition::Start.as_str(), "start");
+ *  assert_eq!(serde_json::to_string(&ExtraFilePosition::End).unwrap(), "\"end\"");
+ *  assert!(serde_json::from_str::<ExtraFilePosition>("\"middle\"").is_err());
+ *  ```
+ */
+export type ExtraFilePosition = 
+/**  Before the managed content. */
+"start" | 
+/**  After the managed content. */
+"end";
+
+/**
  *  The `state://file-changed` event payload (§7.10): only the
  *  projects whose verdict changed since the previous pass, in
  *  `sort_order` (the snapshot order). Never emitted with an empty
@@ -2792,6 +2964,62 @@ export type FileChangedEvent = {
 };
 
 /**
+ *  A section heading library item (spec §2 "Section heading").
+ * 
+ *  Headings have no assignment cells and no variants; they structure
+ *  the file per ALG-020: a heading reaches the file when its section
+ *  contains at least one assigned instruction.
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use std::convert::TryFrom;
+ * 
+ *  use eunomia_core::library::{Heading, HeadingLevel, ItemId};
+ * 
+ *  let heading = Heading {
+ *      id: ItemId::new("h1".to_owned()),
+ *      level: HeadingLevel::try_from(2).unwrap(),
+ *      title: "Style".to_owned(),
+ *  };
+ *  assert_eq!(heading.title, "Style");
+ *  assert_eq!(u8::from(heading.level), 2);
+ *  ```
+ */
+export type Heading = {
+	/**  The item's identifier. */
+	id: ItemId,
+	/**  The heading's level, `##`…`######`. */
+	heading_level: HeadingLevel,
+	/**  The heading's title (1–200 characters, one line — §6.9). */
+	title: string,
+};
+
+/**
+ *  A section heading's level, `##` to `######` (spec §2 "Section
+ *  heading").
+ * 
+ *  Levels 2 to 6 are the whole closed set — schema §6.2
+ *  `heading_level BETWEEN 2 AND 6` — so 1 and 7 are unrepresentable
+ *  here and [`TryFrom<u8>`] is the boundary conversion for the store's
+ *  integer column. The serde form is that canonical integer.
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use std::convert::TryFrom;
+ * 
+ *  use eunomia_core::library::HeadingLevel;
+ * 
+ *  assert_eq!(u8::from(HeadingLevel::H2), 2);
+ *  assert_eq!(HeadingLevel::try_from(6), Ok(HeadingLevel::H6));
+ *  assert!(HeadingLevel::try_from(1).is_err());
+ *  assert!(HeadingLevel::try_from(7).is_err());
+ *  ```
+ */
+export type HeadingLevel = number;
+
+/**
  *  One heading row on the wire: the created or updated heading as it
  *  stands after the command's transaction.
  */
@@ -2800,8 +3028,11 @@ export type HeadingRecord = {
 	id: string,
 	/**  The stored, trimmed title (§6.9). */
 	title: string,
-	/**  The heading level, 2–6. */
-	level: number,
+	/**
+	 *  The heading level, 2–6, as core's canonical [`HeadingLevel`]
+	 *  (serialized on the wire as the schema integer).
+	 */
+	level: HeadingLevel,
 	/**  The table-wide dense position (DB-005/DB-011). */
 	position: number,
 	/**  Creation time, DB-002 UTC ISO-8601. */
@@ -2834,6 +3065,55 @@ export type HeadingUpdate =
 { mode: "shift_branch"; value: number };
 
 /**
+ *  An instruction library item (spec §2 "Instruction").
+ * 
+ *  Carries the active variants in the order the store returns them
+ *  (the schema defines no variant order). For an active instruction
+ *  there is at least one active variant (DB-010); the build snapshot
+ *  re-checks that when it assembles.
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::library::{Instruction, InstructionState, ItemId, Variant, VariantId};
+ * 
+ *  let instruction = Instruction {
+ *      id: ItemId::new("i1".to_owned()),
+ *      title: "Be concise".to_owned(),
+ *      state: InstructionState::Active,
+ *      variants: vec![Variant {
+ *          id: VariantId::new("v1".to_owned()),
+ *          name: "Main".to_owned(),
+ *          content: "Be brief.".to_owned(),
+ *      }],
+ *  };
+ *  assert!(instruction.is_active());
+ *  assert_eq!(instruction.variants.len(), 1);
+ *  ```
+ */
+export type Instruction = {
+	/**  The item's identifier. */
+	id: ItemId,
+	/**
+	 *  The instruction's main name (1–200 characters, one line,
+	 *  unique among visible instructions — §6.9). The name never goes
+	 *  into a built file (ALG-022).
+	 */
+	title: string,
+	/**
+	 *  The visibility state; hidden instructions keep their
+	 *  assignments but are excluded from the build (D-11, DB-013).
+	 */
+	state: InstructionState,
+	/**
+	 *  The instruction's active variants, in the order the store
+	 *  returns them (the schema defines no variant order; DB-005
+	 *  orders library items, not variants).
+	 */
+	variants: Variant[],
+};
+
+/**
  *  The `instruction_create` answer: the identities the created pair
  *  carries plus the placement the row took — the ids are what every
  *  later library command (`instruction_update`, `instruction_hide`,
@@ -2858,6 +3138,52 @@ export type InstructionCreated = {
 	 */
 	position: number,
 };
+
+/**
+ *  The visibility state of an instruction (spec §2, D-11).
+ * 
+ *  The serde form is the schema §6.2 `library_items.state` CHECK
+ *  literal (the `hidden` member; headings are always active, so only
+ *  instructions carry a state).
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::library::InstructionState;
+ * 
+ *  assert_eq!(InstructionState::Active.as_str(), "active");
+ *  assert_eq!(serde_json::to_string(&InstructionState::Hidden).unwrap(), "\"hidden\"");
+ *  assert!(serde_json::from_str::<InstructionState>("\"Deleted\"").is_err());
+ *  ```
+ */
+export type InstructionState = 
+/**  Visible and part of the build. */
+"active" | 
+/**
+ *  Hidden: assignments are kept, but the instruction is not
+ *  included in the build (D-11, DB-013).
+ */
+"hidden";
+
+/**
+ *  The identifier of a library item (an instruction or a heading;
+ *  spec DB-002).
+ * 
+ *  An opaque TEXT identifier, like [`super::project::ProjectId`]: the
+ *  UUIDv7 form is generated and owned by the store layer, never
+ *  validated here. Assignments reference instructions by this id
+ *  (headings cannot be assigned).
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::library::ItemId;
+ * 
+ *  let id = ItemId::new("0193f1aa-6d6d-7cce-a3c0-3d1f2a4b5c6e".to_owned());
+ *  assert_eq!(id.as_str(), "0193f1aa-6d6d-7cce-a3c0-3d1f2a4b5c6e");
+ *  ```
+ */
+export type ItemId = string;
 
 /**
  *  The cell mode a label's assignment carries (LIB-001, the read-side
@@ -2948,8 +3274,11 @@ export type LibraryHeadingEntry_Deserialize = {
 	id: string,
 	/**  The heading's title (§6.9, 1–200 after trimming). */
 	title: string,
-	/**  The heading level, 2–6 (`##`…`######`). */
-	level: number,
+	/**
+	 *  The heading level, 2–6 (`##`…`######`), as core's canonical
+	 *  [`HeadingLevel`] (serialized on the wire as the schema integer).
+	 */
+	level: HeadingLevel,
 	/**
 	 *  The LIB-032 skip flag: this heading ARRIVES more than one
 	 *  level deeper than the heading before it (`##` then `####`).
@@ -2965,7 +3294,7 @@ export type LibraryHeadingEntry_Deserialize = {
 	 *  `level_skipped` is true for); `None` for every other heading.
 	 *  One report (`heading_level_gaps`) builds both facts.
 	 */
-	from_level?: number | null,
+	from_level?: HeadingLevel | null,
 };
 
 /**  A heading's tree row (§2 "Section heading", LIB-030). */
@@ -2974,8 +3303,11 @@ export type LibraryHeadingEntry_Serialize = {
 	id: string,
 	/**  The heading's title (§6.9, 1–200 after trimming). */
 	title: string,
-	/**  The heading level, 2–6 (`##`…`######`). */
-	level: number,
+	/**
+	 *  The heading level, 2–6 (`##`…`######`), as core's canonical
+	 *  [`HeadingLevel`] (serialized on the wire as the schema integer).
+	 */
+	level: HeadingLevel,
 	/**
 	 *  The LIB-032 skip flag: this heading ARRIVES more than one
 	 *  level deeper than the heading before it (`##` then `####`).
@@ -2991,7 +3323,7 @@ export type LibraryHeadingEntry_Serialize = {
 	 *  `level_skipped` is true for); `None` for every other heading.
 	 *  One report (`heading_level_gaps`) builds both facts.
 	 */
-	from_level: number | null,
+	from_level: HeadingLevel | null,
 };
 
 /**
@@ -3010,10 +3342,11 @@ export type LibraryInstructionEntry_Deserialize = {
 	/**  The instruction's main name (§6.9, 1–200 after trimming). */
 	title: string,
 	/**
-	 *  `"active"` or `"hidden"` — the §6.4 state the "Show hidden"
-	 *  filter (D-14) and the dashed chip (MAIN-013) read.
+	 *  The §6.4 visibility state (core [`InstructionState`]: `active`
+	 *  or `hidden`) the "Show hidden" filter (D-14) and the dashed
+	 *  chip (MAIN-013) read.
 	 */
-	state: string,
+	state: InstructionState,
 	/**
 	 *  The number of ACTIVE variants (DB-010's own scope; a
 	 *  soft-deleted variant is not counted) — the card's LIB-001
@@ -3060,10 +3393,11 @@ export type LibraryInstructionEntry_Serialize = {
 	/**  The instruction's main name (§6.9, 1–200 after trimming). */
 	title: string,
 	/**
-	 *  `"active"` or `"hidden"` — the §6.4 state the "Show hidden"
-	 *  filter (D-14) and the dashed chip (MAIN-013) read.
+	 *  The §6.4 visibility state (core [`InstructionState`]: `active`
+	 *  or `hidden`) the "Show hidden" filter (D-14) and the dashed
+	 *  chip (MAIN-013) read.
 	 */
-	state: string,
+	state: InstructionState,
 	/**
 	 *  The number of ACTIVE variants (DB-010's own scope; a
 	 *  soft-deleted variant is not counted) — the card's LIB-001
@@ -3099,6 +3433,33 @@ export type LibraryInstructionEntry_Serialize = {
 	 */
 	project_labels: ProjectLabelEntry_Serialize[],
 };
+
+/**
+ *  One entry of the shared ordered library structure (spec §2 "Library
+ *  item"): an instruction or a section heading.
+ * 
+ *  The serde tag is the schema §6.2 `library_items.kind` CHECK literal
+ *  (`"instruction"` / `"heading"`).
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::library::{Heading, HeadingLevel, ItemId, LibraryItem};
+ * 
+ *  let heading = LibraryItem::Heading(Heading {
+ *      id: ItemId::new("h1".to_owned()),
+ *      level: HeadingLevel::H2,
+ *      title: "Style".to_owned(),
+ *  });
+ *  assert!(matches!(heading, LibraryItem::Heading(_)));
+ *  assert_eq!(heading.item_id().as_str(), "h1");
+ *  ```
+ */
+export type LibraryItem = 
+/**  A section heading. */
+({ heading: Heading }) & { instruction?: never } | 
+/**  An instruction with its variants. */
+({ instruction: Instruction }) & { heading?: never };
 
 /**
  *  One row of the `library_get` tree: an instruction or a section
@@ -3716,20 +4077,21 @@ export type ProjectDirtyChange = {
  *  wire fields, spelled exactly once — the identity every later
  *  project command addresses, the §6.9 editable fields, the
  *  read-only `path`/`added_via` facts, the PRJ-012 write
- *  configuration in the nested [`ProjectExtraFile`] shape, and the
- *  row's stamps. Every project read serves this DTO (flattened
- *  where a command adds its own non-row facts — the
- *  `projects_list` verdicts, the add flows'
+ *  configuration as core [`ProjectWriteSettings`] (flattened onto the
+ *  wire, so the four fields stay top-level and the canonical literals
+ *  come from core, T-684/D-655), and the row's stamps. Every project
+ *  read serves this DTO (flattened where a command adds its own
+ *  non-row facts — the `projects_list` verdicts, the add flows'
  *  `write_access_warning`); the DB types never cross the boundary
- *  (the `ActivityEntry` rule): every field is a wire primitive,
- *  with the closed vocabularies in their stored spellings.
- *  `path_key` and `last_synced_hash` stay internal — no DTO ever
- *  carried them. The field set is the union of the four shapes
- *  this DTO replaced (`ProjectColumnEntry`, `ProjectGetResult`,
- *  `AddedProject`, `ExistingProject` — all deleted, D-627
- *  reading A); the write twin's patch vocabulary matches
- *  member-for-member, so the settings modal's prefill feeds its
- *  patch without a conversion.
+ *  (the `ActivityEntry` rule): the closed vocabularies are the core
+ *  types (`Color`, `Scheme`, `BaseName`, `ExtraFile`), with the
+ *  remaining strings in their stored spellings. `path_key` and
+ *  `last_synced_hash` stay internal — no DTO ever carried them. The
+ *  field set is the union of the four shapes this DTO replaced
+ *  (`ProjectColumnEntry`, `ProjectGetResult`, `AddedProject`,
+ *  `ExistingProject` — all deleted, D-627 reading A); the write twin's
+ *  patch vocabulary matches member-for-member, so the settings modal's
+ *  prefill feeds its patch without a conversion.
  */
 export type ProjectDto = ProjectDto_Serialize | ProjectDto_Deserialize;
 
@@ -3738,20 +4100,21 @@ export type ProjectDto = ProjectDto_Serialize | ProjectDto_Deserialize;
  *  wire fields, spelled exactly once — the identity every later
  *  project command addresses, the §6.9 editable fields, the
  *  read-only `path`/`added_via` facts, the PRJ-012 write
- *  configuration in the nested [`ProjectExtraFile`] shape, and the
- *  row's stamps. Every project read serves this DTO (flattened
- *  where a command adds its own non-row facts — the
- *  `projects_list` verdicts, the add flows'
+ *  configuration as core [`ProjectWriteSettings`] (flattened onto the
+ *  wire, so the four fields stay top-level and the canonical literals
+ *  come from core, T-684/D-655), and the row's stamps. Every project
+ *  read serves this DTO (flattened where a command adds its own
+ *  non-row facts — the `projects_list` verdicts, the add flows'
  *  `write_access_warning`); the DB types never cross the boundary
- *  (the `ActivityEntry` rule): every field is a wire primitive,
- *  with the closed vocabularies in their stored spellings.
- *  `path_key` and `last_synced_hash` stay internal — no DTO ever
- *  carried them. The field set is the union of the four shapes
- *  this DTO replaced (`ProjectColumnEntry`, `ProjectGetResult`,
- *  `AddedProject`, `ExistingProject` — all deleted, D-627
- *  reading A); the write twin's patch vocabulary matches
- *  member-for-member, so the settings modal's prefill feeds its
- *  patch without a conversion.
+ *  (the `ActivityEntry` rule): the closed vocabularies are the core
+ *  types (`Color`, `Scheme`, `BaseName`, `ExtraFile`), with the
+ *  remaining strings in their stored spellings. `path_key` and
+ *  `last_synced_hash` stay internal — no DTO ever carried them. The
+ *  field set is the union of the four shapes this DTO replaced
+ *  (`ProjectColumnEntry`, `ProjectGetResult`, `AddedProject`,
+ *  `ExistingProject` — all deleted, D-627 reading A); the write twin's
+ *  patch vocabulary matches member-for-member, so the settings modal's
+ *  prefill feeds its patch without a conversion.
  */
 export type ProjectDto_Deserialize = {
 	/**
@@ -3769,7 +4132,7 @@ export type ProjectDto_Deserialize = {
 	/**  The color-badge label, 1–6 visible characters (DB-042). */
 	label: string,
 	/**  The palette color (DB-040) as its stored member string. */
-	color: string,
+	color: Color,
 	/**
 	 *  The free-text description (§6.9, ≤1000 characters) — the
 	 *  modal's textarea prefill (`project_get`); created rows carry
@@ -3787,23 +4150,6 @@ export type ProjectDto_Deserialize = {
 	 *  — PRJ-008's other read-only fact, in its stored spelling.
 	 */
 	added_via: string,
-	/**  The project's own scheme (PRJ-012) — `"A"`, `"B"` or `"C"`. */
-	scheme: string,
-	/**
-	 *  The project's own target file (PRJ-012) — `"AGENTS.md"` or
-	 *  `"CLAUDE.md"`.
-	 */
-	base_name: string,
-	/**
-	 *  The `AGENTS.local.md` hint option (PRJ-012), the write side's
-	 *  object shape.
-	 */
-	extra_local: ProjectExtraFile,
-	/**
-	 *  The `AGENTS.project.md` hint option (PRJ-012), the write
-	 *  side's object shape.
-	 */
-	extra_project: ProjectExtraFile,
 	/**
 	 *  `active` or `archived` (§6.2 CHECK vocabulary) — answered AS
 	 *  STORED (D-293 reading 1, the D-198 analogy): an archived row
@@ -3832,27 +4178,28 @@ export type ProjectDto_Deserialize = {
 	 *  (the `ActivityEntry.id` decision, D-049).
 	 */
 	sort_order: number,
-};
+} & ProjectWriteSettings;
 
 /**
  *  The one project DTO (T-632, D-627): a stored `projects` row's
  *  wire fields, spelled exactly once — the identity every later
  *  project command addresses, the §6.9 editable fields, the
  *  read-only `path`/`added_via` facts, the PRJ-012 write
- *  configuration in the nested [`ProjectExtraFile`] shape, and the
- *  row's stamps. Every project read serves this DTO (flattened
- *  where a command adds its own non-row facts — the
- *  `projects_list` verdicts, the add flows'
+ *  configuration as core [`ProjectWriteSettings`] (flattened onto the
+ *  wire, so the four fields stay top-level and the canonical literals
+ *  come from core, T-684/D-655), and the row's stamps. Every project
+ *  read serves this DTO (flattened where a command adds its own
+ *  non-row facts — the `projects_list` verdicts, the add flows'
  *  `write_access_warning`); the DB types never cross the boundary
- *  (the `ActivityEntry` rule): every field is a wire primitive,
- *  with the closed vocabularies in their stored spellings.
- *  `path_key` and `last_synced_hash` stay internal — no DTO ever
- *  carried them. The field set is the union of the four shapes
- *  this DTO replaced (`ProjectColumnEntry`, `ProjectGetResult`,
- *  `AddedProject`, `ExistingProject` — all deleted, D-627
- *  reading A); the write twin's patch vocabulary matches
- *  member-for-member, so the settings modal's prefill feeds its
- *  patch without a conversion.
+ *  (the `ActivityEntry` rule): the closed vocabularies are the core
+ *  types (`Color`, `Scheme`, `BaseName`, `ExtraFile`), with the
+ *  remaining strings in their stored spellings. `path_key` and
+ *  `last_synced_hash` stay internal — no DTO ever carried them. The
+ *  field set is the union of the four shapes this DTO replaced
+ *  (`ProjectColumnEntry`, `ProjectGetResult`, `AddedProject`,
+ *  `ExistingProject` — all deleted, D-627 reading A); the write twin's
+ *  patch vocabulary matches member-for-member, so the settings modal's
+ *  prefill feeds its patch without a conversion.
  */
 export type ProjectDto_Serialize = {
 	/**
@@ -3870,7 +4217,7 @@ export type ProjectDto_Serialize = {
 	/**  The color-badge label, 1–6 visible characters (DB-042). */
 	label: string,
 	/**  The palette color (DB-040) as its stored member string. */
-	color: string,
+	color: Color,
 	/**
 	 *  The free-text description (§6.9, ≤1000 characters) — the
 	 *  modal's textarea prefill (`project_get`); created rows carry
@@ -3888,23 +4235,6 @@ export type ProjectDto_Serialize = {
 	 *  — PRJ-008's other read-only fact, in its stored spelling.
 	 */
 	added_via: string,
-	/**  The project's own scheme (PRJ-012) — `"A"`, `"B"` or `"C"`. */
-	scheme: string,
-	/**
-	 *  The project's own target file (PRJ-012) — `"AGENTS.md"` or
-	 *  `"CLAUDE.md"`.
-	 */
-	base_name: string,
-	/**
-	 *  The `AGENTS.local.md` hint option (PRJ-012), the write side's
-	 *  object shape.
-	 */
-	extra_local: ProjectExtraFile,
-	/**
-	 *  The `AGENTS.project.md` hint option (PRJ-012), the write
-	 *  side's object shape.
-	 */
-	extra_project: ProjectExtraFile,
 	/**
 	 *  `active` or `archived` (§6.2 CHECK vocabulary) — answered AS
 	 *  STORED (D-293 reading 1, the D-198 analogy): an archived row
@@ -3933,24 +4263,7 @@ export type ProjectDto_Serialize = {
 	 *  (the `ActivityEntry.id` decision, D-049).
 	 */
 	sort_order: number,
-};
-
-/**
- *  One extra-file option on the `project_get` wire (§7.5 scheme A,
- *  §6.5): the include flag and where the "read this file" line goes —
- *  the WRITE side's [`crate::project_update::ExtraFilePatch`] shape
- *  mirrored serializable, so the modal's prefill feeds its patch
- *  member-for-member without a conversion (D-293 reading 3). The
- *  `position` travels in its stored spelling (`"start"`/`"end"`), the
- *  way every closed vocabulary crosses this boundary
- *  ([`ProjectColumnEntry`] rule).
- */
-export type ProjectExtraFile = {
-	/**  Whether the line is added at all. */
-	enabled: boolean,
-	/**  Where the line is added — the stored `"start"` or `"end"`. */
-	position: string,
-};
+} & ProjectWriteSettings;
 
 /**
  *  One entry of the `state://file-changed` diff (§7.10): the project
@@ -3972,6 +4285,28 @@ export type ProjectFileChange = {
 	/**  SYS-009: the target file is gone after a recorded sync. */
 	file_deleted: boolean,
 };
+
+/**
+ *  The identifier of a project (spec DB-002).
+ * 
+ *  An opaque TEXT identifier. This crate never validates the UUIDv7
+ *  form: generating identifiers is the store layer's job
+ *  (`eunomia_store::values::new_id`), and the `uuid` crate is outside
+ *  this crate's dependency allow-list (DECISIONS.md D-017). The newtype
+ *  still keeps project, item and variant identifiers from being mixed
+ *  up at call sites.
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::project::ProjectId;
+ * 
+ *  let id = ProjectId::new("0193f1a0-6d6d-7cce-a3c0-3d1f2a4b5c6d".to_owned());
+ *  assert_eq!(id.as_str(), "0193f1a0-6d6d-7cce-a3c0-3d1f2a4b5c6d");
+ *  assert_eq!(id.to_string(), "0193f1a0-6d6d-7cce-a3c0-3d1f2a4b5c6d");
+ *  ```
+ */
+export type ProjectId = string;
 
 /**
  *  One project label of an instruction row (LIB-001): the chip's own
@@ -4009,7 +4344,7 @@ export type ProjectLabelEntry_Deserialize = {
 	/**  The color-badge label, 1–6 characters (DB-042). */
 	label: string,
 	/**  The palette member (DB-040) the chip renders. */
-	color: string,
+	color: Color,
 	/**
 	 *  The variant the assignment names — a variant target's variant
 	 *  (MAIN-001) or an extend cell's base (MAIN-034) — or `None` when
@@ -4052,7 +4387,7 @@ export type ProjectLabelEntry_Serialize = {
 	/**  The color-badge label, 1–6 characters (DB-042). */
 	label: string,
 	/**  The palette member (DB-040) the chip renders. */
-	color: string,
+	color: Color,
 	/**
 	 *  The variant the assignment names — a variant target's variant
 	 *  (MAIN-001) or an extend cell's base (MAIN-034) — or `None` when
@@ -4180,6 +4515,43 @@ export type ProjectUpdatePatch_Serialize = {
 	 *  it.
 	 */
 	extra_project: ExtraFilePatch | null,
+};
+
+/**
+ *  How a project's target file is written (spec §7.5, PRJ-012).
+ * 
+ *  Every project carries its own copy of these choices (spec PRJ-012);
+ *  new projects are seeded from the §6.5 `default.*` settings by the
+ *  project-creation task — deliberately no `Default` impl lives here,
+ *  because the §6.5 default values have one owner: the settings
+ *  repository (DECISIONS.md D-039).
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::project::{
+ *      BaseName, ExtraFile, ExtraFilePosition, ProjectWriteSettings, Scheme,
+ *  };
+ * 
+ *  let settings = ProjectWriteSettings {
+ *      scheme: Scheme::A,
+ *      base_name: BaseName::AgentsMd,
+ *      extra_local: ExtraFile { enabled: false, position: ExtraFilePosition::End },
+ *      extra_project: ExtraFile { enabled: false, position: ExtraFilePosition::End },
+ *  };
+ *  assert_eq!(settings.scheme.as_str(), "A");
+ *  assert_eq!(settings.base_name.stem(), "AGENTS");
+ *  ```
+ */
+export type ProjectWriteSettings = {
+	/**  The write scheme (§2 "Write scheme"). */
+	scheme: Scheme,
+	/**  The target file base name (§2 "File name (base name)"). */
+	base_name: BaseName,
+	/**  The `<STEM>.local.md` option (§7.5 Scheme A). */
+	extra_local: ExtraFile,
+	/**  The `<STEM>.project.md` option (§7.5 Scheme A). */
+	extra_project: ExtraFile,
 };
 
 /**
@@ -4692,6 +5064,38 @@ export type ScannedRepository = {
 	 */
 	class: ScanClassWire,
 };
+
+/**
+ *  The write scheme of a project (spec §2 "Write scheme", §7.5).
+ * 
+ *  The serde form is the schema §6.2 `projects.scheme` CHECK literal,
+ *  and it is case-sensitive in both directions.
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::project::Scheme;
+ * 
+ *  assert_eq!(Scheme::A.as_str(), "A");
+ *  assert_eq!(serde_json::to_string(&Scheme::C).unwrap(), "\"C\"");
+ *  // Case-sensitive, like the schema CHECK:
+ *  assert!(serde_json::from_str::<Scheme>("\"a\"").is_err());
+ *  ```
+ */
+export type Scheme = 
+/**  Full overwrite of the main file (`AGENTS.md` / `CLAUDE.md`). */
+"A" | 
+/**
+ *  Managed block between the `EUNOMIASYNC` HTML comment markers
+ *  (spec D-19); the file must already contain exactly one marker
+ *  pair.
+ */
+"B" | 
+/**
+ *  Write to a separate `<STEM>.project.md` file; the main file is
+ *  not edited (spec D-20).
+ */
+"C";
 
 /**
  *  One entry of the `settings_set` changes list. `deny_unknown_fields`
@@ -5609,6 +6013,49 @@ export type UpdateStartupStatus_Serialize =
 { status: "failed"; error: AppError_Serialize };
 
 /**
+ *  One variant of an instruction: its own name and text (spec §2
+ *  "Variant").
+ * 
+ *  `content` is the text as stored — the build pipeline normalizes it
+ *  per ALG-002 (CRLF/CR to LF, BOM and edge whitespace dropped) before
+ *  it reaches a file; the snapshot deliberately carries the raw stored
+ *  form. An empty content is valid: an empty variant produces no block
+ *  but still counts as assigned and keeps its heading in the file
+ *  (D-13). The save-time limits (NUL, reserved marker lines, 262,144
+ *  characters — §6.9, DB-006, DB-016) are enforced by the store and
+ *  IPC layers, not here.
+ * 
+ *  The main-variant flag is deliberately absent: nothing in the build
+ *  reads it, and the "exactly one active main variant" invariant
+ *  (DB-010) is checked by the store.
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::library::{Variant, VariantId};
+ * 
+ *  let variant = Variant {
+ *      id: VariantId::new("v1".to_owned()),
+ *      name: "Main".to_owned(),
+ *      content: "Be brief.".to_owned(),
+ *  };
+ *  assert_eq!(variant.name, "Main");
+ *  assert_eq!(variant.content, "Be brief.");
+ *  ```
+ */
+export type Variant = {
+	/**  The variant's identifier. */
+	id: VariantId,
+	/**
+	 *  The variant's name (unique within the instruction,
+	 *  case-insensitive — §6.9).
+	 */
+	name: string,
+	/**  The variant's text, as stored. */
+	content: string,
+};
+
+/**
  *  The `variant_get` answer (§7.10, D-198): the stored row — the
  *  same nine fields every variant command's [`VariantRecord`]
  *  carries, mapped by the same one constructor — plus the derived
@@ -5730,6 +6177,22 @@ export type VariantGetResult_Serialize = {
 	 */
 	is_empty: boolean,
 };
+
+/**
+ *  The identifier of a variant (spec DB-002).
+ * 
+ *  An opaque TEXT identifier; see [`ItemId`] for the boundary policy.
+ * 
+ *  # Examples
+ * 
+ *  ```
+ *  use eunomia_core::library::VariantId;
+ * 
+ *  let id = VariantId::new("0193f1ab-6d6d-7cce-a3c0-3d1f2a4b5c6f".to_owned());
+ *  assert_eq!(id.as_str(), "0193f1ab-6d6d-7cce-a3c0-3d1f2a4b5c6f");
+ *  ```
+ */
+export type VariantId = string;
 
 /**
  *  One `instruction_variants` row on the wire (§6.2 columns the UI

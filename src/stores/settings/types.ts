@@ -29,10 +29,10 @@ import type { ExtraFilePosition, ProjectScheme } from '../projects/types'
 
 /**
  * The §6.5 `default.base_name` closed list (the wire docs: "type list,
- * `AGENTS.md`, `CLAUDE.md`"). The seed carried `string`; the boundary
- * narrows it to what the backend's validator admits.
+ * `AGENTS.md`, `CLAUDE.md`"), derived from the core wire type
+ * (`BaseName`) through the IPC contract.
  */
-export type BaseFileName = 'AGENTS.md' | 'CLAUDE.md'
+export type BaseFileName = import('../../ipc/contract').BaseName
 
 /**
  * The §6.5 settings, as the store serves them (demo SETTINGS' shape:

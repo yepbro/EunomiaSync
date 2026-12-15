@@ -19,7 +19,7 @@
 //   unique. Violations throw at generation time — a broken fixture must
 //   never reach a test as a silent wrong fact.
 
-import type { ActivityEntryWire, DbBackupInfo } from '../contract'
+import type { ActivityEntryWire, Color, DbBackupInfo } from '../contract'
 import { createRng, isoUtc, uuidv7From, type Rng } from './rng'
 import { SETTING_KEYS } from './settings'
 import { defaultLabel, pathKeyOf, type ExclusionFixture } from './domain'
@@ -126,7 +126,7 @@ export function parseFixtureProfile(raw: string | undefined): FixtureProfile {
 }
 
 /** The DB-040 fixed palette, in spec order. */
-export const PALETTE: readonly string[] = [
+export const PALETTE: readonly Color[] = [
   'red',
   'orange',
   'amber',

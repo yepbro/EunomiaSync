@@ -16,6 +16,7 @@
 //! - T-095: one transaction with renumbering, restart persistence, and
 //!   rejection of a branch moved inside itself.
 
+use eunomia_core::library::HeadingLevel;
 use eunomia_store::action_log::{Action, LogRecord};
 use eunomia_store::library::{
     ItemScope, LibraryItem, NewLibraryItem, NewVariant, create_item, create_variant, get_item,
@@ -368,7 +369,7 @@ fn heading_create_places_root_and_child_rows_and_journals_without_versions() {
     let child = invoke_heading_create(&webview, "  Child  ", 3, Some(&alpha.id))
         .expect("a child heading must be created");
     assert_eq!(child.title, "Child");
-    assert_eq!(child.level, 3);
+    assert_eq!(child.level, HeadingLevel::H3);
     assert_eq!(
         child.position, 3,
         "the child lands at its parent's section end"
@@ -411,7 +412,7 @@ fn heading_create_accepts_the_200_character_boundary() {
     let created = invoke_heading_create(&webview, &name, 6, None)
         .expect("200 Unicode scalar values are a legal heading name");
     assert_eq!(created.title, name);
-    assert_eq!(created.level, 6);
+    assert_eq!(created.level, HeadingLevel::H6);
 }
 
 #[test]
@@ -496,7 +497,7 @@ fn heading_update_changes_one_level_or_shifts_the_whole_branch() {
         serde_json::json!({ "mode": "change_level", "value": 4 }),
     )
     .expect("a point-wise level change must succeed");
-    assert_eq!(changed.level, 4);
+    assert_eq!(changed.level, HeadingLevel::H4);
     assert_eq!(
         levels_of(&rows_of(&database)),
         vec![Some(4), None, Some(3), Some(2)],
@@ -509,7 +510,7 @@ fn heading_update_changes_one_level_or_shifts_the_whole_branch() {
         serde_json::json!({ "mode": "shift_branch", "value": 1 }),
     )
     .expect("a branch that fits must shift");
-    assert_eq!(shifted.level, 4);
+    assert_eq!(shifted.level, HeadingLevel::H4);
     assert_eq!(
         ids_of(&rows_of(&database)),
         vec![

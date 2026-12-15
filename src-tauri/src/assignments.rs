@@ -22,6 +22,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use eunomia_core::assignment::{
+    Assignment as CoreAssignment, AssignmentTarget as CoreAssignmentTarget,
+};
+use eunomia_core::library::VariantId;
 use eunomia_core::library_validators::{LibraryFieldError, validate_variant_text};
 use eunomia_store::action_log::{Action, Details, Entity, EntityType};
 use eunomia_store::library::{
@@ -37,27 +41,6 @@ use crate::app_support::{managed_db, projects_store_to_app_error};
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging;
 use crate::store_errors::{LibraryFamily, field_refusal, library_to_app_error};
-
-/// The assignment's one content target on the wire. The tagged enum keeps
-/// "neither" unrepresentable (DB-012): a variant, replace-mode text, or
-/// MAIN-034's extend pair (a base variant beside the supplement).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-pub(crate) enum AssignmentTargetRecord {
-    /// An active variant of the assignment's instruction.
-    Variant(String),
-    /// Per-project custom text stored on the assignment itself (replace
-    /// mode, MAIN-007).
-    Custom(String),
-    /// MAIN-034's extend cell: the base variant the cell keeps beside the
-    /// supplement text; ALG-023 composes the two at build time.
-    Extend {
-        /// The base variant's id.
-        base: String,
-        /// The per-project supplement text.
-        supplement: String,
-    },
-}
 
 /// The cell's mode on the `assignment_set_custom` wire (§7.10, D-203
 /// reading 4d): `replace` (the default — the text is the whole cell
@@ -83,15 +66,15 @@ impl CustomTextMode {
     }
 }
 
-/// One assignment row as it stands after the command.
+/// One assignment row as it stands after the command. The row's
+/// identity and content target are the canonical core [`CoreAssignment`]
+/// (flattened onto the wire — the generated TS fields and JSON keys are
+/// unchanged, T-684/D-655); the two DB-002 stamps ride beside it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub(crate) struct AssignmentRecord {
-    /// The assigned project.
-    pub(crate) project_id: String,
-    /// The assigned instruction.
-    pub(crate) instruction_id: String,
-    /// The single content target (DB-012).
-    pub(crate) target: AssignmentTargetRecord,
+    /// The assigned project, instruction and content target.
+    #[serde(flatten)]
+    pub(crate) assignment: CoreAssignment,
     /// Creation time, DB-002 UTC.
     pub(crate) created_at: String,
     /// Last real write of this row, DB-002 UTC.
@@ -101,16 +84,21 @@ pub(crate) struct AssignmentRecord {
 impl AssignmentRecord {
     fn from_store(assignment: Assignment) -> Self {
         let target = match assignment.target {
-            AssignmentTarget::Variant(variant_id) => AssignmentTargetRecord::Variant(variant_id),
-            AssignmentTarget::Custom(custom_text) => AssignmentTargetRecord::Custom(custom_text),
-            AssignmentTarget::Extend { base, supplement } => {
-                AssignmentTargetRecord::Extend { base, supplement }
+            AssignmentTarget::Variant(variant_id) => {
+                CoreAssignmentTarget::Variant(VariantId::new(variant_id))
             }
+            AssignmentTarget::Custom(custom_text) => CoreAssignmentTarget::Custom(custom_text),
+            AssignmentTarget::Extend { base, supplement } => CoreAssignmentTarget::Extend {
+                base: VariantId::new(base),
+                supplement,
+            },
         };
         Self {
-            project_id: assignment.project_id,
-            instruction_id: assignment.instruction_id,
-            target,
+            assignment: CoreAssignment {
+                project_id: eunomia_core::project::ProjectId::new(assignment.project_id),
+                instruction_id: eunomia_core::library::ItemId::new(assignment.instruction_id),
+                target,
+            },
             created_at: assignment.created_at,
             updated_at: assignment.updated_at,
         }
@@ -625,6 +613,47 @@ mod tests {
     //! pin for the library family lives in `library_tests.rs`.
 
     use super::*;
+
+    #[test]
+    fn assignment_record_flattens_the_core_assignment_onto_the_wire() {
+        // The wire shape of the flattened core `Assignment` (T-684,
+        // D-655): its three canonical fields stay top-level beside the
+        // two DB-002 stamps, and the tagged target keeps the core
+        // `AssignmentTarget` serde form (`kind`/`value`, the extend
+        // pair in `value`). The literal JSON is the oracle; dropping
+        // the flatten nests the fields under `assignment` and reddens
+        // this test.
+        let record = AssignmentRecord {
+            assignment: CoreAssignment {
+                project_id: eunomia_core::project::ProjectId::new("p1".to_owned()),
+                instruction_id: eunomia_core::library::ItemId::new("i1".to_owned()),
+                target: CoreAssignmentTarget::Extend {
+                    base: VariantId::new("v1".to_owned()),
+                    supplement: "appended".to_owned(),
+                },
+            },
+            created_at: "2026-11-20T00:00:00.000Z".to_owned(),
+            updated_at: "2026-11-21T00:00:00.000Z".to_owned(),
+        };
+
+        let json = serde_json::to_value(&record).expect("the record serializes");
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "project_id": "p1",
+                "instruction_id": "i1",
+                "target": {
+                    "kind": "extend",
+                    "value": { "base": "v1", "supplement": "appended" }
+                },
+                "created_at": "2026-11-20T00:00:00.000Z",
+                "updated_at": "2026-11-21T00:00:00.000Z",
+            })
+        );
+        let round_trip: AssignmentRecord =
+            serde_json::from_value(json).expect("the record deserializes from its wire shape");
+        assert_eq!(round_trip, record);
+    }
 
     #[test]
     fn an_unmapped_field_validator_outcome_maps_to_the_field_family_fallback() {

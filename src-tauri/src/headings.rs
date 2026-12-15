@@ -60,8 +60,9 @@ pub(crate) struct HeadingRecord {
     pub(crate) id: String,
     /// The stored, trimmed title (§6.9).
     pub(crate) title: String,
-    /// The heading level, 2–6.
-    pub(crate) level: u8,
+    /// The heading level, 2–6, as core's canonical [`HeadingLevel`]
+    /// (serialized on the wire as the schema integer).
+    pub(crate) level: HeadingLevel,
     /// The table-wide dense position (DB-005/DB-011).
     pub(crate) position: i32,
     /// Creation time, DB-002 UTC ISO-8601.
@@ -391,10 +392,9 @@ fn missing_heading_level() -> AppError {
 /// `2..=6` the range refusal — never a fabricated level, never an
 /// aborting expect (D-569 reading 2). The caller has already
 /// established the row is a heading. Linear, one copy.
-fn stored_heading_level(row: &LibraryItem) -> Result<u8, AppError> {
+fn stored_heading_level(row: &LibraryItem) -> Result<HeadingLevel, AppError> {
     let level = row.heading_level.ok_or_else(missing_heading_level)?;
     HeadingLevel::try_from(level)
-        .map(HeadingLevel::as_u8)
         .map_err(|source| core_items_to_app_error(CoreItemsError::Level(source)))
 }
 
@@ -430,9 +430,8 @@ fn level_updates_from_ops<'a>(
             ));
         }
         let old = stored_heading_level(row)?;
-        let new = level.as_u8();
-        if new != old {
-            updates.push((row.id.as_str(), new));
+        if level != old {
+            updates.push((row.id.as_str(), level.as_u8()));
         }
     }
     Ok(updates)
@@ -937,7 +936,7 @@ fn resolve_move_target(
             let level = stored_heading_level(&rows[index])?;
             Ok((
                 target_branch.range.end,
-                source_is_heading.then_some(level + 1),
+                source_is_heading.then_some(level.as_u8() + 1),
             ))
         }
         MoveTarget::Root => Ok((0, source_is_heading.then_some(2))),
@@ -1214,7 +1213,7 @@ mod tests {
         }
         assert_eq!(
             stored_heading_level(&heading_row("h", Some(5))).expect("a valid level decodes"),
-            5
+            HeadingLevel::H5
         );
     }
 
@@ -1226,7 +1225,7 @@ mod tests {
         let record = HeadingRecord::from_store(heading_row("h", Some(4)))
             .expect("a valid heading row shapes into its record");
         assert_eq!(record.id, "h");
-        assert_eq!(record.level, 4);
+        assert_eq!(record.level, HeadingLevel::H4);
     }
 
     #[test]

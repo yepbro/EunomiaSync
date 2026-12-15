@@ -102,9 +102,9 @@ export type AssignmentMatrix = Readonly<Record<string, Readonly<Record<string, A
  * only raw shapes; nothing raw crosses out of the store).
  */
 
-/** The §6.4 state a library row serves (the wire's `state` string,
- * narrowed by the mapper — an unexpected literal is a contract bug). */
-export type InstructionState = 'active' | 'hidden'
+/** The §6.4 state a library row serves, derived from the core
+ * `InstructionState` wire type (T-684/D-655). */
+export type InstructionState = import('../../ipc/contract').InstructionState
 
 /**
  * One variant of a served instruction row — the tree's own view, not

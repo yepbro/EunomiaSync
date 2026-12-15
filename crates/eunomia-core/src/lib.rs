@@ -34,7 +34,13 @@
 //! vocabulary), `thiserror` (domain error types) and `sha2` (the
 //! build hash, D-064, and the color tie-break, D-077). `jiff` joined
 //! for the creation-marker clock (ALG-032's once-per-run capture,
-//! D-104). Nothing else joins without a DECISIONS.md entry.
+//! D-104). The optional, non-default `specta` feature (T-684, D-655)
+//! adds `specta::Type` derives beside the serde derives on those
+//! canonical forms, so the shell's wire DTOs consume the core
+//! vocabulary as the source of the generated TypeScript types; with
+//! the feature off (a standalone core build, store, fs, bench) the
+//! dependency and its impls are absent. Nothing else joins without a
+//! DECISIONS.md entry.
 //!
 //! ## Modules
 //!

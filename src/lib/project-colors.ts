@@ -1,10 +1,11 @@
 /*
  * The project color palette's name vocabulary (T-146, DB-040/DB-041).
  * A project's stored `color` is one of these member strings — the wire
- * type is a plain `string` (src/bindings.ts), so this module is the
- * typed twin of the Rust side's Color enum
- * (crates/eunomia-core/src/project.rs: the `Color::ALL` order is the
- * DB-040 order pinned below) and of the IPC fixtures' PALETTE.
+ * type is the core `Color` enum exported through src/bindings.ts
+ * (T-684/D-655), so this module derives its `ProjectColor` alias from
+ * that single definition (crates/eunomia-core/src/project.rs: the
+ * `Color::ALL` order is the DB-040 order pinned below) and carries the
+ * same order for the runtime palette of the IPC fixtures.
  *
  * The palette's hex values do NOT live here: they are theme-aware CSS
  * custom properties in src/styles/project-palette.css, mapped to
@@ -16,6 +17,7 @@
  * `text-proj-${name}` would ship no CSS at all. The two ends are pinned
  * together by src/styles/project-palette.spec.ts.
  */
+import type { Color } from '../ipc/contract'
 
 /** DB-040's twelve palette members, in the spec's order (the Rust
  * `Color::ALL` order). The stored `color` is one of these strings. */
@@ -32,10 +34,10 @@ export const PROJECT_COLORS = [
   'violet',
   'pink',
   'slate',
-] as const
+] as const satisfies readonly Color[]
 
 /** A stored project color: one of DB-040's twelve members. */
-export type ProjectColor = (typeof PROJECT_COLORS)[number]
+export type ProjectColor = Color
 
 /**
  * The text-utility class per member (the palette color AS the label's

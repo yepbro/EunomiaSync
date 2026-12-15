@@ -43,7 +43,12 @@ eunomia-fs = { path = "../crates/eunomia-fs" }
 # the crate itself untouched. Not a new crate in the graph:
 # eunomia-core is a workspace member already built through eunomia-fs
 # — this adds an edge, not a version (the D-096 eunomia-fs precedent).
-eunomia-core = { path = "../crates/eunomia-core" }
+# The `specta` feature (T-684, D-655) is the core canonical forms'
+# non-default bridge: the shell's wire DTOs consume core types as the
+# source of the generated TypeScript types. Additive, dev/prod
+# harmless, no new crate in the graph (specta is already this
+# package's exact-pinned dependency).
+eunomia-core = { path = "../crates/eunomia-core", features = ["specta"] }
 # The DB executor (db.rs, D-037) owns rusqlite types directly — the
 # connection behind the mutex and the transaction it hands to
 # operations. Not a new crate in the graph: rusqlite 0.41 is already

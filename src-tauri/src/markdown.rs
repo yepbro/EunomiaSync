@@ -73,12 +73,14 @@
 //! # Placement: src-tauri, not eunomia-core
 //!
 //! The spec pins eunomia-core to a closed dependency allow-list —
-//! §5.2: "only `serde`, `sha2`, `thiserror`" (DECISIONS.md D-017). §5.3
+//! §5.2: `serde`, `sha2`, `thiserror`, `jiff`, plus the optional
+//! non-default `specta` feature (DECISIONS.md D-017, D-655). §5.3
 //! names `pulldown-cmark` (and SEC-005 names `ammonia`) for the app
 //! without assigning either to a crate; they are outside core's list,
 //! so the renderer lives in the app crate, beside the command — the
-//! same reading that keeps `rusqlite`/`tracing`/`specta` out of the
-//! library crates.
+//! same reading that keeps `rusqlite`/`tracing` out of the library
+//! crates (and `specta` out of core unless its bridge feature is
+//! explicitly enabled).
 //!
 //! # The build path never calls this
 //!

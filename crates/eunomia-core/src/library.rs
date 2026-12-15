@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 /// assert_eq!(id.as_str(), "0193f1aa-6d6d-7cce-a3c0-3d1f2a4b5c6e");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ItemId(String);
 
 impl ItemId {
@@ -81,6 +82,7 @@ impl From<String> for ItemId {
 /// assert_eq!(id.as_str(), "0193f1ab-6d6d-7cce-a3c0-3d1f2a4b5c6f");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct VariantId(String);
 
 impl VariantId {
@@ -148,6 +150,7 @@ pub struct InvalidHeadingLevel {
 /// assert!(HeadingLevel::try_from(7).is_err());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(into = "u8", try_from = "u8")]
 pub enum HeadingLevel {
     /// `##`
@@ -213,6 +216,7 @@ impl TryFrom<u8> for HeadingLevel {
 /// assert!(serde_json::from_str::<InstructionState>("\"Deleted\"").is_err());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum InstructionState {
     /// Visible and part of the build.
     #[serde(rename = "active")]
@@ -264,6 +268,7 @@ impl InstructionState {
 /// assert_eq!(variant.content, "Be brief.");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Variant {
     /// The variant's identifier.
     pub id: VariantId,
@@ -296,6 +301,7 @@ pub struct Variant {
 /// assert_eq!(u8::from(heading.level), 2);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Heading {
     /// The item's identifier.
     pub id: ItemId,
@@ -332,6 +338,7 @@ pub struct Heading {
 /// assert_eq!(instruction.variants.len(), 1);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Instruction {
     /// The item's identifier.
     pub id: ItemId,
@@ -376,6 +383,7 @@ impl Instruction {
 /// assert_eq!(heading.item_id().as_str(), "h1");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum LibraryItem {
     /// A section heading.
     #[serde(rename = "heading")]

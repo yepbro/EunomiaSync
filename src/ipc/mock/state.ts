@@ -14,6 +14,10 @@ import type {
   AssignmentRecordWire,
   AssignmentTargetWire,
   BackupCopyRecordWire,
+  BaseName,
+  Color,
+  ExtraFilePosition,
+  Scheme,
   DbBackupInfo,
   DbVerifyViolationWire,
   DirtyEventWire,
@@ -44,11 +48,11 @@ import { DEFAULT_SETTINGS } from '../fixtures/settings'
 import { mockEventBus } from './events'
 import { version as appVersion } from '../../../package.json'
 
-/** The §6.2 CHECK vocabularies, as literal unions for the mock rows. */
+/** The §6.2 CHECK vocabularies for the mock rows. */
 export type MockProjectState = 'active' | 'archived'
-export type MockProjectScheme = 'A' | 'B' | 'C'
-export type MockProjectBaseName = 'AGENTS.md' | 'CLAUDE.md'
-export type MockHintPosition = 'start' | 'end'
+export type MockProjectScheme = Scheme
+export type MockProjectBaseName = BaseName
+export type MockHintPosition = ExtraFilePosition
 
 /** One `projects` row in the mock store (§6.2 columns the UI can reach). */
 export type MockProjectRow = {
@@ -56,7 +60,7 @@ export type MockProjectRow = {
   path: string
   name: string
   label: string
-  color: string
+  color: Color
   /**
    * §6.2's `description` column (PRJ-008's editable field, T-106):
    * fixture rows seed the column default `''`; `projectUpdate` writes

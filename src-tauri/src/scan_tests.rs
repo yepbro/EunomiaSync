@@ -1401,7 +1401,7 @@ fn the_commit_registers_each_repository_with_the_manual_add_rules() {
         assert!(
             palette.contains(&project.color.as_str()),
             "{}",
-            project.color
+            project.color.as_str()
         );
         assert_eq!(
             project.added_via, "scan",
@@ -1412,12 +1412,12 @@ fn the_commit_registers_each_repository_with_the_manual_add_rules() {
             index as u32 + 2,
             "appended after the existing row"
         );
-        assert_eq!(project.scheme, "B");
-        assert_eq!(project.base_name, "CLAUDE.md");
-        assert!(project.extra_local.enabled);
-        assert_eq!(project.extra_local.position, "start");
-        assert!(project.extra_project.enabled);
-        assert_eq!(project.extra_project.position, "end");
+        assert_eq!(project.write_settings.scheme, Scheme::B);
+        assert_eq!(project.write_settings.base_name, BaseName::ClaudeMd);
+        assert!(project.write_settings.extra_local.enabled);
+        assert_eq!(project.write_settings.extra_local.position, Position::Start);
+        assert!(project.write_settings.extra_project.enabled);
+        assert_eq!(project.write_settings.extra_project.position, Position::End);
         assert_eq!(
             added.write_access_warning, None,
             "a writable fixture carries no warning"
