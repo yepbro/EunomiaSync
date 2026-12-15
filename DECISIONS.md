@@ -104823,3 +104823,65 @@ fixed comment's claim was mutation-proven (rule 4): appending a fourth
 leg (`configcheck`) to `package.json`'s `typecheck` script reddened the
 length oracle (`observed 4` vs 3), then `package.json` was restored
 byte-identically (sha256-checked). Amended into the single task commit.
+
+### D-647 — T-714: tsconfig pins close the strict umbrella (6→9 siblings) and pin the app linting block — the readings taken before the code — 2026-12-14
+
+Scope (T-702's two accepted follow-ups folded into one flash task):
+`src/tsconfig.spec.ts` and `src/tsconfig-e2e.spec.ts` extend the
+strict-family absence oracle from six keys to nine — adding
+`strictNullChecks`, `strictBuiltinIteratorReturn` and `alwaysStrict` —
+and `src/tsconfig.spec.ts` gains the literal linting-block pin
+(`noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`:
+exactly `true`), on the T-676/D-585 five-literal pattern. On the
+installed TypeScript 6.0.3 the first eight keys are the compiler's
+strict-implied flag set; `alwaysStrict` is no longer strict-implied
+(see the review round-1 P1 below) and is absent-pinned with the other
+eight on the card's 6→9 directive as a superset guard. No reading
+choice beyond the card's directives: the oracle style stays absence
+for the siblings and literal for the linting block, and the shipped
+tsconfig files are not modified (the pins protect them as shipped).
+
+Falsifiability (rule 4; each mutation applied in place on the shipped
+tsconfig, targeted vitest exited 1, then restored byte-identically —
+sha256 verified): mutation A `strictNullChecks: false` added to
+tsconfig.json reddens the app sibling absence pin ("gained a
+`strictNullChecks` strict-family sibling"); mutation B
+`strictBuiltinIteratorReturn: true` added to tsconfig.e2e.json reddens
+the e2e sibling absence pin ("gained a `strictBuiltinIteratorReturn`
+strict-family sibling"); mutation C `noUnusedLocals: false` in
+tsconfig.json reddens the new linting pin ("lost `noUnusedLocals:
+true` from the linting block"). Both tsconfig files remain untouched
+in the commit.
+
+Checks (real exit 0): `pnpm lint`; `pnpm run format:check`; `pnpm run
+typecheck` (the config files are unchanged — the control); `pnpm
+vitest run src/tsconfig.spec.ts src/tsconfig-e2e.spec.ts` (2 files /
+13 tests).
+
+Review round 1 (`zai-coding-plan/glm-5.3#max`, APPROVE WITH FIXES —
+0×P0, 1×P1, 0×P2, 1×P3 optional; report
+`/tmp/opencode/t-714/review-r1-report.md`). P1 (taken): the claim that
+all nine keys are the installed compiler's strict-implied flag set was
+false. Verified in the installed TypeScript 6.0.3 source
+(`node_modules/typescript/lib/typescript.js`): `_computedOptions`
+(`:22162-22216`) and the option declarations (`:41443-41541`) mark
+exactly eight options strict-coupled (`dependencies: ["strict"]` /
+`strictFlag: true`) — the six T-702 keys plus `strictNullChecks` and
+`strictBuiltinIteratorReturn`; `alwaysStrict` (`:22204-22209`) is
+`dependencies: []`, computes `alwaysStrict !== false` (default
+`true`), and an explicit `false` is deprecated in 6.0→7.0
+(`:130044-130054`). The pin still holds all nine keys absent (the
+card's 6→9 directive; a strict superset of the strict umbrella,
+guarding `alwaysStrict`'s deprecated disable-only spelling); both spec
+files' headers, constant/describe comments and failure messages now
+state the eight-plus-`alwaysStrict` split with a per-key rationale,
+and the commit message is amended to match. P3 (optional, pre-existing
+since T-702, not taken here — follow-up card candidate):
+`src/tsconfig.spec.ts` lacks the `extends`/`exclude` absence pin the
+e2e and node pins carry, so an `extends` base could smuggle siblings
+past the local-JSON oracle. Test audit: real coverage, match to task,
+no useless tests, no check evasion — all PASS. Review-fix mutation
+evidence (rule 4): adding `alwaysStrict: false` to tsconfig.json (D1)
+and tsconfig.e2e.json (D2) reddens each pin with the corrected
+alwaysStrict rationale; A/B/C re-run red after the amend; configs
+restored byte-identically (sha256).

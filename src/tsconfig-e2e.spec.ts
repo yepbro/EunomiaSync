@@ -23,15 +23,14 @@
 //   posture: a bare `tsc -p tsconfig.e2e.json` without it would emit
 //   `e2e/*.js` + `.d.ts` beside the specs, and Playwright's default
 //   `testMatch` would collect the emitted copies as a second run of
-//   every suite (D-529's review round 1). Stated limit (round 2): the
-//   five literals are the card's scope — strict MODE itself can still
-//   be weakened by sibling strict-family flags set false alongside
-//   (`noImplicitAny: false` et al. keep all five literals true with
-//   zero diagnostics — probed); the sibling-flags absence oracle below
-//   (T-702) pins the card's six-key SUBSET of that defeat surface —
-//   `strictNullChecks`, `strictBuiltinIteratorReturn` and
-//   `alwaysStrict` complete the strict umbrella and stay unpinned (the
-//   reported residual);
+//   every suite (D-529's review round 1). The five literals alone do
+//   not pin strict MODE: sibling strict-family flags set false
+//   alongside (`noImplicitAny: false` et al.) keep all five literals
+//   true with zero diagnostics (probed, D-585 round 2); the
+//   sibling-flags absence oracle below (T-702, completed to the
+//   nine-key set by T-714) pins the eight strict-implied flags plus
+//   the non-implied `alwaysStrict` ABSENT, closing that defeat
+//   surface;
 // - `exclude` stays absent — it filters the compiled list AFTER
 //   `include` (verified on the installed compiler: excluding ONE spec
 //   leaves 19 files and zero config errors, a chain-invisible loss), so
@@ -89,10 +88,13 @@ const STRICT_FLAGS = [
   'noEmit',
 ] as const
 
-// The strict-family siblings (T-702, closing the D-585 round-2 limit):
-// with `strict: true` pinned above, a sibling set `false` weakens
-// strict mode with zero diagnostics, and a sibling set `true` is
-// redundant. Neither may appear — the pin below holds them ABSENT.
+// The strict-family siblings (T-702, completed to the nine-key set by
+// T-714): with `strict: true` pinned above, the eight strict-implied
+// siblings set `false` weaken strict mode with zero diagnostics and
+// set `true` are redundant; `alwaysStrict` is no longer strict-implied
+// on the installed compiler (default `true`; explicit `false` disables
+// `"use strict"` emission and is deprecated in 6.0→7.0). No explicit
+// sibling may appear — the pin below holds all nine ABSENT.
 const STRICT_FAMILY_SIBLINGS = [
   'noImplicitAny',
   'strictFunctionTypes',
@@ -100,6 +102,9 @@ const STRICT_FAMILY_SIBLINGS = [
   'strictPropertyInitialization',
   'noImplicitThis',
   'useUnknownInCatchVariables',
+  'strictNullChecks',
+  'strictBuiltinIteratorReturn',
+  'alwaysStrict',
 ] as const
 
 const e2eTsconfig: Record<string, unknown> = JSON.parse(readSource('../tsconfig.e2e.json'))
@@ -173,27 +178,33 @@ describe('the e2e typecheck project pin: tsconfig.e2e.json (T-676)', () => {
   })
 })
 
-// The strict-family sibling absence pin (T-702). D-585's round-2
-// record states the limit: strict MODE itself can be weakened beside
-// the pinned five literals — `noImplicitAny: false` et al. keep them
-// all true with zero diagnostics (probed at the time). This pin holds
-// the six siblings the card scopes; `strictNullChecks`,
-// `strictBuiltinIteratorReturn` and `alwaysStrict` complete the strict
-// umbrella (the installed compiler's strict-implied flag set) and stay
-// unpinned — the reported residual, documented rather than silently
-// covered. Absence, not
-// value (the exclude/extends oracle style): a sibling `false` silently
-// weakens strict mode — the compiler accepts it and the gate stays
-// green — and a sibling `true` is redundant with the pinned `strict`.
-// Any appearance reddens here with the cue to extend this pin
-// deliberately.
+// The strict-family sibling absence pin (T-702, completed to the
+// nine-key set by T-714). D-585's round-2 record states the limit:
+// strict MODE itself can be weakened beside the pinned five literals —
+// `noImplicitAny: false` et al. keep them all true with zero
+// diagnostics (probed at the time). This pin holds all nine siblings
+// absent — the installed compiler's eight strict-implied flags
+// (`noImplicitAny`, `strictFunctionTypes`, `strictBindCallApply`,
+// `strictPropertyInitialization`, `noImplicitThis`,
+// `useUnknownInCatchVariables`, `strictNullChecks`,
+// `strictBuiltinIteratorReturn`) plus `alwaysStrict`, which is no
+// longer strict-implied (default `true`; explicit `false` disables
+// `"use strict"` emission and is deprecated in 6.0→7.0). Absence, not
+// value (the exclude/extends oracle style): an explicit sibling `false`
+// defeats the pin's strict posture — the compiler accepts it and the
+// gate stays green — and an explicit `true` is redundant. Any
+// appearance reddens here with the cue to extend this pin deliberately.
 describe('the strict-family sibling absence pin: tsconfig.e2e.json (T-702)', () => {
   it('no strict-family sibling flag may appear beside the pinned strict: true', () => {
     const compilerOptions = section(e2eTsconfig, 'compilerOptions')
     for (const flag of STRICT_FAMILY_SIBLINGS) {
+      const rationale =
+        flag === 'alwaysStrict'
+          ? '`alwaysStrict` is no longer strict-implied on the installed compiler (it defaults `true`; explicit `false` disables "use strict" emission and is deprecated in 6.0→7.0; explicit `true` is redundant noise)'
+          : 'with `strict: true` pinned, `false` silently weakens strict mode with zero diagnostics and `true` is redundant'
       expect(
         compilerOptions,
-        `tsconfig.e2e.json gained a \`${flag}\` strict-family sibling — with \`strict: true\` pinned, \`false\` silently weakens strict mode with zero diagnostics and \`true\` is redundant; extend this pin deliberately instead`,
+        `tsconfig.e2e.json gained a \`${flag}\` strict-family sibling — ${rationale}; extend this pin deliberately instead`,
       ).not.toHaveProperty(flag)
     }
   })

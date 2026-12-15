@@ -1,32 +1,35 @@
-// The app project pin: tsconfig.json (T-702). The strict-family
-// sibling absence oracle of tsconfig-e2e.spec.ts (T-676's file), built
-// from the D-585 round-2 record, applied to the app project's own
-// config. The threat is the same shape the e2e pin states: `strict:
-// true` (the linting block) can be silently weakened by a strict-family
-// sibling set `false` alongside — the compiler accepts it with zero
-// diagnostics, `vue-tsc` stays green, and no literal pin reddens. This
-// pin holds two invariants against the shipped bytes:
+// The app project pin: tsconfig.json (T-702, extended by T-714). The
+// strict-family sibling absence oracle of tsconfig-e2e.spec.ts
+// (T-676's file), built from the D-585 round-2 record, applied to the
+// app project's own config. The threat is the same shape the e2e pin
+// states: `strict: true` (the linting block) can be silently weakened
+// by a strict-family sibling set `false` alongside — the compiler
+// accepts it with zero diagnostics, `vue-tsc` stays green, and no
+// literal pin reddens. This pin holds three invariants against the
+// shipped bytes:
 //
 // - `strict` carries EXACTLY `true` as written — the anchor every
 //   sibling defeat presupposes;
-// - the six strict-family siblings stay ABSENT from compilerOptions —
+// - the nine strict-family siblings stay ABSENT from compilerOptions —
 //   `noImplicitAny`, `strictFunctionTypes`, `strictBindCallApply`,
 //   `strictPropertyInitialization`, `noImplicitThis`,
-//   `useUnknownInCatchVariables` (absence, not value: a sibling
-//   `false` weakens strict mode, a sibling `true` is redundant).
+//   `useUnknownInCatchVariables`, `strictNullChecks`,
+//   `strictBuiltinIteratorReturn`, `alwaysStrict` (absence, not value:
+//   an explicit sibling `false` is a defeat and an explicit `true` is
+//   redundant noise). The first eight are the installed TypeScript
+//   6.0.3 compiler's strict-implied flag set; `alwaysStrict` is no
+//   longer strict-implied there — it defaults `true`, an explicit
+//   `false` disables `"use strict"` emission and is deprecated in
+//   6.0→7.0, and an explicit `true` is redundant. Pinning all nine
+//   keeps the absence oracle a superset of the strict umbrella;
+// - the linting block's three flags — `noUnusedLocals`,
+//   `noUnusedParameters`, `noFallthroughCasesInSwitch` — carry
+//   EXACTLY `true` as written (the literal style of the e2e pin,
+//   T-676/D-585).
 //
-// The six keys are the card's scope — six of the strict umbrella's
-// nine: `strictNullChecks`, `strictBuiltinIteratorReturn` and
-// `alwaysStrict` complete the umbrella (the installed compiler's
-// strict-implied flag set) and stay unpinned here — the reported
-// residual, documented rather than silently covered.
-//
-// Out of scope (the card's): the rest of the linting block
-// (`noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`
-// — unpinned by THIS file, and unlike the e2e project's block unpinned
-// by any sibling pin; no card scoped them), the include glob,
-// `references`, and tsconfig.node.json (its own pin, T-677). The
-// config itself is NOT modified — the pin protects it as shipped.
+// Out of scope (the card's): the include glob, `references`, and
+// tsconfig.node.json (its own pin, T-677). The config itself is NOT
+// modified — the pin protects it as shipped.
 //
 // Unlike tsconfig.e2e.json and tsconfig.node.json (both shipped
 // comment-free and parsed as plain JSON), tsconfig.json ships WITH
@@ -61,9 +64,12 @@ import { describe, expect, it } from 'vitest'
 const readSource = (relative: string): string =>
   readFileSync(new URL(relative, import.meta.url), 'utf8')
 
-// The spec literals of this pin — the six strict-family siblings of
-// the D-585 round-2 probe: each weakens strict mode when set `false`
-// beside the pinned `strict: true`, or is redundant when set `true`.
+// The spec literals of this pin — the nine strict-family siblings:
+// the installed compiler's eight strict-implied flags plus
+// `alwaysStrict` (no longer strict-implied: default `true`; explicit
+// `false` disables `"use strict"` emission and is deprecated in
+// 6.0→7.0). Each is a defeat or redundant noise when written
+// explicitly beside the pinned `strict: true`.
 const STRICT_FAMILY_SIBLINGS = [
   'noImplicitAny',
   'strictFunctionTypes',
@@ -71,6 +77,18 @@ const STRICT_FAMILY_SIBLINGS = [
   'strictPropertyInitialization',
   'noImplicitThis',
   'useUnknownInCatchVariables',
+  'strictNullChecks',
+  'strictBuiltinIteratorReturn',
+  'alwaysStrict',
+] as const
+
+// The spec literals of the linting-block pin — the D-529 ruling's
+// three app flags (the e2e pin's literal block, T-676): each must
+// carry exactly `true` as written.
+const LINTING_FLAGS = [
+  'noUnusedLocals',
+  'noUnusedParameters',
+  'noFallthroughCasesInSwitch',
 ] as const
 
 /**
@@ -154,19 +172,39 @@ describe('the app project pin: tsconfig.json (T-702)', () => {
     ).toBe(true)
   })
 
+  it('the linting block still carries all three flags as true', () => {
+    // Literal pin (the e2e pin's style, T-676/D-585): the three
+    // linting flags are shipped as `true`; a flip to `false` or a
+    // dropped key must redden this pin rather than silently relax the
+    // app project's lint posture.
+    const compilerOptions = section(appTsconfig, 'compilerOptions')
+    for (const flag of LINTING_FLAGS) {
+      expect(
+        compilerOptions[flag],
+        `tsconfig.json lost \`${flag}: true\` from the linting block`,
+      ).toBe(true)
+    }
+  })
+
   it('no strict-family sibling flag may appear beside the pinned strict: true', () => {
     // Absence, not value (the exclude/extends oracle style, the
-    // D-585 oracle 3 idiom): a sibling `false` silently weakens
-    // strict mode with zero diagnostics — the compiler accepts it
-    // and the gate stays green — and a sibling `true` is redundant
-    // with the pinned `strict`. Whichever appears, the pin must
-    // redden with the deliberate-update cue, not silently keep
-    // matching.
+    // D-585 oracle 3 idiom): the eight strict-implied siblings set
+    // `false` silently weaken strict mode with zero diagnostics — the
+    // compiler accepts it and the gate stays green — and set `true`
+    // are redundant with the pinned `strict`; `alwaysStrict` is no
+    // longer strict-implied (default `true`; explicit `false` disables
+    // `"use strict"` emission and is deprecated in 6.0→7.0). Whichever
+    // appears, the pin must redden with the deliberate-update cue, not
+    // silently keep matching.
     const compilerOptions = section(appTsconfig, 'compilerOptions')
     for (const flag of STRICT_FAMILY_SIBLINGS) {
+      const rationale =
+        flag === 'alwaysStrict'
+          ? '`alwaysStrict` is no longer strict-implied on the installed compiler (it defaults `true`; explicit `false` disables "use strict" emission and is deprecated in 6.0→7.0; explicit `true` is redundant noise)'
+          : 'with `strict: true` pinned, `false` silently weakens strict mode with zero diagnostics and `true` is redundant'
       expect(
         compilerOptions,
-        `tsconfig.json gained a \`${flag}\` strict-family sibling — with \`strict: true\` pinned, \`false\` silently weakens strict mode with zero diagnostics and \`true\` is redundant; extend this pin deliberately instead`,
+        `tsconfig.json gained a \`${flag}\` strict-family sibling — ${rationale}; extend this pin deliberately instead`,
       ).not.toHaveProperty(flag)
     }
   })
