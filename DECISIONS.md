@@ -107037,6 +107037,126 @@ clippy --workspace --all-targets -- -D warnings` → 0;
 --doc --workspace` → 0; `cargo deny check` → 0; `pnpm run
 format:check` → 0.
 
+### D-665 — T-685: is_dirty's state knowledge moves from a parameter into the typed DirtyInput; an archived project has no dirty input — 2026-12-15
+
+**Problem.** Re-verified by content on HEAD `c7462eb`:
+`crates/eunomia-core/src/dirty.rs:140` `pub fn is_dirty(state:
+ProjectState, ...)` takes the lifecycle state as its first parameter and
+`:151` `ProjectState::Archived => false` encodes DB-014's "an archived
+project is never dirty" as a runtime arm inside the predicate. D-588
+kept this out of T-609 as "a signature change over a design claim, not a
+visibility fix". The fresh census on `c7462eb` (`git grep -n
+'ProjectState::Archived'` — 12 source files / 28 lines; 13 / 29
+counting `DECISIONS.md`): `eunomia_core::dirty::
+is_dirty` has ONE production caller — `crates/eunomia-core/src/
+content_build.rs:410` (inside `chunk_verdicts`), which knows its
+snapshot holds active projects only (ALG-001/D-042) and fabricates
+`ProjectState::Active` solely to satisfy the parameter. Every other
+`ProjectState::Archived` hit in `eunomia-store` and `src-tauri`
+(app_support.rs:476, commands.rs:1436/1470/1715, project_archive.rs:116,
+project_relink.rs:224, scan.rs:1362 and the tests) names the store's
+own `eunomia_store::projects::ProjectState` vocabulary, not this type —
+out of scope per the card's "the Archived state in store".
+
+**Readings (rule 1, fixed before code).** The fork — where the state
+knowledge lives:
+
+- (a) a method on the state-carrying type
+  (`ProjectState::is_dirty(self, ...)`) — rejected: the `Archived` match
+  stays a runtime arm inside the predicate, and every call still
+  constructs and passes a `ProjectState`. The knowledge changes its
+  syntactic carrier (a receiver) but not into an invariant the type
+  enforces. (Every option except (b) still spells `Active` at
+  `content_build`'s call site, so that fact alone is not the
+  differentiator.)
+- (b) callers filter `Archived` before `is_dirty`, the signature loses
+  the state parameter — rejected: the DB-014 rule is copied into call
+  sites (the one production caller has no runtime state at all, so the
+  copied check would be dead there), and "archived is never dirty" would
+  live in ad-hoc matches instead of a type. D-588 asks the semantic to
+  move into the type, not into the call sites.
+- (c) **chosen**: a `DirtyInput<'a>` wrapper holding the four remaining
+  facts, constructible ONLY for an active project through
+  `ProjectState::dirty_input(self, ...) -> Option<DirtyInput<'a>>`
+  (`Archived` → `None`: an archived project has no dirty input at all —
+  the typed form of DB-014's "never dirty"), and
+  `pub fn is_dirty(input: DirtyInput<'_>) -> bool` with no state
+  parameter and no `Archived` arm. `ProjectState` stays in `dirty.rs` as
+  the conversion's input vocabulary; the predicate is total over the
+  typed input, and an archived project cannot be fed to it by
+  construction. The legacy `is_dirty(state, ...)` signature dies in the
+  same task (migrate-callers-then-delete-legacy-apis).
+
+**Oracle.** `rg 'fn is_dirty'` shows the new form without a state
+parameter; zero legacy `is_dirty(ProjectState::..., ...)` /
+`is_dirty(Active, ...)` calls; mutation 1 (rule 4): restoring a state
+argument at one call site reddens the build; mutation 2: letting
+`Archived` through `dirty_input` (returning `Some(...)`) reddens the
+archived rows of the oracle matrix, which assert `None` for every
+archived fact combination. Behavioral semantics unchanged: DB-021's
+recalculation rules and the matrix verdicts for active projects stay
+byte-identical, and an archived project stays never-dirty.
+
+**Solution.** `dirty.rs` gains `DirtyInput<'a>` (private fields
+`last_synced_hash`, `current_hash`, `build_text`, `has_assignments`;
+`Clone, Copy, Debug, PartialEq, Eq`) and
+`ProjectState::dirty_input(self, ...) -> Option<DirtyInput<'a>>`
+(`Archived` → `None`, `Active` → `Some`); `is_dirty(input:
+DirtyInput<'_>) -> bool` matches only the stored hash — no state
+parameter, no `Archived` arm. The one production caller,
+`content_build.rs::chunk_verdicts`, becomes
+`ProjectState::Active.dirty_input(...).is_some_and(is_dirty)`: the
+snapshot's ALG-001 active-only invariant is still spelled as `Active`
+at the call, and the conversion is the single state gate. The dirty
+tests and doctest migrate: the oracle matrix asserts
+`Archived.dirty_input(...)` is `None` for all 16 archived fact rows and
+the active rows keep byte-identical verdicts; a test helper
+`active_input` builds the active input for the remaining tests. No
+`eunomia-store`/`src-tauri` file calls `eunomia_core::dirty::is_dirty`
+(their `ProjectState::Archived` hits are the store's own vocabulary —
+census unchanged at 28 lines / 12 source files, the two `dirty.rs`
+lines replaced in place: the arm now returns `None` at `:154` and the
+doctest asserts `.is_none()` at `:214`, in the block opened at `:211`).
+
+**Verification (real exit codes).** Grep oracle: `git grep -n 'fn
+is_dirty' -- crates src-tauri benches` → only
+`crates/eunomia-core/src/dirty.rs:218 pub fn is_dirty(input:
+DirtyInput<'_>) -> bool`; legacy
+`is_dirty(ProjectState::…|Active|Archived, …)` calls → exit 1 (zero
+matches). Mutations (rule 4): (1) restoring the old five-argument call
+`is_dirty(ProjectState::Active, stored, …)` at `content_build.rs:412`
+→ `CARGO_BUILD_JOBS=2 cargo check -p eunomia-core --all-targets` exit
+101 (E0061: unexpected argument #2) — red; reverted → exit 0. (2)
+letting `Archived` through the constructor (`ProjectState::Archived =>
+Some(DirtyInput { … })`) → `CARGO_BUILD_JOBS=2 cargo test -p
+eunomia-core --lib
+dirty::tests::the_oracle_matrix_covers_every_branch_of_the_rule` exit
+101 (`matrix row 0: archived must have no dirty input`); reverted →
+5/5 dirty tests pass. Chain: `CARGO_BUILD_JOBS=2 cargo fmt --all
+--check` → 0; `CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets
+-- -D warnings` → 0; `CARGO_BUILD_JOBS=2 cargo nextest run
+--no-fail-fast --test-threads=4` → 0 (2613 passed, 0 skipped);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` → 0 (93 core + 11 fs
+doctests); `cargo-deny check` → 0 (advisories/bans/licenses/sources
+ok); `pnpm run format:check` → 0.
+
+**Review rounds.** Round 1 (`zai-coding-plan/glm-5.3#max`, APPROVE — 0 P0,
+0 P1, 0 P2, 5 P3; test audit, migration completeness and reading honesty
+PASSED). Fixed in the same commit: P3-1 the census figure in this entry
+corrected to the reproducible 28 lines / 12 source files (29 / 13 with
+this file); P3-2 the module doc's "every fact is a field" reworded to
+include the conversion-decided state fact; P3-3 the matrix `Row` doc
+names the state plus four facts and the inert archived verdict column.
+P3-4 (`#[must_use]` on `dirty_input`) left out — `Option` is already
+`#[must_use]`; P3-5 (D-663's recorded test count 2608 vs 2613) is a
+parent-entry note reported as follow-up. Round 2
+(`opencode-go/hy4-flash#high`, APPROVE — 0 P0, 0 P1, 0 P2, 2 P3; all
+mandatory verdicts PASSED). Fixed in the same commit: P3-1 the stale
+`dirty.rs` line anchors here updated to `:154`, `:211`/`:214`, `:218`;
+P3-2 option (a)'s rejection narrowed to the invariant argument, with the
+shared `Active`-at-the-call-site fact stated neutrally. No code change
+came out of either review round.
+
 ### D-666 — T-735: `MarkerLine::as_str()` in core — the reverse literal mapping collapses to one place — 2026-12-15
 
 **Problem.** D-627 reading E shared the reserved-line oracle

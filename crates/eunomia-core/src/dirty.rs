@@ -38,16 +38,22 @@
 //! # The facts, and where they come from
 //!
 //! [`is_dirty`] is pure: no clock, no I/O, no database — every fact
-//! is a parameter, so DB-022's recalculation pipeline (the caller —
-//! the recalculation service in `src-tauri/src/dirty_recalc.rs`,
-//! driving [`content_build`](crate::content_build)'s per-chunk
-//! verdict slice) computes them wherever it already does:
+//! is either a field of its [`DirtyInput`] or decided by the conversion
+//! into one, so DB-022's recalculation pipeline
+//! (the caller — the recalculation service in
+//! `src-tauri/src/dirty_recalc.rs`, driving
+//! [`content_build`](crate::content_build)'s per-chunk verdict slice)
+//! computes them wherever it already does:
 //!
-//! - **state** — the `projects.state` column's two literals, as this
-//!   module's own [`ProjectState`] input: the build snapshot carries
-//!   no state at all (D-042 — it holds active projects only, and
-//!   housekeeping columns stay out), while DB-014 still has to be
-//!   encoded here;
+//! - **state** — the `projects.state` column's two literals, parsed
+//!   once by [`ProjectState::dirty_input`]: an active project yields a
+//!   [`DirtyInput`], an archived one yields `None` (DB-014 — it takes
+//!   part in no syncs, so unsynced changes cannot arise, and it is
+//!   never dirty). The build snapshot carries no state at all (D-042
+//!   — it holds active projects only, and housekeeping columns stay
+//!   out), so its caller states `Active` by construction; DB-014's
+//!   archived sentence lives in the type's constructor, never in the
+//!   predicate;
 //! - **last_synced_hash** — `Option<&str>`: the §6.2 column is
 //!   nullable, and DB-024 fills it only after a `written` or
 //!   `unchanged` status — and the only writer, `build_hash`, always
@@ -79,32 +85,93 @@
 /// The project's lifecycle state as the dirty rule reads it (§6.2
 /// `projects.state`, the CHECK literals `'active'`/`'archived'`).
 ///
-/// The predicate's own input, not a shared vocabulary type: the build
-/// snapshot holds active projects only and carries no state column at
-/// all (D-042), while DB-014's "an archived project … is not counted
-/// as dirty" must still be encoded — so the two literals ride with
-/// the rule that reads them. A broader project-state type, if a later
-/// task needs one, subsumes this enum.
+/// The dirty input's parse source, not a shared vocabulary type: the
+/// build snapshot holds active projects only and carries no state
+/// column at all (D-042), while DB-014's "an archived project … is not
+/// counted as dirty" must still be encoded — so the two literals ride
+/// with [`ProjectState::dirty_input`], the one conversion that turns
+/// the state into a [`DirtyInput`]. A broader project-state type, if a
+/// later task needs one, subsumes this enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectState {
     /// `state = 'active'` — the project takes part in syncs.
     Active,
     /// `state = 'archived'` — keeps its assignments, takes part in no
-    /// syncs, never counts as dirty (DB-014).
+    /// syncs, never counts as dirty (DB-014): it has no
+    /// [`DirtyInput`].
     Archived,
+}
+
+/// The dirty rule's four facts for a project that is not archived.
+///
+/// Constructed only through [`ProjectState::dirty_input`], which
+/// yields `None` for an archived project (DB-014): the archived half
+/// of the rule is a property of the type — there is no input to feed
+/// [`is_dirty`] for an archived project at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirtyInput<'a> {
+    /// Stored `last_synced_hash`; `None` and `Some("")` both mean
+    /// *never synced* (DB-024).
+    last_synced_hash: Option<&'a str>,
+    /// Hash of the current build ([`build_hash`](crate::hash::build_hash)).
+    current_hash: &'a str,
+    /// Markerless managed text the current hash was computed over.
+    build_text: &'a str,
+    /// Whether the project has at least one assignment.
+    has_assignments: bool,
+}
+
+impl ProjectState {
+    /// Parses the lifecycle state into the dirty rule's typed input
+    /// (DB-014, DB-021).
+    ///
+    /// An active project yields its [`DirtyInput`]; an archived project
+    /// yields `None` — it takes part in no sync, so unsynced changes
+    /// cannot arise and it is never dirty, whatever the other facts say
+    /// (DB-014). That rule lives in this conversion, not in
+    /// [`is_dirty`], which cannot observe the state at all.
+    ///
+    /// The other four parameters are the rule's remaining facts: the
+    /// stored `last_synced_hash` (`None` and `Some("")` both mean
+    /// *never synced* — DB-024 stores a hash only after a successful
+    /// write or an `unchanged` status — and the only writer,
+    /// [`build_hash`](crate::hash::build_hash), never stores an empty
+    /// string), the current build hash, the markerless build text the
+    /// hash was computed over, and whether the project has at least one
+    /// assignment (the exception sentence's fact).
+    pub fn dirty_input<'a>(
+        self,
+        last_synced_hash: Option<&'a str>,
+        current_hash: &'a str,
+        build_text: &'a str,
+        has_assignments: bool,
+    ) -> Option<DirtyInput<'a>> {
+        match self {
+            // DB-014: an archived project takes part in no sync, so
+            // unsynced changes cannot arise — never dirty, whatever the
+            // stored hash, the build or the assignments say; it gets no
+            // dirty input at all.
+            ProjectState::Archived => None,
+            ProjectState::Active => Some(DirtyInput {
+                last_synced_hash,
+                current_hash,
+                build_text,
+                has_assignments,
+            }),
+        }
+    }
 }
 
 /// Decides whether a project is dirty (spec §6.6 DB-021, DB-014).
 ///
-/// The five parameters are the rule's facts, in its reading order:
-/// the lifecycle state (DB-014's gate), the stored `last_synced_hash`
-/// (`None` and `Some("")` both mean *never synced* — DB-024 stores a
-/// hash only after a successful write or an `unchanged` status — and
-/// the only writer, `build_hash`, never stores an empty string), the
-/// current build hash, the markerless build text the hash was computed
-/// over, and whether the project has at least one assignment (the
-/// exception sentence's fact). See the module docs for the rule and
-/// each boundary decision.
+/// The input's four fields are the rule's facts, in its reading order:
+/// the stored `last_synced_hash`, the current build hash, the
+/// markerless build text the hash was computed over, and whether the
+/// project has at least one assignment (the exception sentence's
+/// fact); the archived half of DB-014 is already decided by
+/// [`ProjectState::dirty_input`] — `is_dirty` only ever sees an active
+/// project's [`DirtyInput`]. See the module docs for the rule and each
+/// boundary decision.
 ///
 /// The call is pure — no clock, no I/O — so the same facts always
 /// yield the same verdict.
@@ -128,40 +195,39 @@ pub enum ProjectState {
 ///
 /// // Active, has assignments, never synced, and something to write:
 /// // dirty (DB-021, first clause).
-/// assert!(is_dirty(ProjectState::Active, None, &current, build, true));
+/// let never_synced = ProjectState::Active
+///     .dirty_input(None, &current, build, true)
+///     .expect("an active project has a dirty input");
+/// assert!(is_dirty(never_synced));
 ///
 /// // After that sync stores the matching hash (DB-024): clean.
-/// assert!(!is_dirty(ProjectState::Active, Some(&current), &current, build, true));
+/// let synced = ProjectState::Active
+///     .dirty_input(Some(&current), &current, build, true)
+///     .expect("an active project has a dirty input");
+/// assert!(!is_dirty(synced));
 ///
-/// // Archived is never dirty, whatever the other facts say (DB-014).
-/// assert!(!is_dirty(ProjectState::Archived, None, &current, build, true));
+/// // Archived is never dirty, whatever the other facts say (DB-014):
+/// // it has no dirty input at all.
+/// assert!(
+///     ProjectState::Archived
+///         .dirty_input(None, &current, build, true)
+///         .is_none()
+/// );
 /// ```
 #[must_use]
-pub fn is_dirty(
-    state: ProjectState,
-    last_synced_hash: Option<&str>,
-    current_hash: &str,
-    build_text: &str,
-    has_assignments: bool,
-) -> bool {
-    match state {
-        // DB-014: an archived project takes part in no sync, so
-        // unsynced changes cannot arise — never dirty, whatever the
-        // stored hash, the build or the assignments say.
-        ProjectState::Archived => false,
-        ProjectState::Active => match last_synced_hash {
-            // Never synced (an empty stored hash — `NULL` or `''` —
-            // means no sync ever stored one, DB-024): the exception
-            // sentence shields a project with no assignments, and the
-            // first clause alone decides the rest — the empty stored
-            // hash never reaches the difference comparison.
-            None | Some("") => has_assignments && !build_text.is_empty(),
-            // A stored hash: dirty exactly when it differs from the
-            // current one (the second clause). The build text and the
-            // assignments reach this comparison only through the hash
-            // — the same fields fingerprint it (DB-020).
-            Some(stored) => stored != current_hash,
-        },
+pub fn is_dirty(input: DirtyInput<'_>) -> bool {
+    match input.last_synced_hash {
+        // Never synced (an empty stored hash — `NULL` or `''` —
+        // means no sync ever stored one, DB-024): the exception
+        // sentence shields a project with no assignments, and the
+        // first clause alone decides the rest — the empty stored
+        // hash never reaches the difference comparison.
+        None | Some("") => input.has_assignments && !input.build_text.is_empty(),
+        // A stored hash: dirty exactly when it differs from the
+        // current one (the second clause). The build text and the
+        // assignments reach this comparison only through the hash
+        // — the same fields fingerprint it (DB-020).
+        Some(stored) => stored != input.current_hash,
     }
 }
 
@@ -184,8 +250,9 @@ mod tests {
     const HASH_ONE: &str = "d2a2446b2437df4c64a4db2b3a49a45e519fddf98e8718ac0fb9f682f9b83d27";
     const HASH_TWO: &str = "6a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9";
 
-    /// One row of the oracle matrix: the five facts, then the expected
-    /// verdict.
+    /// One row of the oracle matrix: the state and the four facts, then
+    /// the expected verdict (the verdict column is inert on the archived
+    /// rows — they pin the absent input instead).
     type Row = (
         ProjectState,
         Option<&'static str>,
@@ -266,14 +333,42 @@ mod tests {
         for (index, (state, stored, current, build, has_assignments, expected)) in
             rows.iter().enumerate()
         {
+            let input = state.dirty_input(*stored, current, build, *has_assignments);
+            if *state == Archived {
+                // DB-014: an archived project has no dirty input at
+                // all — the rule is the type's, not the predicate's.
+                assert!(
+                    input.is_none(),
+                    "matrix row {index}: archived must have no dirty input \
+                     (stored={stored:?} build_is_empty={})",
+                    build.is_empty(),
+                );
+                continue;
+            }
+            let input = input.unwrap_or_else(|| {
+                panic!("matrix row {index}: an active project must have a dirty input")
+            });
             assert_eq!(
-                is_dirty(*state, *stored, current, build, *has_assignments),
+                is_dirty(input),
                 *expected,
-                "matrix row {index}: state={state:?} stored={stored:?} \
+                "matrix row {index}: stored={stored:?} \
                  build_is_empty={} has_assignments={has_assignments}",
                 build.is_empty(),
             );
         }
+    }
+
+    /// Builds the active project's typed dirty input from the four
+    /// facts — every test below the matrix drives an active project.
+    fn active_input<'a>(
+        stored: Option<&'a str>,
+        current: &'a str,
+        build: &'a str,
+        has_assignments: bool,
+    ) -> DirtyInput<'a> {
+        Active
+            .dirty_input(stored, current, build, has_assignments)
+            .expect("Active always yields a dirty input")
     }
 
     #[test]
@@ -286,8 +381,8 @@ mod tests {
         // making the first clause redundant and this project (active,
         // assignments only to hidden instructions per DB-013, never
         // synced, an empty build) dirty with nothing to write:
-        assert!(!is_dirty(Active, None, HASH_ONE, "", true));
-        assert!(!is_dirty(Active, Some(""), HASH_ONE, "", true));
+        assert!(!is_dirty(active_input(None, HASH_ONE, "", true)));
+        assert!(!is_dirty(active_input(Some(""), HASH_ONE, "", true)));
     }
 
     #[test]
@@ -299,13 +394,23 @@ mod tests {
         // are the one way such a project builds anything: ALG-030
         // joins them without a single assignment). The first clause
         // would fire; the exception wins:
-        assert!(!is_dirty(Active, None, HASH_ONE, BUILD, false));
-        assert!(!is_dirty(Active, Some(""), HASH_ONE, BUILD, false));
+        assert!(!is_dirty(active_input(None, HASH_ONE, BUILD, false)));
+        assert!(!is_dirty(active_input(Some(""), HASH_ONE, BUILD, false)));
         // Once a sync HAS stored a hash the exception no longer
         // applies — "has never been synced" fails — and the second
         // clause decides:
-        assert!(!is_dirty(Active, Some(HASH_ONE), HASH_ONE, BUILD, false));
-        assert!(is_dirty(Active, Some(HASH_TWO), HASH_ONE, BUILD, false));
+        assert!(!is_dirty(active_input(
+            Some(HASH_ONE),
+            HASH_ONE,
+            BUILD,
+            false
+        )));
+        assert!(is_dirty(active_input(
+            Some(HASH_TWO),
+            HASH_ONE,
+            BUILD,
+            false
+        )));
     }
 
     #[test]
@@ -327,30 +432,27 @@ mod tests {
         };
         let stored = build_hash(Scheme::A, Path::new("/repos/demo/AGENTS.md"), extras, BUILD);
         // Same configuration: clean.
-        assert!(!is_dirty(
-            Active,
+        assert!(!is_dirty(active_input(
             Some(&stored),
             &build_hash(Scheme::A, Path::new("/repos/demo/AGENTS.md"), extras, BUILD),
             BUILD,
             true,
-        ));
+        )));
         // The scheme changed (the old file keeps its name — the rename
         // consequence is the sync pipeline's, not this predicate's):
-        assert!(is_dirty(
-            Active,
+        assert!(is_dirty(active_input(
             Some(&stored),
             &build_hash(Scheme::B, Path::new("/repos/demo/AGENTS.md"), extras, BUILD),
             BUILD,
             true,
-        ));
+        )));
         // The file name changed:
-        assert!(is_dirty(
-            Active,
+        assert!(is_dirty(active_input(
             Some(&stored),
             &build_hash(Scheme::A, Path::new("/repos/demo/CLAUDE.md"), extras, BUILD),
             BUILD,
             true,
-        ));
+        )));
     }
 
     #[test]
@@ -378,36 +480,32 @@ mod tests {
         assert_ne!(hash_of(build_one), hash_of(build_two));
 
         // Synced over build_one: clean.
-        assert!(!is_dirty(
-            Active,
+        assert!(!is_dirty(active_input(
             Some(&hash_of(build_one)),
             &hash_of(build_one),
             build_one,
             true
-        ));
+        )));
         // An edit affects the build: dirty.
-        assert!(is_dirty(
-            Active,
+        assert!(is_dirty(active_input(
             Some(&hash_of(build_one)),
             &hash_of(build_two),
             build_two,
             true
-        ));
+        )));
         // The sync runs, DB-024 stores the new hash: clean.
-        assert!(!is_dirty(
-            Active,
+        assert!(!is_dirty(active_input(
             Some(&hash_of(build_two)),
             &hash_of(build_two),
             build_two,
             true
-        ));
+        )));
         // The next edit: dirty again.
-        assert!(is_dirty(
-            Active,
+        assert!(is_dirty(active_input(
             Some(&hash_of(build_two)),
             &hash_of(build_one),
             build_one,
             true
-        ));
+        )));
     }
 }

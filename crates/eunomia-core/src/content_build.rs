@@ -406,14 +406,17 @@ impl AssignmentGroups {
                     .and_then(|hash| hash.as_deref());
                 // The snapshot holds active projects only (ALG-001), so
                 // the state fact is `Active` by construction — DB-014's
-                // archived half is the store scope's work, already done.
-                let dirty = is_dirty(
-                    ProjectState::Active,
-                    stored,
-                    &built.build_hash,
-                    &built.managed,
-                    self.by_project.contains_key(&project.id),
-                );
+                // archived half is the store scope's work, already done;
+                // `dirty_input` parses that state into the typed input
+                // the predicate accepts.
+                let dirty = ProjectState::Active
+                    .dirty_input(
+                        stored,
+                        &built.build_hash,
+                        &built.managed,
+                        self.by_project.contains_key(&project.id),
+                    )
+                    .is_some_and(is_dirty);
                 (built.project_id, dirty)
             })
             .collect()
