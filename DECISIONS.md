@@ -101420,8 +101420,6 @@ policy) and `watcher.rs` (fs crate's log-less watcher policy).
 
 ### D-629 — T-640: a target deleted between preflight and backup is a creation, not a run abort — `SourceFailed` + `NotFound` in phase 2's copy loop continues the run with no copy and no record — 2026-12-14
 
-### D-629 — T-640: a target deleted between preflight and backup is a creation, not a run abort — `SourceFailed` + `NotFound` in phase 2's copy loop continues the run with no copy and no record — 2026-12-14
-
 Problem: the 2026-12-10 backend audit (REPORT.md part-5 P3, taken as
 T-640) — a design fork the owner ruled on 2026-12-14: **option (a),
 `SourceFailed` + `NotFound` is treated as creation** (no copy, the run
@@ -107424,6 +107422,18 @@ clippy --workspace --all-targets -- -D warnings` → 0;
 --doc --workspace` → 0; `cargo deny check` → 0; `pnpm run
 format:check` → 0.
 
+**Addendum (2026-12-15, T-759/D-663 — the recorded count 2608 stays as
+recorded).** The Verification paragraph above records 2608 tests for
+the workspace nextest run; the Solution paragraph records test code
+unchanged. The neighbouring records of the same parallel window give
+2613 in D-665, 2614 in D-664 and 2615 in D-666, while D-662 records
+2612 on its pre-review tree and 2613 after its round-2 amend; the
+journal does not establish the cause of the gap. The figure is the
+result of the run on this task's own parallel-window tree and was not
+re-verified by a run; by the owner's decision at the 2026-12-15 DRAFT
+triage it stays as recorded here. The discrepancy is noted as P3-5 in
+D-665 and P3-2 in D-664.
+
 ### D-664 — T-739: eunomia-fs watcher recovers poisoned watch-map locks through a private log-less helper; the poison pin's last exemption is removed — 2026-12-15
 
 Problem (anchors re-verified by content at HEAD `c7462eb`):
@@ -108179,6 +108189,27 @@ producer clamp can cut the composed `E_BACKUP_FAILED` Cause
 clamping the embedded paths individually would change the wire shape
 and needs its own ruling. No accepted fixes; the commit stands with
 this documentation-only review record.
+
+**Addendum (2026-12-15, T-759/D-669 — the producer-clamp trade-off for
+BKP-005 is accepted by the owner).** Round 2 above reports as follow-up
+material the question whether the producer clamp
+`bounded_os_message(&message)` in `backup_failed_envelope`
+(`src-tauri/src/sync/phase2.rs:937-968`, the clamp at `:966`) cuts the
+tail of the composed `E_BACKUP_FAILED` message — the cause and the
+recommendation whose inclusion BKP-005 demands (`docs/spec.md:560`) —
+when the project name, the two paths and the error text together
+exceed 1024 code points (field order in the format string at
+`:949-955`: project name, source path, backups folder path, cause,
+recommendation). Owner ruling at the 2026-12-15 DRAFT triage: accept
+the current trade-off; no per-path clamps; the wire shape does not
+change. Grounds: the threshold is ~900+ code points combined across
+the project name, both paths and the error text; on Windows without
+long paths a path is at most 260 characters, so it is unreachable, and
+on Linux/macOS only an exotically deep repository root reaches it; the
+full values stay on the wire (`params.path` at `:962`, `params.project`
+at `:958-959`), and the OS facts ride the separate `details` fields
+(`:963-966`); the journal records no reported case. Revision trigger:
+the first reported case of a cut tail in `E_BACKUP_FAILED`.
 
 ### D-670 — T-740: the frontend IPC mock mirrors the class-only Member/Shape wire texts and scopes the recalc commit seam to the build-input tables — 2026-12-15
 
