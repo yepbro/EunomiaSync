@@ -38,6 +38,11 @@
  * stores, the events, the windows, the mappers, the panel.
  */
 import type { Page } from '@playwright/test'
+// Type-only, so Playwright's transformer erases it before the callback
+// reaches the browser (babelBundle.js's preset-typescript, T-745): the
+// stub answers are checked against the generated wire contract at
+// `pnpm run typecheck` instead of at a red e2e leg (D-637).
+import type * as Bindings from '../src/bindings'
 
 /**
  * The facade's dev-server URL (project-flow-seam.ts's variable, not an
@@ -50,10 +55,15 @@ const FACADE_URL = '/src/ipc/index.ts'
 /** The mock state module's URL (the row staging seam). */
 const STATE_URL = '/src/ipc/mock/state.ts'
 
-/** The page-side shape of the facade module the helpers rely on. */
+/**
+ * The page-side shape of the facade module the helpers rely on: the
+ * commands carry the generated contract (`typeof Bindings.commands`), so every
+ * stub's parameter list and wire answer are compiler-checked against
+ * `src/bindings.ts` (T-745).
+ */
 type FacadeOnPage = {
   ipc: {
-    commands: Record<string, (...args: never[]) => Promise<unknown>>
+    commands: typeof Bindings.commands
     events: Record<string, { on: (listener: (payload: unknown) => void) => () => void }>
   }
 }
@@ -61,8 +71,9 @@ type FacadeOnPage = {
 /**
  * The page-side shape of the mock state: exactly the members the
  * helpers touch, nothing more (the page module's real types are its
- * own; this file must not import from src across the dev-server
- * boundary — it evaluates there).
+ * own; this file must not RUNTIME-import from src across the
+ * dev-server boundary — it evaluates there. The bindings import above
+ * is type-only and erased by the transformer, T-745).
  */
 type StateOnPage = {
   mockState: () => {
@@ -82,10 +93,10 @@ type StateOnPage = {
       lastSyncedAt: string | null
       available: boolean
     }>
-    activity: Array<Record<string, unknown>>
+    activity: Bindings.ActivityEntry_Serialize[]
     nextActivityId: number
     syncing: boolean
-    lastSyncRun: { summary: Record<string, unknown>; errorCode: string | null } | null
+    lastSyncRun: { summary: Bindings.SyncRunSummary_Serialize; errorCode: string | null } | null
   }
   applyMockAvailability: (
     verdicts: ReadonlyArray<
@@ -170,16 +181,11 @@ export async function stageUnavailable(
   await page.evaluate(
     async ({ facadeUrl, stateUrl, name, reason }) => {
       const facade = (await import(facadeUrl)) as FacadeOnPage
-      // Cast to the command's real signature (bindings.ts `projects_list`)
-      // before the call — the seam's `(...args: never[])` record value
-      // forbids untyped calls by design (every call names its signature).
-      const projectsList = facade.ipc.commands.projectsList as (
-        includeArchived: boolean | null,
-      ) => Promise<unknown>
-      const rows = (await projectsList(false)) as Array<{
-        id: string
-        name: string
-      }>
+      // `commands` carries the generated contract (`typeof Bindings.commands`),
+      // so the call and its `projects_list` wire rows are
+      // compiler-checked against `src/bindings.ts` (T-745).
+      const projectsList = facade.ipc.commands.projectsList
+      const rows: Bindings.ProjectColumnEntry_Serialize[] = await projectsList(false)
       const row = rows.find((candidate) => candidate.name === name)
       if (row === undefined) throw new Error(`no served project named ${name}`)
       const state = (await import(stateUrl)) as StateOnPage
@@ -217,16 +223,17 @@ export async function stubSyncRunSkip(
       const store = state.mockState()
       const real = facade.ipc.commands.syncRun
       if (real === undefined) throw new Error('syncRun missing from the facade')
-      const stub = async (confirmEmpty: boolean | null) => {
+      const stub: typeof Bindings.commands.syncRun = async (confirmEmpty) => {
         // The flag guard precedes everything (the real phase 0's first
         // act): with a run live, the typed refusal is the answer.
         if (store.syncing) {
-          return Promise.reject({
+          const running: Bindings.AppError_Serialize = {
             code: 'E_SYNC_RUNNING',
             message_key: 'errors.sync_running',
             params: {},
             details: null,
-          })
+          }
+          return Promise.reject(running)
         }
         store.syncing = true
         try {
@@ -247,7 +254,7 @@ export async function stubSyncRunSkip(
           }
           const runId = `t226-skip-${store.nextActivityId}`
           const startedAt = new Date().toISOString()
-          const projects = rows.map((row) => {
+          const projects: Bindings.SyncRunProjectEntry_Serialize[] = rows.map((row) => {
             if (row.name === name) {
               return {
                 project_id: row.id,
@@ -272,7 +279,7 @@ export async function stubSyncRunSkip(
           // `success`, none `failed`, between `partial`.
           const good = written
           const verdict = good === projects.length ? 'success' : good === 0 ? 'failed' : 'partial'
-          const summary = {
+          const summary: Bindings.SyncRunSummary_Serialize = {
             run_id: runId,
             verdict,
             started_at: startedAt,
@@ -291,12 +298,13 @@ export async function stubSyncRunSkip(
           // stub's stop is a per-row skip, not an error abort.
           store.lastSyncRun = { summary, errorCode: null }
           void confirmEmpty
-          return { outcome: 'completed', summary }
+          const answer: Bindings.SyncRunOutcome_Serialize = { outcome: 'completed', summary }
+          return answer
         } finally {
           store.syncing = false
         }
       }
-      facade.ipc.commands.syncRun = stub as typeof real
+      facade.ipc.commands.syncRun = stub
     },
     {
       facadeUrl: FACADE_URL,
@@ -342,19 +350,20 @@ export async function stubSyncRunBackupFailure(
       const real = facade.ipc.commands.syncRun
       if (real === undefined) throw new Error('syncRun missing from the facade')
       let failed = false
-      const stub = async (...args: unknown[]) => {
+      const stub: typeof Bindings.commands.syncRun = async (...args) => {
         // The fail-once arm (the §10 remedy's own flow — "fix the
         // cause and retry"): the first call rejects with the typed
         // envelope, later calls fall through to the REAL mock run.
-        if (once && failed) return real(...(args as never[]))
+        if (once && failed) return real(...args)
         failed = true
         if (store.syncing) {
-          return Promise.reject({
+          const running: Bindings.AppError_Serialize = {
             code: 'E_SYNC_RUNNING',
             message_key: 'errors.sync_running',
             params: {},
             details: null,
-          })
+          }
+          return Promise.reject(running)
         }
         store.syncing = true
         try {
@@ -404,7 +413,7 @@ export async function stubSyncRunBackupFailure(
           // run-level code, the run row's details line the class-only
           // abort fact in the producer's own spelling ("project <id>:
           // <error>").
-          const projects = rows.map((row) => ({
+          const projects: Bindings.SyncRunProjectEntry_Serialize[] = rows.map((row) => ({
             project_id: row.id,
             status: 'not_started',
             target_path: targetPathSpelling(row),
@@ -419,7 +428,7 @@ export async function stubSyncRunBackupFailure(
           // the OS code; sync_phase2.rs clones `failed.source` — the
           // resolved target file — into the entry, its integration
           // oracle pinning the same three keys).
-          store.activity.push({
+          const entry: Bindings.ActivityEntry_Serialize = {
             id: store.nextActivityId++,
             ts: finishedAt,
             level: 'error',
@@ -435,14 +444,15 @@ export async function stubSyncRunBackupFailure(
               path: sourcePath,
               os_code: 28,
             }),
-          })
+          }
+          store.activity.push(entry)
           // The run row's class-only details cell in the producer's own
           // spelling (sync_phase2.rs's abort_details: "project <uuid>:
           // <BackupError Display>" — no project NAME text, SEC-008; the
           // structured BKP-005 fields travel only in the envelope).
           const errorDisplay =
             `cannot write the backup copy ${copyPath}: ` + 'No space left on device (os error 28)'
-          const summary = {
+          const summary: Bindings.SyncRunSummary_Serialize = {
             run_id: runId,
             verdict: 'aborted',
             started_at: startedAt,
@@ -459,7 +469,7 @@ export async function stubSyncRunBackupFailure(
           // The command's own answer: the typed rejection (the run
           // row's truth is the read-back's, the answer carries no
           // summary — D-138's Err shape).
-          return Promise.reject({
+          const error: Bindings.AppError_Serialize = {
             code: 'E_BACKUP_FAILED',
             message_key: 'errors.backup_failed',
             params: { project: name, path: sourcePath },
@@ -468,12 +478,13 @@ export async function stubSyncRunBackupFailure(
               os_kind: 'CopyFailed',
               os_message: causeLine,
             },
-          })
+          }
+          return Promise.reject(error)
         } finally {
           store.syncing = false
         }
       }
-      facade.ipc.commands.syncRun = stub as typeof real
+      facade.ipc.commands.syncRun = stub
     },
     {
       facadeUrl: FACADE_URL,

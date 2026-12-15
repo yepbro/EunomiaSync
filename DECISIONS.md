@@ -108061,6 +108061,155 @@ behavior change, so no test oracle can redden; verified by reading the
 installed source and the code). The full check chain re-ran green after
 the amend.
 
+### D-672 — T-745: e2e seam stubs typed with the bindings wire types — type-only import erased by Playwright, wire renames redden `pnpm run typecheck` — 2026-12-15
+
+Problem (the D-637 follow-up; first landing of the e2e→bindings
+pattern, non-flash): the facade seam helpers synthesized command
+answers as untyped literals inside `page.evaluate`, so a wire rename
+could not redden them at compile time — the T-632 regression (D-637)
+was found only by a red e2e CI leg. Re-verified at HEAD `5122846`:
+both seam files hold 12 `page.evaluate` callbacks (project-flow-seam.ts
+7: stubPickedFolder, stubAddManualRootOffer, stubAddManualNotARepo,
+stubPickUnreadable, stubAddManualWriteWarning,
+armCancelOnFirstProgressTick, trackedProjectCount; sync-panel-seam.ts
+5: stageMockRow, fireDirtyRecalc, stageUnavailable, stubSyncRunSkip,
+stubSyncRunBackupFailure), and neither imported anything from `src/`
+but `@playwright/test`. Two of the 12 are pure mock-state staging
+(stageMockRow, fireDirtyRecalc: no wire shape exists); the other 10
+stand in for or read commands. T-684/D-655 regenerated bindings.ts,
+so the annotations use the CURRENT post-T-684 names.
+
+Rule-2 facts (read from the installed sources, not assumed):
+
+- Playwright transforms e2e spec files before loading them:
+  `transformHook` (`node_modules/.pnpm/playwright@1.65.1/node_modules/
+playwright/lib/transform/esmLoader.js:8009`) calls `babelTransform`
+  (:8021) with `@babel/preset-typescript` configured
+  `onlyRemoveTypeImports: false`
+  (`.../playwright/lib/transform/babelBundle.js:72469`), so an
+  `import type` is erased before the function reaches the browser.
+  Verified against the installed transformer on both edited seam
+  files: the emitted JS carries 0 import statements (`Bindings`
+  appears only inside comments); no runtime resolution of
+  `../src/bindings` happens.
+- No lint/pin forbids e2e importing app types: the
+  `no-restricted-imports` gate in `eslint.config.js` is scoped to
+  `src/**` (`eslint.config.js:135-138`) and the TEST-ONLY modules; the
+  App.spec "no bindings" pin scans only App.vue; D-585's
+  `src/tsconfig-e2e.spec.ts` pins the `include` glob, the five strict
+  flags and the extends/exclude absence and stays green;
+  `tsconfig.e2e.json` is untouched. Type-only import makes
+  `bindings.ts` part of the e2e project as well (compiles under its
+  strict flags).
+- Typecheck path: `package.json:16` `typecheck` runs
+  `vue-tsc --noEmit && vue-tsc --noEmit -p tsconfig.e2e.json &&
+vue-tsc --noEmit -p tsconfig.node.json`; CI's lint job runs
+  `pnpm run typecheck` (`.github/workflows/ci.yml:129`), and its e2e
+  job runs `pnpm run e2e` (:594-611).
+
+Solution:
+
+- One type-only namespace import per helper file:
+  `import type * as Bindings from '../src/bindings'` (single line
+  within Prettier's 100 printWidth and matching the task's grep
+  oracle). `FacadeOnPage.commands` is `typeof Bindings.commands`, so
+  every stub assignment is checked against the generated command
+  signature; the hand-written cast signatures in
+  `stubAddManualRootOffer`/`stubAddManualWriteWarning` and the stale
+  casts on `scanCancel`/`projectsList` are gone (same runtime). The
+  two `syncRun` stubs are `typeof Bindings.commands.syncRun` (the
+  fail-once rest-forwarding `real(...args)` keeps its exact
+  arguments).
+- Synthesized answers/rejections/rows are annotated with the
+  post-T-684 `_Serialize` wire halves: `ProjectAddResult_Serialize`
+  (root-offer answer and write-warning answer),
+  `ProjectColumnEntry_Serialize[]` (`projects_list` rows in both
+  helpers), `SyncRunOutcome_Serialize`, `SyncRunSummary_Serialize`,
+  `SyncRunProjectEntry_Serialize[]`, `ActivityEntry_Serialize` (the
+  `sync.run_aborted` journal entry; `StateOnPage.activity` and
+  `lastSyncRun.summary` use the same bindings types), and
+  `AppError_Serialize` for rejection envelopes. The one partial
+  literal — `stubPickUnreadable`'s details carries only
+  `os_code`/`os_kind` — keeps its shipped runtime shape (scope: wire
+  forms unchanged) and is typed by a module-local binding-derived
+  alias `AppErrorWithPartialDetails = Omit<Bindings.AppError_Serialize,
+'details'> & { details: Partial<Bindings.ErrorDetails_Serialize> |
+null }`; adding `os_message: null` was deliberately not done, and
+  the alias is derived from bindings, not re-declared by hand.
+  `stageMockRow`/`fireDirtyRecalc` keep their existing mock-domain
+  types (no wire shape).
+- Rule 11: the stub comments now name the type-only bindings link and
+  the erased-at-transform fact (the sync-panel `StateOnPage` header
+  distinguishes runtime imports from the type-only one); D-637 carries
+  the closing addendum. Grep of `ARCHITECTURE.md` and `docs/` found no
+  text describing the e2e seams as untyped, so no doc claim had to
+  change.
+
+Mutation oracle (rule 4; each mutation applied to `src/bindings.ts`,
+`vue-tsc --noEmit -p tsconfig.e2e.json` run, then restored via
+`git checkout -- src/bindings.ts` and confirmed byte-identical; green
+again after restore):
+
+- M1 `ProjectAddResult_Serialize.offered_root` → `offeredRoot`
+  (bindings.ts:3779) → exit 2, `e2e/project-flow-seam.ts(137,13):
+error TS2561 ... 'offered_root' does not exist ...`.
+- M2 `SyncRunSummary_Serialize.projects_written` →
+  `projectsWritten` (bindings.ts:5619) → exit 2, TS2561 at
+  `e2e/sync-panel-seam.ts:288` and `:461`.
+- M3 `ActivityEntry_Serialize.action` → `actionX`
+  (bindings.ts:1640) → exit 2, TS2561 at
+  `e2e/sync-panel-seam.ts:436`.
+- M4 `ErrorDetails_Serialize.os_kind` → `osKind`
+  (bindings.ts:2812) → exit 2, TS2561 at
+  `e2e/project-flow-seam.ts:201` and `e2e/sync-panel-seam.ts:478`.
+- M5 `"E_NOT_A_REPO"` removed from `ErrorCode` (bindings.ts:2676) →
+  exit 2, TS2322 at `e2e/project-flow-seam.ts:167`.
+- M6 `SyncRunProjectEntry_Serialize.target_path` → `targetPathProbe`
+  (bindings.ts:5518) → exit 2, TS2322 at `e2e/sync-panel-seam.ts:257`
+  and `:416`.
+- M7 `AppError_Serialize.message_key` → `messageKeyProbe`
+  (bindings.ts:1930) → exit 2, TS2353 at `e2e/project-flow-seam.ts:168`
+  and `:199`, `e2e/sync-panel-seam.ts:232`, `:362` and `:474`.
+
+Grep oracles: `git grep -n -E "import type .* from '\.\./src/bindings'"
+-- e2e` → two hits (`e2e/project-flow-seam.ts:46`,
+`e2e/sync-panel-seam.ts:45`); untyped `Promise.resolve({...})` /
+`Promise.reject({...})` literals in `e2e/*-seam.ts` → 0 (every
+answer/rejection goes through a typed variable).
+
+Checks (exit 0 on the committed tree): `pnpm run format:check`;
+`pnpm run lint`; `pnpm run typecheck`; `pnpm vitest run` (120 files,
+3060 tests); `pnpm run e2e` (154 passed in 7.0 min, chromium +
+local webkit).
+
+Round-1 review ran on `opencode-go/hy4-flash#high` (the first
+`zai-coding-plan/glm-5.3#max` invocation failed at transport with
+ECONNRESET; retried once with the next model in the session chain):
+APPROVE — 0×P0, 0×P1, 0×P2, 2×P3. The reviewer checked the full
+commit, all 12 `page.evaluate` callbacks, the actual Playwright
+transformer output (0 import statements), runtime identity vs the
+parent, the grep and mutation oracles, the D-585 pins, and re-ran
+vitest (3060/3060). P3-1 (the pre-existing `stubPickUnreadable`
+details literal omits `os_message`, so a newly added required detail
+field would not redden the alias) is out of this task's
+types-only scope — reported as a follow-up for the orchestrator
+(add `os_message: null` and collapse the alias to `AppError_Serialize`
+when wire-form edits are in scope). P3-2 (the recorded mutation set
+was representative, not exhaustive) was taken: M6 and M7 were
+reproduced and added to this record.
+
+Round-2 review ran on `zai-coding-plan/glm-5.3#max` over the amended
+commit `393507b` (the second, different model): APPROVE — 0×P0,
+0×P1, 0×P2, 1×P3. The reviewer independently reproduced M1–M7 and
+extra command-member rename probes, verified runtime identity against
+the parent and the installed Playwright transformer output, and
+re-ran the full chain including e2e (154 passed). Round-1 P3-1's
+scoping was agreed (not re-raised). Round-2 P3-1 (no automated pin
+keeps FUTURE e2e seam stubs typed: a new bare `Promise.resolve({...})`
+stub would still typecheck, the acceptance grep oracle is manual) is
+a follow-up for the orchestrator — a D-585-style source-scanning spec
+over the two seam files.
+
 ### D-673 — CI 49618240458: the orphan-report pin learns the D-669 quoted path spelling (a windows-only red); the macOS legs split into one slow-runner overshoot and three never-acquired runners — 2026-12-15
 
 Problem (run 49618240458, the `91fa798..5122846` batch push, diagnosed

@@ -39,6 +39,11 @@
  * asserted on the shell itself.
  */
 import type { Page } from '@playwright/test'
+// Type-only, so Playwright's transformer erases it before the callback
+// reaches the browser (babelBundle.js's preset-typescript, T-745): the
+// stub answers are checked against the generated wire contract at
+// `pnpm run typecheck` instead of at a red e2e leg (D-637).
+import type * as Bindings from '../src/bindings'
 
 /**
  * The facade's dev-server URL. A variable, not an import specifier:
@@ -49,12 +54,28 @@ import type { Page } from '@playwright/test'
  */
 const FACADE_URL = '/src/ipc/index.ts'
 
-/** The page-side shape of the facade the helpers rely on. */
+/**
+ * The page-side shape of the facade the helpers rely on: the commands
+ * carry the generated contract (`typeof Bindings.commands`), so every stub's
+ * parameter list and wire answer are compiler-checked against
+ * `src/bindings.ts` (T-745).
+ */
 type FacadeOnPage = {
   ipc: {
-    commands: Record<string, unknown>
+    commands: typeof Bindings.commands
     events: Record<string, { on: (listener: (payload: unknown) => void) => () => void }>
   }
+}
+
+/**
+ * A rejection envelope whose Details block is partial: the Serialize
+ * wire always carries every ErrorDetails field, but the unreadable
+ * pick stub's shipped literal names only os_code/os_kind (its runtime
+ * shape is unchanged, T-745). Derived from bindings, so a wire rename
+ * still reddens `pnpm run typecheck`.
+ */
+type AppErrorWithPartialDetails = Omit<Bindings.AppError_Serialize, 'details'> & {
+  details: Partial<Bindings.ErrorDetails_Serialize> | null
 }
 
 /**
@@ -93,11 +114,11 @@ export async function stubAddManualRootOffer(page: Page): Promise<void> {
     async ({ url }) => {
       const mod = (await import(url)) as FacadeOnPage
       const { ipc } = mod
-      const real = ipc.commands.projectAddManual as (
+      const real = ipc.commands.projectAddManual
+      ipc.commands.projectAddManual = (
         path: string,
         acceptRepoRoot: boolean | null,
-      ) => Promise<unknown>
-      ipc.commands.projectAddManual = (path: string, acceptRepoRoot: boolean | null) => {
+      ): Promise<Bindings.ProjectAddResult_Serialize> => {
         // The D-100 flag vocabulary is two members: the unflagged
         // attempt offers, the CONFIRMED retry carries `true` and falls
         // through to the real command. Any other flag (`false`) is a
@@ -109,11 +130,13 @@ export async function stubAddManualRootOffer(page: Page): Promise<void> {
           // still answered the retired `repo_root_offered` spelling,
           // the flow's switch hit its unknown-outcome default, and
           // the offer dialog never opened — the e2e half of that
-          // run's red).
-          return Promise.resolve({
+          // run's red). Typed against the generated wire answer, so a
+          // wire rename reddens `pnpm run typecheck` (T-745).
+          const answer: Bindings.ProjectAddResult_Serialize = {
             outcome: 'repoRootOffered',
             offered_root: root,
-          })
+          }
+          return Promise.resolve(answer)
         }
         if (acceptRepoRoot === true) return real(path, acceptRepoRoot)
         throw new Error(`unexpected accept_repo_root flag: ${String(acceptRepoRoot)}`)
@@ -137,13 +160,17 @@ export async function stubAddManualNotARepo(page: Page): Promise<void> {
     async ({ url }) => {
       const mod = (await import(url)) as FacadeOnPage
       const { ipc } = mod
-      ipc.commands.projectAddManual = (path: string) =>
-        Promise.reject({
+      ipc.commands.projectAddManual = (
+        path: string,
+      ): Promise<Bindings.ProjectAddResult_Serialize> => {
+        const error: Bindings.AppError_Serialize = {
           code: 'E_NOT_A_REPO',
           message_key: 'errors.not_a_repo',
           params: { path },
           details: null,
-        })
+        }
+        return Promise.reject(error)
+      }
     },
     { url: FACADE_URL },
   )
@@ -164,13 +191,17 @@ export async function stubPickUnreadable(page: Page): Promise<void> {
     async ({ url }) => {
       const mod = (await import(url)) as FacadeOnPage
       const { ipc } = mod
-      ipc.commands.projectAddManual = (path: string) =>
-        Promise.reject({
+      ipc.commands.projectAddManual = (
+        path: string,
+      ): Promise<Bindings.ProjectAddResult_Serialize> => {
+        const error: AppErrorWithPartialDetails = {
           code: 'E_PROJECT_UNAVAILABLE',
           message_key: 'errors.project_unavailable',
           params: { path },
           details: { os_code: 13, os_kind: 'PermissionDenied' },
-        })
+        }
+        return Promise.reject(error)
+      }
     },
     { url: FACADE_URL },
   )
@@ -189,15 +220,12 @@ export async function stubAddManualWriteWarning(page: Page): Promise<void> {
     async ({ url }) => {
       const mod = (await import(url)) as FacadeOnPage
       const { ipc } = mod
-      const real = ipc.commands.projectAddManual as (
+      const real = ipc.commands.projectAddManual
+      ipc.commands.projectAddManual = async (
         path: string,
         acceptRepoRoot: boolean | null,
-      ) => Promise<unknown>
-      ipc.commands.projectAddManual = async (path: string, acceptRepoRoot: boolean | null) => {
-        const answer = (await real(path, acceptRepoRoot)) as {
-          outcome: string
-          project: Record<string, unknown> | null
-        }
+      ): Promise<Bindings.ProjectAddResult_Serialize> => {
+        const answer: Bindings.ProjectAddResult_Serialize = await real(path, acceptRepoRoot)
         if (answer.outcome === 'added' && answer.project !== null) {
           answer.project.write_access_warning = 'folder_not_writable'
         }
@@ -227,7 +255,7 @@ export async function armCancelOnFirstProgressTick(page: Page): Promise<void> {
       const mod = (await import(url)) as FacadeOnPage
       const { ipc } = mod
       ipc.events.scanProgress.on(() => {
-        void (ipc.commands.scanCancel as () => Promise<unknown>)()
+        void ipc.commands.scanCancel()
       })
     },
     { url: FACADE_URL },
@@ -246,13 +274,11 @@ export async function trackedProjectCount(page: Page): Promise<number> {
   return page.evaluate(
     async ({ url }) => {
       const mod = (await import(url)) as FacadeOnPage
-      // Cast to the command's real signature (bindings.ts `projects_list`)
-      // before the call — `commands` is `Record<string, unknown>` here, so
-      // only a typed cast keeps the call compiler-checked.
-      const projectsList = mod.ipc.commands.projectsList as (
-        includeArchived: boolean | null,
-      ) => Promise<unknown>
-      const rows = (await projectsList(false)) as unknown[]
+      // `commands` carries the generated contract (`typeof Bindings.commands`),
+      // so the call and its `projects_list` wire rows are
+      // compiler-checked against `src/bindings.ts` (T-745).
+      const projectsList = mod.ipc.commands.projectsList
+      const rows: Bindings.ProjectColumnEntry_Serialize[] = await projectsList(false)
       return rows.length
     },
     { url: FACADE_URL },
