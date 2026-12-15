@@ -92964,6 +92964,16 @@ spec by T-694 (830b485); docs/spec.md:708 now reads "or after the
 confirm flow's bounded wait when the write cannot complete" — the
 budget-vs-wording fork this entry left open is closed.
 
+**2026-12-15 addendum (T-748):** the T-713 pointer above names only the
+§9.4 sentence (docs/spec.md:708 at that commit; :714 on HEAD); T-694
+(830b485) changed a second line — the §7.10 command notes for
+`sync_confirm_exit` (docs/spec.md:601 on HEAD), T-694's second spec
+sentence: the first call waits "up to the confirm flow's bounded wait,
+and then exits through the event-loop path: a write that cannot
+complete within the budget does not hold the exit, which proceeds
+anyway and leaves the abandoned unit to the mid-write crash arm".
+Both spec sentences are T-694's sanction.
+
 ### D-576 — T-606: every availability probe runs on its own bounded task — the recheck slot can no longer be held forever by a hung pass — 2026-12-12
 
 Problem: the 2026-12-10 audit (REPORT.md §3.2, part-5 P2).
@@ -94613,6 +94623,19 @@ third round). Taken into the amended commit:
   in-memory exclude probe was tagged "M-C (round 1)" while M-C named
   the pin-reddening mutation); the labels now state when each
   mutation ran and cite the reviewers' probes by their own names.
+
+**2026-12-15 addendum (T-748):** T-702 (02414b2, 2026-12-13) landed
+the round-2 follow-up this record reported — in two files, without a
+D-record of its own at the time: `src/tsconfig-e2e.spec.ts` pins the
+six strict-family siblings (`noImplicitAny`, `strictFunctionTypes`,
+`strictBindCallApply`, `strictPropertyInitialization`,
+`noImplicitThis`, `useUnknownInCatchVariables`) ABSENT from the e2e
+compilerOptions, and the new `src/tsconfig.spec.ts` pins the app
+`tsconfig.json` the same way plus `strict` exactly `true` (JSONC
+comments stripped string-aware before `JSON.parse`; `strictNullChecks`,
+`strictBuiltinIteratorReturn` and `alwaysStrict` left unpinned as the
+stated residual). The later widening of the pins to nine siblings and
+the app linting block is D-647/T-714.
 
 ### D-586 — T-674: the over-cap freeze stops being silent — one class-only warn per freeze episode (per pass, per file) with the observed size and the cap — 2026-12-12
 
