@@ -160,28 +160,6 @@
 //! the dropped event would have shown).
 //!
 //! [`reject_during_sync` ordering]: crate::sync::run::sync_run_with
-//!
-//! # Testing plan
-//!
-//! The pure halves are pinned here against a simulated clock: the
-//! interval literal, the immediate first emission, the coalescing of
-//! a burst into the newest state, and the rate bound — every sliding
-//! second of a simulated 10-second walk (one event per simulated
-//! millisecond) holds at most ten emissions, with the total pinned
-//! to the arithmetic the interval dictates. The command surface is
-//! driven over the mock runtime in `scan_tests.rs`: the classified
-//! completed scan (nothing written anywhere — the ERR-002 twin),
-//! the deterministic mid-walk cancel (the progress listener latches
-//! the token from inside the walk, the D-147 "three deterministic
-//! tests instead of one racy one" composition), the slot lifecycle,
-//! the second-start refusal, SEC-003, the settings shaping the walk,
-//! the honest no-database answer, and the registration pins. The
-//! commit's suite (same file) pins the card's acceptance pair — a
-//! repeated scan and commit create no duplicates; an error on one
-//! project rolls back the whole batch — plus the discovered-set rule,
-//! the manual-add rules over a batch, the typed outcomes, the
-//! write-access warnings, the SYS-005 gate, and the missing-state
-//! answers.
 
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
@@ -1531,6 +1509,31 @@ fn scan_settings_shape(message: String) -> AppError {
 
 #[cfg(test)]
 mod tests {
+    //! # Testing plan
+    //!
+    //! (Moved from the module-level docs by the T-720 move, so the
+    //! plan sits next to the tests it describes.)
+    //!
+    //! The pure halves are pinned here against a simulated clock: the
+    //! interval literal, the immediate first emission, the coalescing of
+    //! a burst into the newest state, and the rate bound — every sliding
+    //! second of a simulated 10-second walk (one event per simulated
+    //! millisecond) holds at most ten emissions, with the total pinned
+    //! to the arithmetic the interval dictates. The command surface is
+    //! driven over the mock runtime in `scan_tests.rs`: the classified
+    //! completed scan (nothing written anywhere — the ERR-002 twin),
+    //! the deterministic mid-walk cancel (the progress listener latches
+    //! the token from inside the walk, the D-147 "three deterministic
+    //! tests instead of one racy one" composition), the slot lifecycle,
+    //! the second-start refusal, SEC-003, the settings shaping the walk,
+    //! the honest no-database answer, and the registration pins. The
+    //! commit's suite (same file) pins the card's acceptance pair — a
+    //! repeated scan and commit create no duplicates; an error on one
+    //! project rolls back the whole batch — plus the discovered-set rule,
+    //! the manual-add rules over a batch, the typed outcomes, the
+    //! write-access warnings, the SYS-005 gate, and the missing-state
+    //! answers.
+    //!
     //! The pure halves: the throttle's literal, its immediate first
     //! emission, the coalescing of a burst into the newest state,
     //! and the rate bound over a simulated clock (the command

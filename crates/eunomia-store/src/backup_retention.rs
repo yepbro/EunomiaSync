@@ -142,25 +142,6 @@
 //! whole history each run — a volume §12.2 bounds, and an index
 //! over `(status, project_id, source_path, created_at)` is a
 //! schema task for the day it stops being true.
-//!
-//! # Testing plan
-//!
-//! Integration tests in `tests/backup_retention.rs` over a real
-//! `open_db` + `run_migrations` database and real files in a
-//! temporary data directory: the BKP-003 acceptance criterion as a
-//! process (five syncs, each followed by the phase-4 retention at
-//! N=3), keep 1, the zero/negative clamp, the same-millisecond
-//! id tie-break, per-pair isolation (two projects, two files),
-//! terminal statuses invisible to the limit (`pruned`, `missing`,
-//! `discarded`), a prune-window record whose file already vanished
-//! (convergence), the refused removal (skipped, reported, the rest
-//! still pruned), the hostile `backup_path` (reported, never
-//! touched), the transaction rollback on a failed mark with the
-//! next run converging, and the empty-table / within-limit no-ops.
-//! The fixtures' layout paths are built through the real core
-//! builders, pinning the guard's accepted shape against the
-//! builder's own spelling. Colocated unit tests pin the path
-//! guard's vocabulary and the failure `Display` shapes.
 
 use std::fmt;
 use std::fs;
@@ -605,6 +586,28 @@ impl fmt::Display for PathRejected {
 
 #[cfg(test)]
 mod tests {
+    //! # Testing plan
+    //!
+    //! (Moved from the module-level docs by the T-720 move, so the
+    //! plan sits next to the tests it describes.)
+    //!
+    //! Integration tests in `tests/backup_retention.rs` over a real
+    //! `open_db` + `run_migrations` database and real files in a
+    //! temporary data directory: the BKP-003 acceptance criterion as a
+    //! process (five syncs, each followed by the phase-4 retention at
+    //! N=3), keep 1, the zero/negative clamp, the same-millisecond
+    //! id tie-break, per-pair isolation (two projects, two files),
+    //! terminal statuses invisible to the limit (`pruned`, `missing`,
+    //! `discarded`), a prune-window record whose file already vanished
+    //! (convergence), the refused removal (skipped, reported, the rest
+    //! still pruned), the hostile `backup_path` (reported, never
+    //! touched), the transaction rollback on a failed mark with the
+    //! next run converging, and the empty-table / within-limit no-ops.
+    //! The fixtures' layout paths are built through the real core
+    //! builders, pinning the guard's accepted shape against the
+    //! builder's own spelling. Colocated unit tests pin the path
+    //! guard's vocabulary and the failure `Display` shapes.
+
     use super::*;
 
     /// The guard accepts the exact §5.5 shape the fs builders spell
