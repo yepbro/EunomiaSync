@@ -106152,6 +106152,34 @@ scope and reported to the orchestrator as a follow-up candidate.
 DECISIONS.md-only amend after review: no test pin to mutate; the full
 check chain was re-run green after the amend.
 
+**2026-12-15 addendum (T-755):** the round-1 review P3-2 above (the pin
+covered only `[workspace].members` while cargo's auto-membership also
+admits path dependencies inside the root) is closed. Both structural
+pins — `every_workspace_member_inherits_the_lint_gate` and
+`every_workspace_member_inherits_the_pinned_rust_version` — now take
+their participant set from one shared `workspace_members` helper in
+`src-tauri/src/config_tests.rs`: the explicit `members` entries plus the
+implicit members collected by `collect_root_path_deps` over every
+explicit member's dependency tables (deduplicated), with a `>= 5`
+non-vacuity floor on the final set. The rust-version pin applies the
+same `rust-version.workspace == true` assertion to every member, explicit
+or implicit; the lint-gate pin keeps its `[lints] workspace = true`
+assertion through the same helper (D-143, T-275). Mutation (a): a
+temporary crate `tmp-t755-implicit-member` inside the workspace root
+(path dev-dependency of `crates/eunomia-core`, manifest without
+`rust-version.workspace = true`) turned the rust-version pin red
+(`tmp-t755-implicit-member` must inherit the workspace rust-version);
+restored, green. Mutation (b): `crates/eunomia-fs`'s
+`rust-version.workspace = true` replaced with `"1.85.0"` (lowest edition
+2024 literal is 1.85.0; `"1.70.0"` is refused by cargo before the test
+runs) turned the pin red; restored byte-identically, green. Mutation
+(c): the explicit-member traversal cut to zero members fired the
+collector's `>= 5` floor (`found 0`); restored byte-identically, green.
+Check chain on 1.100.0: `cargo fmt --all --check`, `cargo clippy
+--workspace --all-targets -- -D warnings`, `cargo nextest run
+--no-fail-fast --test-threads=4` (2624 passed), `cargo test --doc
+--workspace`, `cargo deny check`, `pnpm run format:check` — all green.
+
 ### D-655 — T-684: the core canonical forms bridge to specta through a non-default `specta` feature — the wire DTOs consume core types directly, the duplicate shell enum wrapper dies — 2026-12-14
 
 Problem: the 2026-12-13 DRAFT triage accepted the follow-up

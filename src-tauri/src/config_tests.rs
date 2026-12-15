@@ -3558,96 +3558,26 @@ fn every_workspace_member_inherits_the_lint_gate() {
         );
     }
 
-    // Act & Assert, part 2: every member the root lists must inherit.
-    // The floor keeps the loop non-vacuous (a parse accident or a
-    // silently shrunken member list must not read as compliance).
-    let members = root
-        .get("workspace")
-        .and_then(|workspace| workspace.get("members"))
-        .and_then(|members| members.as_array())
-        .expect("the root manifest must list its workspace members");
-    assert!(
-        members.len() >= 5,
-        "the member list read from the root manifest must cover the \
-         whole workspace (five members as of T-275), not a parse \
-         accident"
-    );
-    let member_dir = |path: &str| -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join(path)
-    };
-    let mut parsed: Vec<(&str, toml::Value)> = Vec::new();
-    for member in members {
-        let path = member
-            .as_str()
-            .expect("every workspace member must be a path string");
-        let manifest_path = member_dir(path).join("Cargo.toml");
-        let text = std::fs::read_to_string(&manifest_path).unwrap_or_else(|error| {
-            panic!("reading `{}` must work: {error}", manifest_path.display())
-        });
-        let manifest: toml::Value = toml::from_str(&text)
-            .unwrap_or_else(|error| panic!("`{}` must parse: {error}", manifest_path.display()));
+    // Act & Assert, part 2: every member — explicit `members` entry or
+    // cargo's implicit auto-member (a path dependency inside the
+    // workspace root, which never appears in `members`; round-2 review
+    // P3-3) — must inherit. `workspace_members` owns the participant
+    // collection and its non-vacuity floor (shared with the rust-version
+    // pin, T-755).
+    for member in workspace_members(&root) {
         assert_eq!(
-            manifest
+            member
+                .manifest
                 .get("lints")
                 .and_then(|lints| lints.get("workspace"))
                 .and_then(|workspace| workspace.as_bool()),
             Some(true),
-            "`{path}` must inherit the workspace lints (`[lints] workspace \
+            "`{}` must inherit the workspace lints (`[lints] workspace \
              = true` in its Cargo.toml): the print_stderr/print_stdout \
              deny is workspace-wide, and a member without the stanza \
-             would silently escape the gate (D-143, T-275)"
-        );
-        parsed.push((path, manifest));
-    }
-
-    // Act & Assert, part 3: cargo auto-adds every path dependency that
-    // lies inside the workspace root as an implicit member — such a
-    // crate never appears in the `members` array, so the explicit-list
-    // loop above cannot see it and it, too, must carry the stanza
-    // (round-2 review, P3-3). The dependency tables of every parsed
-    // manifest — direct, dev, build, and each `target.'cfg'` arm — are
-    // walked; dep targets outside the root (none exist today) and the
-    // workspace root itself are not auto-members.
-    let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .canonicalize()
-        .expect("the workspace root must canonicalize");
-    let mut implicit_members: Vec<std::path::PathBuf> = Vec::new();
-    for (member_path, manifest) in &parsed {
-        let member_dir = member_dir(member_path);
-        for deps in dependency_tables(manifest) {
-            collect_root_path_deps(deps, &member_dir, &workspace_root, &mut implicit_members);
-        }
-    }
-    let explicit: Vec<std::path::PathBuf> = parsed
-        .iter()
-        .map(|(path, _)| member_dir(path).canonicalize().expect("member dirs exist"))
-        .collect();
-    for member in implicit_members
-        .iter()
-        .filter(|path| !explicit.contains(path))
-    {
-        let manifest_path = member.join("Cargo.toml");
-        let text = std::fs::read_to_string(&manifest_path).unwrap_or_else(|error| {
-            panic!("reading `{}` must work: {error}", manifest_path.display())
-        });
-        let manifest: toml::Value = toml::from_str(&text)
-            .unwrap_or_else(|error| panic!("`{}` must parse: {error}", manifest_path.display()));
-        assert_eq!(
-            manifest
-                .get("lints")
-                .and_then(|lints| lints.get("workspace"))
-                .and_then(|workspace| workspace.as_bool()),
-            Some(true),
-            "`{}` is an implicit workspace member (a path dependency \
-             inside the workspace root, cargo's auto-membership rule) \
-             and must inherit the workspace lints (`[lints] workspace = \
-             true` in its Cargo.toml): without the stanza it silently \
-             escapes the print_stderr/print_stdout gate (D-143, T-275; \
-             round-2 review P3-3)",
-            manifest_path.display()
+             would silently escape the gate (D-143, T-275; round-2 \
+             review P3-3)",
+            member.label
         );
     }
 }
@@ -3658,8 +3588,11 @@ fn every_workspace_member_inherits_the_pinned_rust_version() {
     // family (the toolchain channel and the workspace MSRV floor)
     // participates in the drift together; pin all of them or the pin
     // is partial. The root manifest and rust-toolchain.toml are read
-    // the same way as the lint-gate neighbor above, and the current
-    // member list is the loop's source (T-726).
+    // the same way as the lint-gate neighbor above, and the participant
+    // source is the shared `workspace_members` collector: explicit
+    // `[workspace].members` entries plus cargo's implicit auto-members
+    // (path dependencies inside the workspace root), so a non-listed
+    // crate cannot escape the floor check (T-726, T-755).
     let root_manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
     let root_text =
         std::fs::read_to_string(&root_manifest).expect("the root manifest must be readable");
@@ -3692,45 +3625,26 @@ fn every_workspace_member_inherits_the_pinned_rust_version() {
          T-645, T-726)"
     );
 
-    // Act & Assert, part 2: every member the root lists must inherit
-    // the floor. The floor keeps the loop non-vacuous (a parse
+    // Act & Assert, part 2: every workspace member — explicit
+    // `members` entry or implicit auto-member — must inherit the floor.
+    // The non-vacuity floor lives in `workspace_members` (a parse
     // accident or a silently shrunken member list must not read as
     // compliance).
-    let members = root
-        .get("workspace")
-        .and_then(|workspace| workspace.get("members"))
-        .and_then(|members| members.as_array())
-        .expect("the root manifest must list its workspace members");
-    assert!(
-        members.len() >= 5,
-        "the member list read from the root manifest must cover the \
-         whole workspace (five members as of T-726), not a parse \
-         accident"
-    );
-    for member in members {
-        let path = member
-            .as_str()
-            .expect("every workspace member must be a path string");
-        let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join(path)
-            .join("Cargo.toml");
-        let text = std::fs::read_to_string(&manifest_path).unwrap_or_else(|error| {
-            panic!("reading `{}` must work: {error}", manifest_path.display())
-        });
-        let manifest: toml::Value = toml::from_str(&text)
-            .unwrap_or_else(|error| panic!("`{}` must parse: {error}", manifest_path.display()));
+    for member in workspace_members(&root) {
         assert_eq!(
-            manifest
+            member
+                .manifest
                 .get("package")
                 .and_then(|package| package.get("rust-version"))
                 .and_then(|rust_version| rust_version.get("workspace"))
                 .and_then(|workspace| workspace.as_bool()),
             Some(true),
-            "`{path}` must inherit the workspace rust-version \
+            "`{}` must inherit the workspace rust-version \
              (`rust-version.workspace = true` in its Cargo.toml): the \
              MSRV floor is workspace-wide, and a member without the \
-             stanza would pin an unrelated toolchain (D-615, T-726)"
+             stanza would pin an unrelated toolchain (D-615, T-726, \
+             T-755)",
+            member.label
         );
     }
 }
@@ -3899,6 +3813,97 @@ fn assert_root_carries_forbid_unsafe_code(path: &std::path::Path) {
             index + 1
         );
     }
+}
+
+/// One workspace member's parsed manifest and its message label.
+struct WorkspaceMember {
+    manifest: toml::Value,
+    /// The `members` entry for an explicit member, or the
+    /// workspace-relative directory for an implicit one.
+    label: String,
+}
+
+/// Collects every workspace member's manifest: the explicit
+/// `[workspace].members` entries of `root` plus cargo's implicit
+/// auto-members — path dependencies of those members that lie strictly
+/// inside the workspace root (auto-membership means such a crate never
+/// appears in `members`). Shared by the workspace-lints and MSRV pins
+/// so both cover the same participant set (T-275, T-726, T-755). The
+/// `>= 5` floor keeps the callers' loops non-vacuous: a parse accident
+/// or a silently shrunken member list must not read as compliance.
+fn workspace_members(root: &toml::Value) -> Vec<WorkspaceMember> {
+    let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .canonicalize()
+        .expect("the workspace root must canonicalize");
+    let members = root
+        .get("workspace")
+        .and_then(|workspace| workspace.get("members"))
+        .and_then(|members| members.as_array())
+        .expect("the root manifest must list its workspace members");
+
+    let mut parsed: Vec<(std::path::PathBuf, WorkspaceMember)> = Vec::new();
+    let mut explicit_dirs: Vec<std::path::PathBuf> = Vec::new();
+    for member in members {
+        let path = member
+            .as_str()
+            .expect("every workspace member must be a path string");
+        let dir = workspace_root
+            .join(path)
+            .canonicalize()
+            .expect("member dirs exist");
+        let manifest = parse_manifest(&dir.join("Cargo.toml"));
+        explicit_dirs.push(dir.clone());
+        parsed.push((
+            dir,
+            WorkspaceMember {
+                manifest,
+                label: path.to_string(),
+            },
+        ));
+    }
+
+    let mut implicit_dirs: Vec<std::path::PathBuf> = Vec::new();
+    for (dir, member) in &parsed {
+        for deps in dependency_tables(&member.manifest) {
+            collect_root_path_deps(deps, dir, &workspace_root, &mut implicit_dirs);
+        }
+    }
+    let mut members_out: Vec<WorkspaceMember> =
+        parsed.into_iter().map(|(_, member)| member).collect();
+    let mut seen: Vec<std::path::PathBuf> = explicit_dirs;
+    for dir in implicit_dirs {
+        if seen.contains(&dir) {
+            continue;
+        }
+        let label = dir
+            .strip_prefix(&workspace_root)
+            .unwrap_or(&dir)
+            .display()
+            .to_string();
+        seen.push(dir.clone());
+        members_out.push(WorkspaceMember {
+            manifest: parse_manifest(&dir.join("Cargo.toml")),
+            label,
+        });
+    }
+    assert!(
+        members_out.len() >= 5,
+        "the workspace member scan must cover the whole workspace \
+         (five members as of T-726, explicit plus implicit \
+         auto-members), found {} — a parse accident or a broken \
+         traversal must not read as compliance",
+        members_out.len()
+    );
+    members_out
+}
+
+/// Reads and parses one manifest, naming the file on either failure.
+fn parse_manifest(manifest_path: &std::path::Path) -> toml::Value {
+    let text = std::fs::read_to_string(manifest_path)
+        .unwrap_or_else(|error| panic!("reading `{}` must work: {error}", manifest_path.display()));
+    toml::from_str(&text)
+        .unwrap_or_else(|error| panic!("`{}` must parse: {error}", manifest_path.display()))
 }
 
 /// The dependency tables of one manifest: the direct, dev and build
