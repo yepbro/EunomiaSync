@@ -4,6 +4,7 @@
 // added).
 import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { readRustLimit } from '../../test/rust-source'
 import { mockCommands } from './commands'
 import {
   mockState,
@@ -237,34 +238,13 @@ const positionRefusalLiteral = (() => {
 // but on the two-token attribute these three variants carry
 // (`#[error("<template>", <LIMIT_CONST>)]`) — never copied into this
 // spec. The template's limit slot is filled from the private Rust
-// constant read out of the same source (the settings-facts.spec.ts
-// readRustLimit idiom: line-start anchored, unique — an ambiguity
-// throws), and the measured length from the loop's own over-limit
-// inputs below (`{length}` is the variant field both sides measure).
-// Strict: a missed match fails the run loudly instead of silently
-// testing a default.
-
-/**
- * Reads one private Rust limit constant out of the validators' source
- * bytes, or throws naming the loss (the settings-facts.spec.ts
- * contract: the line-start anchor cannot match a `//`-commented stale
- * copy, and a duplicated declaration reddens as an ambiguity instead
- * of reading either).
- */
-const readRustLimit = (source: string, name: string): number => {
-  const matches = [...source.matchAll(new RegExp(`^const ${name}: usize = (\\d+);`, 'gm'))]
-  if (matches.length === 0) {
-    throw new Error(
-      `project_validators.rs carries no \`const ${name}: usize = <digits>;\` declaration — the limit-refusal pin has no oracle`,
-    )
-  }
-  if (matches.length > 1) {
-    throw new Error(
-      `project_validators.rs carries ${matches.length} \`const ${name}: usize = <digits>;\` declarations — the pin cannot tell which is live`,
-    )
-  }
-  return Number(matches[0][1])
-}
+// constant read out of the same source (the shared readRustLimit
+// helper in src/test/rust-source.ts: line-start anchored, unique — an
+// ambiguity throws; its contract and throw branches are pinned in
+// src/test/rust-source.spec.ts), and the measured length from the
+// loop's own over-limit inputs below (`{length}` is the variant field
+// both sides measure). Strict: a missed match fails the run loudly
+// instead of silently testing a default.
 
 const limitRefusalDisplay = (variant: string, limitConstant: string, measured: number): string => {
   const source = readSource('../../../crates/eunomia-core/src/project_validators.rs')
@@ -308,6 +288,17 @@ const descriptionTooLongDisplay = limitRefusalDisplay(
 
 beforeEach(() => {
   resetMockState(PROFILE)
+})
+
+describe('the shared Rust limit reader (consumer wiring)', () => {
+  it('reads the live backend NAME_LIMIT through the shared reader', () => {
+    // One happy-path representative for this consumer (T-718): this
+    // spec's own source locator reaches the shared reader's happy path;
+    // the §6.9 literal 100 is the independent oracle. The reader's
+    // throw contract lives in src/test/rust-source.spec.ts.
+    const source = readSource('../../../crates/eunomia-core/src/project_validators.rs')
+    expect(readRustLimit(source, 'NAME_LIMIT')).toBe(100)
+  })
 })
 
 describe('projectsList', () => {

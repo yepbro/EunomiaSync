@@ -105269,3 +105269,153 @@ a command-arm hard-literal substitution reddens it as well.
 
 Out of scope: validators and limits, the frontend mock spec, the
 other wire classes. Frozen zones (T-658, T-716 files) untouched.
+
+### D-650 — T-718: the readers class closes — one shared `readRustLimit` helper with its own contract spec (throw branches + dedup pin), both consumers migrate — readings fixed before the code — 2026-12-14
+
+**Problem (verified on the base 4846963).** T-705 round-2 review P3-2
+(review source d5f183f): the `readRustLimit` idiom existed as two
+private copies — `src/ipc/mock/commands.spec.ts` and
+`src/components/projects/settings-facts.spec.ts` — with the fail-loud
+throw branches tested only in settings-facts.spec.ts. The commands
+copy could drift silently (different message suffix, no contract
+tests). Source: follow-up from the T-705 review, accepted by the owner
+as a separate task closing the class.
+
+**Readings fixed before the code (rule 1).**
+
+1. **The helper's home: `src/test/rust-source.ts`, its spec beside it
+   at `src/test/rust-source.spec.ts`.** The project convention
+   (D-450/T-510, eslint.config.js header) is that test-only code lives
+   in `*.spec.ts` files or under `src/test/` (the existing test-support
+   tree, today `src/test/vue-warn-gate.ts`); anything else under
+   `src/**` counts as production. The helper is a plain test-support
+   module imported by specs — no `include!`, no codegen (not a TS
+   mechanism); ESM import is the only available form.
+   - The spec lives in the same `src/test/` directory and is collected
+     by the existing vitest glob `src/**/*.spec.ts`; vite's build graph
+     never reaches it (no production diff: `src/test/**` is excluded
+     from the eslint production-context rule and is not imported by the
+     app).
+   - Rejected: importing the helper from a `*.spec.ts` module (an
+     imported spec file re-registers its suites in the importer — no);
+     a helper under `src/ipc/mock/` (not a spec nor `src/test/`, so
+     production surface by the convention, and a components spec would
+     import back into the dev-only IPC mock tree for a test-only
+     concern); a new top-level directory (D-425's new-surface
+     posture — `src/test/` already exists).
+   - Note for a follow-up card: the new module's basename
+     (`rust-source`) is not yet listed in `eslint.config.js`'s
+     `testOnlyModules` (`['mount-app', 'warn-filter']`, pinned by
+     `src/eslint-config.spec.ts`); adding it is outside this card's
+     zone (eslint config is not in the zone list) — reported to the
+     orchestrator.
+
+2. **The shared contract: `export const readRustLimit = (source,
+name): number`.** The anchor is unchanged from both copies — the
+   line-start declaration shape `^const ${name}: usize = (\d+);` with
+   the `gm` flags, demanding exactly ONE match; missing declaration
+   throws naming the loss, more than one throws naming the count and
+   the ambiguity. The diagnostic names the repo-relative Rust file
+   `crates/eunomia-core/src/project_validators.rs` (caller-independent
+   — both consumers read that one file; the old settings-facts message
+   interpolated its spec-relative locator). The messages follow the
+   settings-facts wording (`— the pin has nothing to read` / `— the
+pin cannot tell which is live`); commands.spec.ts's variant suffix
+   (`— the limit-refusal pin has no oracle`) is dropped — no test
+   asserted it. Out of scope: the `readSource` locators (they stay
+   per-spec, the house idiom across the spec family) and the checked
+   constants themselves.
+
+3. **Tests.** The helper's contract suite moves from
+   settings-facts.spec.ts into `src/test/rust-source.spec.ts`: missing
+   declaration, ambiguous duplicate, and the line-start anchor reading
+   the live declaration past a `//`-commented stale copy. That spec
+   also carries the **dedup pin** (the machine form of the card's
+   grep oracle `const readRustLimit` in `src/` → 1 definition): a
+   recursive `src/` walk counting definition lines matching
+   `^[ \t]*(?:export\s+)?const\s+readRustLimit\b` (leading indentation
+   allowed — the round-1 P3) asserts exactly one match, in
+   `src/test/rust-source.ts`. A happy-path representative pin
+   stays in each consumer spec, reading the real Rust validators
+   source through its own locator (`NAME_LIMIT` = 100, the §6.9
+   literal oracle). No production code, constant value or mock
+   semantics change.
+
+4. **Inventory (grep over `src/**/*.spec.ts` at the base).** 28 spec
+   files use the `readSource`/`readFileSync` idiom to read source
+   bytes (CSS, TS, Vue, JSON, rs). Only TWO read Rust source files:
+   `src/ipc/mock/commands.spec.ts` (`project_validators.rs`,
+   `project_update.rs`) and
+   `src/components/projects/settings-facts.spec.ts`
+   (`project_validators.rs`). Only those two read Rust NUMERIC
+   CONSTANTS, both via `readRustLimit` — so the reader class is
+   exactly one helper with two consumers; the throw branches close at
+   one point instead of being duplicated per spec. commands.spec.ts's
+   five other `.rs` reads are bespoke literal/template regex oracles
+   (each already throws on a missed match) and stay as they are;
+   `tauri.conf.json` reads in the packaging/release/version pins are
+   manifest pins, not Rust source.
+
+**Mutation record (rule 4; each mutation restored byte-identically,
+verified by `cmp` against the pre-mutation copy, green re-run).**
+
+- **Mutation A — break the unambiguous-match guard** (drop the
+  `matches.length > 1` throw from `src/test/rust-source.ts`):
+  `pnpm vitest run src/test/rust-source.spec.ts` exit 1 — 1 failed /
+  4 passed; `throws on a duplicate instead of reading either` reddened
+  (the reader returned a value instead of throwing). Restored
+  byte-identical; 5/5 green.
+- **Mutation B — reintroduce a second copy** (append a dummy
+  `readRustLimit` definition to `settings-facts.spec.ts`):
+  `pnpm vitest run src/test/rust-source.spec.ts` exit 1 — the
+  single-source pin reddened (`found 2:
+src/components/projects/settings-facts.spec.ts (1),
+src/test/rust-source.ts (1)`; expected 2 to be 1). Restored
+  byte-identical; 5/5 green.
+- **Mutation C — consumer happy-path representatives** (helper
+  returns `Number(matches[0][1]) + 1`): targeted
+  `-t "reads the live backend NAME_LIMIT through the shared reader"`
+  over both consumer specs exit 1 — 2 failed / 270 skipped, both
+  `expected 101 to be 100`. Restored byte-identical.
+
+**Checks (real exit codes).** Oracles: `grep -rn "const
+readRustLimit" src/` → one line
+(`src/test/rust-source.ts:26`); `grep -l` → 1 file. `pnpm lint` 0;
+`pnpm run format:check` 0; `pnpm run typecheck` 0; targeted
+`pnpm vitest run src/test/rust-source.spec.ts
+src/components/projects/settings-facts.spec.ts
+src/ipc/mock/commands.spec.ts` exit 0 — 3 files, 277 tests. Spec-only
+diff: `DECISIONS.md`, the two consumer specs, and the new
+`src/test/rust-source.ts` + `src/test/rust-source.spec.ts`; no
+production code, frozen zones untouched.
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, APPROVE — 0×P0,
+0×P1, 0×P2, 1×P3 optional; report
+`/tmp/opencode/t-718/review-r1-report.md`).** The reviewer reproduced
+mutations A/B/C and the full chain, verified frozen zones untouched,
+the single commit, the commit-message rules and the four-check test
+audit (all pass). P3-1 (taken): the dedup pin's `^(?:export\s+)?`
+anchor demanded `const` at column 0, so a second copy indented inside
+a block escaped the pin while the card's plain grep oracle saw it;
+the anchor is now `^[ \t]*(?:export\s+)?const\s+readRustLimit\b` and
+the comment states the indentation tolerance. Review-fix mutation
+(rule 4): an indented second copy appended to settings-facts.spec.ts
+reddened the single-source pin (`found 2 … expected 2 to be 1`,
+exit 1; the pre-fix probe was green); restored byte-identically
+(`cmp`) and re-ran 5/5 green. The reviewer's non-blocking notes
+(follow-up card for `rust-source` in `testOnlyModules`; parameterize
+the diagnostic file name only when a second source file appears) are
+reported to the orchestrator.
+
+**Round-2 review (`opencode-go/hy4-flash`, APPROVE — 0×P0, 0×P1,
+0×P2, 0×P3; report `/tmp/opencode/t-718/review-r2-report.md`).** The
+reviewer independently verified the amended commit `3e6bc47` (exactly
+one commit, clean tree, frozen zones untouched), reproduced mutations
+A/B/C and the round-1 indented-copy probe (now red, found 2 vs 1),
+confirmed the single grep oracle (`src/test/rust-source.ts:26`), the
+chain (lint 0, format 0, typecheck 0, targeted vitest 3 files / 277
+tests exit 0), the commit-message rules, and passed the four-check
+test audit. No findings; the round-2 addendum is this DECISIONS.md-only
+doc fix (no test pin to mutate; `pnpm run format:check` green). The
+review phase is complete (two rounds on two different models, no
+third).

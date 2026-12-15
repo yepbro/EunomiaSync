@@ -17,7 +17,8 @@
 // `E_VALIDATION`. The pin reads the Rust source AS BYTES (node:fs —
 // the eslint-config.spec.ts house pattern) and parses each
 // `const <NAME>: usize = <digits>;` declaration (line-start-anchored,
-// exactly ONE match — see readRustLimit); the ORACLE is the Rust
+// exactly ONE match — see the shared readRustLimit helper in
+// src/test/rust-source.ts); the ORACLE is the Rust
 // source (independent truth), never a mirror of the TS side: a drift
 // reddens naming both files and the value pair.
 //
@@ -30,6 +31,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { formatDateTime } from '../../date'
+import { readRustLimit } from '../../test/rust-source'
 import type { AddedProjectWire, ProjectDtoWire } from '../../ipc/contract'
 import {
   DESCRIPTION_LIMIT,
@@ -276,34 +278,6 @@ const PARITY_PAIRS = [
   { constant: DESCRIPTION_LIMIT, name: 'DESCRIPTION_LIMIT' },
 ] as const
 
-/**
- * Reads one private Rust limit constant out of the validators' source
- * bytes, or throws naming the loss. The anchor is the D-571 declaration
- * shape AT A LINE START (`^const NAME_LIMIT: usize = 100;`): a `//`
- * line comment cannot match it (the line begins with `/` — the
- * T-526 lesson), and the match must be UNIQUE — a block-comment shadow
- * or a second copy reddens as an ambiguity rather than reading either
- * (D-590 reading 1; a block-commented-out live constant cannot compile
- * anyway — the validators reference it — so CI reddens independently).
- * Stated limit: the anchor pins the declaration SHAPE, so a type
- * re-spelling (usize → u64 …) reddens as "no declaration" — the
- * deliberate-update cue.
- */
-const readRustLimit = (source: string, name: string): number => {
-  const matches = [...source.matchAll(new RegExp(`^const ${name}: usize = (\\d+);`, 'gm'))]
-  if (matches.length === 0) {
-    throw new Error(
-      `${RUST_VALIDATORS} carries no \`const ${name}: usize = <digits>;\` declaration — the pin has nothing to read`,
-    )
-  }
-  if (matches.length > 1) {
-    throw new Error(
-      `${RUST_VALIDATORS} carries ${matches.length} \`const ${name}: usize = <digits>;\` declarations — the pin cannot tell which is live`,
-    )
-  }
-  return Number(matches[0][1])
-}
-
 describe('the §6.9 bounds parity: the TS mirrors vs the private Rust constants (T-681)', () => {
   const rustSource = readSource(RUST_VALIDATORS)
 
@@ -319,33 +293,13 @@ describe('the §6.9 bounds parity: the TS mirrors vs the private Rust constants 
   it.each(PARITY_PAIRS)('$name: the TS mirror equals the Rust constant', ({ constant, name }) => {
     expectMirrorsRust(name, constant)
   })
-})
 
-// The reader's contract, exercised directly on degraded shapes (the
-// eslint-config.spec.ts synthetic-input house style): a missing
-// declaration, a duplicated one, a commented-out stale copy must never
-// answer silently — a throw naming the loss, an ambiguity, or the live
-// value only.
-describe('the Rust limit reader throws on degraded sources', () => {
-  it('throws naming the constant when the declaration is gone', () => {
-    expect(() => readRustLimit('const OTHER: usize = 5;\n', 'NAME_LIMIT')).toThrowError(
-      /carries no `const NAME_LIMIT: usize = <digits>;` declaration/,
-    )
-  })
-
-  it('throws on a duplicate instead of reading either', () => {
-    const source = 'const NAME_LIMIT: usize = 7;\nconst NAME_LIMIT: usize = 100;\n'
-    expect(() => readRustLimit(source, 'NAME_LIMIT')).toThrowError(
-      /carries 2 `const NAME_LIMIT: usize = <digits>;` declarations — the pin cannot tell which is live/,
-    )
-  })
-
-  it('reads the live declaration, not a //-commented stale copy', () => {
-    // The "kept for reference" shape (the T-526 lesson): the stale copy
-    // sits in a line comment above the live line. The line-start anchor
-    // cannot match the commented form, so the live value is the answer.
-    const source = '// const NAME_LIMIT: usize = 7;\nconst NAME_LIMIT: usize = 100;\n'
-    expect(readRustLimit(source, 'NAME_LIMIT')).toBe(100)
+  it('reads the live backend NAME_LIMIT through the shared reader', () => {
+    // One happy-path representative for this consumer (T-718): the real
+    // source locator above reaches the shared reader's happy path; the
+    // §6.9 literal 100 is the independent oracle. The reader's throw
+    // contract lives in src/test/rust-source.spec.ts.
+    expect(readRustLimit(rustSource, 'NAME_LIMIT')).toBe(100)
   })
 })
 
