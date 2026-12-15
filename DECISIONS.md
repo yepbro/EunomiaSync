@@ -107036,3 +107036,69 @@ clippy --workspace --all-targets -- -D warnings` → 0;
 --test-threads=4` → 0 (2608 passed); `CARGO_BUILD_JOBS=2 cargo test
 --doc --workspace` → 0; `cargo deny check` → 0; `pnpm run
 format:check` → 0.
+
+### D-666 — T-735: `MarkerLine::as_str()` in core — the reverse literal mapping collapses to one place — 2026-12-15
+
+**Problem.** D-627 reading E shared the reserved-line oracle
+(`reserved_line`) between save and verify, but left the reverse
+mapping — a classified `MarkerLine` to its D-19 literal — copied in
+the consumers. Re-verified on HEAD `c7462eb`: `eunomia_core`'s
+`block_markers.rs` had only the literal-to-variant oracle
+(`classify_line`), while five private spellings of the reverse
+mapping existed: four in the shell — `db_verify.rs`'s nested
+`marker_literal` (two call sites), `instructions.rs`'s inline match,
+`assignments.rs`'s inline match with full paths, `variants.rs`'s
+inline match with full paths — and a fifth inside `eunomia-core`
+itself, `library_validators.rs`'s `marker_literal` used by
+`ReservedContent`'s `#[error]` attribute. Every copy mapped
+`Begin`/`End` to `BEGIN_MARKER`/`END_MARKER`.
+
+**Solution.** Added `impl MarkerLine` in
+`crates/eunomia-core/src/block_markers.rs`:
+`#[must_use] pub const fn as_str(self) -> &'static str` (const per
+the crate's neighbor enums `Scheme::as_str` and
+`InstructionState::as_str`), mapping `Begin` to `BEGIN_MARKER` and
+`End` to `END_MARKER`, with a doc comment naming it the exact
+inverse of `classify_line` and a doctest. Added the core round-trip
+unit test `marker_line_as_str_is_the_classify_line_inverse` (each
+variant: `as_str()` equals its module constant and
+`classify_line(as_str())` returns the same variant). Migrated the
+four shell sites to `marker.as_str().to_owned()`: `db_verify.rs`
+deleted nested `marker_literal` and its now-unused imports,
+`instructions.rs` / `assignments.rs` / `variants.rs` lost the inline
+matches. `instructions.rs`'s top-level block-markers import moved
+into its `#[cfg(test)] mod tests` (the existing test pairs stay
+verbatim); its production mapping now needs no import. Also
+collapsed the fifth copy in `library_validators.rs`: the error
+attribute formats `.marker.as_str()`, `marker_literal` is deleted,
+the test-only `BEGIN_MARKER` import moved into the test module, and
+the two module-doc intra-doc links use the full `block_markers`
+path. Wire bytes are identical: existing `instructions.rs` test
+pairs and `db_verify` DB-016 tests are untouched and green.
+Added the structural pin `the_shell_marker_literal_mapping_lives_only_in_core`
+to `src-tauri/src/layering_tests.rs`: it walks every shipped
+`src-tauri/src` source (the `*_tests.rs` suites exempt), strips
+comments through `config_tests::strip_comments`, and asserts no
+`MarkerLine::Begin`/`End` match arm producing a literal survives
+(the needles are built with `config_tests::joined_needle`), with a
+floor that the four consumer files are in the scanned set. Scope
+stayed off the marker literals and `classify_line`; `src/bindings.ts`
+is untouched (`MarkerLine` is not specta-exported).
+
+**Verification (rule 4, real exit codes).** Grep oracle:
+`git grep -n -E 'MarkerLine::(Begin|End) =>' -- src-tauri/src` →
+exit 1 (zero matches; even the pin's own text spells the needles
+only through `joined_needle`). Mutation (a): swapping
+`BEGIN_MARKER`/`END_MARKER` in `as_str` reddened
+`marker_line_as_str_is_the_classify_line_inverse` (exit 100,
+assertion failure `left: "<!-- EUNOMIASYNC:END -->" right:
+"<!-- EUNOMIASYNC:BEGIN -->"`); restored → exit 0. Mutation (b):
+restoring an inline `MarkerLine::Begin =>` arm in `assignments.rs`
+reddened `the_shell_marker_literal_mapping_lives_only_in_core`
+(exit 100, panic naming `assignments.rs`); restored → exit 0.
+Full chain: `CARGO_BUILD_JOBS=2 cargo fmt --all --check` → 0;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D
+warnings` → 0; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` → 0 (2615 tests passed, 0 skipped);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` → 0;
+`cargo deny check` → 0; `pnpm run format:check` → 0.

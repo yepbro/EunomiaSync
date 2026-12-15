@@ -121,6 +121,29 @@ pub enum MarkerLine {
     End,
 }
 
+impl MarkerLine {
+    /// The D-19 literal this marker line classifies from: the exact
+    /// inverse of [`classify_line`]'s marker mapping. The module
+    /// constants [`BEGIN_MARKER`] and [`END_MARKER`] are the only
+    /// spelling of the two literals, so no consumer retypes them.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use eunomia_core::block_markers::{MarkerLine, BEGIN_MARKER, END_MARKER};
+    ///
+    /// assert_eq!(MarkerLine::Begin.as_str(), BEGIN_MARKER);
+    /// assert_eq!(MarkerLine::End.as_str(), END_MARKER);
+    /// ```
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Begin => BEGIN_MARKER,
+            Self::End => END_MARKER,
+        }
+    }
+}
+
 /// The managed region a scheme-B file's marker pair fences in
 /// (spec §7.5, ALG-031).
 ///
@@ -722,5 +745,16 @@ mod tests {
         assert_eq!(classify_line("   "), None);
         assert_eq!(classify_line("text"), None);
         assert_eq!(classify_line("x<!-- EUNOMIASYNC:BEGIN -->"), None);
+    }
+
+    #[test]
+    fn marker_line_as_str_is_the_classify_line_inverse() {
+        for (marker, literal) in [
+            (MarkerLine::Begin, BEGIN_MARKER),
+            (MarkerLine::End, END_MARKER),
+        ] {
+            assert_eq!(marker.as_str(), literal);
+            assert_eq!(classify_line(marker.as_str()), Some(marker));
+        }
     }
 }

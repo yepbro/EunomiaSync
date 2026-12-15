@@ -479,21 +479,14 @@ fn db_015(transaction: &Transaction<'_>) -> Result<Vec<Violation>, InvariantsErr
 /// inside a line is legal text). Linear in the stored bytes; only
 /// candidate rows cross the SQL/Rust boundary.
 fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, InvariantsError> {
-    use eunomia_core::block_markers::{BEGIN_MARKER, END_MARKER, MarkerLine};
     use eunomia_core::library_validators::reserved_line;
 
     // The exact reserved-line predicate is core's shared oracle
     // (T-632, D-627 reading E) — the same built-form scan the save
     // path's `validate_variant_text` reads, so verify and save
     // cannot drift. The D-19 literal for the report (a constant,
-    // never stored text) is the only mapping left here.
-    fn marker_literal(marker: MarkerLine) -> &'static str {
-        match marker {
-            MarkerLine::Begin => BEGIN_MARKER,
-            MarkerLine::End => END_MARKER,
-        }
-    }
-
+    // never stored text) comes from core's one reverse mapping
+    // (`MarkerLine::as_str()`, T-735).
     let mut violations = Vec::new();
     // The variant texts (any state — a soft-deleted variant's stored
     // text is stored data too; the sweep has no "live only" scope in
@@ -507,7 +500,7 @@ fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, InvariantsErr
                 project_id: None,
                 detail: Some(DbViolationDetail::MarkerLine {
                     line: narrow_u32(line),
-                    marker: marker_literal(marker).to_owned(),
+                    marker: marker.as_str().to_owned(),
                 }),
             });
         }
@@ -524,7 +517,7 @@ fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, InvariantsErr
                 project_id: Some(row.project_id),
                 detail: Some(DbViolationDetail::MarkerLine {
                     line: narrow_u32(line),
-                    marker: marker_literal(marker).to_owned(),
+                    marker: marker.as_str().to_owned(),
                 }),
             });
         }

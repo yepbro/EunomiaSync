@@ -141,7 +141,8 @@
 //!   to the stored text's own numbering except where ALG-002 dropped
 //!   the leading edge.
 //! - **Which markers.** Exactly the two D-19 literals,
-//!   [`BEGIN_MARKER`] and [`END_MARKER`], is what DB-016 reserves.
+//!   [`crate::block_markers::BEGIN_MARKER`] and
+//!   [`crate::block_markers::END_MARKER`], is what DB-016 reserves.
 //!   The creation-marker line (D-061) is NOT reserved: DB-016 does
 //!   not name it, it never matches [`classify_line`], and its
 //!   timestamp makes an exact-match reservation meaningless anyway —
@@ -233,7 +234,7 @@
 
 use thiserror::Error;
 
-use crate::block_markers::{BEGIN_MARKER, END_MARKER, MarkerLine, classify_line};
+use crate::block_markers::{MarkerLine, classify_line};
 use crate::normalize;
 
 /// The name-length limit of an instruction and of a heading (§6.9:
@@ -416,7 +417,7 @@ pub enum LibraryFieldError {
     /// `marker` is which of the two D-19 literals the line holds.
     #[error(
         "variant text contains the reserved {} marker line on line {line}",
-        marker_literal(.marker)
+        .marker.as_str()
     )]
     ReservedContent {
         /// The 1-based line number, over the built form.
@@ -424,14 +425,6 @@ pub enum LibraryFieldError {
         /// The marker the line equals (modulo padding).
         marker: MarkerLine,
     },
-}
-
-/// The D-19 literal a reserved line carried, for the error message.
-fn marker_literal(marker: &MarkerLine) -> &'static str {
-    match marker {
-        MarkerLine::Begin => BEGIN_MARKER,
-        MarkerLine::End => END_MARKER,
-    }
 }
 
 /// The shared name-field verdict: why a trimmed name failed its
@@ -757,6 +750,7 @@ pub fn reserved_line(text: &str) -> Option<(usize, MarkerLine)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block_markers::BEGIN_MARKER;
 
     // ---- instruction name: 0 / 1 / 200 / 201 after trim ------------------
 

@@ -92,6 +92,13 @@
 //! the seven schema reads (eight `SELECT` keywords with DB-015's
 //! nested subquery).
 //!
+//! A third pin, `the_shell_marker_literal_mapping_lives_only_in_core`
+//! (task T-735), holds the D-19 marker literal mapping on the core
+//! side of the boundary: no shipped `src-tauri/src` source (the
+//! `*_tests.rs` suites exempt) carries a manual `MarkerLine` match
+//! arm producing the literal after the reverse mapping collapsed
+//! into `MarkerLine::as_str()` in `block_markers`.
+//!
 //! A second pin, `no_non_dev_dependency_table_enables_fixtures`
 //! (task T-699, D-604), mechanizes the fixtures guarantee the
 //! feature blocks' manifest comments carry (D-588): the same five
@@ -552,6 +559,70 @@ fn the_sql_rule_holds_for_the_db_verify_shell() {
          subquery): an empty or shrunken read module would make the \
          shell-side prohibition vacuous (T-698, D-643)"
     );
+}
+
+/// The shell's marker-literal mapping lives only in core (T-735):
+/// `MarkerLine::as_str()` is the single reverse mapping from a
+/// classified marker to its D-19 literal, so the shell hands that
+/// constant straight into the refusal / violation parameters. A
+/// manual match arm on `MarkerLine::Begin` or `MarkerLine::End`
+/// yielding a literal in any shipped `src-tauri/src` source — the
+/// four consumer files or a new one — means a second spelling of the
+/// literal mapping crept back beside the oracle.
+///
+/// The scan reads every shipped source under `src-tauri/src` at run
+/// time through the shared walker (the `*_tests.rs` suites are
+/// `cfg(test)` code and sit out, like the logging pins' exemption)
+/// with comments stripped; the needles are assembled through
+/// `joined_needle` so this pin's own text never spells them. The
+/// four consumer files are asserted present in the scanned set, so
+/// a path-filter regression cannot make the pin vacuous.
+///
+/// Falsifiability (rule 4): restoring one inline match arm in any
+/// shipped shell source reddens this pin; the card's grep oracle
+/// (`git grep -n -E 'MarkerLine::(Begin|End) =>' -- src-tauri/src`)
+/// then shows the arm in the production region.
+#[test]
+fn the_shell_marker_literal_mapping_lives_only_in_core() {
+    let begin_arm = crate::config_tests::joined_needle(&["MarkerLine::", "Begin =>"]);
+    let end_arm = crate::config_tests::joined_needle(&["MarkerLine::", "End =>"]);
+    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut scanned: Vec<String> = Vec::new();
+    for file in workspace_rust_sources() {
+        let Ok(relative) = file.strip_prefix(&src_root) else {
+            continue;
+        };
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("source file names must be UTF-8");
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).expect("a listed source file must be readable");
+        let stripped = strip_comments(&text);
+        let key = crate::config_tests::relative_source_key(relative);
+        for (needle, marker) in [(&begin_arm, "Begin"), (&end_arm, "End")] {
+            assert!(
+                !stripped.contains(needle),
+                "{key}: the shell must not hand-map MarkerLine::{marker} to its D-19 \
+                 literal — the reverse mapping lives only in core's MarkerLine::as_str() \
+                 (T-735)"
+            );
+        }
+        scanned.push(key);
+    }
+    for consumer in [
+        "db_verify.rs",
+        "instructions.rs",
+        "assignments.rs",
+        "variants.rs",
+    ] {
+        assert!(
+            scanned.iter().any(|key| key == consumer),
+            "the shipped-source scan must include src-tauri/src/{consumer}"
+        );
+    }
 }
 
 /// The walk's TARGET-NESTED branch, falsified on an inline manifest

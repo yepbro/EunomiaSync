@@ -152,18 +152,9 @@ fn custom_text_error(error: LibraryFieldError) -> AppError {
                 .params
                 .insert("field".to_owned(), "custom_text".to_owned());
             refusal.params.insert("line".to_owned(), line.to_string());
-            refusal.params.insert(
-                "marker".to_owned(),
-                match marker {
-                    eunomia_core::block_markers::MarkerLine::Begin => {
-                        eunomia_core::block_markers::BEGIN_MARKER
-                    }
-                    eunomia_core::block_markers::MarkerLine::End => {
-                        eunomia_core::block_markers::END_MARKER
-                    }
-                }
-                .to_owned(),
-            );
+            refusal
+                .params
+                .insert("marker".to_owned(), marker.as_str().to_owned());
             refusal
         }
         _ => d037_fallback(

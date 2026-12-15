@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Runtime};
 
-use eunomia_core::block_markers::{BEGIN_MARKER, END_MARKER, MarkerLine};
 use eunomia_core::library::InstructionState;
 use eunomia_core::library_validators::{
     LibraryFieldError, validate_instruction_title, validate_variant_text,
@@ -359,14 +358,9 @@ fn rejected_text_field(error: LibraryFieldError) -> AppError {
             app_error
                 .params
                 .insert("field".to_owned(), "text".to_owned());
-            app_error.params.insert(
-                "marker".to_owned(),
-                match marker {
-                    MarkerLine::Begin => BEGIN_MARKER,
-                    MarkerLine::End => END_MARKER,
-                }
-                .to_owned(),
-            );
+            app_error
+                .params
+                .insert("marker".to_owned(), marker.as_str().to_owned());
             app_error.params.insert("line".to_owned(), line.to_string());
             app_error
         }
@@ -561,6 +555,7 @@ mod tests {
 
     use super::*;
     use crate::errors::ErrorCode;
+    use eunomia_core::block_markers::{BEGIN_MARKER, END_MARKER, MarkerLine};
     use eunomia_core::library_validators::LibraryFieldError;
 
     // ---- The instruction commands' pure mapping seams (T-328) -------
