@@ -12152,8 +12152,8 @@ const HUNG_WORLD_BUDGET: std::time::Duration = std::time::Duration::from_millis(
 /// suite until a job timeout (the round-1 review's P3-3; the
 /// mutation checks' outer `timeout` shells demonstrated the same
 /// reds pre-fix, but a red a developer cannot see in the test
-/// output is half a red). Orders of magnitude above the budget for
-/// scheduling headroom on a loaded runner.
+/// output is half a red). 20x the budget, for scheduling headroom
+/// on a loaded runner.
 const DEGRADE_CEILING: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[test]
