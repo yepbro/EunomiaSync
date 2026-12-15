@@ -105667,3 +105667,57 @@ are the oracle, as in D-651's round-1 P3 fixes):
   retained, its absence now also asserted explicitly.
 
 Full check chain re-run green after the amend (exit codes below).
+
+### D-654 — T-726: the toolchain pin becomes structural (channel equals [workspace.package] rust-version; every member inherits it) — 2026-12-14
+
+Problem: D-615 pinned `rust-toolchain.toml`'s channel to
+`1.100.0`, added `[workspace.package] rust-version = "1.100.0"` and
+made all five members inherit it via `rust-version.workspace = true`,
+with the lesson "every place that names a version family ...
+participates in the drift together; pin all of them or the pin is
+partial". Nothing enforced that agreement: a member could drop its
+`rust-version.workspace = true` line or `rust-toolchain.toml`'s
+channel could drift from the workspace floor while every test stayed
+green; only a manual grep checked it (T-645 round-1 review P3-5,
+deferred because `config_tests.rs` was frozen by T-626).
+
+Reading (pin form, T-726): one test in
+`src-tauri/src/config_tests.rs` beside the existing
+`every_workspace_member_inherits_the_lint_gate` neighbor, using the
+same reading idiom — the root `Cargo.toml` and `rust-toolchain.toml`
+are read as text from `env!("CARGO_MANIFEST_DIR")/..` and parsed with
+`toml::Value` (no regex), and the test iterates the CURRENT
+`[workspace].members` list with a `>= 5` floor against a vacuous
+loop. Assertion (a): `[workspace.package].rust-version` equals the
+`[toolchain].channel` string from `rust-toolchain.toml` verbatim.
+Assertion (b): every member manifest listed by the root has
+`[package] rust-version.workspace == true`. Assertion messages are
+class-only and name the offending file (`Cargo.toml` /
+`rust-toolchain.toml` or the member path); the test comment names the
+D-615 "pin all of them or the pin is partial" lesson. The versions
+themselves, CI action refs (release checklist, T-725), workflows and
+other `config_tests.rs` tests are out of scope; the manifests are read
+only.
+
+Validation (rule 4, T-726): mutation (a) stripped
+`rust-version.workspace = true` from `crates/eunomia-fs/Cargo.toml`
+and the pin failed — `crates/eunomia-fs` must inherit the workspace
+rust-version — restored byte-identically (sha256 verified), green
+again. Mutation (b) changed `rust-toolchain.toml` channel to
+`1.100.0-x86_64-unknown-linux-gnu` (the installed 1.100.0 toolchain's
+target-qualified name: a non-installed release fails at rustup's
+download step (404) and `stable` = 1.99.1 trips cargo's `rust-version`
+refusal — both before the test runs) and assertion (a) failed on the
+verbatim equality (`left: "1.100.0"`, `right:
+"1.100.0-x86_64-unknown-linux-gnu"`); restored byte-identically
+(sha256 verified), green again. Check chain on 1.100.0: `cargo fmt
+--all --check`, `cargo clippy --workspace --all-targets -- -D
+warnings`, `cargo nextest run --no-fail-fast --test-threads=4` (2599
+passed), `cargo test --doc --workspace`, `cargo deny check`, `pnpm run
+format:check` — all green. Review round 1 (single round, flash
+profile, glm-5.3#max): APPROVE — no P0–P2, test audit 4/4 PASS; the
+one P3 (this entry's mechanism attribution) is fixed in this amend,
+and the implicit-member-walk P3 is out of the ТЗ's current-members
+scope and reported to the orchestrator as a follow-up candidate.
+DECISIONS.md-only amend after review: no test pin to mutate; the full
+check chain was re-run green after the amend.

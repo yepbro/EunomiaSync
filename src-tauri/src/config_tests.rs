@@ -3652,6 +3652,89 @@ fn every_workspace_member_inherits_the_lint_gate() {
     }
 }
 
+#[test]
+fn every_workspace_member_inherits_the_pinned_rust_version() {
+    // Arrange: D-615's lesson — every place that names a version
+    // family (the toolchain channel and the workspace MSRV floor)
+    // participates in the drift together; pin all of them or the pin
+    // is partial. The root manifest and rust-toolchain.toml are read
+    // the same way as the lint-gate neighbor above, and the current
+    // member list is the loop's source (T-726).
+    let root_manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
+    let root_text =
+        std::fs::read_to_string(&root_manifest).expect("the root manifest must be readable");
+    let root: toml::Value = toml::from_str(&root_text).expect("the root manifest must parse");
+    let toolchain_manifest =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust-toolchain.toml");
+    let toolchain_text =
+        std::fs::read_to_string(&toolchain_manifest).expect("rust-toolchain.toml must be readable");
+    let toolchain: toml::Value =
+        toml::from_str(&toolchain_text).expect("rust-toolchain.toml must parse");
+
+    // Act & Assert, part 1: the channel and the workspace floor must
+    // name the same release verbatim (D-615, T-645, T-726).
+    let channel = toolchain
+        .get("toolchain")
+        .and_then(|toolchain| toolchain.get("channel"))
+        .and_then(|channel| channel.as_str())
+        .expect("rust-toolchain.toml must define [toolchain].channel");
+    let workspace_rust_version = root
+        .get("workspace")
+        .and_then(|workspace| workspace.get("package"))
+        .and_then(|package| package.get("rust-version"))
+        .and_then(|rust_version| rust_version.as_str())
+        .expect("Cargo.toml must define [workspace.package].rust-version");
+    assert_eq!(
+        workspace_rust_version, channel,
+        "rust-toolchain.toml channel and Cargo.toml [workspace.package] \
+         rust-version must match verbatim: the toolchain pin and the \
+         MSRV floor drift together and must name one release (D-615, \
+         T-645, T-726)"
+    );
+
+    // Act & Assert, part 2: every member the root lists must inherit
+    // the floor. The floor keeps the loop non-vacuous (a parse
+    // accident or a silently shrunken member list must not read as
+    // compliance).
+    let members = root
+        .get("workspace")
+        .and_then(|workspace| workspace.get("members"))
+        .and_then(|members| members.as_array())
+        .expect("the root manifest must list its workspace members");
+    assert!(
+        members.len() >= 5,
+        "the member list read from the root manifest must cover the \
+         whole workspace (five members as of T-726), not a parse \
+         accident"
+    );
+    for member in members {
+        let path = member
+            .as_str()
+            .expect("every workspace member must be a path string");
+        let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(path)
+            .join("Cargo.toml");
+        let text = std::fs::read_to_string(&manifest_path).unwrap_or_else(|error| {
+            panic!("reading `{}` must work: {error}", manifest_path.display())
+        });
+        let manifest: toml::Value = toml::from_str(&text)
+            .unwrap_or_else(|error| panic!("`{}` must parse: {error}", manifest_path.display()));
+        assert_eq!(
+            manifest
+                .get("package")
+                .and_then(|package| package.get("rust-version"))
+                .and_then(|rust_version| rust_version.get("workspace"))
+                .and_then(|workspace| workspace.as_bool()),
+            Some(true),
+            "`{path}` must inherit the workspace rust-version \
+             (`rust-version.workspace = true` in its Cargo.toml): the \
+             MSRV floor is workspace-wide, and a member without the \
+             stanza would pin an unrelated toolchain (D-615, T-726)"
+        );
+    }
+}
+
 /// The two crate roots the D-555 gate lives in, read raw by the pin
 /// below (paths relative to the workspace root).
 const GATED_CRATE_ROOTS: [&str; 2] = [
