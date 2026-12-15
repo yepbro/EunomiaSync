@@ -45,7 +45,7 @@
 //!   the transaction usable (SQLite's ABORT promise).
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use eunomia_store::library::{
     Assignment, AssignmentTarget, CustomMode, ItemKind, ItemScope, ItemState, ItemUpdate,
@@ -62,7 +62,7 @@ use eunomia_store::projects as project_repo;
 use eunomia_store::projects::{AddedVia, NewProject, Project};
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::storage::{open_db, run_migrations};
-use eunomia_store::values::{is_db002_shape, now_utc};
+use eunomia_store::test_clock::wait_for_db002_tick;
 use rusqlite::{Connection, Transaction};
 
 /// A temporary database directory removed when the guard is dropped —
@@ -145,42 +145,6 @@ fn assert_db002_shape(value: &str) {
     assert_eq!(bytes[10], b'T', "date/time separator of {value}");
     assert_eq!(bytes[19], b'.', "fractional separator of {value}");
     assert_eq!(bytes[23], b'Z', "UTC marker of {value}");
-}
-
-/// Waits until the DB-002 clock reads strictly past `stamp` — exactly
-/// one tick of the stamp source, not a blind sleep.
-///
-/// Every stored stamp is written through `values::now_utc` (there is
-/// no SQL-side time source), and that clock truncates to milliseconds
-/// (D-035). A restamp oracle's strict `updated_at > created_at`
-/// therefore compares strings a fast runner can make equal: the whole
-/// seed sequence and the state change can land inside the creation
-/// stamp's millisecond (CI run 48849961284, the macos-15 arm64 leg).
-/// Polling the source itself waits the one tick the
-/// oracle needs — a healthy run exits in well under the 2 ms the
-/// sibling restamp tests used to sleep — and the deadline turns a
-/// frozen clock into a clear panic instead of a hang. The precondition
-/// is asserted on entry: `<=` is instant-ordered only for DB-002-shaped
-/// strings, and a shapeless stamp would otherwise spin to the
-/// misleading deadline panic.
-///
-/// The tests/ roots are separate binaries, so this helper is spelled
-/// per consuming root (D-630): the shared-module form is blocked by
-/// the flat-store-tests guard (D-589, whose owning file is a frozen
-/// zone this window) and the per-root duplication is D-546's
-/// sanctioned fallback; the consolidation is a follow-up card.
-fn wait_for_db002_tick(stamp: &str) {
-    debug_assert!(
-        is_db002_shape(stamp),
-        "the tick wait compares DB-002 strings as instants; {stamp} is not one"
-    );
-    let deadline = Instant::now() + Duration::from_millis(100);
-    while now_utc().as_str() <= stamp {
-        if Instant::now() > deadline {
-            panic!("the DB-002 clock did not move past {stamp} within 100 ms");
-        }
-        std::hint::spin_loop();
-    }
 }
 
 /// A full input for one project; every call gets a distinct

@@ -99,6 +99,12 @@
 //! arm producing the literal after the reverse mapping collapsed
 //! into `MarkerLine::as_str()` in `block_markers`.
 //!
+//! The pin `the_db002_tick_wait_lives_in_exactly_two_homes`
+//! (task T-741, D-668) holds the collapsed DB-002 tick wait: the
+//! definition may appear only in the store's `fixtures`-gated
+//! `test_clock` module and the app's `#[cfg(test)]` `test_clock`
+//! module, never in one of the six consumer test roots again.
+//!
 //! A second pin, `no_non_dev_dependency_table_enables_fixtures`
 //! (task T-699, D-604), mechanizes the fixtures guarantee the
 //! feature blocks' manifest comments carry (D-588): the same five
@@ -116,7 +122,7 @@
 //! unrelated feature of the same name — and a conscious edit is the
 //! exit path.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use toml::Value;
@@ -623,6 +629,79 @@ fn the_shell_marker_literal_mapping_lives_only_in_core() {
             "the shipped-source scan must include src-tauri/src/{consumer}"
         );
     }
+}
+
+/// The DB-002 tick wait has one home per crate (T-741, D-668): the
+/// store helper sits behind the `fixtures` feature in
+/// `crates/eunomia-store/src/test_clock.rs` (D-588's gate) and the app
+/// helper in the `#[cfg(test)]` module `src-tauri/src/test_clock.rs`.
+/// The six test roots that used to spell their own copies call one of
+/// those two homes; this pin mechanizes the card's grep oracle
+/// (`git grep -n wait_for_db002_tick` → exactly two definitions).
+///
+/// The scan walks every workspace `.rs` source at run time with
+/// comments stripped — a mention in prose is not a definition — and
+/// assembles the needle through `joined_needle` so this pin's own
+/// source cannot match. The non-vacuity floor: all six consumer files
+/// must be present in the scanned set; a walker or path-filter
+/// regression cannot make the pin pass without inspecting them.
+///
+/// Falsifiability (rule 4, mutation (б)): returning a local copy to
+/// any one of the six consumer roots reddens this pin naming that
+/// file; deleting either home reddens it too.
+#[test]
+fn the_db002_tick_wait_lives_in_exactly_two_homes() {
+    let needle = crate::config_tests::joined_needle(&["fn ", "wait_for_db002_tick", "("]);
+    const STORE_HOME: &str = "crates/eunomia-store/src/test_clock.rs";
+    const APP_HOME: &str = "src-tauri/src/test_clock.rs";
+    const CONSUMERS: [&str; 6] = [
+        "crates/eunomia-store/tests/library.rs",
+        "crates/eunomia-store/tests/projects.rs",
+        "crates/eunomia-store/tests/settings.rs",
+        "src-tauri/src/ipc_tests.rs",
+        "src-tauri/src/library_tests.rs",
+        "src-tauri/src/project_relink_tests.rs",
+    ];
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
+    let mut seen_consumers: Vec<&str> = Vec::new();
+    for file in workspace_rust_sources() {
+        let text = std::fs::read_to_string(&file).expect("a listed source file must be readable");
+        let stripped = strip_comments(&text);
+        let count = stripped.matches(&needle).count();
+        let key = if file.ends_with(STORE_HOME) {
+            Some(STORE_HOME.to_owned())
+        } else if file.ends_with(APP_HOME) {
+            Some(APP_HOME.to_owned())
+        } else if let Some(consumer) = CONSUMERS.iter().find(|consumer| file.ends_with(**consumer))
+        {
+            seen_consumers.push(consumer);
+            Some((*consumer).to_owned())
+        } else if count > 0 {
+            Some(crate::config_tests::forward_slash_key(
+                &file.display().to_string(),
+            ))
+        } else {
+            None
+        };
+        if count > 0 {
+            found.insert(key.expect("a non-zero count always maps to a key"), count);
+        }
+    }
+    for consumer in CONSUMERS {
+        assert!(
+            seen_consumers.contains(&consumer),
+            "the scan must include the consumer {consumer} — a walker or \
+             path-filter regression must not make this pin vacuous"
+        );
+    }
+    let expected: BTreeMap<String, usize> =
+        BTreeMap::from([(STORE_HOME.to_owned(), 1), (APP_HOME.to_owned(), 1)]);
+    assert_eq!(
+        found, expected,
+        "the DB-002 tick wait must be defined exactly once in each of the two \
+         homes ({STORE_HOME}, {APP_HOME}) and in no test root — a per-root \
+         copy is a drift surface (T-741, D-668)"
+    );
 }
 
 /// The walk's TARGET-NESTED branch, falsified on an inline manifest

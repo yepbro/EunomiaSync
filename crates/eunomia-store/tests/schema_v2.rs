@@ -63,7 +63,9 @@ const TS: &str = "'2026-11-21T10:00:00.000Z'";
 /// The exact statement `backup_records::last_checked` runs
 /// (crates/eunomia-store/src/backup_records.rs), mirrored here because
 /// `EXPLAIN QUERY PLAN` needs the statement text and the repository
-/// module keeps it private (the D-132 `db002_stamp` mirror posture).
+/// module keeps it private (the D-132 statement-mirror posture; the
+/// DB-002 TEXT shape lives in `eunomia_store::values`, whose private
+/// `DB002_FORMAT` is the single spelling behind `format_db002`).
 /// The plan test cross-checks the mirror against the production
 /// function on the same fixture below: a drift that changes the
 /// query's answer on this data — e.g. dropping the `status = 'ok'`

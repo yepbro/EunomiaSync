@@ -42,7 +42,7 @@
 //!   that bypassed the validators) surfaces as `Sql`.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use eunomia_store::projects::{
     AddedVia, ExclusionReason, ListScope, NewExclusion, NewProject, Project, ProjectState,
@@ -52,43 +52,8 @@ use eunomia_store::projects::{
 };
 use eunomia_store::settings::{BaseName, ExtraFile, Position, Scheme};
 use eunomia_store::storage::{open_db, run_migrations};
-use eunomia_store::values::{is_db002_shape, now_utc};
+use eunomia_store::test_clock::wait_for_db002_tick;
 use rusqlite::{Connection, Transaction};
-
-/// Waits until the DB-002 clock reads strictly past `stamp` — exactly
-/// one tick of the stamp source, not a blind sleep.
-///
-/// Every stored stamp is written through `values::now_utc` (there is
-/// no SQL-side time source), and that clock truncates to milliseconds
-/// (D-035). A restamp oracle's strict `>` — and equally a no-op
-/// mirror's equality, blind while the guard's write would land on the
-/// before-stamp's millisecond — compares strings a fast runner can
-/// make equal. Polling the source itself waits the one tick the
-/// oracle needs — a healthy run exits in well under the 2 ms the
-/// sibling restamp tests used to sleep — and the deadline turns a
-/// frozen clock into a clear panic instead of a hang. The precondition
-/// is asserted on entry: `<=` is instant-ordered only for DB-002-shaped
-/// strings, and a shapeless stamp would otherwise spin to the
-/// misleading deadline panic.
-///
-/// The tests/ roots are separate binaries, so this helper is spelled
-/// per consuming root (D-630): the shared-module form is blocked by
-/// the flat-store-tests guard (D-589, whose owning file is a frozen
-/// zone this window) and the per-root duplication is D-546's
-/// sanctioned fallback; the consolidation is a follow-up card.
-fn wait_for_db002_tick(stamp: &str) {
-    debug_assert!(
-        is_db002_shape(stamp),
-        "the tick wait compares DB-002 strings as instants; {stamp} is not one"
-    );
-    let deadline = Instant::now() + Duration::from_millis(100);
-    while now_utc().as_str() <= stamp {
-        if Instant::now() > deadline {
-            panic!("the DB-002 clock did not move past {stamp} within 100 ms");
-        }
-        std::hint::spin_loop();
-    }
-}
 
 /// A temporary database directory removed when the guard is dropped —
 /// the same teardown every sibling suite does explicitly, made

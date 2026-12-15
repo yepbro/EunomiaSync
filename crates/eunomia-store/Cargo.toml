@@ -17,7 +17,8 @@ default = []
 # Fixture tooling and test-only surface (T-609, DECISIONS.md D-588;
 # the 2026-12-10 audit's part-6 P3-1 — the `fault-injection`
 # discipline of `eunomia-fs`, applied to this crate): the `data_sets`
-# module (923 production lines of the §12.2 generator) and the
+# module (923 production lines of the §12.2 generator), the shared
+# `test_clock` tick wait (T-741, D-668), and the
 # test-only repository reads (`action_log::recent`,
 # `library::list_assignments_for_project`). Release guarantee, by
 # construction: the feature is not in `default` and no

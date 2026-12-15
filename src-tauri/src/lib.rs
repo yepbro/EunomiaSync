@@ -1684,6 +1684,11 @@ pub(crate) fn start_database_session<R: Runtime>(app: &AppHandle<R>, mut databas
     updater::spawn_startup_check(app.clone());
 }
 
+// T-741's shared DB-002 tick wait (D-668): one `#[cfg(test)]` home
+// for the app test suites instead of per-file copies.
+#[cfg(test)]
+mod test_clock;
+
 #[cfg(test)]
 mod config_tests;
 

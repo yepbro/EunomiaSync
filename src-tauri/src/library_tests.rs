@@ -39,51 +39,15 @@
 //! - the registration pin (`lib.rs` registers the §7.10 name exactly
 //!   once — the D-034 wiring-pin rationale).
 
-use std::time::{Duration, Instant};
-
 use eunomia_core::library::{HeadingLevel, InstructionState};
 use eunomia_core::project::Color;
-use eunomia_store::values::{is_db002_shape, now_utc};
 use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
 use crate::data_dirs;
 use crate::library_tree::LibraryInstructionEntry;
 use crate::library_tree::LibraryTreeItem;
-
-/// Waits until the DB-002 clock reads strictly past `stamp` — exactly
-/// one tick of the stamp source, not a blind sleep.
-///
-/// Every stored stamp is written through `values::now_utc` (there is
-/// no SQL-side time source), and that clock truncates to milliseconds
-/// (D-035). A restamp oracle — a strict `>`, an `assert_ne!` between
-/// two reads, or a no-op mirror pinning "no stamp churn" — compares
-/// strings a fast runner (or an IPC round trip that fits in one
-/// millisecond) can make equal. Polling the source itself waits the
-/// one tick the oracle needs, and the deadline turns a frozen clock
-/// into a clear panic instead of a hang. The precondition is asserted
-/// on entry: `<=` is instant-ordered only for DB-002-shaped strings,
-/// and a shapeless stamp would otherwise spin to the misleading
-/// deadline panic.
-///
-/// Spelled per test file (D-630): the shared-module forms are blocked
-/// this window — a `lib.rs` registration by the file-ownership split
-/// and a `#[path]` declaration by T-341's no-path-attributes guard —
-/// and per-file helpers are this suite's established convention; the
-/// consolidation is a follow-up card.
-fn wait_for_db002_tick(stamp: &str) {
-    debug_assert!(
-        is_db002_shape(stamp),
-        "the tick wait compares DB-002 strings as instants; {stamp} is not one"
-    );
-    let deadline = Instant::now() + Duration::from_millis(100);
-    while now_utc().as_str() <= stamp {
-        if Instant::now() > deadline {
-            panic!("the DB-002 clock did not move past {stamp} within 100 ms");
-        }
-        std::hint::spin_loop();
-    }
-}
+use crate::test_clock::wait_for_db002_tick;
 
 /// The healthy-app harness: a real `Db` over a temp root, the one
 /// command registered, no watch/availability services (a pure read

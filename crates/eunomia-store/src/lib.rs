@@ -49,6 +49,11 @@ mod row;
 pub mod settings;
 pub mod storage;
 pub mod sync_runs;
+/// The DB-002 tick wait shared by the integration suites (T-741,
+/// D-668) — behind the same `fixtures` gate as [`data_sets`] (D-588):
+/// test tooling only, compiled out of every production build.
+#[cfg(any(test, feature = "fixtures"))]
+pub mod test_clock;
 /// The dynamic `UPDATE … WHERE id = ?` shared by the id-keyed
 /// repository writers (DECISIONS.md D-616): [`push_field`] and
 /// [`update_by_id`] — the write and its read-back in one

@@ -101846,6 +101846,15 @@ Post-fix chain re-run, all exit-code gated: `cargo fmt --all --check`
 `cargo test --doc --workspace` 0; `cargo deny check` 0;
 `pnpm run format:check` 0.
 
+**Addendum (2026-12-15, T-741/D-668 — the six copies collapse to one home
+per crate).** The follow-up recorded above ("collapse the six copies into
+two") is closed on HEAD 5692a2d: the store helper lives behind the
+`fixtures` feature in `crates/eunomia-store/src/test_clock.rs` and the app
+helper in the `#[cfg(test)]` module `src-tauri/src/test_clock.rs`, with
+the six local spellings deleted and a structural pin holding the count at
+two (D-668). The D-589 flat-scan guard and T-341's `#[path]` pin are
+untouched — neither form was used.
+
 ### D-631 — T-662: the eunomia-core rustdoc warnings get cleaned (the D-542 follow-up inventory, 24 at this HEAD) and the class gets its CI gate — a workspace rustdoc step in the lint job with the three not-yet-clean members excluded — 2026-12-14
 
 **Problem.** T-613's review (D-542 P2-1) fixed its own 8 new
@@ -107476,3 +107485,148 @@ docs/spec.md ARCHITECTURE.md` → exit 1 (zero matches);
 `git grep -n -E 'journal_mirror\.rs|log_writer\.rs|session_state\.rs'
 -- ARCHITECTURE.md` → the three tree lines present; `git diff --stat` →
 only `.md` files.
+
+### D-668 — T-741: the six `wait_for_db002_tick` copies collapse to one home per crate — store behind the `fixtures` feature (D-588 precedent), app in a `#[cfg(test)] mod test_clock;` — 2026-12-15
+
+**Problem.** D-630 left the `wait_for_db002_tick` helper spelled six
+times (three store integration roots, three app test files) because
+`tests/common/` reddens D-589's flat-scan guard and `#[path]` is
+forbidden by T-341's pin, while `lib.rs`/`config_tests.rs`/`db_tests.rs`
+were T-633's frozen zone that window. The D-630 follow-up asked for one
+`#[cfg(test)]` harness module per crate once the files are free. Census
+re-verified on HEAD 5692a2d (line anchors drifted from the card's
+f2682b1): `crates/eunomia-store/tests/{library.rs:172,projects.rs:79,
+settings.rs:56}` and `src-tauri/src/{ipc_tests.rs:244,library_tests.rs:74,
+project_relink_tests.rs:55}` — six definitions, identical bodies (100 ms
+deadline, DB-002 shape `debug_assert!`, `spin_loop`, `now_utc()` poll).
+
+**Readings (rule 1, fixed before code; rule 2 sources on HEAD
+5692a2d).**
+
+1. **Store home: a separate module behind the same gate as `data_sets`.**
+   `crates/eunomia-store/src/test_clock.rs` with
+   `pub` `wait_for_db002_tick(stamp: &str)` (verbatim body) and the lib
+   registration behind `#[cfg(any(test, feature = "fixtures"))]` on
+   `pub mod test_clock;` beside `data_sets` (`lib.rs:25-32`,
+   T-609/D-588). All
+   three integration roots see it through the self dev-dependency edge
+   `eunomia-store = { path = ".", features = ["fixtures"] }`
+   (`Cargo.toml:91-103`): integration tests compile the lib without
+   `cfg(test)`, so the feature arm is the only way `tests/` reaches gated
+   items (`Cargo.toml:25-29`). The feature stays out of `default` and no
+   production edge enables it (the layering pin
+   `no_non_dev_dependency_enables_fixtures`, D-604). A separate module
+   rather than folding into `data_sets`: `data_sets` is the §12.2
+   deterministic generator; the clock wait is test tooling with its own
+   contract, and the separate module keeps both docs honest while
+   reusing the exact cfg gate. `tests/common/` and `#[path]` are not
+   used, so the D-589 flat scan and the T-341 pin stay untouched.
+2. **App home: one `#[cfg(test)] mod test_clock;` in `lib.rs`.** Add the
+   plain registration to the app's `#[cfg(test)]` module block
+   (`src-tauri/src/lib.rs:1687+`, the natural home D-630 named) and the
+   file `src-tauri/src/test_clock.rs` with
+   `pub(crate)` `wait_for_db002_tick(stamp: &str)` (verbatim body). The
+   structural lib-pins were re-checked on this HEAD: T-341's
+   `db_tests::the_test_suites_register_without_path_attributes` requires
+   no source line to start with `#[path` and still finds the
+   `sync_pipeline_tests` registration in `lib.rs`; no
+   cfg(test)-module count/order
+   pin exists on this HEAD (grepped every `lib.rs` structural pin), so
+   no pin edit beyond the registration is needed — the new
+   `test_clock.rs` carries no `#[path]` attribute.
+3. **Structural pin for the collapsed count.** Add
+   `the_db002_tick_wait_lives_in_exactly_two_homes` to
+   `src-tauri/src/layering_tests.rs`: walk `workspace_rust_sources()`
+   at run time, strip comments, build the needle through
+   `joined_needle` so the pin's own source cannot match, and require the
+   `wait_for_db002_tick` definition in exactly the two homes
+   (`crates/eunomia-store/src/test_clock.rs`,
+   `src-tauri/src/test_clock.rs`) and in none of the six consumer files
+   (each consumer asserted present in the scanned set — the floor).
+   Mutation (б) proving it: a local copy returned to one root reddens
+   it; this mechanizes the card's grep oracle (the definition line
+   appears in exactly two files).
+4. **Folded comment fix (`schema_v2.rs:66`).** The stale D-132
+   "`db002_stamp` mirror posture" analogy is rewritten in one
+   comment-only line to the current state: the statement text is
+   mirrored because the repository module keeps it private, while the
+   DB-002 timestamp TEXT shape lives in `eunomia_store::values`
+   (`format_db002` public, `DB002_FORMAT` private — the wording from
+   `values.rs` docs). Oracle: `git grep -n 'db002_stamp'` over `crates`
+   and `src-tauri` → zero.
+5. **Rule 11 in the six consumers.** The local helper doc comments —
+   which named the per-root/per-file spelling as the D-630-sanctioned
+   form — are deleted with the local copies; each call site keeps its
+   behavioral comment and calls the shared helper (store roots:
+   `eunomia_store::test_clock::wait_for_db002_tick`; app files:
+   `crate::test_clock::wait_for_db002_tick`).
+
+**Solution.** New store module `crates/eunomia-store/src/test_clock.rs`
+(`pub fn wait_for_db002_tick`, verbatim body; module docs name the
+`fixtures` gate) registered in `crates/eunomia-store/src/lib.rs` beside
+`data_sets` behind `#[cfg(any(test, feature = "fixtures"))]`; the
+`Cargo.toml` fixture comment names it. New app module
+`src-tauri/src/test_clock.rs` (`pub(crate) fn wait_for_db002_tick`,
+verbatim body) registered via `#[cfg(test)] mod test_clock;` in
+`src-tauri/src/lib.rs`. The six consumers import the shared helper and
+delete their local definitions with the per-root doc comments: store
+`tests/{library,projects,settings}.rs` use
+`eunomia_store::test_clock::wait_for_db002_tick`; app
+`{ipc,library,project_relink}_tests.rs` use
+`crate::test_clock::wait_for_db002_tick`; unused imports are removed.
+New structural pin `the_db002_tick_wait_lives_in_exactly_two_homes` in
+`src-tauri/src/layering_tests.rs` walks the workspace sources and holds
+the definition to the two homes with a six-consumer floor.
+`schema_v2.rs:66`'s stale `db002_stamp` analogy is rewritten
+comment-only to the current `eunomia_store::values` private
+`DB002_FORMAT` / public `format_db002` state. The D-589 flat scan and
+T-341's `#[path]` pin are untouched; no production code, no new
+crate/feature/unsafe.
+
+**Verification.** Grep oracle after the migration: the
+`wait_for_db002_tick` definition appears in exactly two files —
+`crates/eunomia-store/src/test_clock.rs` and
+`src-tauri/src/test_clock.rs` — and in none of the six consumers;
+`git grep -n 'db002_stamp' -- crates src-tauri` → exit 1 (zero).
+Mutations (rule 4, each backed up under `/tmp/opencode/t-741/` and
+restored byte-identical): (a) returning immediately from both shared
+helpers reddened `eunomia-store::settings
+set_replaces_the_value_and_bumps_updated_at` (`assert_ne!` equal
+`2026-12-15T17:07:18.181Z` both sides) and `eunomia-store::projects
+relink_moves_path_and_key_together_and_restamps_only_updated_at`; the
+other twelve T-654 restamp oracles in that 14-test run passed because
+their operations crossed a millisecond on this host (the sample mixed
+store and app suites; both reddening oracles are store-side — the app
+home's coverage is its byte-identical body plus the structural pin) —
+the red pair proves the shared wait is load-bearing; restored → the
+five-oracle
+sample 5/5 green, exit 0. (b) returning a local copy to
+`crates/eunomia-store/tests/settings.rs` reddened
+`layering_tests::the_db002_tick_wait_lives_in_exactly_two_homes` (left
+map carried `crates/eunomia-store/tests/settings.rs: 1`); restored →
+pin green, exit 0. Baseline targeted run before mutations: 7/7 green,
+exit 0. Full chain (real exit codes): `CARGO_BUILD_JOBS=2 cargo fmt
+--all --check` 0; `CARGO_BUILD_JOBS=2 cargo clippy --workspace
+--all-targets -- -D warnings` 0; `CARGO_BUILD_JOBS=2 cargo nextest run
+--no-fail-fast --test-threads=4` 0 (2617 passed, 0 skipped);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0; `cargo deny
+check` 0; `pnpm run format:check` 0.
+
+**Review.** Round 1 (`zai-coding-plan/glm-5.3#max`, APPROVE — 0 P0,
+0 P1, 0 P2, 3 P3; report
+`/tmp/opencode/t-741/review-r1-report.md`, subject commit `f0f472a`).
+All four mandatory test-audit verdicts PASSED. The reviewer
+independently re-ran fmt, clippy for both crates, nextest store
+432/432 and app 1313/1313, the feature-off production check, the
+fixtures-on check, the targeted oracles and the D-604 pin; verified
+the reading anchors, guard integrity (D-589/T-341 files untouched, no
+`tests/` subdirectory), feature gating, the new pin's self-match
+avoidance/floor/Windows-safe matching, zero `db002_stamp`, and
+DECISIONS append-only. P3-1 (mutation (a) record omitted the mixed
+14-test sample / why app-side oracles stayed green) closed by the
+clarifying parenthetical in Verification; P3-2 (call-site "D-546
+helper" comments are historical attribution, not false) left for
+future touches; P3-3 (single workspace definition via the app dev
+edge) declined per the card's one-home-per-crate shape. No code
+change came out of the review; the amended commit carries the review
+record and the P3-1 record clarification only.
