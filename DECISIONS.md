@@ -98057,6 +98057,19 @@ residue, and reproduced the P0 both ways live) — findings processed:
   round-1 doc expansion had moved the item to 1081 — rule 11) TAKEN**:
   corrected to 1081.
 
+**2026-12-15 addendum (T-752):** the P3-1 follow-up above is closed
+and the same unqualified form is cleaned from the remaining docs and
+test comments. T-721 (02024e0) qualified `scripts/measure-startup.sh`
+(:17, :50 — "the Linux legs' documented CI margin"); T-752 qualifies
+`docs/manual-smoke.md:435` the same way (the Linux-only script it
+names) and the `startup_tests.rs` claims: the all-platform budget test
+and its module docs now name the platform split (D-609: ×3 on windows,
+×2 elsewhere), and the Linux-gated `memory_row` docs/comments name the
+Linux legs' margin (×2, D-609). `git grep -n -i "documented CI
+margin"` over `docs`, `scripts`, `src-tauri/src` now finds only
+leg/policy-qualified uses (the remaining `ARCHITECTURE.md:1200`
+wording is outside this card's file fence — reported as a follow-up).
+
 ### D-610 — T-700: the projects_list probe loop runs under the per-project budget — the command's own probe joins the D-576 mechanics and the response dictionary gains the fifth spelling — 2026-12-13
 
 Problem: D-576's boundary note (the round-1 review of T-606). T-606

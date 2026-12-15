@@ -41,8 +41,9 @@
 //!    limit, and the dirty/availability states converge.
 //! 4. **The budget** (`startup_on_set_l_fits_the_ci_budget_bound`,
 //!    §12.2/NFR-002): the full synchronous sequence over data set L,
-//!    measured against the spec's 2 s row (with the documented CI
-//!    margin — see [`WINDOW_READY_BUDGET`]) — plus the structure
+//!    measured against the spec's 2 s row (with the platform-split
+//!    CI margin — ×3 on windows, ×2 elsewhere, D-609; see
+//!    [`WINDOW_READY_BUDGET`]) — plus the structure
 //!    that makes the budget survivable, proven on the L world where
 //!    the first dirty pass is slow enough to straddle the tail's
 //!    return: the background passes are spawned, never awaited.
@@ -90,11 +91,14 @@
 //!   benches crate already recorded (D-135) and D-239 carries
 //!   forward: the 2 s verdict is a release-profile rerun on the
 //!   actual reference machine (the release gate, recorded as open);
-//!   the CI assert is the spec number with a documented 2× margin —
-//!   CI runs the debug profile on shared runners, several times the
-//!   release cost — still falsifiable (a synchronous step growing
-//!   past ~3 s goes red; a pass wrongly awaited is caught by the
-//!   structure pin, deterministically, not by the clock).
+//!   the CI assert is the spec number with a platform-split CI margin
+//!   (D-609: ×3 on windows, ×2 elsewhere) — CI runs the debug profile
+//!   on shared runners, several times the release cost — still
+//!   falsifiable (a synchronous step growing past ~3 s goes red on
+//!   the ×2 legs, the windows leg's 6 s bound moves that to ~2 s on
+//!   the worst observed runner and ~4.5–4.8 s on a fast one; a pass
+//!   wrongly awaited is caught by the structure pin, deterministically,
+//!   not by the clock).
 //! * **The memory row's scope is the backend process.** The
 //!   measurement child is the mock-runtime app — no webview exists
 //!   under a unit harness — so its `/proc` reading is the backend's
@@ -1129,8 +1133,9 @@ fn build_set_l(root: &Path) -> eunomia_store::data_sets::GeneratedDataSet {
 fn startup_on_set_l_fits_the_ci_budget_bound() {
     // §12.2's row, measured over the real sequence on the real
     // upper-limit data set — asserted at the CI bound the test is
-    // named for (the spec's 2 s × the documented margin; the 2 s
-    // verdict itself is the release-gate rerun, D-239) — and the
+    // named for (the spec's 2 s × the platform-split CI margin —
+    // ×3 on windows, ×2 elsewhere, D-609; the 2 s verdict itself is
+    // the release-gate rerun, D-239) — and the
     // structure that protects the
     // budget, proven on the same world: the background passes are
     // spawned, never awaited, so the heavy work cannot hold the
@@ -1186,10 +1191,10 @@ fn startup_on_set_l_fits_the_ci_budget_bound() {
     );
 
     // Assert 2 — the budget: the synchronous share fits the spec's
-    // 2 s row (with the documented CI margin — see
-    // [`WINDOW_READY_BUDGET`] for the reading; the dev-box
-    // measurement and the release-gate rerun are the DECISIONS.md
-    // entry's).
+    // 2 s row (with the platform-split CI margin — ×3 on windows,
+    // ×2 elsewhere, D-609; see [`WINDOW_READY_BUDGET`] for the
+    // reading; the dev-box measurement and the release-gate rerun
+    // are the DECISIONS.md entry's).
     let ci_bound = WINDOW_READY_BUDGET * CI_TOLERANCE;
     assert!(
         elapsed <= ci_bound,
@@ -1278,9 +1283,10 @@ fn startup_on_set_l_fits_the_ci_budget_bound() {
 /// 1. Both children exit 0 — the world is §12.2's L (the world child
 ///    asserts the generator's own count), the measurement completed.
 /// 2. The child's elapsed time fits the spec's 2 s row at the
-///    documented CI margin — the SAME policy and the SAME constants
-///    as the in-process budget test above (D-239's reading; not a
-///    fork, a re-measurement in a fresh process).
+///    Linux legs' documented CI margin (×2, D-609) — the SAME
+///    policy and the SAME constants as the in-process budget test
+///    above (D-239's reading; not a fork, a re-measurement in a
+///    fresh process).
 /// 3. The child's settled and peak `VmRSS` fit the spec's 400 MiB
 ///    reading of the row — no extra margin: the assert pins the
 ///    spec's number on the measurable proxy (the reading carries a
@@ -1686,11 +1692,11 @@ mod memory_row {
             });
 
         // Assert 1 — the timing, at the landed policy: the spec's 2 s
-        // row with the documented CI margin (D-239's reading — the
-        // constants are the budget test's own, this is the same
-        // sequence re-measured in a fresh process, not a forked
-        // policy). A synchronous step growing past ~3 s of work goes
-        // red here exactly as the ×2 branch above does on this
+        // row with the Linux legs' documented CI margin (D-239's
+        // reading — the constants are the budget test's own, this is
+        // the same sequence re-measured in a fresh process, not a
+        // forked policy). A synchronous step growing past ~3 s of work
+        // goes red here exactly as the ×2 branch above does on this
         // platform. The platform split (D-609) does not fork this
         // either: the module is Linux-gated, so this assert always
         // compiles the non-windows ×2 branch.

@@ -432,7 +432,7 @@ seeded separately for the item below (a dedicated seeding entry point
 for release runs is a recorded follow-up, D-241). On Linux, run
 `scripts/measure-startup.sh` first: it answers the backend's share of
 both rows (the backend's synchronous startup and the backend
-process's RSS, at the documented CI margin) as the automated half of
+process's RSS, at the Linux legs' documented CI margin) as the automated half of
 this item's evidence.
 
 **Do.** Quit the app, then launch it over the seeded data directory
