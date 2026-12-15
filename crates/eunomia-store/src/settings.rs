@@ -64,6 +64,7 @@ use std::fmt;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 
+use crate::row::JsonFailure;
 use crate::storage::StorageError;
 use crate::values::now_utc;
 
@@ -536,7 +537,11 @@ pub enum SettingsError {
         /// Which closed shape class the object violates.
         problem: ShapeProblem,
     },
-    /// The stored text is not valid JSON at all.
+    /// The stored text is not valid JSON at all. The error keeps the
+    /// serde error for its source chain, but the Display renders only
+    /// its failure class and one-based position — never serde's own
+    /// message, which can echo stored text (rule 8, SEC-008;
+    /// T-744/D-671).
     Json(serde_json::Error),
 }
 
@@ -551,7 +556,7 @@ impl fmt::Display for SettingsError {
             }
             SettingsError::Member => write!(f, "the value is outside the allowed set"),
             SettingsError::Shape { problem } => write!(f, "malformed object: {problem}"),
-            SettingsError::Json(err) => write!(f, "invalid JSON: {err}"),
+            SettingsError::Json(err) => write!(f, "invalid JSON ({})", JsonFailure { error: err }),
         }
     }
 }
@@ -1466,6 +1471,54 @@ mod tests {
             SettingsError::Member.to_string(),
             "the value is outside the allowed set"
         );
+    }
+
+    /// The `Json` arm's line names only the serde failure class and
+    /// its position — never serde's message, which for data errors
+    /// echoes the refused input text (rule 8, SEC-008; T-744/D-671).
+    #[test]
+    fn json_error_display_names_class_and_position_only() {
+        // A syntax error on line 2 of a document carrying a hostile
+        // marker: the marker is input text and must not be echoed.
+        let syntax_err = serde_json::from_str::<serde_json::Value>("{\n  \"LEAK-MARKER\": @\n}")
+            .expect_err("a broken JSON document must not parse");
+        assert_eq!(syntax_err.classify(), serde_json::error::Category::Syntax);
+        let syntax = SettingsError::Json(syntax_err).to_string();
+        assert_eq!(syntax, "invalid JSON (syntax error at line 2 column 18)");
+        assert!(
+            !syntax.contains("LEAK-MARKER"),
+            "the input fragment must not be interpolated (SEC-008), got {syntax:?}"
+        );
+
+        // A data error whose serde message echoes the rejected string:
+        // the oracle proves serde leaks it, and the Display does not.
+        let data_err =
+            serde_json::from_str::<u32>("\"LEAK-MARKER\"").expect_err("a string is not a u32");
+        assert_eq!(data_err.classify(), serde_json::error::Category::Data);
+        assert!(
+            data_err.to_string().contains("LEAK-MARKER"),
+            "precondition: serde's own message echoes the input"
+        );
+        let data = SettingsError::Json(data_err).to_string();
+        assert_eq!(data, "invalid JSON (data error at line 1 column 13)");
+        assert!(
+            !data.contains("LEAK-MARKER"),
+            "the input fragment must not be interpolated (SEC-008), got {data:?}"
+        );
+
+        // The store's error-message convention: lowercase start, no
+        // trailing sentence punctuation (SEC-008 form).
+        for line in [&syntax, &data] {
+            let first = line.chars().next().expect("a diagnostic is non-empty");
+            assert!(
+                first.is_ascii_lowercase(),
+                "a diagnostic line starts lowercase, got {line:?}"
+            );
+            assert!(
+                !line.ends_with('.') && !line.ends_with('!') && !line.ends_with('?'),
+                "a diagnostic line carries no trailing punctuation, got {line:?}"
+            );
+        }
     }
 
     #[test]

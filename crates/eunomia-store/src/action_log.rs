@@ -74,7 +74,7 @@ use std::path::PathBuf;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::Connection;
 
-use crate::row::{FromRow, MemberPayload, collect_rows};
+use crate::row::{FromRow, JsonFailure, MemberPayload, collect_rows};
 use crate::storage::{StorageError, assert_joins_caller_transaction};
 use crate::values::{format_db002, now_utc};
 
@@ -772,7 +772,11 @@ pub enum ActionLogError {
         /// The column the value came from (a schema word).
         column: &'static str,
     },
-    /// A `details` cell does not hold valid JSON.
+    /// A `details` cell does not hold valid JSON. The error keeps the
+    /// serde error for its source chain, but the Display renders only
+    /// its failure class and one-based position — never serde's own
+    /// message, which can echo stored text (rule 8, SEC-008;
+    /// T-744/D-671).
     Json(serde_json::Error),
     /// A [`FailureCode`] was built from a string outside the §10
     /// registry shape (SEC-008: the shape check is what keeps
@@ -822,7 +826,9 @@ impl fmt::Display for ActionLogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ActionLogError::Member { column } => MemberPayload { column }.fmt(f),
-            ActionLogError::Json(err) => write!(f, "invalid details JSON: {err}"),
+            ActionLogError::Json(err) => {
+                write!(f, "invalid details JSON ({})", JsonFailure { error: err })
+            }
             ActionLogError::FailureCode => {
                 write!(
                     f,
@@ -1770,26 +1776,22 @@ mod tests {
     /// convention: lowercase, sentence-shaped, no trailing
     /// punctuation), with the SEC-008 class-only boundary where a raw
     /// value is carried (T-729, D-652; the T-660/D-634 four-arm pin is
-    /// folded in here).
+    /// folded in here). The JSON arm pins the class-and-position
+    /// literal (T-744/D-671).
     #[test]
     fn error_display_shapes() {
         let member = ActionLogError::Member { column: "action" }.to_string();
         assert_eq!(member, "a stored action cell is outside its vocabulary");
 
-        // A rusqlite-independent broken document: the prefix is ours,
-        // the detail is serde's own external text, never re-spelled.
+        // A rusqlite-independent broken document: the line names the
+        // failure class and position only, never serde's own text
+        // (T-744/D-671).
         let json_err = serde_json::from_str::<serde_json::Value>("{\"k\":")
             .expect_err("a truncated JSON document must not parse");
-        let json_detail = json_err.to_string();
         let json = ActionLogError::Json(json_err).to_string();
-        assert!(
-            json.starts_with("invalid details JSON: "),
-            "the JSON arm carries the literal prefix, got {json:?}"
-        );
         assert_eq!(
-            json.strip_prefix("invalid details JSON: "),
-            Some(json_detail.as_str()),
-            "the detail after the prefix is serde's own Display text"
+            json, "invalid details JSON (eof error at line 1 column 5)",
+            "the JSON arm carries the literal class-and-position line"
         );
 
         let failure_code = ActionLogError::FailureCode.to_string();
@@ -1843,6 +1845,46 @@ mod tests {
                 "a diagnostic line carries no trailing punctuation, got {line:?}"
             );
         }
+    }
+
+    /// The `Json` arm's line names only the serde failure class and
+    /// its position — never serde's message, which for data errors
+    /// echoes the rejected input text (rule 8, SEC-008; T-744/D-671).
+    #[test]
+    fn json_error_display_names_class_and_position_only() {
+        // A syntax error on line 2 of a document carrying a hostile
+        // marker: the marker is input text and must not be echoed.
+        let syntax_err = serde_json::from_str::<serde_json::Value>("{\n  \"LEAK-MARKER\": @\n}")
+            .expect_err("a broken JSON document must not parse");
+        assert_eq!(syntax_err.classify(), serde_json::error::Category::Syntax);
+        let syntax = ActionLogError::Json(syntax_err).to_string();
+        assert_eq!(
+            syntax,
+            "invalid details JSON (syntax error at line 2 column 18)"
+        );
+        assert!(
+            !syntax.contains("LEAK-MARKER"),
+            "the input fragment must not be interpolated (SEC-008), got {syntax:?}"
+        );
+
+        // A data error whose serde message echoes the rejected string:
+        // the oracle proves serde leaks it, and the Display does not.
+        let data_err =
+            serde_json::from_str::<u32>("\"LEAK-MARKER\"").expect_err("a string is not a u32");
+        assert_eq!(data_err.classify(), serde_json::error::Category::Data);
+        assert!(
+            data_err.to_string().contains("LEAK-MARKER"),
+            "precondition: serde's own message echoes the input"
+        );
+        let data = ActionLogError::Json(data_err).to_string();
+        assert_eq!(
+            data,
+            "invalid details JSON (data error at line 1 column 13)"
+        );
+        assert!(
+            !data.contains("LEAK-MARKER"),
+            "the input fragment must not be interpolated (SEC-008), got {data:?}"
+        );
     }
 
     /// The canonical JSON forms of the details variants — the shapes

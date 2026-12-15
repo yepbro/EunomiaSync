@@ -473,11 +473,13 @@ pub(crate) fn storage_to_app_error(error: StorageError, family: StorageFamily) -
             StorageFamily::SettingsWrites => {
                 let mut app_error = AppError::new(ErrorCode::Validation);
                 app_error.params.insert("key".to_owned(), key);
-                // The store's Display is class-only since T-660/D-634
-                // (Member and Shape carry no caller text; the sentence
-                // is fixed or names only schema words/counts). The
-                // clamp stays as defense in depth on the reason param
-                // (D-553).
+                // The write-path store Display is class-only since
+                // T-660/D-634 (Member and Shape carry no caller text;
+                // the sentence is fixed or names only schema
+                // words/counts); the `Json` arm renders class and
+                // position only (T-744/D-671) and is unreachable on
+                // this write path. The clamp stays as defense in
+                // depth on the reason param (D-553).
                 app_error
                     .params
                     .insert("reason".to_owned(), bounded_param(&source.to_string()));
@@ -644,10 +646,11 @@ fn corrupt_cell_diagnostic(corrupt: &ActionLogError) -> String {
 /// [`StorageFamily::SettingsReads`] arm: the failure class only,
 /// **never the stored value or key** — a tampered cell is arbitrary
 /// database text (the [`corrupt_cell_diagnostic`] rule, applied to
-/// the settings table). `SettingsError`'s own Display is class-only
-/// since T-660/D-634 (the write path's wire reasons); the read path
-/// keeps its per-class fixed sentences and never names the key or
-/// cell.
+/// the settings table). `SettingsError`'s Display is class-only for
+/// the write path's arms since T-660/D-634, and class-and-position
+/// for the `Json` arm (T-744/D-671, unreachable on the write path);
+/// the read path keeps its per-class fixed sentences and never names
+/// the key or cell.
 fn settings_corrupt_diagnostic(source: &SettingsError) -> String {
     match source {
         SettingsError::Json(_) => "a stored settings value cell is not valid JSON".to_owned(),

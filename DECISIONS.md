@@ -102842,6 +102842,14 @@ reference stays accurate unchanged. The review phase ends here (two
 rounds, no third); the commit stands amended once more for that
 D-634 wording.
 
+Addendum (2026-12-15, T-744/D-671): the round-1 P3-1 candidate —
+the two `Json(serde_json::Error)` Display arms interpolating serde's
+message — is closed: both arms now render only the failure class and
+one-based position through the shared `row::JsonFailure` payload
+(`invalid details JSON (…)` / `invalid JSON (…)`), never serde's
+text, which echoes stored input on data errors (rule 8, SEC-008);
+see D-671.
+
 ### D-635 — T-695 reading: the whole-directory deletion signal — a `WatchEvent::DirRemoved` carrying the watched-name paths, answered by a full `Refresh` whose `set_files` re-arms and a coalesced D-581 follow-up when an affected root was absent — 2026-12-14
 
 Problem: the follow-up T-607/D-581 left — fast-clone (`rm -rf
@@ -107950,3 +107958,105 @@ restored green). A consistency nit in `state.ts`'s bookkeeping list
 ("the sync-run memory") was folded in too. The full check chain
 re-ran green after the fixes (format:check, lint, typecheck, vitest
 3060/3060, e2e 154 passed).
+
+### D-671 — T-744: the store's `Json` Display arms render serde's failure class and position only — shared `row::JsonFailure` behind both enums — 2026-12-15
+
+Problem: the round-1 P3-1 candidate of T-660/D-634 (commit
+`db63ffe`). Verified at HEAD `5122846` (anchors re-checked by
+content): `ActionLogError::Json(err)` rendered `invalid details
+JSON: {err}` (`crates/eunomia-store/src/action_log.rs:825`) and
+`SettingsError::Json(err)` rendered `invalid JSON: {err}`
+(`crates/eunomia-store/src/settings.rs:554`), interpolating
+serde_json's entire message. Syntax errors carry position and token
+class, but data errors (`invalid type: string "…", expected …`,
+`unknown variant …`, `missing field …`) echo the offending input
+fragment — stored database text (rule 8, SEC-008). Latent today:
+the reachable wire paths are class-only/clamped (D-634).
+
+Rule-2 verification (installed `serde_json` 1.0.157,
+`Cargo.lock:4090-4093`, `serde_json-1.0.157/src/error.rs`):
+`classify()` (`:54-84`) maps to `Category` (`:168-188`) whose
+variants are exactly `Io`, `Syntax`, `Data`, `Eof` — there is no
+`Ctx` category (the card's parenthetical `Io/Ctx/Data/Syntax/Eof` is
+inaccurate for the installed version). `line()` (`:32-38`) and
+`column()` (`:44-50`) are one-based; syntax errors get position from
+the parser (`de.rs:241-251`), data errors through `Error::custom`'s
+"at line … column …" parse (`error.rs:456-565`) and `fix_position`
+(`error.rs:347-354`, `de.rs:923-929`, `:1576-1584`). Probes on the
+installed crate: `from_str::<Value>("{\"k\": @}")` → Syntax line 1
+column 7; `"{\"k\":"` → Eof line 1 column 5;
+`from_str::<u32>("\"LEAK-MARKER\"")` → Data line 1 column 13 while
+serde's Display echoes the marker; `from_str::<String>("{\"k\":123}")`
+→ Data line 1 column 0; `Error::io(…)` → Io line 0 column 0. The
+store parses only `from_str::<Value>`, so production hits
+Syntax/Eof; Data/Io render through the same exhaustive map.
+
+Readings: none forked (owner ruling fixes the form: class +
+position, no serde text). Exact wording maps 1:1 to `Category`:
+`syntax error`, `data error`, `eof error`, `i/o error`; one
+parenthetical form `({class} at line {line} column {column})` shared
+by both enums through crate-private `row::JsonFailure` (beside
+`MemberPayload`, the D-616 error-Display consolidation); prefix per
+enum as before: `invalid details JSON ({class} at line L column C)` /
+`invalid JSON ({class} at line L column C)`. `source()` still
+returns the serde error unchanged.
+
+Solution: `row.rs` gains `JsonFailure<'a>` rendering only
+`classify()`/`line()`/`column()`; both Display arms render through
+it; the doc comments on both `Json` variants state the class-and-
+position contract. T-729/D-652's `error_display_shapes` pin is
+migrated from prefix + serde detail to the literal `invalid details
+JSON (eof error at line 1 column 5)` (its input `{"k":` is
+`Category::Eof`); the SEC-008 form loop stays green. New unit tests
+in both modules pin a syntax line (line 2 column 18) and a data line
+(line 1 column 13), assert a hostile `LEAK-MARKER` in the input is
+absent from the Display, and prove serde's own message does echo it
+(precondition).
+
+Consumers: the Display consumers were grepped — `store_errors.rs`
+maps `ActionLogError::Json(_)` and `SettingsError::Json(_)` to fixed
+class-only corrupt diagnostics, never their Display; `StorageError`
+Display interpolates both enums and the store test only asserts the
+key presence; the settings write path passes `SettingsError`
+Display, whose `Json` arm is unreachable there. No path relied on
+serde's text; existing wire pins unchanged and green.
+
+Mutation evidence (rule 4; each temp-applied, targeted nextest,
+restored byte-identical via `cmp`, restored runs green, exit 0):
+
+- M1 `ActionLogError::Json` back to `invalid details JSON: {err}` →
+  red (exit 100): `error_display_shapes` and
+  `json_error_display_names_class_and_position_only`.
+- M2 `JsonFailure` column + 1 → red (exit 100) in both modules'
+  `json_error_display_names_class_and_position_only` tests and
+  `error_display_shapes`.
+- M3 `SettingsError::Json` back to `invalid JSON: {err}` → red
+  (exit 100): the settings test.
+- M4 `JsonFailure` line + 1 → red (exit 100) in both modules'
+  tests and `error_display_shapes`.
+
+Checks (exit 0 on the pre-review tree): `CARGO_BUILD_JOBS=2 cargo fmt
+--all --check`; `CARGO_BUILD_JOBS=2 cargo clippy --workspace
+--all-targets -- -D warnings`; `CARGO_BUILD_JOBS=2 cargo nextest run
+--no-fail-fast --test-threads=4` (2624 passed); `CARGO_BUILD_JOBS=2
+cargo test --doc --workspace`; `cargo deny check`; `pnpm run
+format:check`.
+
+Round-1 review (`zai-coding-plan/glm-5.3#max`, ACCEPT — 0×P0, 0×P1,
+0×P2, 2×P3; report `/tmp/opencode/t-744/review-r1-report.md`). The
+reviewer independently verified the installed serde_json 1.0.157 API
+and D-671 citations, re-ran the six Display pins (6/6 passed,
+cross-checking the 2624 total), the grep oracles and the doc sweep,
+grepped every Display consumer (confirming `store_errors.rs` maps the
+`Json` arms to fixed class-only texts and no test relies on serde's
+text), audited the tests (all four AGENTS.local.md checks PASS), and
+confirmed the mutations M1–M4 by reasoning against the exact-literal
+assertions. Both P3s were taken and folded into the amend:
+P3-1 reworded the `store_errors.rs` write-path/read-path comments so
+"class-only" is scoped to the write-path arms while the `Json` arm is
+named class-and-position (unreachable on the write path); P3-2
+corrected the `fix_position` anchor in this entry from `de.rs:1570-1576`
+to `de.rs:1576-1584`. Both review fixes are documentation-only (no
+behavior change, so no test oracle can redden; verified by reading the
+installed source and the code). The full check chain re-ran green after
+the amend.

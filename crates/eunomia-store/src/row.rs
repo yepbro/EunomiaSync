@@ -24,7 +24,10 @@
 //! * [`MemberPayload`] is the same consolidation on the error side:
 //!   the byte-identical class-only `Member` Display line the six
 //!   shared repository error enums render, in one place (reshaped
-//!   class-only by T-660/D-634).
+//!   class-only by T-660/D-634);
+//! * [`JsonFailure`] is the shared class-and-position suffix the two
+//!   `Json(serde_json::Error)` arms render instead of serde's own
+//!   message, which can echo stored text (T-744/D-671).
 
 use std::fmt;
 
@@ -113,6 +116,42 @@ pub(crate) struct MemberPayload<'a> {
 impl fmt::Display for MemberPayload<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "a stored {} cell is outside its vocabulary", self.column)
+    }
+}
+
+/// The shared class-and-position suffix of a `serde_json::Error`
+/// refusal — the failure class and the one-based line/column serde
+/// reports, **never** serde's own message.
+///
+/// Two enums (`ActionLogError::Json`, `SettingsError::Json`) carry a
+/// `serde_json::Error` and render the same parenthetical
+/// `({class} at line {line} column {column})` inside their own fixed
+/// prefix; the suffix lives HERE once (T-744/D-671). serde's message
+/// is dropped because a data error (`invalid type: string "…",
+/// expected …`) echoes the offending input text, which may be
+/// stored database text (rule 8, SEC-008). `class` is one of the four
+/// closed [`serde_json::error::Category`] words computed from the
+/// installed API (`classify()`, `line()`, `column()`); `line` and
+/// `column` are numbers, so no arbitrary text can reach this line.
+pub(crate) struct JsonFailure<'a> {
+    /// The serde error whose class and position are rendered.
+    pub(crate) error: &'a serde_json::Error,
+}
+
+impl fmt::Display for JsonFailure<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let class = match self.error.classify() {
+            serde_json::error::Category::Io => "i/o error",
+            serde_json::error::Category::Syntax => "syntax error",
+            serde_json::error::Category::Data => "data error",
+            serde_json::error::Category::Eof => "eof error",
+        };
+        write!(
+            f,
+            "{class} at line {} column {}",
+            self.error.line(),
+            self.error.column()
+        )
     }
 }
 
