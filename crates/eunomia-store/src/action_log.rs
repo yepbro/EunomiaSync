@@ -1765,32 +1765,84 @@ mod tests {
         }
     }
 
-    /// Every `ActionLogError` Display line is class-only: the stored
-    /// value or caller string never reaches the rendering (T-660,
-    /// D-634). An oracle literal per changed arm; the old spellings
-    /// interpolated the rejected value.
+    /// The error Display shapes callers log at the journal's edges —
+    /// one literal oracle per arm (the store's error-message
+    /// convention: lowercase, sentence-shaped, no trailing
+    /// punctuation), with the SEC-008 class-only boundary where a raw
+    /// value is carried (T-729, D-652; the T-660/D-634 four-arm pin is
+    /// folded in here).
     #[test]
-    fn the_error_display_lines_are_class_only() {
-        assert_eq!(
-            ActionLogError::Member { column: "action" }.to_string(),
-            "a stored action cell is outside its vocabulary"
+    fn error_display_shapes() {
+        let member = ActionLogError::Member { column: "action" }.to_string();
+        assert_eq!(member, "a stored action cell is outside its vocabulary");
+
+        // A rusqlite-independent broken document: the prefix is ours,
+        // the detail is serde's own external text, never re-spelled.
+        let json_err = serde_json::from_str::<serde_json::Value>("{\"k\":")
+            .expect_err("a truncated JSON document must not parse");
+        let json_detail = json_err.to_string();
+        let json = ActionLogError::Json(json_err).to_string();
+        assert!(
+            json.starts_with("invalid details JSON: "),
+            "the JSON arm carries the literal prefix, got {json:?}"
         );
         assert_eq!(
-            ActionLogError::FailureCode.to_string(),
+            json.strip_prefix("invalid details JSON: "),
+            Some(json_detail.as_str()),
+            "the detail after the prefix is serde's own Display text"
+        );
+
+        let failure_code = ActionLogError::FailureCode.to_string();
+        assert_eq!(
+            failure_code,
             "a code is outside the §10 registry shape (E_UPPERCASE_DIGITS)"
         );
+
+        let timestamp = ActionLogError::Timestamp {
+            field: "from_ts",
+            found: "LEAK-MARKER-user-bound".to_owned(),
+        }
+        .to_string();
         assert_eq!(
-            ActionLogError::Timestamp {
-                field: "from_ts",
-                found: "LEAK-MARKER".to_owned(),
-            }
-            .to_string(),
+            timestamp,
             "a from_ts bound is not a DB-002 timestamp (YYYY-MM-DDTHH:MM:SS.sssZ)"
         );
+        assert!(
+            !timestamp.contains("LEAK-MARKER"),
+            "the rejected bound value must not be interpolated (SEC-008)"
+        );
+
+        let ts_cell = ActionLogError::TsCell.to_string();
         assert_eq!(
-            ActionLogError::TsCell.to_string(),
+            ts_cell,
             "a stored ts cell is not the DB-002 timestamp shape"
         );
+
+        let range = ActionLogError::Range {
+            from: "2026-11-11T00:00:00.000Z".to_owned(),
+            to: "2026-11-10T00:00:00.000Z".to_owned(),
+        }
+        .to_string();
+        assert_eq!(
+            range,
+            "inverted date range: from 2026-11-11T00:00:00.000Z is later than to 2026-11-10T00:00:00.000Z"
+        );
+
+        // The store's error-message convention: every line starts
+        // lowercase and is sentence-shaped without trailing
+        // punctuation. The SEC-008 class-only boundary is the
+        // hostile-marker assertion above.
+        for line in [&member, &json, &failure_code, &timestamp, &ts_cell, &range] {
+            let first = line.chars().next().expect("a diagnostic is non-empty");
+            assert!(
+                first.is_ascii_lowercase(),
+                "a diagnostic line starts lowercase, got {line:?}"
+            );
+            assert!(
+                !line.ends_with('.') && !line.ends_with('!') && !line.ends_with('?'),
+                "a diagnostic line carries no trailing punctuation, got {line:?}"
+            );
+        }
     }
 
     /// The canonical JSON forms of the details variants — the shapes

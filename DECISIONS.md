@@ -105550,3 +105550,120 @@ and dismissed as out of scope. No findings; this round-2 record is the
 only addendum (DECISIONS.md-only, no test pin to mutate; the full
 check chain was re-run green after the final amend). The review phase
 is complete (two rounds on two different models, no third).
+
+### D-652 — T-729: `ActionLogError` gets one per-arm Display test (`error_display_shapes`, six literal pins) with the SEC-008 lowercase/specific form and class-only checks, superseding the four-arm T-660 pin — readings fixed before the code — 2026-12-14
+
+Problem: the T-729 card (test-audit follow-up of T-625/D-616)
+verified at HEAD `fa53830` that `ActionLogError` had no own
+Display pin, but T-660/D-634 has since reworked the enum and added
+`action_log::tests::the_error_display_lines_are_class_only` pinning
+four of the six arms (`Member`, `FailureCode`, `Timestamp`,
+`TsCell`). Re-verified at base `f2682b1`: the enum is
+`crates/eunomia-store/src/action_log.rs:765-819` and its
+`impl fmt::Display` is `:821-846`; `D-634` removed `found` from
+`Member`, `FailureCode` and `TsCell` (they are `Member { column }`,
+unit, unit), while `Timestamp { field, found }` keeps `found` for
+the shell's wire echo (not interpolated) and `Range { from, to }`
+carries two shape-gated DB-002 timestamps (interpolated). Still
+un-pinned: the `Json(serde_json::Error)` line (`"invalid details
+JSON: {err}"`) and the `Range` line; the form/SEC-008 shape check
+is absent too (the four-arm test checks literals only). The card's
+`FailureCode { found }`/`TsCell { found }` anchors are stale after
+T-660; the six variants remain six arms.
+
+Readings (recorded before code — rule 1):
+
+1. **One canonical per-arm test.** Replace
+   `the_error_display_lines_are_class_only` with
+   `error_display_shapes` in `action_log::tests`, per the neighbor
+   pattern (`backup_records.rs:631-656`, `build_snapshot.rs:298`,
+   `sync_runs.rs:1884`): one literal oracle per arm for all six
+   variants, expectations copied verbatim from the Display impl.
+   Every assertion of the old test is retained (the same four
+   literals — `Member` with `"action"`, `FailureCode`, `Timestamp`
+   with `"from_ts"` and the hostile `LEAK-MARKER` `found`,
+   `TsCell`) so no coverage is dropped; `Json` and `Range` are added.
+   Two overlapping per-arm tests would be duplicate pins, so the old
+   name retires with its assertions folded in (test-audit check 4:
+   the replacement strictly widens coverage, no deletion of behavior).
+2. **`Json` oracle.** A rusqlite-independent broken document
+   (`serde_json::from_str::<serde_json::Value>("{\"k\":")`) built in
+   the test; the assertion pins the literal prefix
+   `"invalid details JSON: "` and that the remainder equals
+   `serde_json::Error::to_string()` — the external crate's own text,
+   not a re-written literal.
+3. **SEC-008 form in the same test** (the card allows the same test
+   or a neighbor). For each of the six rendered lines: the first
+   char is a lowercase ASCII letter and the line carries no
+   sentence-terminating punctuation (`.`/`!`/`?`; the closing `)` of
+   the shape literals is not sentence punctuation). Class-only: a
+   hostile marker in `Timestamp.found` never appears in the line;
+   the post-T-660 `Member`/`FailureCode`/`TsCell` arms carry no raw
+   value to echo beyond the static schema word / fixed shape words,
+   and `Range.from`/`to` are format-gated DB-002 literals interpolated
+   by contract.
+4. **Falsifiability (rule 4).** Three planned mutations, one per
+   arm: a word in the `Json` prefix, `"registry code"` in
+   `FailureCode`, and the `from`/`to` order in `Range`; each must
+   redden `error_display_shapes`, then be restored byte-identically
+   and the run must go green.
+
+**Solution.** `crates/eunomia-store/src/action_log.rs` (test module
+only): `the_error_display_lines_are_class_only` is replaced by
+`error_display_shapes`, one literal expectation per arm of all six
+variants (`Member` with `"action"`, `Json` built from
+`serde_json::from_str::<serde_json::Value>("{\"k\":")` asserting the
+`"invalid details JSON: "` prefix and the serde detail via
+`strip_prefix`, `FailureCode`, `Timestamp` with `"from_ts"` and the
+hostile `found` marker asserted absent, `TsCell`, `Range` with two
+DB-002 literals) plus the SEC-008 form loop (lowercase first letter,
+no trailing `.`/`!`/`?` on every rendered line). The production
+`impl fmt::Display` is untouched; the old test's four literal
+assertions are all retained, with the hostile `LEAK-MARKER` `found`
+marker kept and its absence now also asserted explicitly.
+
+Mutation evidence (rule 4; each mutation temp-applied to the Display
+impl, targeted nextest exit 100, then restored byte-identical via
+`cmp`, targeted run green):
+
+- M1 (`Json` prefix `details` → `detail`): `error_display_shapes` red
+  — `the JSON arm carries the literal prefix, got "invalid detail
+JSON: EOF while parsing a value at line 1 column 5"`.
+- M2 (`FailureCode` `registry shape` → `registry code`): red —
+  left `"a code is outside the §10 registry code
+(E_UPPERCASE_DIGITS)"` vs the literal expectation.
+- M3 (`Range` interpolation swaps `from`/`to`): red — left
+  `"inverted date range: from 2026-11-10T00:00:00.000Z is later than
+to 2026-11-11T00:00:00.000Z"` vs the literal expectation.
+- Restored tree: `error_display_shapes` green; targeted
+  `test(action_log)` 13/13 passed.
+
+Checks (real exit codes): `CARGO_BUILD_JOBS=2 cargo fmt --all
+--check` 0; `CARGO_BUILD_JOBS=2 cargo clippy --workspace
+--all-targets -- -D warnings` 0; `CARGO_BUILD_JOBS=2 cargo nextest
+run --no-fail-fast --test-threads=4` 0 (2598 passed, 0 skipped);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` 0; `cargo deny
+check` 0; `pnpm run format:check` 0.
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, ACCEPT — 0×P0, 0×P1,
+0×P2, 2×P3; report `/tmp/opencode/t-729/review-r1-report.md`).** The
+reviewer verified the single commit and clean tree, scope (test module
+only, Display impl byte-identical), frozen zones (zero diff), the six
+literal pins and the Json external-text oracle, SEC-008 marker and
+form loop, commit hygiene, D-652 append-only/unique, re-ran the
+targeted `error_display_shapes` (4/4) and `action_log` (13/13) filters,
+the full crate suite (432/432) and `cargo fmt --check`, and passed all
+four test-audit checks (real coverage, match to task, no useless tests,
+no check evasion). Both P3 wording nits were applied and the commit
+amended (comment-only/doc-only: no behavior delta, no test pin to
+mutate — rule 4 applies to behavior pins, the comment and D-entry text
+are the oracle, as in D-651's round-1 P3 fixes):
+
+- P3-1 (`action_log.rs` loop comment): reworded so lowercase/no-
+  trailing-punctuation is named the store's error-message convention
+  and SEC-008 stays on the class-only marker assertion.
+- P3-2 (D-652 Solution sentence): now states the four literal
+  assertions with the hostile `LEAK-MARKER` `found` marker were
+  retained, its absence now also asserted explicitly.
+
+Full check chain re-run green after the amend (exit codes below).
