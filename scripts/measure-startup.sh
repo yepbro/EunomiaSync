@@ -14,7 +14,7 @@
 #   scripts/measure-startup.sh
 #
 # Budget policy (the D-239/D-135 readings): the dev-profile run
-# checks the startup row at the documented CI margin (2 s x 2 — the
+# checks the startup row at the Linux legs' documented CI margin (2 s x 2 — the
 # debug profile on a loaded machine is several times the release
 # cost) and the memory row at the documented 400 MiB reading of the
 # spec's 400 MB. The reading carries a ~60 MB harness + mock-runtime
@@ -47,7 +47,7 @@
 
 set -euo pipefail
 
-STARTUP_BUDGET_MS=4000 # 2 s x the documented CI margin (D-239)
+STARTUP_BUDGET_MS=4000 # 2 s x the Linux legs' documented CI margin (D-239)
 RSS_BUDGET_KB=409600   # §12.2: "no more than 400 MB", read as 400 MiB (/proc kB)
 
 if [[ $# -gt 0 ]]; then
