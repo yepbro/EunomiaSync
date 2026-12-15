@@ -550,6 +550,14 @@ pub fn backup_relative_path(
 /// )
 /// .unwrap();
 /// assert_eq!(name, "AGENTS.backup-20261119T103000123Z.md");
+/// assert_eq!(
+///     export_suggested_name(
+///         "backups/0193F1A0-6D6D-7CCE-A3C0-3D1F2A4B5C6D__My-Project/\
+///          AGENTS.md.20261119T103000123Z.d2a2446b.bak",
+///     )
+///     .unwrap(),
+///     "AGENTS.backup-20261119T103000123Z.md",
+/// );
 /// assert!(export_suggested_name("backups/../etc/passwd").is_err());
 /// ```
 pub fn export_suggested_name(backup_path: &str) -> Result<String, BackupNameError> {

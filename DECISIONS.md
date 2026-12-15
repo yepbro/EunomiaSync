@@ -106078,6 +106078,26 @@ only (pre-existing, untouched); two orphan task-id-mcp counters from
 case variants (environment noise, outside the repo). The review phase
 is complete (one round per this session's flash profile).
 
+**2026-12-15 addendum (T-756):** the follow-up above (the
+`export_suggested_name` doc example shows only a lowercase directory)
+is closed. The `# Examples` doctest in
+`crates/eunomia-core/src/backup_name.rs` gains one accepting cell with
+the uppercase directory
+`backups/0193F1A0-6D6D-7CCE-A3C0-3D1F2A4B5C6D__My-Project/AGENTS.md.20261119T103000123Z.d2a2446b.bak`,
+asserting the exact `Ok("AGENTS.backup-20261119T103000123Z.md")` (the
+directory component never enters the suggestion — rule 2 verified at
+base `f446713` by running `an_uppercase_directory_passes_the_export_gate`,
+exit 0, and the doctest itself). Mutation (rule 4): inverting the new
+cell to `.is_err()` reddens the doctest
+(`crates/eunomia-core/src/backup_name.rs - backup_name::export_suggested_name (line 544) ... FAILED`,
+exit 101); restored, it passes (exit 0). Checks (real exit codes):
+`cargo test --doc -p eunomia-core` 94 passed, exit 0;
+`cargo test --doc --workspace` exit 0; `RUSTDOCFLAGS='-D warnings'
+cargo doc --no-deps -p eunomia-core` exit 0; `cargo fmt --all --check`
+0; `pnpm run format:check` 0; `src/bindings.ts` untouched (the item is
+not specta-exported). Doc-tests ran because the doctest is executable
+(the md/comment-only exception); the other test suites did not.
+
 ### D-654 — T-726: the toolchain pin becomes structural (channel equals [workspace.package] rust-version; every member inherits it) — 2026-12-14
 
 Problem: D-615 pinned `rust-toolchain.toml`'s channel to
