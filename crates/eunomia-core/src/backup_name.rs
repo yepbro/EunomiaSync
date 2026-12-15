@@ -1748,6 +1748,24 @@ mod tests {
     }
 
     #[test]
+    fn an_uppercase_directory_passes_the_export_gate() {
+        // The shared charset body's uppercase arm at its SECOND consumer
+        // (D-618): `is_path_safe_name` admits `[0-9A-Za-z_-]` — the
+        // store's UUIDv7 TEXT, upper case included — and the directory
+        // gate of `export_suggested_name` reads the same body. The
+        // builders' side is pinned by `uuid_shaped_ids_pass_the_gate`;
+        // without this cell a directory-local narrowing to lowercase
+        // stayed green on the export side.
+        assert_eq!(
+            export_suggested_name(
+                "backups/0193F1A0-6D6D-7CCE-A3C0-3D1F2A4B5C6D__My-Project/\
+                 AGENTS.md.20261119T103000123Z.d2a2446b.bak"
+            ),
+            Ok("AGENTS.backup-20261119T103000123Z.md".to_owned())
+        );
+    }
+
+    #[test]
     fn every_builder_output_decomposes_back_into_a_suggestion() {
         // The round trip the "one grammar" rule buys (no forked
         // parsing): every name the builders can spell — all six

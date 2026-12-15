@@ -105668,6 +105668,94 @@ are the oracle, as in D-651's round-1 P3 fixes):
 
 Full check chain re-run green after the amend (exit codes below).
 
+### D-653 — T-727: the export-suggestion gate's uppercase arm is pinned at the second consumer of the shared charset body (D-618) — 2026-12-14
+
+Problem: `is_path_safe_name` (`crates/eunomia-core/src/backup_name.rs`)
+admits `[0-9A-Za-z_-]` (upper case included — the store's UUIDv7 TEXT
+and the builders' directory half) and has two consumers:
+`validate_project_id` (the builders' ID gate) and the directory gate of
+`export_suggested_name` (a parsed stored cell). D-618's mutation
+protocol covered the shared body only through the `.` arm: the
+uppercase arm was pinned on the builder side only
+(`uuid_shaped_ids_pass_the_gate`), while no export-suggestion test
+admitted an uppercase directory — `the_suggestion_carries_the_stem_stamp_and_extension`
+uses lowercase directories, `every_builder_output_decomposes_back_into_a_suggestion`
+feeds builder output (the slug lowercases), and
+`cells_that_are_not_the_layout_are_refused_not_guessed` is the refusal
+table (its uppercase cell is the hash8 segment, a hex-gate arm, not
+the charset). A local narrowing of `export_suggested_name`'s directory
+gate to lowercase therefore stayed green.
+
+Pin form reading (rule 1, decided before code): a NEW sibling test in
+the export-suggestion block, placed right after
+`the_suggestion_carries_the_stem_stamp_and_extension` —
+`an_uppercase_directory_passes_the_export_gate` — with ONE direct
+accepting cell from the task brief,
+`backups/0193F1A0-6D6D-7CCE-A3C0-3D1F2A4B5C6D__My-Project/AGENTS.md.20261119T103000123Z.d2a2446b.bak`,
+asserting the exact `Ok("AGENTS.backup-20261119T103000123Z.md")`.
+Rejected: extending the existing stem/stamp test — that test's subject
+is the name decomposition (`<stem>.backup-<stamp>.<ext>`); the
+uppercase-acceptance property is a charset pin of its own (the two
+consumers of `is_path_safe_name`), and a separate test names the
+falsification target directly in its comment and its potential failure
+line. Out of scope: the predicate and its behavior (`is_path_safe_name`
+unchanged), `is_hash8`/`is_lowercase_hex`, the slug, the remaining
+module tests.
+
+Mutation probes (rule 4, each restored byte-identically before the
+next; the file's sha256 before probes and after each restore was
+`6778169e1a2314be0555e6f82ede4cee501f85d622745fbee45f171c45836d04`):
+
+- (a) Narrowing the shared `is_path_safe_name` body to lowercase
+  (`byte.is_ascii_alphanumeric() && !byte.is_ascii_uppercase() || ...`)
+  reddens BOTH consumers' pins:
+  `FAIL ... an_uppercase_directory_passes_the_export_gate` (left
+  `Err(NotABackupLayout)`, right `Ok("AGENTS.backup-20261119T103000123Z.md")`)
+  and `FAIL ... uuid_shaped_ids_pass_the_gate` (the uppercase-hex
+  assertion); summary `2 tests run: 0 passed, 2 failed`, exit 100.
+- (b) Adding a directory-local lowercase check in
+  `export_suggested_name` before the shared `is_path_safe_name` call
+  reddens ONLY the new pin: `FAIL ... an_uppercase_directory_passes_the_export_gate`
+  and `PASS ... uuid_shaped_ids_pass_the_gate`; summary
+  `2 tests run: 1 passed, 1 failed`, exit 100.
+- Restored: sha matches the baseline and both pins pass (exit 0).
+
+Verification: the targeted suite
+(`CARGO_BUILD_JOBS=2 cargo nextest run -p eunomia-core -E 'test(backup_name)'`)
+is green, 48/48 (exit 0). Check chain (real exit codes):
+`cargo fmt --all --check` 0; `cargo clippy --workspace --all-targets -- -D warnings`
+0; `cargo nextest run --no-fail-fast --test-threads=4` 2599/2599 (0
+skipped), exit 0; `cargo test --doc --workspace` exit 0;
+`cargo deny check` exit 0; `pnpm run format:check` exit 0. Anchors
+re-located at base `f2682b1` (the predicate body at
+`backup_name.rs:877`, the export gate at `:576`, the builder pin at
+`:1564`, the export test block at `:1724`).
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, APPROVE — 0×P0, 0×P1,
+0×P2, 0×P3; report `/tmp/opencode/t-727/review-r1-report.md`).** The
+reviewer verified the single commit (`f2682b1..5a2a5c8`), the clean
+tree, the two expected files only, the frozen zone
+(`src-tauri/src/config_tests.rs`) with zero diff and DECISIONS.md
+append-only; traced the independent literal oracle by hand, confirmed
+this is the only uppercase-directory cell in the file, checked the
+mutation outcomes (both from the code and against the recorded
+baseline sha256), re-ran the targeted `backup_name` suite (48/48,
+exit 0; the 50 `#[test]` grep hits minus the two pre-existing
+`#[cfg(windows)]` tests, no ignores), `cargo fmt --all --check` 0,
+`cargo clippy -p eunomia-core --all-targets -- -D warnings` 0,
+`pnpm run format:check` 0, and passed the four-check test audit (real
+coverage of the uppercase acceptance in both directory halves; exact
+match to the task; falsifiable concrete literal oracle; no evasion —
+pure addition). No findings; this record is the only addendum after
+the round (DECISIONS.md-only, no test pin to mutate; the full check
+chain was re-run green after the final amend). Non-blocking notes: the
+`export_suggested_name` doc example (`:547-553`) still shows only a
+lowercase directory (out of scope, optional low-value follow-up);
+`uuid_shaped_ids_pass_the_gate`'s uppercase arm asserts `.is_ok()`
+only (pre-existing, untouched); two orphan task-id-mcp counters from
+case variants (environment noise, outside the repo). The review phase
+is complete (one round per this session's flash profile).
+
 ### D-654 — T-726: the toolchain pin becomes structural (channel equals [workspace.package] rust-version; every member inherits it) — 2026-12-14
 
 Problem: D-615 pinned `rust-toolchain.toml`'s channel to
