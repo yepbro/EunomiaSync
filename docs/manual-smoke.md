@@ -1221,7 +1221,7 @@ Source: spec §9.4 phase 1 step 2 ("A dangling link … `skipped`,
 layer's loop classification (`is_filesystem_loop` in `eunomia-fs`,
 T-604/D-538). The classification is automated where automation can
 reach: the Unix arm runs a real ELOOP fixture on every Unix CI leg (the
-self-symlink pin in `paths.rs`), the Windows arm's arithmetic is pinned
+self-symlink pin in `paths/target_tests.rs`), the Windows arm's arithmetic is pinned
 by its `#[cfg(windows)]` unit test, compiled on the Windows legs — and
 the fact this item walks is what no Linux runner can produce: a REAL
 Windows symlink loop surfacing the Win32 refusal

@@ -51,7 +51,12 @@ crates/
     src/fault_injection.rs     #   Spec 15.1 failure points (test builds, fault-injection feature)
                                #   sibling non-default `fixtures` feature (D-588): fixture modules stay out of production builds — dev-dependency-only enablement, strings-oracle proven
     src/free_space.rs          #   §9.4 preflight: free space on the data volume (working)
-    src/paths.rs               #   Path normalization and validation (working)
+    src/paths/                 #   Path normalization and validation: one concern per submodule (T-620/D-608 split; working)
+    src/paths/availability.rs  #   Project-folder availability check (spec 6.9 project-path row, 9.4 preflight step 1; working)
+    src/paths/git_root.rs      #   Git repository root walk-up from a chosen subfolder (PRJ-003, D-08; working)
+    src/paths/identity.rs      #   Strict path_text / repo_identity pair + path_key canonicalization (DB-030/DB-031; working)
+    src/paths/target.rs        #   Sync target-path resolution + symlink checks (9.4 preflight step 2, 9.5 step 1, T-F6; working)
+    src/paths/target_tests.rs  #   The target concern's tests: T-F6 CLAUDE.md symlink pin + ELOOP fixture (working)
     src/perms.rs               #   SEC-007 owner-only mode enforcement (working)
     src/scan.rs                #   Repository tree scanning (working)
     src/scan_classify.rs       #   ALG-053 classification: path_key, New/Known/Archived/Excluded (working)
