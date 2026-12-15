@@ -30,9 +30,16 @@
 //!   take part in syncs, and is not counted as dirty") has one
 //!   data-checkable half: the archived row's internal coherence —
 //!   `state = 'archived'` ⟺ `archived_at IS NOT NULL`, the invariant
-//!   the store's own archive/restore pair maintains. "Keeps its
-//!   assignments" is the absence of a delete path (the FK is
-//!   `ON DELETE RESTRICT`, archiving touches only the project row);
+//!   the store's own archive/restore pair maintains. Since migration
+//!   0005 (schema v5, D-614) the pair is a CHECK floor too, so a
+//!   mismatch is damage-only-reachable: this app's writers stamp and
+//!   clear the pair atomically, and only a damaged database or a
+//!   foreign writer with `PRAGMA ignore_check_constraints=ON` can
+//!   plant one (as the two DB-014 plant tests do) — the sweep's threat
+//!   model, where a hit is damage detection, not a routine invariant
+//!   breach. "Keeps its assignments" is the absence of a delete path
+//!   (the FK is `ON DELETE RESTRICT`, archiving touches only the
+//!   project row);
 //!   "does not take part in syncs" and "not counted as dirty" are
 //!   behavior (the §9.1 snapshot reads active projects only, and the
 //!   dirty recalculation lists `ListScope::Active`), each pinned by
@@ -47,7 +54,7 @@
 //! | DB-010 | per active instruction: at least one active variant, exactly one active main (zero variant rows included — the LEFT JOIN keeps them) | a hidden instruction's variant health (out of the sentence's scope); variant *content* correctness |
 //! | DB-011 | the positions of ALL library rows (one ordered list, headings included) form 1..=N: row k in position order sits at position k | nothing positional beyond that (level structure, section ranges — `gaps.rs`'s own domain) |
 //! | DB-012 | the assignment's target verified as DATA against the sentence's every half: a `variant_id` no row has (missing), a variant of another instruction (foreign — the composite FK's half), or a soft-deleted variant — the extend cell's base included, its row reading the same `variant_id` column | the "neither" shape (the v4 CHECK's floor, D-203; every writer of this app constructs only the three legal shapes) |
-//! | DB-014 | state ⟺ archived_at coherence per project row — a RELATED store invariant (the archive/restore pair's own), not a clause of DB-014 itself: the row is the only data-checkable fact beside the three behavior clauses | the behavior halves below (a reader must not take this row as full DB-014 coverage) |
+//! | DB-014 | state ⟺ archived_at coherence per project row — a RELATED store invariant (the archive/restore pair's own), not a clause of DB-014 itself: the row is the only data-checkable fact beside the three behavior clauses; since 0005 also a CHECK floor, so a mismatch is damage-only-reachable (ignored checks or a damaged DB) | the behavior halves below (a reader must not take this row as full DB-014 coverage) |
 //! | DB-015 | no `path_key` is shared by two project rows, either state | `project_exclusions` (a different table's uniqueness), the restore-offer flow (UI behavior) |
 //! | DB-016 | no stored variant text or per-project custom text contains a line equal to a D-19 marker — the SAME oracle the save path rejects with `E_CONTENT_RESERVED` (ALG-002 normalize + line classification), swept over what is already stored | a marker that is not a whole line (legal text), and NUL/length violations (different rules, DB-006's floor is a CHECK) |
 //!

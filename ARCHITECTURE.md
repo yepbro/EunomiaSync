@@ -926,7 +926,7 @@ own transaction, and, before every migration applied to an existing
 database (`user_version > 0`), a `VACUUM INTO` safety copy
 `pre-migration-v<N>-<UTC>.sqlite3` into the caller-provided backup
 directory (`db-backups/`; D-038). Schema version 1 — the eleven
-§6.2 tables with their full constraint set — lives in
+§6.2 tables with their original constraint set — lives in
 `migrations/0001_init.sql` (see DECISIONS.md D-036 for the two
 strengthened constraints and the testing contract); version 2
 (`migrations/0002_backup_records_pair_index.sql`, T-256) appends the
@@ -942,12 +942,23 @@ copying existing variant-backed rows verbatim; version 4
 (`migrations/0004_assignment_extend.sql`, T-356) rebuilds the same table
 once more to widen the CHECK's third arm — MAIN-034's extend cell, a base
 variant BESIDE the supplement (D-203/D-238) — so the one illegal target
-shape is "neither", and v3 rows copy verbatim. Tests run against in-memory
+shape is "neither", and v3 rows copy verbatim. Version 5
+(`migrations/0005_state_floors_and_sync_run_index.sql`, T-622; D-614)
+adds `ix_backup_records_sync_run` on `backup_records(sync_run_id)` so
+LOG-006's prune (a `sync_runs` delete whose `ON DELETE SET NULL` action
+otherwise scans the ever-growing child table) searches it, and makes the
+four `*_at ⟺ state` pairs (`archived_at`, `hidden_at`, `deleted_at`,
+`finished_at ⟺ terminal`) plus `projects.sort_order >= 1` CHECK floors;
+it extends 0003/0004's leaf-only rebuild to the PARENT tables (rename the
+old parent away, copy rows, repoint every referencing child's FK, then
+drop the unreferenced old parents), recreating the schema-global index
+names after their old owners drop. Tests run against in-memory
 SQLite and file-backed databases through the public API, including the real
-v1→v4 upgrade path and its pre-migration copies (`tests/schema_v2.rs`,
-`tests/schema_v3.rs` and `tests/schema_v4.rs` build their source databases
-from the real 0001/0002/0003 SQL); broken-step paths go through a private
-seam with synthetic migration sets (D-038).
+v1→v5 upgrade path and its pre-migration copies (`tests/schema_v2.rs`,
+`tests/schema_v3.rs`, `tests/schema_v4.rs` and `tests/schema_v5.rs` build
+their source databases from the real 0001/0002/0003/0004 SQL);
+broken-step paths go through a private seam with synthetic migration
+sets (D-038).
 
 The app side of that storage is `src-tauri/src/db.rs` (DECISIONS.md
 D-037): `Db` — the managed state — holds the **one** connection

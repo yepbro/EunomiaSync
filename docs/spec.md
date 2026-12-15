@@ -223,7 +223,7 @@ The app watches the target files of active, available projects (`AGENTS.md` and 
 
 ### 6.2. Schema (DDL)
 
-Below is the conceptually approved version 1 schema. Column names can be adjusted during implementation; constraints and relations cannot.
+Below is the conceptually approved version 1 schema, with the constraint strengthenings added by later migrations folded into the DDL: the two version-1 hardenings (D-036) and the version-5 state/order floors (migration 0005, D-614). Column names can be adjusted during implementation; constraints and relations cannot be weakened — those migrations strengthen them with the owner's approval.
 
 ```sql
 CREATE TABLE settings (
@@ -239,7 +239,7 @@ CREATE TABLE projects (
   description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
   state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active','archived')),
   added_via TEXT NOT NULL CHECK (added_via IN ('manual','scan')),
-  sort_order INTEGER NOT NULL,
+  sort_order INTEGER NOT NULL CHECK (sort_order >= 1),
   scheme TEXT NOT NULL CHECK (scheme IN ('A','B','C')),
   base_name TEXT NOT NULL CHECK (base_name IN ('AGENTS.md','CLAUDE.md')),
   extra_local_enabled INTEGER NOT NULL DEFAULT 0 CHECK (extra_local_enabled IN (0,1)),
@@ -248,7 +248,8 @@ CREATE TABLE projects (
   extra_project_position TEXT NOT NULL DEFAULT 'end' CHECK (extra_project_position IN ('start','end')),
   last_synced_at TEXT,
   last_synced_hash TEXT,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT);
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT,
+  CHECK ((archived_at IS NOT NULL) = (state = 'archived')));
 
 CREATE TABLE project_exclusions (
   id TEXT PRIMARY KEY, path TEXT NOT NULL, path_key TEXT NOT NULL UNIQUE,
@@ -258,14 +259,15 @@ CREATE TABLE project_exclusions (
 CREATE TABLE library_items (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('instruction','heading')),
-  position INTEGER NOT NULL,
+  position INTEGER NOT NULL CHECK (position >= 1),
   heading_level INTEGER,
   title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 200),
   state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active','hidden')),
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL, hidden_at TEXT,
-  CHECK ((kind='heading' AND heading_level BETWEEN 2 AND 6)
-      OR (kind='instruction' AND heading_level IS NULL)),
-  CHECK (kind='instruction' OR state='active'));
+  CHECK ((kind = 'heading' AND heading_level IS NOT NULL AND heading_level BETWEEN 2 AND 6)
+      OR (kind = 'instruction' AND heading_level IS NULL)),
+  CHECK (kind='instruction' OR state='active'),
+  CHECK ((hidden_at IS NOT NULL) = (state = 'hidden')));
 CREATE INDEX ix_items_position ON library_items(position);
 
 CREATE TABLE instruction_variants (
@@ -276,7 +278,8 @@ CREATE TABLE instruction_variants (
   is_main INTEGER NOT NULL DEFAULT 0 CHECK (is_main IN (0,1)),
   state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active','deleted')),
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT,
-  UNIQUE (instruction_id, id));
+  UNIQUE (instruction_id, id),
+  CHECK ((deleted_at IS NOT NULL) = (state = 'deleted')));
 CREATE UNIQUE INDEX ux_variant_main ON instruction_variants(instruction_id)
   WHERE is_main = 1 AND state = 'active';
 CREATE UNIQUE INDEX ux_variant_name ON instruction_variants(instruction_id, name COLLATE NOCASE)
@@ -313,7 +316,8 @@ CREATE TABLE sync_runs (
     ('running','success','partial','aborted','failed','interrupted')),
   projects_total INTEGER NOT NULL DEFAULT 0, projects_written INTEGER NOT NULL DEFAULT 0,
   projects_unchanged INTEGER NOT NULL DEFAULT 0, projects_skipped INTEGER NOT NULL DEFAULT 0,
-  projects_failed INTEGER NOT NULL DEFAULT 0, error_code TEXT, details TEXT);
+  projects_failed INTEGER NOT NULL DEFAULT 0, error_code TEXT, details TEXT,
+  CHECK ((finished_at IS NOT NULL) = (status != 'running')));
 
 CREATE TABLE sync_run_projects (
   sync_run_id TEXT NOT NULL REFERENCES sync_runs(id) ON DELETE CASCADE,
@@ -331,6 +335,8 @@ CREATE TABLE backup_records (
   size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('ok','pruned','missing','discarded')),
   created_at TEXT NOT NULL);
+CREATE INDEX ix_backup_records_sync_run
+  ON backup_records (sync_run_id);
 
 CREATE TABLE action_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
