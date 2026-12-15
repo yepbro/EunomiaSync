@@ -50,7 +50,7 @@
 //! halves, the names (the event filter) and each entry's LIVENESS
 //! (the reporting truth). The re-arm every pass performs is the
 //! liveness probe: an armed watch is live, a refusal of class
-//! [`WatchRefusalKind::Gone`] or [`Limit`] proves the watch cannot
+//! [`WatchRefusalKind::Gone`] or [`Limit`](WatchRefusalKind::Limit) proves the watch cannot
 //! exist (the phantom shapes D-139 recorded — a directory deleted
 //! for good, a watch lost to a delete-recreate with the limit
 //! blocking the re-add — no longer count as watched and surface in
@@ -199,12 +199,12 @@ pub enum WatchEvent {
     /// are the only shape the Windows stream carries for a deleted
     /// watched directory) becomes this same variant: the platform
     /// fact sits behind the cfg-gated existence probe
-    /// ([`watched_dir_is_gone`]) while the translation itself runs
+    /// (`watched_dir_is_gone`) while the translation itself runs
     /// on every platform. Residual boundaries — honestly narrower
     /// than D-635's original, but two, both Windows-only and both
     /// owned by the anchors and the next full pass: (i) a directory
     /// deleted AND recreated inside the debounce window reads alive
-    /// at flush time, so its children deliver ordinary [`Removed`]
+    /// at flush time, so its children deliver ordinary [`Removed`](WatchEvent::Removed)
     /// events (the pre-signal shape — the in-window fast clone);
     /// (ii) a deletion whose flush batch carries NO watched-name
     /// removal leaves nothing to probe — the watched file's own
@@ -353,7 +353,7 @@ pub struct WatchRefused {
 impl WatchRefused {
     /// The refusal of an arm that did NOT disarm first: its class
     /// alone is the evidence ([`WatchRefusalKind::Gone`] and
-    /// [`Limit`] prove the watch dead, [`Other`] proves nothing).
+    /// [`Limit`](WatchRefusalKind::Limit) prove the watch dead, [`Other`](WatchRefusalKind::Other) proves nothing).
     pub fn new(kind: WatchRefusalKind) -> Self {
         Self {
             kind,

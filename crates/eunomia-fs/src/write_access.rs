@@ -86,19 +86,19 @@
 //!
 //! A COLLISION (`AlreadyExists`) is not a rights verdict: 16^8 tokens
 //! make it vanishingly rare, and the honest response is a fresh token
-//! ([`TMP_TOKEN_ATTEMPTS`] tries, the crate's one shared bound — one
+//! (`TMP_TOKEN_ATTEMPTS` tries, the crate's one shared bound — one
 //! fresh token rules out an accidental collision, three cap the
 //! cost) — only the exhaustion of all attempts is an
-//! answer, and that answer is "could not check" ([`ProbeFailed`]),
+//! answer, and that answer is "could not check" ([`ProbeFailed`](WriteAccessError::ProbeFailed)),
 //! never a fabricated `FolderNotWritable`. A permission refusal
 //! (`PermissionDenied`) or a read-only volume
 //! (`ReadOnlyFilesystem`) IS the §10 fact: no write rights to the
 //! folder. Everything else — the folder vanished mid-preflight
 //! (`NotFound`; step 1's availability check owns that situation), a
 //! full volume (`StorageFull`; §10's `E_DISK_FULL` row belongs to the
-//! write phase), a dropped drive — is [`ProbeFailed`] with the exact
+//! write phase), a dropped drive — is [`ProbeFailed`](WriteAccessError::ProbeFailed) with the exact
 //! [`io::Error`] riding along. The classification is a pure function
-//! ([`classify_creation_refusal`]) pinned by synthetic-kind tests, the
+//! (`classify_creation_refusal`) pinned by synthetic-kind tests, the
 //! D-089 `probe_result` posture: the real probe cannot be made to fail
 //! on command on this host.
 //!
@@ -160,7 +160,7 @@ use crate::temp_files::{TMP_TOKEN_ATTEMPTS, tmp_file_name};
 /// [`WriteAccessError::ProbeFailed`] when the check could not answer:
 /// a degenerate input (no parent folder or file name), a refused
 /// metadata probe, a vanished folder, or the exhaustion of all
-/// [`TMP_TOKEN_ATTEMPTS`] token attempts over collisions — a refusal is
+/// `TMP_TOKEN_ATTEMPTS` token attempts over collisions — a refusal is
 /// never silently turned into a rights verdict (the D-090 split).
 ///
 /// # Examples
@@ -443,7 +443,7 @@ impl WriteAccessError {
 
     /// The I/O error behind this failure, when an OS call produced it;
     /// `None` for the verdicts that are plain facts about the tree
-    /// ([`FileReadOnly`]) rather than OS failures.
+    /// ([`FileReadOnly`](WriteAccessError::FileReadOnly)) rather than OS failures.
     #[must_use]
     pub fn io_error(&self) -> Option<&io::Error> {
         match self {

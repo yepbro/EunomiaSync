@@ -105921,6 +105921,96 @@ record (the D-537/D-650 precedent); the full check chain was re-run
 green after the amend. The review phase is complete (one round per
 this session's flash profile).
 
+### D-657 — T-733: the D-631 rustdoc ratchet closes — eunomia-fs, eunomia-store and eunomia-load docs cleaned (46 warnings at this HEAD) and the three --exclude flags leave the CI gate — 2026-12-14
+
+**Problem.** D-631's CI rustdoc gate excluded the three
+not-yet-clean members (fs, store, load) and named the ratchet: each
+follow-up that cleans a member deletes its `--exclude`, ending at the
+plain `cargo doc --no-deps --workspace`. Fresh inventory on this
+worktree's base aed8e15 —
+`CARGO_BUILD_JOBS=2 cargo doc --no-deps -p eunomia-fs -p eunomia-store -p eunomia-load`
+— reports **46 warnings: eunomia-fs 24, eunomia-store 20,
+eunomia-load 2** (the card's db11f42 accounting was 22/15/2; T-695/
+D-641 and later tasks added warnings in watcher.rs etc.). By class:
+24 unresolved intra-doc links (fs 8, store 14, load 2), 21 public docs
+linking private items (fs 16, store 5), 1 redundant explicit link
+target (store).
+
+**Readings and fixes (link surgery only, T-662/D-631 method).**
+
+- Unresolved variant links keep the short label and gain the real
+  explicit target (the library_validators pattern): watcher.rs
+  `[Limit]`/`[Other]` → `WatchRefusalKind::Limit`/`:Other`, `[Removed]`
+  → `WatchEvent::Removed`; write_access.rs `[ProbeFailed]` →
+  `WriteAccessError::ProbeFailed` (twice), `[FileReadOnly]` →
+  `WriteAccessError::FileReadOnly`.
+- Unresolved module/item paths gain their crate-qualified target:
+  scan.rs `scan_classify` → `crate::scan_classify`; action_log.rs
+  `settings::set` → `crate::settings::set` (twice), `settings` →
+  `crate::settings`, `values::is_db002_shape` →
+  `crate::values::is_db002_shape` (twice), `values::now_utc` →
+  `crate::values::now_utc`; sync_runs.rs `action_log::insert` →
+  `crate::action_log::insert`.
+- invariants.rs's seven module-doc links (`db_010…db_016`) were
+  unresolved because the module's outer `///` on `pub mod invariants;`
+  puts the inner `//!` docs in the crate-root resolution scope; they
+  now carry explicit `crate::invariants::…` targets.
+- eunomia-load's two links (`compute_verdicts_parallel` at lib.rs:87,
+  `ONE_PROJECT_1000_ITEMS` at :184) are de-linked to plain code spans:
+  the crate's whole body sits under `#![cfg(feature = "fixtures")]`,
+  so the plain workspace doc build compiles it empty and no path can
+  resolve.
+- The 21 private-item links (private functions/constants/methods in
+  fs/store public docs) are de-linked to plain code spans — the
+  private items are not public API to document.
+- The one redundant explicit target (`[Action::SyncRunInterrupted]` in
+  sync_runs.rs) is shortened to its resolving label.
+- Only doc-comment bytes change in the 13 Rust files; no
+  `#[allow(rustdoc::…)]`, visibility change, or
+  `--document-private-items` was used (honesty gate: nothing needed
+  escalation). `src/bindings.ts` untouched (crates are not
+  specta-exported).
+
+**CI end state.** `.github/workflows/ci.yml`'s rustdoc step drops the
+three `--exclude` flags and is exactly
+`RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace`; the step
+comment now records the closed ratchet, keeps the gate's purpose and
+the reasons for `--no-deps` and inline `RUSTDOCFLAGS`, and drops the
+historical db11f42 counts (kept in D-631).
+
+**Oracles (all live, exit-code gated, CARGO_BUILD_JOBS=2).** Gate:
+`RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace` exit 0
+(all five members documented). `git grep -n -e '--exclude' --
+.github/workflows/ci.yml` no matches (exit 1). Mutation (rule 4):
+breaking scan.rs:21's target to `crate::scan_classify_mutated` reddens
+the exact gate command — exit 101, `error: unresolved link to
+crate::scan_classify_mutated` at scan.rs:21:72; restored
+byte-identically, gate re-run exit 0. Chain: fmt 0; clippy
+--workspace --all-targets -D warnings 0; nextest --no-fail-fast
+--test-threads=4 0 (2602 passed, 0 skipped); cargo test --doc
+--workspace 0 (93+11 passed); cargo deny check 0 (no new ignores);
+pnpm run format:check 0; pnpm run lint:workflows (actionlint) 0.
+
+Round-1 review (`zai-coding-plan/glm-5.3#max`, 2026-12-15, exit 0;
+report `/tmp/opencode/t-733/review-r1-report.md` — APPROVE, 0×P0,
+0×P1, 0×P2, 1×P3; the only round of this flash task): the reviewer
+independently re-ran the gate with fresh rustdoc flags (all five
+members re-documented, exit 0), the exact gate command (exit 0), fmt,
+clippy `--workspace --all-targets -- -D warnings`, fs/store doctests,
+deny, prettier and actionlint; confirmed the doc-comment-only diff
+(zero non-comment lines, no `allow(rustdoc::…)`, no visibility
+changes, no `--document-private-items`), every de-linked target
+private or cfg-gated (eunomia-load), every retarget a real public
+item, counts reconcile hunk-by-hunk (24 unresolved + 21 private + 1
+redundant = 46), the ci.yml run line exact with T-722/T-679 steps
+intact, and D-657 append-only/Cyrillic-free; test audit clean (no
+test code changed; mutation proof corroborated by the error column
+and the `-D warnings` promotion; no check evasion). P3-1 (retargeted
+doc lines reach 100–128 chars vs the ~78-col wrap convention) is
+cosmetic follow-up only, not taken. Nothing to fix — the commit was
+amended only to add this record; the full check chain was re-run
+green after the amend.
+
 ### D-658 — T-734: the ArchiveProjectDialog `origin` prop comment is re-truthed to the current wire (`added_via` on `ProjectDto`) — 2026-12-14
 
 Problem (anchors re-verified at HEAD `aed8e15`): the prop comment

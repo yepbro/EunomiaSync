@@ -18,7 +18,7 @@
 //!
 //! This is the folder traversal of ALG-050..054 and nothing else. It is
 //! the walker only: the per-found-path `path_key` and classification
-//! into `new`/`known`/`archived`/`excluded` live in [`scan_classify`]
+//! into `new`/`known`/`archived`/`excluded` live in [`scan_classify`](crate::scan_classify)
 //! (ALG-053); the throttled progress events (SYS-003's `scan://progress`, no more
 //! than 10 per second) are the command layer's. Depth and the excluded
 //! names are FUNCTION PARAMETERS ([`ScanOptions`]) — this module never

@@ -109,9 +109,9 @@
 //!   rename(2) has no sharing violations to retry.
 //!
 //! The retry loop lives in the one seam D-095 established: every
-//! platform funnels the replace through [`replace_target`], and the
+//! platform funnels the replace through `replace_target`, and the
 //! Windows arm wraps the raw `MoveFileExW` attempt in the §9.5
-//! schedule. Its refusal type ([`ReplaceRefusal`]) distinguishes the
+//! schedule. Its refusal type (`ReplaceRefusal`) distinguishes the
 //! exhausted lock from every other OS error, and the pipeline's
 //! step-4 failure path classifies it — no new plumbing beyond that
 //! one call site.
@@ -160,7 +160,7 @@
 //! unpredictability: `create_new` makes a collision an error under
 //! the next token, never corruption, and the sweep recognizes any
 //! grammar-conforming name). A collision retries with a fresh token,
-//! at most [`TMP_TOKEN_ATTEMPTS`] times, then fails typed.
+//! at most `TMP_TOKEN_ATTEMPTS` times, then fails typed.
 //!
 //! # The streaming primitive (the audit's P2-6, D-557)
 //!
@@ -455,7 +455,7 @@ pub fn write_target_file_anchored(
 /// [`write_target_file`] — the STREAMING caller-named entry
 /// (T-650, D-621; the `backup_save` export's write shape). Memory
 /// is O(chunk) for a source of any size: the staging file is
-/// filled in [`DIGEST_CHUNK_BYTES`] chunks (the crate's one digest
+/// filled in `DIGEST_CHUNK_BYTES` chunks (the crate's one digest
 /// chunk, D-552) while the bytes are counted and hashed (the tee),
 /// then settled with `sync_all` exactly like the buffer arm.
 ///
@@ -2085,7 +2085,7 @@ fn replace_with_lock_retries<T>(
 /// `op` runs once; on Windows a refusal that `is_lock_refusal`
 /// names (a sharing violation or an access denial — the scanner or
 /// editor hold of a freshly touched file) is retried after each
-/// pause of [`LOCK_RETRY_PAUSES_MS`], the last error returned when
+/// pause of `LOCK_RETRY_PAUSES_MS`, the last error returned when
 /// the schedule is spent or the refusal was never a hold. On every
 /// other platform `op` runs exactly once, whatever its raw code:
 /// there is no Win32 sharing violation to retry, and raw 32 and 5
@@ -2477,7 +2477,7 @@ pub struct WriteFailed {
 /// The refusal's step and retry count are the module's own
 /// constants, not fields (D-541): the lock is a REPLACE-step fact —
 /// the field was always [`WriteStep::Replace`] — and the schedule's
-/// three retries ([`LOCK_RETRY_PAUSES_MS`]) always ran before this
+/// three retries (`LOCK_RETRY_PAUSES_MS`) always ran before this
 /// failure exists, so carrying them as fields repeated constants the
 /// type cannot vary. The `Display` spells both from the same facts.
 #[derive(Debug)]

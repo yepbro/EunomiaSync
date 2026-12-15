@@ -10,7 +10,7 @@
 //! sets the exact mode of one path, and [`OwnerOnlyMode`] carries the
 //! two values the spec names. No other module in this crate spells a
 //! raw owner-only mode — the creation site in [`crate::backup`] feeds
-//! its `DirBuilder` from [`OwnerOnlyMode::raw_mode`] — and the callers
+//! its `DirBuilder` from `OwnerOnlyMode::raw_mode` — and the callers
 //! own their error mapping (the helper returns the raw
 //! [`io::Result`]).
 //!

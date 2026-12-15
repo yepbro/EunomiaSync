@@ -131,7 +131,7 @@ fn migrations() -> Migrations<'static> {
 /// The schema version of a fully migrated database (spec DB-004): the
 /// number of migrations in the embedded set, which is the
 /// `PRAGMA user_version` value [`run_migrations`] leaves behind
-/// (versions are the 1-based positions in [`MIGRATIONS`], applied in
+/// (versions are the 1-based positions in `MIGRATIONS`, applied in
 /// order by `Migrations::to_version`).
 ///
 /// The app layer reads this to reject a database *newer* than the app
@@ -1045,7 +1045,7 @@ pub enum DailyBackupOutcome {
 
 /// Writes the daily startup copy of the database (spec §10 ERR-001):
 /// `db-backups/daily-YYYYMMDD.sqlite3`, at most one per UTC day, the
-/// newest [`DAILY_BACKUPS_KEPT`] kept.
+/// newest `DAILY_BACKUPS_KEPT` kept.
 ///
 /// `now` is the injection seam for "today" (system time is not
 /// mockable at the call site): only the UTC date of `now` is used, so
@@ -1059,14 +1059,14 @@ pub enum DailyBackupOutcome {
 ///   create a second copy. The check is the file name; the copy is
 ///   never opened.
 /// * **Publication** — the copy is staged and linked by the shared
-///   D-038 mechanics ([`stage_and_link_copy`]): unique grammar-name
+///   D-038 mechanics (`stage_and_link_copy`): unique grammar-name
 ///   staging, `hard_link` publication that refuses to replace an
 ///   existing file, the Windows lock retries behind the platform gate,
 ///   and a sweep of this scheme's staging debris (both spellings) at
 ///   the start of the run (the sweep is the one thing a no-op run may
 ///   still remove — crashed-run debris, never a copy).
 /// * **Retention** — after a copy is *written*, daily copies beyond
-///   the newest [`DAILY_BACKUPS_KEPT`] are removed, oldest first, by
+///   the newest `DAILY_BACKUPS_KEPT` are removed, oldest first, by
 ///   name order (fixed-width dates: lexicographic = chronological) —
 ///   **but never the copy this run just wrote**: a clock-set-back
 ///   directory may hold seven names newer than today, and deleting by

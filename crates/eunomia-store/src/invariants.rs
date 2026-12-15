@@ -5,20 +5,20 @@
 //! `db_verify` shell classifies live here — one read function per
 //! sweep, named by the invariant it feeds:
 //!
-//! * [`db_010_active_variant_counts`] — DB-010: per active instruction,
+//! * [`db_010_active_variant_counts`](crate::invariants::db_010_active_variant_counts) — DB-010: per active instruction,
 //!   its active and active-main variant counts (the LEFT JOIN keeps a
 //!   variant-less instruction as zero counts);
-//! * [`db_011_ordered_positions`] — DB-011: every library row in
+//! * [`db_011_ordered_positions`](crate::invariants::db_011_ordered_positions) — DB-011: every library row in
 //!   position order (headings and instructions in one list);
-//! * [`db_012_assignment_variant_links`] — DB-012: every
+//! * [`db_012_assignment_variant_links`](crate::invariants::db_012_assignment_variant_links) — DB-012: every
 //!   variant-referencing assignment joined to the variant row it names
 //!   (the LEFT JOIN keeps a dangling reference as `None` owners);
-//! * [`db_014_project_archive_mismatches`] — DB-014's state/archived_at
+//! * [`db_014_project_archive_mismatches`](crate::invariants::db_014_project_archive_mismatches) — DB-014's state/archived_at
 //!   coherence rows;
-//! * [`db_015_duplicated_path_keys`] — DB-015: every row of a
+//! * [`db_015_duplicated_path_keys`](crate::invariants::db_015_duplicated_path_keys) — DB-015: every row of a
 //!   duplicated `path_key` group in deterministic order;
-//! * [`db_016_variant_marker_candidates`] and
-//!   [`db_016_custom_marker_candidates`] — DB-016: stored variant texts
+//! * [`db_016_variant_marker_candidates`](crate::invariants::db_016_variant_marker_candidates) and
+//!   [`db_016_custom_marker_candidates`](crate::invariants::db_016_custom_marker_candidates) — DB-016: stored variant texts
 //!   and per-project custom texts whose SQL prefilter sees a reserved
 //!   marker literal.
 //!

@@ -7,7 +7,7 @@
 //! files in the target folder (older than one hour)" — the debris a
 //! killed process leaves behind (the T-F2 scenario: the original file is
 //! intact; on the next sync, the temp file is deleted). This module pins
-//! the whole convention in one place: [`fresh_token`] draws the token,
+//! the whole convention in one place: `fresh_token` draws the token,
 //! [`tmp_file_name`] is the only way the writer (`atomic`'s staging and
 //! `write_access`'s folder probe) spells a staging name, and
 //! [`is_app_tmp_file`] is the matcher the cleanup trusts — one grammar
@@ -45,9 +45,9 @@
 //!
 //! # The token generator (the grammar's one entropy source)
 //!
-//! The 8 characters are drawn by [`fresh_token`]: SHA-256 (core's
+//! The 8 characters are drawn by `fresh_token`: SHA-256 (core's
 //! [`Sha256Hex`]) over the wall clock's nanoseconds (the caller's
-//! salt, read through [`clock_nanos`]), the process id and ONE
+//! salt, read through `clock_nanos`), the process id and ONE
 //! process-wide counter, sliced to the first [`TMP_TOKEN_LEN`]
 //! lowercase-hex characters. No `rand` dependency (D-017's
 //! allow-list): a staging name needs freshness, not unpredictability —

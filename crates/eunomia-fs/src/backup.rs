@@ -178,7 +178,7 @@
 //! directory" — the read side's twin): the substitution can neither
 //! block the copy nor redirect it, and the ok-record's copy holds
 //! the bytes the digest describes. The entry-kind gate
-//! (T-589/D-532, [`gate_regular_source`]) probes WITHOUT following
+//! (T-589/D-532, `gate_regular_source`) probes WITHOUT following
 //! a final link before THE one open, so a special file sitting at
 //! the source path is refused before any read can block. Two
 //! windows stay open and are stated, not papered over (D-084's
@@ -637,7 +637,7 @@ fn copy_file(source_handle: &File, source: &Path, copy_path: &Path) -> Result<()
 /// opens, measures and hashes — it never removes or modifies
 /// anything, on success or on any mismatch, and its error carries
 /// no cleanup outcome because no removal exists to report. The
-/// destructive twin is [`verify_backup_copy`] (crate-private): the
+/// destructive twin is `verify_backup_copy` (crate-private): the
 /// same check plus removal-on-failure, for freshly written backup
 /// copies. Hand paths whose bytes must survive a failed comparison
 /// (the export's stored copy, a future restore's source) to THIS

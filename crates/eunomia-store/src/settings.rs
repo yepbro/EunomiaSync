@@ -931,7 +931,7 @@ pub fn get_all(conn: &Connection) -> Result<Vec<(SettingKey, SettingValue)>, Sto
 /// Validates and stores one setting (an upsert of the single row).
 ///
 /// Two checks run before the write. First, the value's variant must
-/// belong to the key ([`SettingValue::kind`] versus the key's §6.5
+/// belong to the key (`SettingValue::kind` versus the key's §6.5
 /// type): a Rust caller mistake like pairing [`SettingValue::Scheme`]
 /// with `ui.language` is rejected instead of silently coercing through
 /// the JSON form. Second, the value's canonical JSON is re-parsed

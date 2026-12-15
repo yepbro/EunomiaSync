@@ -84,7 +84,7 @@
 //!   row is about the pass's cost (read + build + hash + compare).
 //! * **No Tauri runtime.** Production spreads the build chunks over
 //!   `tauri::async_runtime::spawn_blocking`; the parallel spelling
-//!   here ([`compute_verdicts_parallel`]) spreads the same chunks —
+//!   here (`compute_verdicts_parallel`) spreads the same chunks —
 //!   `AssignmentGroups::chunk_verdicts`, the very per-chunk call the
 //!   production pass makes — over
 //!   `std::thread::scope`: the same shape (one OS task per chunk,
@@ -181,7 +181,7 @@
 //! `data_sets::generate` fills the rows through the repositories. The
 //! named profiles are `data_sets::L` (§12.2's upper limit, 500
 //! projects / 1000 instructions / 100,000 assignments) and this
-//! crate's [`ONE_PROJECT_1000_ITEMS`] for the single-project row (see
+//! crate's `ONE_PROJECT_1000_ITEMS` for the single-project row (see
 //! its docs for the shape). Stored hashes stay `NULL` in the fixtures
 //! — the honest startup pass, where DB-021's first clause marks every
 //! project with assignments dirty (D-121's L probe measured the same

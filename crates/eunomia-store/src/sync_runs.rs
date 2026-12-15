@@ -1518,7 +1518,7 @@ pub fn finish_run(
 /// same scoping: a second pass (the next restart) matches no row.
 ///
 /// The sweep also journals (T-371/D-244): ONE
-/// [`Action::SyncRunInterrupted`](crate::action_log::Action::SyncRunInterrupted)
+/// [`Action::SyncRunInterrupted`]
 /// entry per corpse run, so the crash becomes the one terminal a
 /// journal reader can see — every `sync.run_started` bracket now
 /// carries exactly one closing entry, the crash form
@@ -1607,7 +1607,7 @@ pub fn finish_run(
 ///   compile that check out;
 /// - debug and release alike: the journal-insert fold
 ///   (`insert_error`, below) — the store's only production `panic!`
-///   — fires if [`action_log::insert`] ever answers with a
+///   — fires if [`action_log::insert`](crate::action_log::insert) ever answers with a
 ///   `StorageError` member other than `Sql`: insert's own
 ///   `# Errors` contract pins its write-side surface to the
 ///   statement, so a stray member is a broken caller contract, not a

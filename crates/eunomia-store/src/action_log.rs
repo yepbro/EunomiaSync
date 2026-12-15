@@ -14,7 +14,7 @@
 //!
 //! [`insert`] takes a `&Connection` and is a single statement, so it
 //! joins whatever transaction the caller has open (the
-//! [`settings::set`] shape): a successful operation writes its entry
+//! [`settings::set`](crate::settings::set) shape): a successful operation writes its entry
 //! **inside the operation's own transaction**, and if the operation
 //! rolls back, the entry rolls back with it — the journal must not
 //! claim an action that never happened. The mirror case is resolved
@@ -463,7 +463,7 @@ impl Action {
     /// writer goes through [`insert`]), so an unknown action means the
     /// row was written by a newer app version or tampered with — the
     /// read surfaces it instead of guessing (the same
-    /// corrupt-cells-error policy as [`settings`], D-039).
+    /// corrupt-cells-error policy as [`settings`](crate::settings), D-039).
     ///
     /// Public: the future IPC layer (§7.10 `activity_list`) parses its
     /// wire strings through this same parser, so the vocabulary has one
@@ -782,7 +782,7 @@ pub enum ActionLogError {
     /// An [`ActivityQuery`] date **bound** is not the exact DB-002 TEXT
     /// shape. String range comparison over `ts` is only equivalent to
     /// chronological comparison when both bounds have the fixed
-    /// `YYYY-MM-DDTHH:MM:SS.sssZ` shape ([`values::is_db002_shape`]);
+    /// `YYYY-MM-DDTHH:MM:SS.sssZ` shape ([`values::is_db002_shape`](crate::values::is_db002_shape));
     /// anything else would silently mis-order, so it is rejected
     /// instead of guessed at. Distinct from [`ActionLogError::TsCell`]
     /// (the read-side twin): this variant is the **caller's input**
@@ -800,7 +800,7 @@ pub enum ActionLogError {
     /// read-side half of the shape contract (the D-039 corrupt-cells
     /// policy applied to the column the ordering and range semantics
     /// stand on): a machine-written row always carries
-    /// [`values::now_utc`]'s shape, so a shapeless cell means
+    /// [`values::now_utc`](crate::values::now_utc)'s shape, so a shapeless cell means
     /// corruption or version skew, and reading it must surface that
     /// instead of sorting it textually. The offending cell is not
     /// carried: the class-only refusal is the diagnostic.
@@ -859,7 +859,7 @@ impl std::error::Error for ActionLogError {
 /// The time is stamped here with the DB-002 UTC format ([`now_utc`]),
 /// so every entry shares one timestamp convention regardless of its
 /// producer. The statement joins the caller's transaction (the
-/// [`settings::set`] shape): inside `Db::run`'s operation the entry
+/// [`settings::set`](crate::settings::set) shape): inside `Db::run`'s operation the entry
 /// commits — or rolls back — **with** the operation; the fail-then-log
 /// half of the journal's transactional semantics is the same function
 /// called in the next transaction after the failed one rolled back
@@ -956,7 +956,7 @@ pub fn recent(conn: &Connection, limit: u32) -> Result<Vec<LogRecord>, StorageEr
 /// Date bounds are compared as **text** against the `ts` column, and
 /// that is only equivalent to chronological comparison because the
 /// bounds must have the exact DB-002 shape
-/// ([`values::is_db002_shape`] — fixed width, fixed offsets, always
+/// ([`values::is_db002_shape`](crate::values::is_db002_shape) — fixed width, fixed offsets, always
 /// UTC `Z`); anything else fails [`list`] with
 /// [`ActionLogError::Timestamp`] instead of silently mis-ordering.
 /// Both bounds are **inclusive** — with millisecond-resolution
