@@ -106689,6 +106689,64 @@ sentence) is reported to the orchestrator; no source change here. The
 review phase is complete (one round per the md/comment-only
 discipline).
 
+**2026-12-15 addendum (T-758):** the two stale surfaces the follow-up
+paragraph above recorded are re-truthed (comment-only diff plus D-579
+bindings regeneration). (1) `ProjectColumnHeader.vue`'s `archiveAsk`
+comment (lines `:475-488` at HEAD `0951c21`) claimed in the present
+tense that the wire's `projects_list` "still serves no `added_via`"
+(line-wrapped); rewritten past-tense on the T-734 exemplar: T-463's
+payload carries the served id because `projects_list` then carried no
+`added_via` (reading 5's wire fact — the seed prop's origin stays demo
+data, D-338 reading 8), so the ask could not state the PRJ-017 clause
+upfront; the dialog reads its own origin through `project_get` (D-293)
+and the settled `scan` answer appends the clause (D-360 reading 5,
+closed there); since T-632/D-627 `projects_list` serves the flattened
+`ProjectDto` (`added_via` included), yet the live ask still passes
+`projectName` and `projectId` alone (`:500-507`), so the clause is
+still not stated upfront and the dialog's own read stays the origin
+source. Neighboring claims (`archiveAsk`, the `pendingArchiveId`
+snapshot, `startArchive`, the close watch) were checked against the
+code and left unchanged. (2) the `ProjectDto` doc comment
+(`commands.rs:963-981`, mirrored in `src/bindings.ts`'s three
+ProjectDto doc blocks) called the four replaced shapes "all deleted,
+D-627 reading A"; rewritten per D-627 reading A: the field set is the
+union of the row facts of the four shapes it replaced;
+`ProjectGetResult` and `ExistingProject` are deleted as types, while
+`ProjectColumnEntry` (`commands.rs:1079`, the `projects_list` entry
+wrapper) and `AddedProject` (`commands.rs:1729`, the add flows'
+payload) remain per-command wrappers that flatten `ProjectDto`.
+`src/bindings.ts` changed only via regeneration (D-579): the export
+test's first run regenerated it and failed by design (exit 101), the
+second passed (exit 0), and the bindings diff touches only the three
+ProjectDto doc blocks.
+
+Verification (real exit codes): `pnpm run format:check` exit 0;
+`pnpm run lint` exit 0; `CARGO_BUILD_JOBS=2 cargo fmt --all --check`
+exit 0; `CARGO_BUILD_JOBS=2 RUSTDOCFLAGS='-D warnings' cargo doc
+--no-deps -p eunomia-sync` exit 0; export test red then green as
+above; grep oracles zero matches (`still serves no|serves no
+.added_via` in `src/components`; `all deleted, D-627` in
+`src-tauri/src` and `src/bindings.ts`); the diff touches only the four
+files, and every changed line in the `.vue` and `.rs` files is a
+comment. Suites (vitest, typecheck, cargo unit/integration) were not
+run intentionally: comment-only diff in `.vue`/`.rs` under the
+owner's md/comment-only discipline (D-579), with the mandatory
+export-test exception run.
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, APPROVE WITH
+FINDINGS — 0×P0, 0×P1, 0×P2, 1×P3; report
+`/tmp/opencode/t-758/review-r1-report.md`).** All claims of the
+rewritten comments and of this addendum were verified against the
+code and D-records; the commit shape, comment-only oracle, bindings
+diff scope, commit message and the gates were re-checked. P3-1 is an
+out-of-scope family discovery (stale `projects_list` "serves no
+path/scheme" claims in `UnsyncedChangesDialog.vue`,
+`src/stores/sync/types.ts`, `project_relink.rs` and its test) reported
+to the orchestrator as a follow-up card candidate; no change to this
+commit. The reviewer's line-anchor note (the comment blocks are
+`:475-488` and `:963-981`) is fixed in this amend. The review phase
+is complete (one round per the md/comment-only discipline).
+
 ### D-659 — T-732: dirty_recalc's stop seam leaves the production loop for one cfg(test) stop_ack_of helper — 2026-12-14
 
 Problem (T-732, follow-up of D-626 reading 3; anchors re-verified by

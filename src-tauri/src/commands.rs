@@ -974,9 +974,10 @@ fn rejected_setting(key: &str, value: &str, reason: &str) -> AppError {
 /// types (`Color`, `Scheme`, `BaseName`, `ExtraFile`), with the
 /// remaining strings in their stored spellings. `path_key` and
 /// `last_synced_hash` stay internal — no DTO ever carried them. The
-/// field set is the union of the four shapes this DTO replaced
-/// (`ProjectColumnEntry`, `ProjectGetResult`, `AddedProject`,
-/// `ExistingProject` — all deleted, D-627 reading A); the write twin's
+/// field set is the union of the row facts of the four shapes it
+/// replaced (D-627 reading A): `ProjectGetResult` and `ExistingProject`
+/// are deleted as types, while `ProjectColumnEntry` and `AddedProject`
+/// remain per-command wrappers that flatten this DTO; the write twin's
 /// patch vocabulary matches member-for-member, so the settings modal's
 /// prefill feeds its patch without a conversion.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
