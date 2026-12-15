@@ -104660,6 +104660,111 @@ scope only) stays an optional shell-wide follow-up card;
 P3-3/round-1 P3-2/P3-3 no-change dispositions concurred. Review
 phase complete after two rounds on two different models.
 
+**2026-12-15 addendum (T-746):** the shell-wide SQL pin lands and the
+optional follow-up of round 1/2's P3-1/P3-2 (P3-2 re-confirmed in
+round 2) is accepted and closed. The pin in
+`src-tauri/src/layering_tests.rs` is renamed
+`the_sql_rule_holds_for_the_shell` (formerly
+`the_sql_rule_holds_for_the_db_verify_shell`) and scans the whole
+production text of `src-tauri/src` — the shared
+`workspace_rust_sources` walk filtered to the shell root, `*_tests.rs`
+files and `tests/` path components out, each file read through
+`strip_comments` then `strip_cfg_test_items` (the missing-constructs
+pin's house form) — instead of `db_verify.rs` alone.
+
+Readings fixed before the code (rule 1):
+
+1. **Keyword set widened to the eight statement verbs.** The
+   case-sensitive needle set is `SELECT`, `INSERT`, `UPDATE`,
+   `DELETE`, `CREATE`, `DROP`, `ALTER`, `PRAGMA`. The old `SELECT`-only
+   needle would miss raw DML/DDL or a new `PRAGMA` returning through
+   the `db.rs` executor, the gap this pin exists to close. The judge
+   is identifier-bounded matching (neighbors must not be ASCII
+   alphanumeric or `_`): the first real run with plain substring
+   matching reddened on `E_UPDATE_FAILED` in `errors.rs` (an error-code
+   literal, not SQL), and boundary matching pins the card's `\b…\b`
+   grep oracle instead of adding a non-SQL exemption. Each keyword was
+   then checked by a real run against the shell's stripped production
+   text at HEAD `f1cf56a`: the only hits are the three sanctioned
+   `db.rs` PRAGMA sites below, so the widened set needs no unrelated
+   exemption and causes no false positive on the tree. Honest
+   boundaries: the match is case-sensitive, so lowercase SQL or verbs
+   outside the eight (e.g. `REPLACE`, `VACUUM`) would pass; and SQL
+   assembled from pieces (`concat!`, `format!`, split literals) never
+   forms one bounded keyword token. Widening the verb list or spelling
+   is a conscious pin edit, the same over/under direction the
+   SELECT-only pin carried.
+2. **Explicit allow-list of sanctioned sites, asserted both ways
+   (D-423's over-exemption control).** The list carries the exact
+   `(file, statement, occurrences)` triples: `db.rs`
+   `PRAGMA user_version` ×2 — `schema_version_of` (:1030) and
+   `classify_migration_failure` (:1213) — and `db.rs`
+   `PRAGMA quick_check` ×1 in `reject_corrupt` (:1160). The card's
+   anchor inventory named :1030 and :1160 only; the second
+   `user_version` site at :1213 was re-located by grep (rule 2).
+   Every triple must occur exactly that many times in its file's
+   stripped production text: a missing, moved, renamed or duplicated
+   site reddens; an allow-list entry for absent text reddens. The
+   allow-listed statement text is then masked and the residual scan
+   reddens on any of the eight keywords anywhere else in the shell's
+   production text.
+3. **Anti-vacuity floor stays.** `crates/eunomia-store/src/invariants.rs`
+   must still spell at least eight `SELECT` keywords (the seven reads
+   with DB-015's nested subquery), and the scanned shell set must
+   include `db.rs` and `db_verify.rs`.
+
+Implementation (one commit with this addendum): the pin in
+`src-tauri/src/layering_tests.rs` gains `contains_sql_keyword` (the
+identifier-bounded match), scans the shell production set, masks the
+allow-listed `db.rs` statements after the exact-count assertion, and
+keeps the store floor; `ARCHITECTURE.md`'s Layering contract SQL rule
+names the shell-wide pin and its allow-list. The card's seven-verb
+grep oracle (`git grep -n -E
+'\b(SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER)\b' --
+'src-tauri/src/**/*.rs'`) yields no production hits (only comments,
+`cfg(test)` fixtures and `*_tests.rs` files); adding `PRAGMA` leaves
+the three `db.rs` sites as the only production hits.
+
+Testing and falsifiability (rule 4; each mutant verified red via
+`CARGO_BUILD_JOBS=2 cargo nextest run -p eunomia-sync --lib -E
+'test(the_sql_rule_holds_for_the_shell)'`, exit 100, then restored and
+re-verified green, exit 0):
+
+- Mutation (a): `const _SQL_PIN_MUTANT: &str = "SELECT 1";` appended to
+  `retention.rs` reddened on the residual `SELECT` scan naming
+  `retention.rs`.
+- Mutation (b): the allow-list's `PRAGMA quick_check` entry removed
+  reddened on the residual `PRAGMA` scan naming `db.rs`.
+- Mutation (c): an allow-list entry `("db.rs", "PRAGMA integrity_check",
+1)` added reddened on the exact-count assertion (`found 0` vs
+  `expected 1`).
+- Mutation (d): `const _SQL_PIN_MUTANT: &str = "DELETE FROM
+action_log";` appended to `retention.rs` reddened on the residual
+  `DELETE` scan (the widened verb set).
+
+Checks (exit-code gated, green on the tree): `CARGO_BUILD_JOBS=2
+cargo fmt --all --check` (0); `CARGO_BUILD_JOBS=2 cargo clippy
+--workspace --all-targets -- -D warnings` (0); `CARGO_BUILD_JOBS=2
+cargo nextest run --no-fail-fast --test-threads=4` (0; 2624 passed,
+0 skipped); `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` (0);
+`cargo deny check` (0; no new ignores); `pnpm run format:check` (0).
+
+Review round 1 (`zai-coding-plan/glm-5.3#max`, report
+`/tmp/opencode/t-746/review-r1-report.md`, verdict APPROVE; 0×P0,
+0×P1, 0×P2, 4×P3; four-check test audit PASS): the reviewer
+independently re-verified the three `db.rs` PRAGMA sites and the
+allow-list counts, the grep oracle, the house strip order, the
+`E_UPDATE_FAILED` boundary rationale, the walker scope and the store
+floor, and re-ran fmt, the pin, clippy for the shell, `cargo deny` and
+`prettier` green. P3-3 (the honest-boundary paragraph omitted
+assembled-text evasion) and P3-4 (the addendum's oracle sentence
+claimed the seven-verb grep names PRAGMA) were accepted and fixed in
+this amended commit (doc wording only); P3-1 (shared shell-walk helper
+between the SQL and marker pins) and P3-2 (a scanned-set size floor
+beyond the two required files) were deferred as follow-ups to the
+orchestrator — the pin already asserts `db.rs` and `db_verify.rs` and
+rides the shared walker's own contract.
+
 ### D-644 — T-706: the heading shell consumes the sparse level/move seams — the three sparse answer forms become public while the clone contracts of the existing public operations stay byte-identical — the readings taken before the code — 2026-12-14
 
 Source: T-706, the follow-up of D-593 (T-612; its P3-3/P3-5 Board

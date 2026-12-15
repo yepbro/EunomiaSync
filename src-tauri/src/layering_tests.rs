@@ -85,12 +85,13 @@
 //! `eunomia-fs` edge, by contrast, is REQUIRED (a missing edge is as
 //! red as an extra one).
 //!
-//! A sibling pin, `the_sql_rule_holds_for_the_db_verify_shell`
-//! (task T-698, D-643), holds the SQL rule's shell side after the
-//! `db_verify` sweeps moved into the store: `db_verify.rs` carries no
-//! statement text, and `crates/eunomia-store/src/invariants.rs` carries
-//! the seven schema reads (eight `SELECT` keywords with DB-015's
-//! nested subquery).
+//! A sibling pin, `the_sql_rule_holds_for_the_shell` (task T-698,
+//! D-643; scope extended shell-wide by T-746), holds the SQL rule's
+//! shell side after the `db_verify` sweeps moved into the store: the
+//! whole production text of `src-tauri/src` carries no SQL statement
+//! verb outside the explicit `db.rs` PRAGMA allow-list, and
+//! `crates/eunomia-store/src/invariants.rs` carries the seven schema
+//! reads (eight `SELECT` keywords with DB-015's nested subquery).
 //!
 //! A third pin, `the_shell_marker_literal_mapping_lives_only_in_core`
 //! (task T-735), holds the D-19 marker literal mapping on the core
@@ -533,30 +534,137 @@ fn core_specta_feature_forwards_specta_derive() {
     );
 }
 
-/// The SQL rule's shell-side pin (T-698, D-643): the store owns every
-/// schema read, so the `db_verify` shell carries no statement text —
-/// it reads through `eunomia_store::invariants` and stays the
-/// typed-report/journal/command layer — while the store module carries
-/// the seven sweeps (the `SELECT` count is a non-vacuity floor: seven
-/// read functions whose queries spell eight `SELECT` keywords, because
-/// DB-015's duplicated-key query nests a subquery — round-2 review's
-/// P3-1 tightened the floor from seven to eight so dropping a read
-/// would redden even before the compile breaks on its caller).
-/// Falsifiability (rule 4): planting a `SELECT` in `db_verify.rs`'s
-/// production text reddens this pin; the card's grep oracle is the
-/// same needle, and lowering one of the store's eight keywords reddens
-/// the floor.
+/// Whether `text` carries `keyword` as an identifier-bounded token:
+/// `E_UPDATE_FAILED` in `errors.rs` is an error-code literal, not SQL,
+/// while a keyword inside a statement string is delimited by
+/// whitespace, punctuation or a quote.
+fn contains_sql_keyword(text: &str, keyword: &str) -> bool {
+    let is_identifier_char =
+        |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    text.match_indices(keyword).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + keyword.len()..].chars().next();
+        !is_identifier_char(before) && !is_identifier_char(after)
+    })
+}
+
+/// The SQL rule's shell-side pin (T-698, D-643; shell-wide scope and
+/// statement-verb set — T-746). The store owns every schema read and
+/// statement; after T-698 moved the seven `db_verify` sweeps into
+/// `eunomia_store::invariants` the shell's only raw SQL is the
+/// executor's `PRAGMA` reads in `db.rs`. This pin scans the WHOLE
+/// production text of `src-tauri/src`: every `.rs` under the shell
+/// root from the shared walker, `*_tests.rs` files and `tests/` path
+/// components out, each file read through the house `strip_comments`
+/// and then `strip_cfg_test_items` (the missing-constructs pin's
+/// production-text form). The needle set is the eight case-sensitive
+/// statement verbs in `SQL_KEYWORDS`, matched as identifier-bounded
+/// tokens (`E_UPDATE_FAILED` in `errors.rs` is an error-code literal,
+/// not SQL, and the real run caught the substring form) and chosen at
+/// T-746's landing after each was run against the stripped shell
+/// production text: the only hits were the three `db.rs` sites below,
+/// so the widened set needs no unrelated exemption.
+///
+/// The allow-list (`ALLOWED_SQL_SITES`) is explicit and asserted both
+/// ways (D-423's over-exemption control): each `(file, statement,
+/// occurrences)` triple must occur in its file's stripped production
+/// text EXACTLY that many times — a site moved, renamed, commented
+/// out, duplicated or added reddens — and after the allow-listed text
+/// is masked, no remaining production text may carry any of the eight
+/// keywords. The three sanctioned sites at T-746's HEAD are `db.rs`'s
+/// `PRAGMA user_version` in `schema_version_of` (:1030) and
+/// `classify_migration_failure` (:1213), plus `PRAGMA quick_check` in
+/// `reject_corrupt` (:1160) — the card named :1030 and :1160 only; the
+/// third was re-located by grep (rule 2).
+///
+/// Anti-vacuity: the store's `SELECT` floor stays — `invariants.rs`
+/// must spell at least eight `SELECT` keywords (the seven reads with
+/// DB-015's nested subquery) — and the scanned shell set must include
+/// `db.rs` and `db_verify.rs`, so a walker regression cannot make the
+/// pin vacuous.
+///
+/// Falsifiability (rule 4, T-746 mutations): planting `SELECT` in any
+/// shell production file reddens; planting `DELETE FROM` reddens (the
+/// widened verb set); removing a site from the allow-list reddens (its
+/// text stays outside the list); adding a non-existent site to the
+/// allow-list reddens (occurrence mismatch, the over-exemption
+/// control); lowering the store floor reddens. Honest boundaries: the
+/// match is case-sensitive, so lowercase SQL or verbs outside the
+/// eight could pass; and SQL assembled from pieces (`concat!`,
+/// `format!`, split literals) never forms one bounded keyword token —
+/// a conscious pin edit, not a silent exemption.
 #[test]
-fn the_sql_rule_holds_for_the_db_verify_shell() {
-    let shell = strip_comments(include_str!("db_verify.rs"));
-    assert!(
-        !shell.contains("SELECT"),
-        "src-tauri/src/db_verify.rs must carry no schema-read SQL: \
-         the §6.3 sweeps live in crates/eunomia-store/src/invariants.rs \
-         and the shell reads through eunomia_store::invariants \
-         (ARCHITECTURE.md, Layering contract, SQL lives in the store; \
-         T-698, D-643)"
-    );
+fn the_sql_rule_holds_for_the_shell() {
+    const SQL_KEYWORDS: [&str; 8] = [
+        "SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER", "PRAGMA",
+    ];
+    const ALLOWED_SQL_SITES: [(&str, &str, usize); 2] = [
+        ("db.rs", "PRAGMA user_version", 2),
+        ("db.rs", "PRAGMA quick_check", 1),
+    ];
+    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut sources: BTreeMap<String, String> = BTreeMap::new();
+    for file in workspace_rust_sources() {
+        let Ok(relative) = file.strip_prefix(&src_root) else {
+            continue;
+        };
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("source file names must be UTF-8");
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        if relative
+            .components()
+            .any(|component| component.as_os_str() == "tests")
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).expect("a listed source file must be readable");
+        let production = crate::config_tests::strip_cfg_test_items(&strip_comments(&text));
+        let key = crate::config_tests::relative_source_key(relative);
+        sources.insert(key, production);
+    }
+    for required in ["db.rs", "db_verify.rs"] {
+        assert!(
+            sources.contains_key(required),
+            "the shell production scan must include src-tauri/src/{required} — \
+             a walker or filter regression must not make this pin vacuous \
+             (T-746, D-643)"
+        );
+    }
+    for (file, statement, expected) in ALLOWED_SQL_SITES {
+        let Some(text) = sources.get_mut(file) else {
+            panic!(
+                "the SQL allow-list names {file}, which the shell production \
+                 scan does not cover — an allow-list entry outside the scan \
+                 would be a silently widened exemption (T-746, D-423)"
+            );
+        };
+        let found = text.matches(statement).count();
+        assert_eq!(
+            found, expected,
+            "src-tauri/src/{file} must carry the sanctioned statement \
+             `{statement}` exactly {expected} time(s): the allow-list is \
+             asserted both ways — a missing or moved site makes it stale, \
+             an extra one widens the SQL rule's exemption silently \
+             (T-746, D-423)"
+        );
+        *text = text.replace(statement, "");
+    }
+    for (key, text) in &sources {
+        for keyword in SQL_KEYWORDS {
+            assert!(
+                !contains_sql_keyword(text, keyword),
+                "src-tauri/src/{key}: the shell's production text must carry \
+                 no raw SQL (`{keyword}`) outside the explicit db.rs PRAGMA \
+                 allow-list — the statement text lives in eunomia-store \
+                 (ARCHITECTURE.md, Layering contract, SQL lives in the \
+                 store; T-746, D-643)"
+            );
+        }
+    }
     let store = strip_comments(include_str!("../../crates/eunomia-store/src/invariants.rs"));
     assert!(
         store.matches("SELECT").count() >= 8,

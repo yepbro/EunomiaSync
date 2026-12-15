@@ -306,7 +306,10 @@ Two finer rules complete the graph:
   `rusqlite` edges are the shell's executor and the bench's fixture
   connection (the edge list above), and the shell's one sanctioned SQL
   exception is the `PRAGMA` reads of the startup gates and the
-  executor (`db.rs` — `user_version`, `quick_check`, D-037). A second
+  executor (`db.rs` — `user_version`, `quick_check`, D-037), pinned
+  shell-wide: `layering_tests.rs` scans the whole production text of
+  `src-tauri/src` for the eight SQL statement verbs and allow-lists
+  those `db.rs` sites explicitly (T-746, D-643). A second
   raw-SQL module in the shell, or a first SQL statement in a library
   crate, is a DECISIONS.md decision before it is code.
 
