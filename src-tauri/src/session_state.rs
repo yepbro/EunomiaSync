@@ -32,11 +32,10 @@
 //! panic); and the DB-row invariant refusals
 //! (`SyncRunRowMissing`, the fingerprint refusals), which are
 //! not managed-state lookups. The `app_support.rs` accessors
-//! (`data_root`, `managed_db`, `managed_sync_flag`) are the
-//! recorded residual: that file was parallel-owned in T-633's
-//! window, so its three constructions stay until the follow-up
-//! re-points them here (the unity pin in `errors_tests.rs`
-//! exempts that one path by name).
+//! (`data_root`, `managed_db`, `managed_sync_flag`) were the
+//! recorded residual of T-633 — that file was parallel-owned in
+//! its window; T-737 re-pointed all three here, so the unity pin
+//! in `errors_tests.rs` no longer exempts any path.
 
 use std::sync::{Mutex, MutexGuard};
 

@@ -106438,3 +106438,109 @@ and confirmed the card's literal whole-prod oracle is unsatisfiable
 (base: 11 gates / 3 `Trigger::Stop`; HEAD: 7 gates / 2 `Trigger::Stop`)
 while the adapted pin preserves its intent. Full check chain re-run
 green after the amend.
+
+### D-660 — T-737: app_support's three missing-state lookups route through SessionState::missing; D-628's unity-pin exemption removed — 2026-12-15
+
+Problem (anchors re-verified at HEAD `db704f0`): D-628 (B1) left
+`app_support.rs`'s three managed-state lookups as the recorded
+residual behind a by-name exemption in the missing-construction pin
+(`errors_tests.rs`, `exempt = src/app_support.rs` with a two-way
+assertion exactly `DataRootMissing` + `SyncRunningMissing`). The file
+became free in this window: `data_root` (`app_support.rs:68-77`)
+spelled `app.try_state::<data_dirs::DataRoot>()...ok_or_else(||
+d037_fallback(...))`; `managed_sync_flag` (`:136-145`) the same shape
+for `SyncRunning`; `managed_db` (`:100-110`, T-440/D-397) checked
+the running `Db` first, then the parked `StartupDbRefusal`, then
+answered the anonymous `NoDatabase` fallback.
+
+Changes: the three lookups now route through `SessionState::missing`
+— `data_root` (`app_support.rs:71-78`), `managed_sync_flag`
+(`:135-143`), and `managed_db`'s FINAL branch (`:108-109`;
+`SessionState::missing::<Db, R>(app, "NoDatabase", "no database is
+running (recovery mode?)").map(|db| db.inner().clone())`). The
+T-440/D-397 check order is unchanged: `try_state::<Db>()` →
+`try_state::<StartupDbRefusal>()` → final branch (at that point `Db`
+is confirmed unmanaged, so the accessor returns the identical
+`NoDatabase` envelope; replacing the whole body with one accessor
+call is explicitly forbidden — it would bypass the parked refusal).
+The accessor re-consults `try_state::<Db>()`; in a hypothetical
+concurrent `manage(Db)` between the explicit first check and the
+accessor the final branch would serve the live database instead of
+`NoDatabase` — unreachable in the synchronous/mock flows, benign in
+direction, and the shape the card prescribed (round-1 P3-3).
+Every label and message literal is byte-identical. The unity pin
+`errors_tests.rs::the_missing_state_construction_has_one_home` lost
+its `exempt` variable, `seen_exempt` branch, paragraph and assert; it
+now holds ZERO inline `*Missing` constructions outside the three
+DB-row invariant labels (`Phase3FingerprintMissing` in
+`sync/phase3.rs`, `Phase4FingerprintMissing` in `sync/phase4.rs`,
+`SyncRunRowMissing` in `sync/run.rs`). Doc comments updated in the
+same change (rule 11): the pin's doc, `app_support.rs`'s module doc
+(accessors now name `SessionState::missing`; `session_state` added to
+the layering import list) and `session_state.rs`'s module doc (the
+app_support residual is no longer residual; no exemption remains).
+
+Behavioral oracles (the `*Missing` pin does not see `NoDatabase`):
+`ipc_tests::app_info_names_the_missing_data_root_state` pins the
+`DataRootMissing` envelope;
+`ipc_tests::the_gate_answers_the_honest_fallback_without_the_flag_state`
+pins `SyncRunningMissing`; the `NoDatabase` envelope is pinned across
+the suites, including
+`ipc_tests::projects_list_answers_honestly_without_a_database`,
+`ipc_tests::sync_reads_answer_honestly_without_a_database`,
+and the per-command `*_answers_honestly_without_a_database` pins;
+the T-440/D-397 priority is pinned by
+`ipc_tests::a_running_database_outranks_the_parked_refusal` and
+`ipc_tests::the_parked_refusal_is_the_shared_funnel_not_a_projects_list_case`.
+The card's literal grep oracle
+`git grep -n -E 'd037_fallback\(' -- src-tauri/src/app_support.rs`
+shows three remaining calls (`TargetPathNotUtf8`, `ProjectsCorrupt`,
+`ProjectsError`) — the pin's real needle is `d037_fallback(` on a
+`*Missing` label, and app_support.rs holds zero such constructions;
+the three remaining fallbacks are not managed-state lookups and are
+outside this task's scope.
+
+Mutation checks (rule 4, each run red then reverted): (а) planting
+`d037_fallback("ProbeMissing", "probe diagnostic")` in `data_root`
+reddened `the_missing_state_construction_has_one_home` (left contained
+`app_support.rs` with `["ProbeMissing"]`); (б) reverting
+`managed_sync_flag` to the inline `try_state` spelling (with the
+exemption already removed) reddened the same pin (left contained
+`app_support.rs` with `["SyncRunningMissing"]`). Restored: the pin is
+green.
+
+Folded trigger (D-628 reading A's deferred "managed-once SessionState
+aggregate"): NOT fired with this task alone; no card warranted now.
+The trigger named this task, its neighbour T-738 and the freeing of
+the parallel window's files; T-738 has not landed in this worktree,
+and the structural objection recorded in D-628 (A) still stands — the
+aggregate cannot hold `Db`/`StartupDbRefusal` (published conditionally
+after the DB open / in the typed-refusal arms) without `Option`
+fields, which recreates the missing-state problem inside the struct
+and would need a new accessor discipline for those fields; it would
+also rewrite the 257 `.manage(` calls (21 production in lib.rs, the
+rest test harnesses). Unless the owner reopens the Option-parts
+design after T-738, the aggregate follow-up is not warranted.
+
+Verification (real exit codes, all green): `CARGO_BUILD_JOBS=2 cargo
+fmt --all --check` → 0; `CARGO_BUILD_JOBS=2 cargo clippy --workspace
+--all-targets -- -D warnings` → 0; `CARGO_BUILD_JOBS=2 cargo nextest
+run --no-fail-fast --test-threads=4` → 0 (2602 tests passed);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` → 0; `cargo deny
+check` → 0; `pnpm run format:check` → 0. The chain was re-run green
+after the review-round amend (D-record text only; no code change).
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, APPROVE — 0×P0,
+0×P1, 0×P2, 3×P3; report `/tmp/opencode/t-737/review-r1-report.md`).**
+The reviewer re-verified literal identity against `db704f0`, caller
+signatures, pin tightness and non-vacuity, the mutation credibility
+and the behavioral test audit. P3-1 (D-660 anchor drift) fixed in
+this amend: the Problem anchors restored to the `db704f0` ranges and
+the Changes `data_root` anchor corrected to `:71-78` (a D-record-only
+correction with no falsifiable pin — verified by line reads). P3-2
+(the `SyncRunningMissing` `os_message` literal is unpinned — a
+pre-existing gap; the envelope's code and `os_kind` are pinned) is
+reported to the orchestrator as follow-up material. P3-3 (the
+hypothetical concurrent `manage(Db)` race at the accessor's re-check)
+is recorded in Changes above; no code action. The review phase is
+complete (one round, flash profile).

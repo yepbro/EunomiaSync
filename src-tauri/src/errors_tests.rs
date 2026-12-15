@@ -470,23 +470,22 @@ fn count_lock_expects(text: &str) -> usize {
 
 #[test]
 fn the_missing_state_construction_has_one_home() {
-    // The structural unity pin (T-633, D-628 reading B1): with the
-    // nine-site family folded into `SessionState::missing`, an
-    // inline missing-state construction — `d037_fallback(` opening
-    // on a `*Missing` label — exists only where D-628 keeps it by
-    // RULING, not by drift:
-    //
-    // - the three DB-row invariant refusals (`SyncRunRowMissing`,
-    //   `Phase3FingerprintMissing`, `Phase4FingerprintMissing`) —
-    //   not managed-state lookups (the run row's FK keeps it alive;
-    //   a miss is a broken invariant of the pipeline chain), so
-    //   they keep their wrappers;
-    // - the exempted, parallel-owned `app_support.rs`: its
-    //   `DataRootMissing`/`SyncRunningMissing` constructions stay
-    //   until the follow-up re-points them at the accessor — the
-    //   exemption asserts their count, so that migration (or a new
-    //   construction there) fails this pin loudly and forces a
-    //   conscious re-point instead of a silently widening exemption.
+    // The structural unity pin (T-633, D-628 reading B1; T-737
+    // removed its last exemption): with the nine-site family folded
+    // into `SessionState::missing`, an inline missing-state
+    // construction — `d037_fallback(` opening on a `*Missing` label —
+    // exists only where D-628 keeps it by RULING, not by drift: the
+    // three DB-row invariant refusals (`SyncRunRowMissing`,
+    // `Phase3FingerprintMissing`, `Phase4FingerprintMissing`) — not
+    // managed-state lookups (the run row's FK keeps it alive; a miss
+    // is a broken invariant of the pipeline chain), so they keep
+    // their wrappers. The parallel-owned `app_support.rs` residual
+    // (`DataRootMissing`, `SyncRunningMissing`) was migrated to
+    // `SessionState::missing` by T-737, and the exemption is gone:
+    // the pin holds ZERO inline constructions in `app_support.rs`
+    // (its `managed_db` final branch answers `NoDatabase`, outside
+    // this needle), so reintroducing one there reddens it exactly
+    // like anywhere else.
     //
     // Everything else that answers "the state was not managed" must
     // route through the accessor (its label literal travels
@@ -499,7 +498,6 @@ fn the_missing_state_construction_has_one_home() {
     // never in a scanned one (the D-274 rule).
     let sources = production_sources();
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let exempt = src.join("app_support.rs");
     let expected: Vec<(std::path::PathBuf, Vec<String>)> = [
         (
             src.join("sync").join("phase3.rs"),
@@ -516,42 +514,13 @@ fn the_missing_state_construction_has_one_home() {
     ]
     .into();
     let mut homes = Vec::new();
-    let mut seen_exempt = false;
     for (file, scanned) in &sources {
         let labels = missing_labels_in(scanned);
-        if *file == exempt {
-            seen_exempt = true;
-            // The empty case reddens too (round-1 P3-1): migrating
-            // the constructions away must fail this pin loudly and
-            // force deleting the exemption — never a stale,
-            // silently-widening one.
-            assert_eq!(
-                labels,
-                [
-                    "DataRootMissing".to_owned(),
-                    "SyncRunningMissing".to_owned()
-                ],
-                "app_support.rs's exempted missing-state constructions \
-                 are the recorded two (the follow-up migrates them to \
-                 `SessionState::missing` and re-points this pin) — a \
-                 third construction there is new drift, and an emptied \
-                 file means the migration landed: {file:?}"
-            );
-            continue;
-        }
         if labels.is_empty() {
             continue;
         }
         homes.push((file.clone(), labels));
     }
-    // The exempt file must be present at all (a rename or removal
-    // re-points this pin consciously — the poison pin's seen-rule).
-    assert!(
-        seen_exempt,
-        "the exempted app_support.rs is not in the walked sources — a \
-         rename or removal moved it; re-point this pin's exemption \
-         consciously"
-    );
 
     // Assert: exactly the three recorded homes, one label each, in
     // the walker's sorted order (compared as `PathBuf`s — the

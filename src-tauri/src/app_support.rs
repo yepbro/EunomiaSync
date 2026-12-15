@@ -5,12 +5,13 @@
 //! and the domain modules import them instead of importing the
 //! whole command surface (D-565).
 //!
-//! What lives here: the managed-state accessors with the honest
-//! missing-state answers (`data_root`, `managed_db`,
-//! `managed_sync_flag`, `reject_during_sync` — the D-037 fallback
-//! posture); the §7.10 `E_SYNC_RUNNING` envelope (`sync_running_
-//! refusal`, shared by the gate and the scan commit); the shared
-//! `E_VALIDATION` builder `rejected_field` with the D-553
+//! What lives here: the managed-state accessors (`data_root`,
+//! `managed_db`, `managed_sync_flag`, `reject_during_sync`) answering
+//! a missing state through
+//! [`crate::session_state::SessionState::missing`] (the D-037
+//! fallback posture, T-737); the §7.10 `E_SYNC_RUNNING` envelope
+//! (`sync_running_refusal`, shared by the gate and the scan commit);
+//! the shared `E_VALIDATION` builder `rejected_field` with the D-553
 //! builder-level clamps (`bounded_param`, `bounded_echo`) and the
 //! one wire-count conversion `wire_i32`; the journaling pairing seam
 //! `journal_and_record` (T-391, D-228) and the typed §10 code
@@ -31,7 +32,8 @@
 //! Layering: imported by `commands.rs`, every service and command
 //! module, and `store_errors.rs` (the builders); imports only the
 //! state modules (`data_dirs`, `db`, the dirty service's
-//! `dirty_recalc`, `sync::running`), the two reciprocal domain edges
+//! `dirty_recalc`, `session_state`, `sync::running`), the two
+//! reciprocal domain edges
 //! these single-copy helpers need (`session_paths` for the SEC-003
 //! gate, `project_register` for the root-lookup mapper — both
 //! already import this module; the D-591 reciprocal-edge precedent),
@@ -53,6 +55,7 @@ use crate::db::{self, Db};
 use crate::dirty_recalc::DirtyState;
 use crate::errors::{AppError, ErrorCode, d037_fallback};
 use crate::logging;
+use crate::session_state::SessionState;
 
 /// The data-directory root as resolved at startup. The state is
 /// managed before the database step, so in recovery mode (the state
@@ -66,14 +69,12 @@ use crate::logging;
 /// `backup_save`'s copy lookup). `pub(crate)`: the `backups` module
 /// reuses it (the D-149 one-spelling law).
 pub(crate) fn data_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, AppError> {
-    app.try_state::<data_dirs::DataRoot>()
-        .map(|root| root.0.clone())
-        .ok_or_else(|| {
-            d037_fallback(
-                "DataRootMissing",
-                "the data directory was not resolved at startup",
-            )
-        })
+    SessionState::missing::<data_dirs::DataRoot, R>(
+        app,
+        "DataRootMissing",
+        "the data directory was not resolved at startup",
+    )
+    .map(|root| root.0.clone())
 }
 
 /// The managed [`Db`] every database command needs, with the honest
@@ -104,10 +105,8 @@ pub(crate) fn managed_db<R: Runtime>(app: &AppHandle<R>) -> Result<Db, AppError>
     if let Some(refusal) = app.try_state::<crate::StartupDbRefusal>() {
         return Err(refusal.0.clone());
     }
-    Err(d037_fallback(
-        "NoDatabase",
-        "no database is running (recovery mode?)",
-    ))
+    SessionState::missing::<Db, R>(app, "NoDatabase", "no database is running (recovery mode?)")
+        .map(|db| db.inner().clone())
 }
 
 /// The §7.10 envelope of the `E_SYNC_RUNNING` refusal (§10's row:
@@ -136,13 +135,11 @@ pub(crate) fn sync_running_refusal() -> AppError {
 pub(crate) fn managed_sync_flag<'a, R: Runtime>(
     app: &'a AppHandle<R>,
 ) -> Result<tauri::State<'a, crate::sync::running::SyncRunning>, AppError> {
-    app.try_state::<crate::sync::running::SyncRunning>()
-        .ok_or_else(|| {
-            d037_fallback(
-                "SyncRunningMissing",
-                "the sync-running flag was not managed at startup",
-            )
-        })
+    SessionState::missing::<crate::sync::running::SyncRunning, R>(
+        app,
+        "SyncRunningMissing",
+        "the sync-running flag was not managed at startup",
+    )
 }
 
 /// The SYS-005 gate every project-*changing* command runs as its
