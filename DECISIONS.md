@@ -105068,3 +105068,44 @@ evidence (rule 4): adding `alwaysStrict: false` to tsconfig.json (D1)
 and tsconfig.e2e.json (D2) reddens each pin with the corrected
 alwaysStrict rationale; A/B/C re-run red after the amend; configs
 restored byte-identically (sha256).
+
+### D-649 — T-717: Rust-side verbatim pins for the three §6.9 limit refusals — the wire reason is pinned byte-equal to an independent expected literal, one test per limit arm beside the T-506 empty pins — 2026-12-14
+
+Problem: the T-705 round-1 P3-1 follow-up. The two pass-through pins
+in `src-tauri/src/project_update_tests.rs` (T-506:
+`the_name_refusal_…` / `the_label_refusal_…`) cover only the Empty
+arms (`NameEmpty` / `LabelEmpty`). The three limit arms of
+`project_update` — name over 100, label over 6, description over
+1000 — reach the wire through the same Display pass-through
+(`project_update.rs` name/label arms via
+`rejected_field(..., &source.to_string())`, the description arm via
+`params.insert("reason", source.to_string())`), but no Rust-side
+test asserted `params["reason"]` for them: only the frontend mock
+spec (T-705, `src/ipc/mock/commands.spec.ts`) compared the wire text
+against the Rust literal. A drift on a limit arm went unseen by the
+Rust battery.
+
+Reading (chosen before the code): form = three separate named tests,
+one per limit arm, placed next to the T-506 empty pins and following
+the house family style (each test builds the `project_update_app`
+fixture, invokes the command over the real mock-IPC path, reads
+`error["params"]["reason"]` and asserts it byte-equal to an expected
+literal). A single parameterized loop was rejected: the surrounding
+verbatim pins in this file are three named tests, and a loop's
+failure message would hide which arm drifted.
+
+Oracle reading: the oracle side is a hard-coded expected literal
+spelling the wire sentence — the `#[error]` Display of the matching
+`ProjectFieldError` limit variant at the measured over-limit input
+(`NameTooLong { length: 101 }`, `LabelTooLong { length: 7 }`,
+`DescriptionTooLong { length: 1001 }`). It is NOT
+`ProjectFieldError::…to_string()`: deriving the expected side from
+the same Display would move both sides together on a core wording
+change, so the pin could not redden on the "rewrite the Display"
+mutation and would mirror the implementation instead of being an
+independent oracle (rule 4). With the independent literal a core
+Display drift reddens this pin while the Empty pins stay green, and
+a command-arm hard-literal substitution reddens it as well.
+
+Out of scope: validators and limits, the frontend mock spec, the
+other wire classes. Frozen zones (T-658, T-716 files) untouched.

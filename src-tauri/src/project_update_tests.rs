@@ -860,6 +860,122 @@ fn the_label_refusal_passes_the_validators_class_wording_verbatim() {
 }
 
 #[test]
+fn the_name_limit_refusal_passes_the_validators_limit_wording_verbatim() {
+    // The T-717 verbatim pin (the T-705 round-1 P3-1 follow-up): the
+    // name limit arm rides the same Display pass-through as the empty
+    // arm above (`source.to_string()` handed to `rejected_field`), so
+    // the wire reason must stay byte-equal to `ProjectFieldError::
+    // NameTooLong`'s wording at the measured length. The oracle side
+    // is an independent expected literal (not the same Display call):
+    // a core wording drift reddens this pin while the Empty pins move
+    // with the Display and stay green; a command-arm hard-literal
+    // fork reddens it too.
+    let (temp, app) = project_update_app();
+    let database = database_of(&app);
+    let repo_path = temp.path().join("repo").display().to_string();
+    let project = seed_project(&database, AddedVia::Manual, &repo_path, "/repo-key");
+    let webview = main_webview(&app);
+
+    let error = invoke_project_update(
+        &webview,
+        &project.id,
+        serde_json::json!("x".repeat(101)),
+        serde_json::json!("NEWL"),
+        serde_json::json!("teal"),
+        serde_json::json!("new description"),
+    )
+    .expect_err("a 101-code-point name must be refused");
+    let reason = error["params"]["reason"]
+        .as_str()
+        .expect("the E_VALIDATION envelope must carry the reason as a string");
+    assert_eq!(
+        reason, "project name is 101 characters after trimming; the limit is 100",
+        "the name limit arm forked: params[\"reason\"] on the wire must \
+         stay byte-equal to ProjectFieldError::NameTooLong's Display at \
+         length 101"
+    );
+
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn the_label_limit_refusal_passes_the_validators_limit_wording_verbatim() {
+    // The T-717 verbatim pin, the label twin of the name limit pin
+    // above: the label limit arm rides the same Display pass-through,
+    // and its wire reason is pinned against the independent literal
+    // spelling of `ProjectFieldError::LabelTooLong`'s Display at the
+    // measured length.
+    let (temp, app) = project_update_app();
+    let database = database_of(&app);
+    let repo_path = temp.path().join("repo").display().to_string();
+    let project = seed_project(&database, AddedVia::Manual, &repo_path, "/repo-key");
+    let webview = main_webview(&app);
+
+    let error = invoke_project_update(
+        &webview,
+        &project.id,
+        serde_json::json!("New Name"),
+        serde_json::json!("ABCDEFG"),
+        serde_json::json!("teal"),
+        serde_json::json!("new description"),
+    )
+    .expect_err("a 7-character label must be refused");
+    let reason = error["params"]["reason"]
+        .as_str()
+        .expect("the E_VALIDATION envelope must carry the reason as a string");
+    assert_eq!(
+        reason, "project label is 7 characters; the limit is 6",
+        "the label limit arm forked: params[\"reason\"] on the wire must \
+         stay byte-equal to ProjectFieldError::LabelTooLong's Display at \
+         length 7"
+    );
+
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
+fn the_description_limit_refusal_passes_the_validators_limit_wording_verbatim() {
+    // The T-717 verbatim pin, the description limit arm: the command
+    // inserts `source.to_string()` straight into `params["reason"]`
+    // (its own envelope, no `rejected_field`), and the wire reason is
+    // pinned against the independent literal spelling of
+    // `ProjectFieldError::DescriptionTooLong`'s Display at the
+    // measured length.
+    let (temp, app) = project_update_app();
+    let database = database_of(&app);
+    let repo_path = temp.path().join("repo").display().to_string();
+    let project = seed_project(&database, AddedVia::Manual, &repo_path, "/repo-key");
+    let webview = main_webview(&app);
+
+    let error = invoke_project_update(
+        &webview,
+        &project.id,
+        serde_json::json!("New Name"),
+        serde_json::json!("NEWL"),
+        serde_json::json!("teal"),
+        serde_json::json!("d".repeat(1001)),
+    )
+    .expect_err("a 1001-character description must be refused");
+    let reason = error["params"]["reason"]
+        .as_str()
+        .expect("the E_VALIDATION envelope must carry the reason as a string");
+    assert_eq!(
+        reason, "project description is 1001 characters; the limit is 1000",
+        "the description limit arm forked: params[\"reason\"] on the wire \
+         must stay byte-equal to ProjectFieldError::DescriptionTooLong's \
+         Display at length 1001"
+    );
+
+    // Windows teardown rule.
+    drop(app);
+    drop(temp);
+}
+
+#[test]
 fn a_duplicate_name_is_saved_without_refusal() {
     // D-201 point 2: §6.9's name row — "Duplicates are allowed with a
     // warning" — the warning is the modal's live field validation
