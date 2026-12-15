@@ -18,7 +18,8 @@ version = "0.1.0"
 # and resolver = "3" makes dependency resolution MSRV-aware — a
 # dependency whose MSRV exceeds the floor is no longer a candidate
 # when an older-compatible version exists. Bumped together with the
-# channel on every Rust release (the standing "bump toolchain" task).
+# channel on every Rust release: see the "Toolchain currency" item in
+# docs/release-checklist.md (D-615).
 rust-version = "1.100.0"
 
 # No `eprintln!`/`eprint!`/`println!`/`print!` anywhere in the

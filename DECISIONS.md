@@ -99040,6 +99040,16 @@ and every place that names a version family (`channel`, a missing
 together; pin all of them or the pin is partial, and the spec row
 describing the mechanism moves in the same commit (rule 11).
 
+**2026-12-15 addendum (T-754):** the pointer above to the standing
+toolchain-bump task is closed. T-725 (4d18830) turned the recurring
+card into a permanent checklist item, "Toolchain currency" in
+`docs/release-checklist.md:90`; `rust-toolchain.toml:4` already points
+at it, and the `Cargo.toml:20-22` comment under `[workspace.package]
+rust-version` now uses the same pointer form instead of naming the
+nonexistent task. `git grep -n -i 'bump toolchain'` outside this
+historical record finds nothing (the manifest has zero hits).
+`rust-version` and `channel` are unchanged.
+
 ### D-616 — T-625: the store's cloned repository boilerplate (row-mapping chains, dynamic UPDATE twins, the twice-spelled DB-002 literal, the six byte-identical Member lines, the write-then-read-backs) consolidates into shared crate-private helpers — 2026-12-13
 
 Problem: the 2026-12-10 audit's part-3 P3 repository-boilerplate
