@@ -105179,6 +105179,17 @@ and tsconfig.e2e.json (D2) reddens each pin with the corrected
 alwaysStrict rationale; A/B/C re-run red after the amend; configs
 restored byte-identically (sha256).
 
+**2026-12-15 addendum (T-749):** the P3 above is closed:
+`src/tsconfig.spec.ts` now pins `extends` and `exclude` ABSENT from the
+top-level app `tsconfig.json` (`not.toHaveProperty('extends')` /
+`not.toHaveProperty('exclude')`, the D-585 oracle 3 idiom the e2e and
+node pins carry), and the strict-family sibling pin's comment now
+points at those landed pins. Mutations (rule 4): adding
+`"extends": "./tsconfig.base.json"` (with a minimal temporary base so
+the config stays loadable) and `"exclude": ["src/legacy"]` each
+reddens its own pin (targeted vitest exit 1); both restored
+byte-identically (sha256). The config itself is untouched.
+
 ### D-648 — T-716: `MINI_SNAPSHOT_PROJECTS` becomes `PROJECTS_PER_CHUNK` — the dead-era name retires while the value and the chunk schedule stay byte-identical — 2026-12-14
 
 **Problem.** `crates/eunomia-core/src/content_build.rs:157` spells the

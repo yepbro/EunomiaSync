@@ -5,7 +5,7 @@
 // states: `strict: true` (the linting block) can be silently weakened
 // by a strict-family sibling set `false` alongside — the compiler
 // accepts it with zero diagnostics, `vue-tsc` stays green, and no
-// literal pin reddens. This pin holds three invariants against the
+// literal pin reddens. This pin holds five invariants against the
 // shipped bytes:
 //
 // - `strict` carries EXACTLY `true` as written — the anchor every
@@ -25,7 +25,15 @@
 // - the linting block's three flags — `noUnusedLocals`,
 //   `noUnusedParameters`, `noFallthroughCasesInSwitch` — carry
 //   EXACTLY `true` as written (the literal style of the e2e pin,
-//   T-676/D-585).
+//   T-676/D-585);
+// - `extends` stays absent — a base config's strict flags (and its
+//   `exclude`/`files`) are inherited wherever the derived config omits
+//   them, so a base can move the posture or un-compile app files while
+//   this local JSON stays oracle-clean (T-749, the D-585 oracle 3
+//   idiom);
+// - `exclude` stays absent — it filters the compiled list AFTER
+//   `include`, so an entry can silently un-compile app files while the
+//   include glob stays unchanged (T-749, the D-585 oracle 3 idiom).
 //
 // Out of scope (the card's): the include glob, `references`, and
 // tsconfig.node.json (its own pin, T-677). The config itself is NOT
@@ -187,8 +195,9 @@ describe('the app project pin: tsconfig.json (T-702)', () => {
   })
 
   it('no strict-family sibling flag may appear beside the pinned strict: true', () => {
-    // Absence, not value (the exclude/extends oracle style, the
-    // D-585 oracle 3 idiom): the eight strict-implied siblings set
+    // Absence, not value (the D-585 oracle 3 idiom, landed in this
+    // file by the extends/exclude pins below and in the e2e sibling):
+    // the eight strict-implied siblings set
     // `false` silently weaken strict mode with zero diagnostics — the
     // compiler accepts it and the gate stays green — and set `true`
     // are redundant with the pinned `strict`; `alwaysStrict` is no
@@ -207,6 +216,31 @@ describe('the app project pin: tsconfig.json (T-702)', () => {
         `tsconfig.json gained a \`${flag}\` strict-family sibling — ${rationale}; extend this pin deliberately instead`,
       ).not.toHaveProperty(flag)
     }
+  })
+
+  it('no extends key may re-source the config through a base', () => {
+    // Absence, not value (the D-585 oracle 3 idiom, the e2e sibling):
+    // a base config's strict flags (and its `exclude`/`files`) are
+    // INHERITED wherever this config omits them — `extends` can move
+    // the posture or un-compile app files while every local JSON pin
+    // stays green. The shipped config has no `extends`; adding one
+    // reddens here with the cue to extend this pin deliberately.
+    expect(
+      appTsconfig,
+      'tsconfig.json gained an `extends` key — a base config can move strict flags or exclude/files past the local pins; extend this pin deliberately instead',
+    ).not.toHaveProperty('extends')
+  })
+
+  it('no exclude key may silently un-compile app files', () => {
+    // Absence, not value (the D-585 oracle 3 idiom, the e2e sibling):
+    // `exclude` filters the compiled list AFTER `include` — an entry
+    // can silently un-compile app files while the include glob stays
+    // unchanged. The shipped config has no `exclude`; adding one
+    // reddens here with the cue to extend this pin deliberately.
+    expect(
+      appTsconfig,
+      'tsconfig.json gained an `exclude` key — it filters the compiled list after `include` and can silently un-compile app files; extend this pin deliberately instead',
+    ).not.toHaveProperty('exclude')
   })
 })
 
