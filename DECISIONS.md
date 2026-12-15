@@ -105920,3 +105920,81 @@ change, so no unit pin can redden — its falsifiability rides this
 record (the D-537/D-650 precedent); the full check chain was re-run
 green after the amend. The review phase is complete (one round per
 this session's flash profile).
+
+### D-658 — T-734: the ArchiveProjectDialog `origin` prop comment is re-truthed to the current wire (`added_via` on `ProjectDto`) — 2026-12-14
+
+Problem (anchors re-verified at HEAD `aed8e15`): the prop comment
+`ArchiveProjectDialog.vue:14-24` claimed in the present tense that
+the wire's `projects_list` serves no `added_via` (naming the
+`ProjectColumnEntry` fact as the reason the prop stays optional). Since
+T-632/D-627 that is false: `projects_list` serves the flattened
+`ProjectDto` — `added_via` included — plus per-read verdicts
+(`src-tauri/src/commands.rs:1067-1077`; `src/bindings.ts:3789`), and
+`project_get` answers the same DTO (`bindings.ts:531`). The comment's
+first clause also asserted in the present tense that a live ask cannot
+carry the origin upfront, presenting the wire's lack as the standing
+reason, while the T-463 sentences that followed already described the
+dialog's own read: `project_get` on mount,
+`narrowOrigin(answer.added_via)` at `:141` over the §6.2 vocabulary
+(`manual` | `scan`), the settled answer stating (or refuting) the
+PRJ-017 clause.
+
+Rewrite (comment-only, same file): the history is now past-tense and
+exact — `origin` became OPTIONAL with T-177/D-360 reading 5 because
+`projects_list` then carried no `added_via` and the seed prop's origin
+is demo data that must not leak into a live ask (absent meant no
+clause; the origin read was the recorded follow-up); since T-463 the
+live ask passes the served id on `projectId`, the dialog fetches
+`project_get` on mount, and the settled answer's `added_via` narrowed
+by `narrowOrigin` states or refutes the clause; `projects_list` has
+served the flattened `ProjectDto` (`added_via` included) since
+T-632/D-627, yet the live ask still passes `projectName` and
+`projectId` alone; the member stays optional for the seed world (the
+showcase, the dialog spec's payloads), where no `projectId` means no
+read and the payload origin is the only one, and while the read has
+not spoken it is the fallback (the settled wire word is final). Rule
+11 checked the neighboring claims against `:117-118`, `:133-161`:
+with `projectId` absent the clause waits for the read (never, when no
+id rides the payload); `wireSpoken` keeps the payload origin as the
+fallback until settle, after which a member, a drift to null or a
+refusal is final. The deleted-DTO name `ProjectColumnEntry` is dropped
+from the comment entirely.
+
+Fact corrections surfaced (out of scope, follow-up candidates):
+`ProjectColumnEntry` is not actually gone — T-632/D-627 kept the name
+for the flattened `projects_list` entry wrapper (`commands.rs:1077`;
+`bindings.ts:3566-3575`), used by the activity components
+(`src/components/activity/useActivityWindow.ts:33`, `:182`, `:220`,
+`entity-name.ts:100`) — so the `ProjectDto` doc's "all deleted, D-627
+reading A" sentence (`commands.rs:971-975`, `bindings.ts:3727-3729`)
+and the card's grep oracle premise are stale. The oracle
+`git grep -n -E 'serves no .added_via|ProjectColumnEntry' -- src/components`
+therefore has pre-existing matches outside this task's single file
+(`src/components/activity/...`) and cannot be green without a scope
+change; it is green for `ArchiveProjectDialog.vue` itself.
+`ProjectColumnHeader.vue:479-482` also still says `projects_list`
+"still serves no `added_via`" (line-wrapped, so the single-line grep
+misses it) — a separate stale comment outside the narrowed scope.
+
+Verification (real exit codes): `pnpm run format:check` exit 0;
+`pnpm run lint` exit 0; the diff touches only comment lines of
+`src/components/projects/ArchiveProjectDialog.vue` plus this
+D-record. Suites (vitest, typecheck, cargo) intentionally not run:
+comment-only diff in a `.vue` file under the owner's md/comment-only
+discipline (D-579) — no executable code changed.
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, APPROVE — 0×P0,
+0×P1, 0×P2, 2×P3; report `/tmp/opencode/t-734/review-r1-report.md`).**
+Every claim in the rewritten comment and in this record was verified
+against the component, `bindings.ts`, `commands.rs`, the callers and
+the D-records; the reviewer accepted the two-file handling (the
+mandated D-record plus the comment-only `.vue`) and the file-scoped
+grep oracle (file-scoped green; the card-wide grep has pre-existing
+`src/components/activity/...` matches because the card's premise
+misread `ProjectColumnEntry` as deleted). P3-1 (this Problem
+paragraph's ambiguous sentence about the old comment) is fixed in this
+amend. P3-2 (board cards for the surfaced follow-ups: the stale
+`ProjectColumnHeader.vue` comment and the stale "all deleted" DTO doc
+sentence) is reported to the orchestrator; no source change here. The
+review phase is complete (one round per the md/comment-only
+discipline).

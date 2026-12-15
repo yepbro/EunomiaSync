@@ -13,15 +13,20 @@ export type ArchiveProjectPayload = {
   readonly projectName: string
   /** The project's origin — a scan-found project's line gains the
    * exclusions clause (PRJ-017). OPTIONAL since T-177/D-360 reading 5:
-   * the wire's `projects_list` serves no `added_via` (the
-   * `ProjectColumnEntry` fact), so a live ask cannot carry it upfront
-   * (the seed prop's origin is demo data that must not leak into a
-   * live ask); absent means the clause waits for the wire read below.
-   * SINCE T-463 the ask reads its own origin: the served id rides
-   * `projectId`, the dialog fetches `project_get` on mount and the
-   * settled answer's `added_via` states (or refutes) the clause. This
-   * member stays for the seed world (the showcase, the spec payloads)
-   * and is the fallback while the read has not spoken. */
+   * `projects_list` then carried no `added_via`, so a live ask could
+   * not pass it upfront (the seed prop's origin is demo data that must
+   * not leak into a live ask); absent meant no clause, the origin read
+   * being the recorded follow-up. SINCE T-463 the ask reads its own
+   * origin: the served id rides `projectId`, the dialog fetches
+   * `project_get` on mount, and the settled answer's `added_via`
+   * (`narrowOrigin(answer.added_via)`, the §6.2 vocabulary) states
+   * (or refutes) the clause. `projects_list` has served the flattened
+   * `ProjectDto` (`added_via` included) since T-632/D-627, yet the
+   * live ask still omits this member (it passes `projectName` and
+   * `projectId` alone). The member stays optional for the seed world
+   * (the showcase, the dialog spec's payloads): with no `projectId` no
+   * read runs and it is the only origin; while the read has not
+   * spoken it is the fallback, the wire's settled word being final. */
   readonly origin?: ProjectOrigin
   /**
    * The served project id (T-463) — the address of the ask's own
