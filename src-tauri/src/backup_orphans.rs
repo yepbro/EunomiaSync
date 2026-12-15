@@ -560,9 +560,21 @@ mod tests {
             1,
             "one degrade line: {text}"
         );
+        // The path rides the line in the house §10 quoted spelling
+        // (D-669: `{:?}` — control-escaped, backslashes doubled on
+        // Windows), so the pin expects that same quoted form. A raw
+        // `display()` substring would hold on unix only — there the
+        // separators survive inside the quotes, which is exactly how
+        // CI run 49618240458's windows leg went red while every
+        // linux leg stayed green.
+        let expected = format!(
+            "path={:?}",
+            root.path().join("backups").display().to_string()
+        );
         assert!(
-            text.contains(&root.path().join("backups").display().to_string()),
-            "the line carries the path it could not list (SEC-008 permits paths): {text}"
+            text.contains(&expected),
+            "the line carries the quoted path it could not list (SEC-008 \
+             permits paths, the D-669 spelling): {text}"
         );
     }
 

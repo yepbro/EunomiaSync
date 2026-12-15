@@ -108060,3 +108060,122 @@ to `de.rs:1576-1584`. Both review fixes are documentation-only (no
 behavior change, so no test oracle can redden; verified by reading the
 installed source and the code). The full check chain re-ran green after
 the amend.
+
+### D-673 — CI 49618240458: the orphan-report pin learns the D-669 quoted path spelling (a windows-only red); the macOS legs split into one slow-runner overshoot and three never-acquired runners — 2026-12-15
+
+Problem (run 49618240458, the `91fa798..5122846` batch push, diagnosed
+from the job logs — every leg verified, not assumed):
+
+1. test-matrix (windows-latest): 1276 passed / 1 failed —
+   `backup_orphans::tests::an_unlistable_root_warns_the_path_and_returns`
+   panicked at `backup_orphans.rs:563` (the pin at the time). The pin
+   asserted
+   `text.contains(&root.path().join("backups").display().to_string())`
+   — the RAW path. T-742's D-669 `bounded_path` renders every §10 path
+   field `{:?}`-quoted and escaped, and on Windows that doubles the
+   backslashes (`path="C:\\Users\\…\\backups"`), so the raw substring is
+   absent → RED; on unix the `/`-separated path survives inside the
+   quotes, so the linux legs — and T-742's own local verification —
+   stayed green. The pin is exactly the sibling class D-669 R3
+   migrated in `logging.rs`/`pass.rs`/`ipc_tests.rs` and missed here:
+   `backup_orphans.rs` is not in T-742's diff at all (verified:
+   `git diff 91fa798..5122846 -- src-tauri/src/backup_orphans.rs` is
+   empty).
+2. test-matrix (macos-15-intel): 1310 passed / 1 failed —
+   `startup_tests::startup_on_set_l_fits_the_ci_budget_bound`
+   (startup_tests.rs:1194, the D-609 platform-split margin): the set-L
+   startup share took 4.298 s against the non-windows bound
+   `WINDOW_READY_BUDGET` (2 s) × `CI_TOLERANCE` (×2) = 4.0 s — a 7.5%
+   overshoot on a leg that ran demonstrably slow: set-L generation
+   82.9 s (ci.yml documents ~40 s on the runners), the lib suite
+   166.32 s vs 127.17 s on the previous run 49506261582, and the same
+   test green on the same leg in the three preceding runs (49402372070,
+   49378217874, 49257622163). Classification: a one-off
+   slow-shared-runner draw, not a consistent margin overshoot — infra
+   noise, to be verified by the next green run (no budget was
+   loosened; "not green at any cost"). Same-run context: the
+   ubuntu-latest observability channel drew 539 ms against its 4 s
+   bound; the windows channel did not run (its "Rust tests" step had
+   already failed). If the macOS overshoot recurs, D-609's platform
+   split needs its own owner ruling (a macos margin leg) — reported
+   for the board, not decided here.
+3. build (macos-15), test-matrix (macos-15), package (macos-15-intel):
+   CANCELLED — the job annotations read "The job was not acquired by
+   Runner of type hosted even after multiple attempts" (two of them
+   plus the macOS capacity notice); zero steps executed, no logs
+   exist. The T-242 ci-rerun tooling correctly refused to heal
+   (decide.py: "real failure(s) present: test-matrix (macos-15-intel),
+   test-matrix (windows-latest) - failures are never auto-rerun"), and
+   the pure-roll-up "test" gate then failed on
+   `MATRIX_RESULT=abandoned`. Infra class, documented by T-242; the
+   heal path applies again once the real failures are fixed.
+4. Everything else green: both ubuntu test legs, windows build, both
+   ubuntu builds, ubuntu package, macos-15-intel build, macos-15
+   package, e2e, lint, deny.
+
+Solution (the CI-fix service commit, referencing T-742; the work ran in
+the `cifix-49618240458` worktree at 5122846):
+
+1. `backup_orphans.rs` (the an_unlistable_root test): the pin migrated
+   to the house quoted spelling — it now asserts
+   `text.contains(&format!("path={:?}", …display().to_string()))`
+   (backup_orphans.rs:570-577), the same `{:?}` expectation shape
+   `logging.rs:3342`, `file_watch/pass.rs:1317` and
+   `ipc_tests.rs:13829` already use, and byte-identical to
+   `bounded_path`'s below-cap output by construction (the pin formats
+   the same display string with the same std Debug form). Holds on
+   both separator styles: on unix the quoted form contains the raw
+   path; on Windows both sides double the backslashes.
+2. Pin sweep (the windows leg is itself the exhaustive oracle — it ran
+   the whole workspace suite and exactly this one pin reddened): the
+   grep census of path-naming contains-assertions found, beside the
+   migrated pin, only already-safe classes, each with its ruling —
+   quoted-form pins (`logging.rs:3019/4335/6046/3342`,
+   `file_watch/pass.rs:1317`, `ipc_tests.rs:13829`), migrated in
+   T-742 or already quoted; raw-path pins on Display texts that stay
+   outside the §10 facade by D-669 R4 (`db_tests.rs:1076/1450/1569/
+1901/2030/2070`, `config.rs:742/914`, `data_dirs.rs:419/464`, and
+   the store's `crates/eunomia-store/tests/storage_open_db.rs:182`);
+   and the wire pin `sync_phase2_tests.rs:1061` (`backup_path`, kept
+   whole by D-669 R2). The enumeration is the census's hits of note,
+   not a line-exhaustive index — the classes are the claim, and the
+   windows leg is its proof. No other pin needed migration.
+3. Mutation (rule 4, applied then restored byte-identical — `git diff`
+   on logging.rs empty after the restore): M1 — the
+   `path = %bounded_path(path)` field dropped from
+   `logging::backup_orphans_unreadable` → the pin RED (nextest exit
+   100, panic at backup_orphans.rs:574: the line then carries no path
+   at all); restored → GREEN (exit 0). No production code changed in
+   the commit: the diff is one test body plus this entry.
+4. Verification (exit-code gated, CARGO_BUILD_JOBS=2, this worktree):
+   `cargo fmt --all --check` 0; `cargo clippy --workspace
+--all-targets -- -D warnings` 0; `cargo nextest run -p eunomia-sync
+--no-fail-fast --test-threads=4` 0 (1318 passed); `pnpm run
+format:check` 0. Doc-tests and the workspace-wide nextest were not
+   run: the Rust diff is one test body (nothing outside tests), per
+   the CI-fix brief's test-only rule.
+5. Follow-ups for the board (the orchestrator files them): (a) a
+   D-609-style macos margin ruling card IF the macos-15-intel startup
+   overshoot recurs on the re-run (one occurrence so far — slow-runner
+   class); (b) no action for T-242's tooling — it refused exactly as
+   designed.
+
+Review (round 1, `zai-coding-plan/glm-5.3#max`: ACCEPT — no P0/P1/P2,
+one P3; test audit PASS; report `/tmp/opencode/cifix/review-r1.md`).
+The reviewer independently traced the pin's byte-identity to
+`bounded_path`'s below-cap output (through `bounded_param` →
+`clamp_code_points`), re-ran the mutation M1 (RED, exit 100) and added
+the opposite-direction M2 (un-quoted raw render → RED, exit 100 — the
+pin holds the quoted form, not merely "some path text"), restored both
+byte-identically (the tree was verified clean afterwards), re-ran its
+own census sweep, and confirmed no production change, the untouched
+macOS budget, and the D-673 numbers against the code. P3-1 (the census
+sentence read as a line-exhaustive index while naming only the hits of
+note — `data_dirs.rs:419/464`, the store's
+`storage_open_db.rs:182` and `logging.rs:3342` were omitted) was fixed
+in this amend: point 2 above now claims the classes (with D-669 R4 as
+their ruling) and names the reviewer's sites; a doc-only correction
+whose oracle is the code text itself, so no test pin changes. The
+Rust bytes are those the chain ran green on (the amend touches this
+entry only; `git diff` between the reviewed and amended trees is
+DECISIONS.md-only).
