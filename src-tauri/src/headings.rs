@@ -515,7 +515,7 @@ fn persist_order(
 /// home and hides the columns a structure action never carries.
 fn journal(
     transaction: &rusqlite::Transaction<'_>,
-    mirror: &mut crate::logging::MirrorBuffer,
+    mirror: &mut crate::journal_mirror::MirrorBuffer,
     action: Action,
     entity_type: EntityType,
     entity_id: &str,

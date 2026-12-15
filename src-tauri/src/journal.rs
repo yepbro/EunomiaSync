@@ -33,7 +33,7 @@ use rusqlite::Transaction;
 
 use crate::app_support::journal_and_record;
 use crate::errors::AppError;
-use crate::logging::MirrorBuffer;
+use crate::journal_mirror::MirrorBuffer;
 use crate::store_errors::{StorageFamily, storage_to_app_error};
 
 /// The D-051 "activity" shape — `Level::Info`, `Visibility::User`,

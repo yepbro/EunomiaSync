@@ -1269,9 +1269,10 @@ fn a_migration_failure_on_a_now_too_new_file_classifies_as_too_new() {
 fn setup_parks_a_too_new_refusal_instead_of_aborting_the_launch() {
     // Arrange & Act: `lib.rs`, compile-time constant, comments
     // stripped (the shared helper). The too-new branch of the DB step
-    // must log through the facade (D-032: tracing events live in
-    // `logging.rs` only), park the typed envelope as the managed
-    // `StartupDbRefusal` and return `Ok` — the T-440 translation of
+    // must log through the facade (D-032: tracing events live in the
+    // logging family only — `logging.rs`, `log_writer.rs`,
+    // `journal_mirror.rs`; T-626/D-617), park the typed envelope as the
+    // managed `StartupDbRefusal` and return `Ok` — the T-440 translation of
     // the abort into the session's honest answer (D-397) — and the
     // generic abort (`return Err(error.into())`) must survive exactly
     // once for the UNTYPED failures (a generic open error, a
@@ -3009,7 +3010,8 @@ fn busy_retries_are_logged_through_the_facade() {
     // warn line — the call must exist in `db.rs`, exactly once, live
     // (a commented-out or duplicated line must not count), keeping
     // the executor's retries visible in the file log (D-032: tracing
-    // events live in `logging.rs` only).
+    // events live in the logging family only — `logging.rs`,
+    // `log_writer.rs`, `journal_mirror.rs`; T-626/D-617).
     let db_module = crate::config_tests::strip_comments(include_str!("db.rs"));
     assert_eq!(
         db_module.matches("logging::db_busy_retry(").count(),

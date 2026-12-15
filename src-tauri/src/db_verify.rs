@@ -550,7 +550,7 @@ fn db_016(transaction: &Transaction<'_>) -> Result<Vec<Violation>, InvariantsErr
 /// behind `block_on`.
 fn verify_and_journal(
     transaction: &Transaction<'_>,
-    mirror: &mut crate::logging::MirrorBuffer,
+    mirror: &mut crate::journal_mirror::MirrorBuffer,
 ) -> Result<Vec<Violation>, AppError> {
     let mut violations = Vec::new();
     for found in [
@@ -594,7 +594,7 @@ fn invariants_error_to_app_error(error: InvariantsError) -> AppError {
 /// the transaction, flushed only after the commit.
 fn journal_violation(
     transaction: &Transaction<'_>,
-    mirror: &mut crate::logging::MirrorBuffer,
+    mirror: &mut crate::journal_mirror::MirrorBuffer,
     violation: &Violation,
 ) -> Result<(), AppError> {
     let entity_id = violation.journal_entity_id();

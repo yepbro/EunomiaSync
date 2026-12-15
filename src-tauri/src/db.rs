@@ -148,7 +148,7 @@
 //! attempts ([`crate::logging::db_busy_retry`], a `warn` per attempt)
 //! — invisible to every other layer, so nobody else could log them;
 //! SEC-008 keeps their payload numeric — and the action-log mirror
-//! flush ([`crate::logging::MirrorBuffer::flush_committed`], T-324/
+//! flush ([`crate::journal_mirror::MirrorBuffer::flush_committed`], T-324/
 //! D-228): the journal entries a committed operation buffered ride
 //! their mirror lines out at the same boundary that knows they
 //! committed — here, and only here. §10's "every error is written to
@@ -633,12 +633,12 @@ impl Db {
 
     /// The journaling form of [`Db::run`] (T-324/D-228): the operation
     /// receives, beside the `&Transaction`, a
-    /// [`crate::logging::MirrorBuffer`] — every `action_log` entry it
+    /// [`crate::journal_mirror::MirrorBuffer`] — every `action_log` entry it
     /// inserts it records with
-    /// [`MirrorBuffer::record`](crate::logging::MirrorBuffer::record)
+    /// [`MirrorBuffer::record`](crate::journal_mirror::MirrorBuffer::record)
     /// — and the executor flushes the buffer **only after the
     /// transaction commits**, through
-    /// [`MirrorBuffer::flush_committed`](crate::logging::MirrorBuffer::flush_committed).
+    /// [`MirrorBuffer::flush_committed`](crate::journal_mirror::MirrorBuffer::flush_committed).
     ///
     /// The operation sees a `&Transaction`: every statement it runs
     /// joins the one open transaction, and a nested `BEGIN` is rejected
@@ -732,7 +732,7 @@ impl Db {
     /// is a dev/test path.
     pub(crate) async fn run_with_mirror<T, F>(&self, operation: F) -> Result<T, AppError>
     where
-        F: FnMut(&Transaction<'_>, &mut crate::logging::MirrorBuffer) -> Result<T, AppError>
+        F: FnMut(&Transaction<'_>, &mut crate::journal_mirror::MirrorBuffer) -> Result<T, AppError>
             + Send
             + 'static,
         T: Send + 'static,
@@ -827,7 +827,7 @@ impl Db {
 /// The hook runs with the mutex still held (the guard drops at
 /// the function's end), so it must never block.
 ///
-/// The attempt's [`crate::logging::MirrorBuffer`] is created here,
+/// The attempt's [`crate::journal_mirror::MirrorBuffer`] is created here,
 /// fresh, per attempt (T-324/D-228): the operation records its
 /// journal entries into it, and ONLY the successful-commit branch
 /// flushes it — the rollback paths (an `Err` body, a failed commit,
@@ -846,7 +846,7 @@ fn attempt_once<T, F>(
     operation: &mut F,
 ) -> AttemptOutcome<T>
 where
-    F: FnMut(&Transaction<'_>, &mut crate::logging::MirrorBuffer) -> Result<T, AppError>,
+    F: FnMut(&Transaction<'_>, &mut crate::journal_mirror::MirrorBuffer) -> Result<T, AppError>,
 {
     let guard = crate::session_state::SessionState::lock_recovering(connection, "DbConnection");
     // The build-input baseline of this attempt (T-637/D-625): the
@@ -870,7 +870,7 @@ where
     };
     // Fresh per attempt: a busy retry's closure re-runs over a fresh
     // buffer, never over the failed attempt's records.
-    let mut mirror = crate::logging::MirrorBuffer::new();
+    let mut mirror = crate::journal_mirror::MirrorBuffer::new();
     match operation(&transaction, &mut mirror) {
         Ok(value) => match transaction.commit() {
             // A failed commit also drops the transaction (rusqlite

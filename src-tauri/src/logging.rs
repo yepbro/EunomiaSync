@@ -147,12 +147,6 @@ use crate::config::LogLevel;
 use crate::errors::{AppError, ErrorCode};
 use eunomia_store::sync_runs::{AbortDetails, VerdictMessage};
 
-// T-626: the mirror buffer itself moved to `journal_mirror`; this
-// re-export keeps `crate::logging::MirrorBuffer` — the path nine
-// production files' closure signatures and doc links spell — resolving.
-// Retiring it is a follow-up for a task that owns those files.
-pub(crate) use crate::journal_mirror::MirrorBuffer;
-
 /// Why [`init`] could not build the file log: the path it could not
 /// create or open, plus the OS cause. Kept as data (like
 /// `DataLayoutError`/`ConfigError`) because the degradation path logs

@@ -375,7 +375,7 @@ fn record_version(
 /// row at hand.
 fn journal_variant(
     transaction: &rusqlite::Transaction<'_>,
-    mirror: &mut crate::logging::MirrorBuffer,
+    mirror: &mut crate::journal_mirror::MirrorBuffer,
     action: Action,
     variant: &Variant,
     details: Option<Details>,

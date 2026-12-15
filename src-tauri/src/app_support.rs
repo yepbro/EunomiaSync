@@ -54,7 +54,7 @@ use crate::data_dirs;
 use crate::db::{self, Db};
 use crate::dirty_recalc::DirtyState;
 use crate::errors::{AppError, ErrorCode, d037_fallback};
-use crate::logging;
+use crate::journal_mirror;
 use crate::session_state::SessionState;
 
 /// The data-directory root as resolved at startup. The state is
@@ -384,7 +384,7 @@ pub(crate) fn registry_code(code: ErrorCode) -> eunomia_store::action_log::Failu
 /// P2-1 follow-up, D-228's recorded pairing hole): a journaled
 /// operation inserts its row through [`insert`](eunomia_store::action_log::insert)
 /// AND records the entry into the transaction's
-/// [`MirrorBuffer`](crate::logging::MirrorBuffer) as ONE pair — the
+/// [`MirrorBuffer`](crate::journal_mirror::MirrorBuffer) as ONE pair — the
 /// manual two-line shape it replaced let a site do half a pair (a row
 /// without its mirror, or a mirror without its row); a site routing
 /// through here physically cannot. The guarantee is scoped honestly:
@@ -423,7 +423,7 @@ pub(crate) fn registry_code(code: ErrorCode) -> eunomia_store::action_log::Failu
 pub(crate) fn journal_and_record(
     transaction: &rusqlite::Transaction<'_>,
     entry: &LogEntry<'_>,
-    mirror: &mut logging::MirrorBuffer,
+    mirror: &mut journal_mirror::MirrorBuffer,
 ) -> Result<i64, StorageError> {
     let id = insert(transaction, entry)?;
     mirror.record(entry);

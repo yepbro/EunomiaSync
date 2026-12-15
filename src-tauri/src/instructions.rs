@@ -531,7 +531,7 @@ fn record_variant_version(
 /// the domain shorthand that fixes the Instruction entity.
 fn journal_instruction(
     transaction: &rusqlite::Transaction<'_>,
-    mirror: &mut crate::logging::MirrorBuffer,
+    mirror: &mut crate::journal_mirror::MirrorBuffer,
     action: Action,
     instruction_id: &str,
 ) -> Result<(), AppError> {

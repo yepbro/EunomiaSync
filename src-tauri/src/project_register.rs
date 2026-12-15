@@ -282,7 +282,7 @@ pub(crate) enum Registered {
 /// re-read.
 pub(crate) fn register_project(
     transaction: &rusqlite::Transaction<'_>,
-    mirror: &mut crate::logging::MirrorBuffer,
+    mirror: &mut crate::journal_mirror::MirrorBuffer,
     fields: &ProjectFields,
     added_via: eunomia_store::projects::AddedVia,
     defaults: &WriteDefaults,

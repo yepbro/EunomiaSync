@@ -131,7 +131,7 @@
 //! syscall backs the refusal. Every entry is
 //! [`Visibility::User`] (§7.7's Activity window groups Sync), and
 //! each successfully inserted entry is recorded into the
-//! transaction's [`crate::logging::MirrorBuffer`] — the executor
+//! transaction's [`crate::journal_mirror::MirrorBuffer`] — the executor
 //! flushes the mirror lines only after the verdict transaction
 //! commits (T-324/D-228, D-051's call-once rule made
 //! commit-aware).

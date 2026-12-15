@@ -1407,7 +1407,7 @@ makes the range filters correct). The `activity_list` command
 executor with LOG-005 enforced at the IPC boundary: user entries by
 default, `diagnostic` only on the explicit `include_diagnostic`
 request (D-052 records the DTO design). The journal reaches the file
-log through one facade function, `logging::action_logged`, which owns
+log through one function, `journal_mirror::action_logged`, which owns
 the selection policy: an `error` or `warn` row mirrors whatever its
 visibility (an `info` row whose result is an error included), a
 diagnostic `info` mirrors, and the one shape that does not is an
@@ -1415,7 +1415,7 @@ diagnostic `info` mirrors, and the one shape that does not is an
 already in the database journal. The payload is codes and ids only
 (the policy reasoning lives with the function). The WHEN is
 commit-aware (T-324/D-228): a journaling operation records each entry
-it inserts into a `logging::MirrorBuffer` handed to it by
+it inserts into a `journal_mirror::MirrorBuffer` handed to it by
 `Db::run_with_mirror`, and the executor flushes the buffer only
 after the transaction commits — a rollback erases the mirror lines
 with their rows, and a busy retry's fresh buffer keeps the count at

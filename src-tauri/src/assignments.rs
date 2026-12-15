@@ -249,7 +249,7 @@ fn ensure_assignable(
 
 fn journal(
     transaction: &rusqlite::Transaction<'_>,
-    mirror: &mut crate::logging::MirrorBuffer,
+    mirror: &mut crate::journal_mirror::MirrorBuffer,
     project_id: Option<&str>,
     entity_id: Option<&str>,
     changed: u64,

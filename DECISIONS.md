@@ -106975,3 +106975,64 @@ warnings` → 0; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
 `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` → 0;
 `cargo deny check` → 0; `pnpm run format:check` → 0. No code change
 beside the record edit; `git status` clean; one commit.
+
+### D-663 — T-730: the logging family's MirrorBuffer re-export retires and db_tests' stale "logging.rs only" brackets state the family truth — 2026-12-15
+
+**Problem.** D-617 left two out-of-fence obligations for tasks owning
+the affected files: `logging.rs`'s T-626 re-export of `MirrorBuffer`
+kept `crate::logging::MirrorBuffer` resolving for the nine production
+files that spelled it in closure signatures and doc links, and
+`db_tests.rs`'s setup-park comment still claimed tracing events live
+in `logging.rs` only after the T-626 split. Re-verified on HEAD
+`91fa798` with `git grep -n 'logging::MirrorBuffer' -- src-tauri/src`:
+the live census is TEN production files, not nine — the card's nine
+(`db.rs`, `app_support.rs`, `assignments.rs`, `instructions.rs`,
+`headings.rs`, `project_register.rs`, `db_verify.rs`,
+`sync/phase4.rs`, `variants.rs`) plus `journal.rs:36`
+(`use crate::logging::MirrorBuffer;`), which T-638 added after the
+card was triaged. `journal_mirror::MirrorBuffer` had no direct
+consumers besides the re-export itself.
+
+**Solution.** Migrated all ten files to the direct
+`crate::journal_mirror::MirrorBuffer` path: use-lines, closure and
+function signature types, doc links (`app_support.rs` keeps its
+module-qualified style via `use crate::journal_mirror;`; `db.rs`'s
+eight sites including the `new()` call and module docs; the six
+single-signature files; `db_verify.rs`'s two; `sync/phase4.rs`'s doc
+link; `journal.rs`'s use-line). The type is the same, so behavior is
+byte-identical. Deleted the T-626 comment block and
+`pub(crate) use crate::journal_mirror::MirrorBuffer;` from
+`logging.rs`. Rewrote both stale `db_tests.rs` brackets
+(`setup_parks_a_too_new_refusal_instead_of_aborting_the_launch` and
+`busy_retries_are_logged_through_the_facade`) to the family truth
+(D-032: events live in the logging family only — `logging.rs`,
+`log_writer.rs`, `journal_mirror.rs`; T-626/D-617); test code
+unchanged. Rule-11 sweep
+``grep -rn -E 'logging\.rs` only|live in `?logging' src-tauri/src ARCHITECTURE.md docs``
+found exactly those two false brackets before the change and zero
+after — no true hits were touched. Round-1 review extended the rule-11
+closure to `ARCHITECTURE.md`: the retired `logging::MirrorBuffer` path
+at `:1418` became `journal_mirror::MirrorBuffer`, and the pre-T-626
+`logging::action_logged` reference at `:1410` became the private
+`journal_mirror::action_logged` ("facade function" reworded to
+"function"). Outside the test files' fence, `config_tests.rs:92`'s
+module-doc phrase "constructed in `logging.rs` alone" is similarly
+stale (the pin exempts the three-member family) and is reported as
+follow-up material, not edited here.
+
+**Verification (real exit codes).** Grep oracle:
+`git grep -n 'logging::MirrorBuffer' -- src-tauri/src` → exit 1
+(zero matches); ``grep -n 'logging.rs` only' src-tauri/src/db_tests.rs``
+→ exit 1 (zero matches). Mutation (rule 4): restoring the old path
+`crate::logging::MirrorBuffer` at `headings.rs:518` reddened
+`CARGO_BUILD_JOBS=2 cargo check -p eunomia-sync` (exit 101, E0425:
+cannot find type `MirrorBuffer` in module `crate::logging`); removing
+it → exit 0. Chain: `CARGO_BUILD_JOBS=2 cargo fmt --all --check` → 0;
+`CARGO_BUILD_JOBS=2 cargo nextest run -p eunomia-sync --no-fail-fast`
+→ 0 (1306 passed); `CARGO_BUILD_JOBS=2 cargo doc -p eunomia-sync
+--no-deps` → 0 (no broken intra-doc links); `CARGO_BUILD_JOBS=2 cargo
+clippy --workspace --all-targets -- -D warnings` → 0;
+`CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` → 0 (2608 passed); `CARGO_BUILD_JOBS=2 cargo test
+--doc --workspace` → 0; `cargo deny check` → 0; `pnpm run
+format:check` → 0.
