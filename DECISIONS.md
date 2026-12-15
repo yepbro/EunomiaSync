@@ -106328,3 +106328,113 @@ amend. P3-2 (board cards for the surfaced follow-ups: the stale
 sentence) is reported to the orchestrator; no source change here. The
 review phase is complete (one round per the md/comment-only
 discipline).
+
+### D-659 — T-732: dirty_recalc's stop seam leaves the production loop for one cfg(test) stop_ack_of helper — 2026-12-14
+
+Problem (T-732, follow-up of D-626 reading 3; anchors re-verified by
+content at HEAD `aed8e15`): `src-tauri/src/dirty_recalc.rs`'s
+`spawn_service_with_window` carried the T-342 stop seam inline in the
+production loop — two `#[cfg(test)]` locals (`stop_ack`, `stopping`),
+`#[cfg_attr(not(test), allow(unused_labels))]` on `'service`, two
+`#[cfg(test)] Trigger::Stop { done }` match arms (the main match and
+the `triggers.try_recv()` drain), and a `#[cfg(test)] if stopping { … }`
+ack-after-drop tail. The landed model is T-641's extraction in
+`src-tauri/src/file_watch/service.rs:161-181` (D-626 reading 3).
+
+Rule 2 verification (recorded before coding): `Trigger::Stop { done }`
+is `#[cfg(test)]`-gated at the enum (`dirty_recalc.rs:277` at HEAD),
+so the variant exists only in test builds. Removing the helper's gate
+line therefore reddens the NON-TEST build (`cargo check -p
+eunomia-sync --lib` -> `E0599: no variant named Stop found for enum
+Trigger`, exit 101), while returning a gated stop arm into the loop
+compiles under test and reddens the new structural pin. The card's
+grep oracle ("prod region above `mod tests` holds exactly 1
+`#[cfg(test)]` and 1 `Trigger::Stop`") does not hold literally for this
+single-file module: the production region already carries six
+pre-existing `#[cfg(test)]` items outside the seam — the enum's `Stop`
+variant (`:277`), `DirtyState::shutdown` (`:472`), `service_alive`
+(`:486`), `pass_count` (`:499`), the `BuildSnapshotError` import
+(`:779`) and `library_seed_error_for_tests` (`:822`) — and
+`DirtyState::shutdown` also names `Trigger::Stop` (`:475`, the sender
+side). Reading fixed before the pin was written: the pin scans the
+service region from `fn stop_ack_of` to `pub(crate) fn commit_hook`
+(exactly one gate / one `Trigger::Stop`, the gate line immediately
+above the arm), plus the `spawn_service_with_window` body slice
+requiring zero gates, zero `Trigger::Stop`, zero `cfg_attr(not(test)`
+and two `stop_ack_of(` calls with both wildcards last (the file_watch
+round-1 P2-3 shape), plus a whole-prod census of 7 gates (the six
+pre-existing plus `stop_ack_of`'s) so no new gate appears outside the
+scanned region unnoticed.
+
+Changes: new private helper `stop_ack_of(&Trigger) ->
+Option<tauri::async_runtime::Sender<()>>` (`dirty_recalc.rs:634-640`)
+whose `#[cfg(test)] Trigger::Stop { done } => Some(done.clone())` arm
+is the service region's only gate (`_ => None` in production, the
+wildcard cost documented as in file_watch's round-1 P3-1).
+`spawn_service_with_window` (`:663`), carrying
+`#[allow(unreachable_patterns)]` as file_watch's `spawn_service`
+(`service.rs:198`), calls `stop_ack_of(&other)` unconditionally from
+the wildcard arm LAST in both matches (main match and drain); the stop
+locals and the ack-after-drop tail are unconditional; `'service` is
+used unconditionally; the `cfg_attr` shim is gone. Behavior is
+identical: the ack is answered LAST after `drop(app)` and
+`drop(triggers)` (T-342), and the existing `dirty_recalc_tests`
+stop-ack tests stay green with verbatim assertions. In-file seam
+comments are rewritten (module docs, helper/loop docs, loop/tail
+comments); external docs name no such seam (`ARCHITECTURE.md:85,101`
+list the file only; `docs/` has no site); `file_watch` is untouched.
+New structural pin
+`dirty_recalc::tests::the_production_loop_carries_no_test_stop_arm`
+(`dirty_recalc.rs:1029-1136`, the house scan
+`config_tests::strip_comments(include_str!("dirty_recalc.rs"))`).
+
+Mutation evidence (rule 4; baseline sha256
+`c27cae9ac455e41721973d9a739553c4d1c56d48631f0dd013862540a831f711`,
+restored byte-identically before the green rerun):
+
+- (a) moving the gated `Trigger::Stop` arm out of `stop_ack_of` back
+  into the loop's main match reddens the pin:
+  `the production loop carries no cfg(test) branch` (`left: 1`,
+  `right: 0`; the pin's loop-body gate assertion), targeted nextest
+  exit 100.
+  Adding a second gated arm beside the helper also reddens
+  (`the one gate: stop_ack_of's Stop arm`, `left: 2`, `right: 1`).
+  Restored: pin PASS, exit 0.
+- (b) deleting the helper's `#[cfg(test)]` gate line reddens the
+  non-test build:
+  `CARGO_BUILD_JOBS=2 cargo check -p eunomia-sync --lib` exit 101,
+  `E0599: no variant named Stop found for enum Trigger` at
+  `dirty_recalc.rs:636` (variant is test-only). Restored: pin PASS,
+  exit 0.
+
+Verification (landed; real exit codes, all Rust commands prefixed
+`CARGO_BUILD_JOBS=2`): `cargo fmt --all --check` exit 0; `cargo clippy
+--workspace --all-targets -- -D warnings` exit 0; `cargo nextest run
+--no-fail-fast --test-threads=4` 2603 passed, 0 skipped, exit 0;
+`cargo test --doc --workspace` 93+11 doctests passed, exit 0 (D-195);
+`cargo deny check` exit 0; `pnpm run format:check` exit 0. Targeted
+`dirty_recalc` filter: 33/33 passed, including the existing stop-ack
+tests with verbatim assertions.
+
+Review round 1 (`zai-coding-plan/glm-5.3#max`, one round per this
+session's flash profile; verdict approve-with-fixes, no P0/P1, test
+audit 4/4 pass; reports `/tmp/opencode/t-732/review-r1.md` and
+`/tmp/opencode/t-732/review-r1-report.md`): P2-1 — the pin's comment
+claimed the body slice ran "to the tests module" and that
+`spawn_service_with_window` was the last production item, copied from
+the file_watch pin where both were true; here the slice ends at
+`pub(crate) fn commit_hook` (`commit_hook`, the `BuildSnapshotError`
+import and `library_seed_error_for_tests` follow the loop), and the
+comment now names the actual boundary. P3-1 — the helper coordinate in
+"Changes" above read `634-647`; corrected to `634-640`. Both fixes are
+comment/record-only: the structural pin strips comments, so no unit pin
+can redden on them (the D-656 doc-only-amend precedent); their
+falsifiability rides this record. The reviewer independently
+reproduced the pin mutations (gated arm moved into the loop, second
+gated arm, gate deleted, `cfg_attr` restored, drain call dropped,
+wildcard moved first, and the base file itself — all red; pristine
+file green), confirmed the non-test E0599 red for the deleted gate,
+and confirmed the card's literal whole-prod oracle is unsatisfiable
+(base: 11 gates / 3 `Trigger::Stop`; HEAD: 7 gates / 2 `Trigger::Stop`)
+while the adapted pin preserves its intent. Full check chain re-run
+green after the amend.

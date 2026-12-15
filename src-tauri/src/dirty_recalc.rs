@@ -131,10 +131,12 @@
 //! therefore carries a `#[cfg(test)] Stop { done }` command,
 //! delivered by [`DirtyState::shutdown`]'s BLOCKING send — never by
 //! the coalescing `try_send`, so a full debounce window cannot
-//! swallow a stop — and the service loop answers it only after
-//! dropping the `AppHandle` clone and the bus's receiving half; a
-//! stop queued behind a pending permit ends the task at the drain,
-//! the pass it scheduled is moot. [`DirtyState::service_alive`] is the
+//! swallow a stop — and the service loop answers it (through the
+//! private `stop_ack_of` helper, the seam's one production-region
+//! test gate since T-732) only after dropping the `AppHandle` clone
+//! and the bus's receiving half; a stop queued behind a pending
+//! permit ends the task at the drain, the pass it scheduled is moot.
+//! [`DirtyState::service_alive`] is the
 //! "the task is gone" observable (the closed bus). Every test in this
 //! module's suite stops the service before its temp root drops — the
 //! convention T-342 established for the watch service. One out-of-zone
@@ -618,6 +620,25 @@ pub(crate) fn spawn_service<R: Runtime>(
     spawn_service_with_window(app, triggers, DEBOUNCE);
 }
 
+/// The tests' stop extraction (T-342): the one `#[cfg(test)]` arm of
+/// this file's service region (T-732, D-626 reading 3's shape). The
+/// stop variant is `#[cfg(test)]`-gated at the enum, so in production
+/// this answers `None` and the loops' wildcard arms are unreachable;
+/// under test it hands the ack state to the loop, which then drops
+/// everything it holds before answering (the tail below). Extracted
+/// so the production loop in [`spawn_service_with_window`] carries no
+/// `cfg(test)` branch of its own. The wildcard cost (file_watch's
+/// round-1 P3-1): a future production variant would also land here
+/// and be swallowed, so the loop matches every production variant
+/// above the wildcard and the source pin asserts they stay matched.
+fn stop_ack_of(trigger: &Trigger) -> Option<tauri::async_runtime::Sender<()>> {
+    match trigger {
+        #[cfg(test)]
+        Trigger::Stop { done } => Some(done.clone()),
+        _ => None,
+    }
+}
+
 /// The service loop with an explicit debounce window: production
 /// takes [`DEBOUNCE`] above; tests that count passes across a burst
 /// of real commits widen it (CI 44947235666: on a loaded runner three
@@ -635,7 +656,10 @@ pub(crate) fn spawn_service<R: Runtime>(
 /// service (the module docs' stop-seam contract). A pass trigger
 /// still queued behind the stop is not run: the drain that finds the
 /// stop ends the task there, the queued pass is moot — the watch
-/// service's own drain rule.
+/// service's own drain rule. The loop carries no `cfg(test)` branch:
+/// the stop match lives in `stop_ack_of`, called unconditionally
+/// from the wildcard arm at both consumption points (T-732).
+#[allow(unreachable_patterns)]
 pub(crate) fn spawn_service_with_window<R: Runtime>(
     app: AppHandle<R>,
     mut triggers: tauri::async_runtime::Receiver<Trigger>,
@@ -643,25 +667,15 @@ pub(crate) fn spawn_service_with_window<R: Runtime>(
 ) {
     app.state::<DirtyState>().trigger(Trigger::Immediate);
     tauri::async_runtime::spawn(async move {
-        // The tests' stop ack (T-342): taken out of the command and
+        // The tests' stop ack (T-342): taken out of the trigger and
         // answered only after this task has dropped everything it
-        // holds — see the tail below.
-        #[cfg(test)]
+        // holds — see the tail below. Unconditional locals: the
+        // production loop carries no `cfg(test)` branch (the stop
+        // extraction is `stop_ack_of`'s, above).
         let mut stop_ack: Option<tauri::async_runtime::Sender<()>> = None;
-        #[cfg(test)]
         let mut stopping = false;
-        // The label is consumed by the `cfg(test)` stop arms only, so
-        // a production build sees it unused (the trait of a test seam
-        // living inside the production loop).
-        #[cfg_attr(not(test), allow(unused_labels))]
         'service: while let Some(trigger) = triggers.recv().await {
             match trigger {
-                #[cfg(test)]
-                Trigger::Stop { done } => {
-                    stop_ack = Some(done);
-                    stopping = true;
-                    break 'service;
-                }
                 Trigger::Commit => {
                     // DB-022's window. Tokio's sleep is the
                     // house-approved timer (the retention task's D-054
@@ -670,21 +684,37 @@ pub(crate) fn spawn_service_with_window<R: Runtime>(
                     tokio::time::sleep(window).await;
                 }
                 Trigger::Immediate => {}
-            }
-            // Triggers that arrived during the sleep (or during an
-            // earlier pass) collapse here: their recalculation IS
-            // this pass. A Stop that arrived among them ends the task
-            // at once — the pass it was queued behind is moot (the
-            // watch service's drain rule).
-            while let Ok(next) = triggers.try_recv() {
-                match next {
-                    #[cfg(test)]
-                    Trigger::Stop { done } => {
+                // The tests' stop trigger (T-342): its variant is
+                // `#[cfg(test)]`-gated at the enum, so in production
+                // this last wildcard arm is unreachable — the
+                // extraction lives in `stop_ack_of`; the loop carries
+                // no test branch (T-732, D-626).
+                other => {
+                    if let Some(done) = stop_ack_of(&other) {
                         stop_ack = Some(done);
                         stopping = true;
                         break 'service;
                     }
+                }
+            }
+            // Triggers that arrived during the sleep (or during an
+            // earlier pass) collapse here: their recalculation IS
+            // this pass. A stop that arrived among them ends the task
+            // at once — the pass it was queued behind is moot (the
+            // watch service's drain rule).
+            while let Ok(next) = triggers.try_recv() {
+                match next {
                     Trigger::Commit | Trigger::Immediate => {}
+                    // Same last wildcard arm as above: a stop queued
+                    // behind a pending trigger ends the task at the
+                    // drain through `stop_ack_of`.
+                    other => {
+                        if let Some(done) = stop_ack_of(&other) {
+                            stop_ack = Some(done);
+                            stopping = true;
+                            break 'service;
+                        }
+                    }
                 }
             }
             let _ = recalc_and_emit(&app)
@@ -693,12 +723,13 @@ pub(crate) fn spawn_service_with_window<R: Runtime>(
             app.state::<DirtyState>().note_pass();
         }
         // The stop's ack is answered LAST (T-342): the loop only ends
-        // on a stop (or a bus that closed, where no ack exists), and
-        // the caller awaits this before dropping its temp data root —
-        // so the `AppHandle` clone (and with it the managed `Db`'s
-        // service-side claim) and the bus's receiving half are
-        // released first, not concurrently.
-        #[cfg(test)]
+        // on a stop (or a bus that closed, where `stopping` stays
+        // false and no ack exists), and the caller awaits this before
+        // dropping its temp data root — so the `AppHandle` clone (and
+        // with it the managed `Db`'s service-side claim) and the
+        // bus's receiving half are released first, not concurrently.
+        // Unconditional tail: the production loop carries no
+        // `cfg(test)` branch (the stop extraction is `stop_ack_of`'s).
         if stopping {
             drop(app);
             drop(triggers);
@@ -994,4 +1025,113 @@ mod tests {
     // fallback, the heading-level arm, the snapshot-invalid arm)
     // moved with the mapper to `store_errors_tests.rs` (T-591) —
     // `build_snapshot_to_app_error`'s own home's suite.
+
+    #[test]
+    fn the_production_loop_carries_no_test_stop_arm() {
+        // T-732 / D-626 reading 3's pin: this file's service region
+        // (the private stop helper through the production loop, above
+        // the tests module) carries exactly one `#[cfg(test)]` — the
+        // `Stop` arm inside `stop_ack_of` — and exactly one
+        // `Trigger::Stop`, the latter immediately under its gate,
+        // while `spawn_service_with_window`'s loop text stays free of
+        // test branches and of the `cfg_attr(not(test),
+        // allow(unused_labels))` shim. Removing the gate line, adding
+        // a `Stop` arm to the loop, or restoring the `cfg_attr`
+        // reddens this pin (verified by mutation). The scan is scoped
+        // to the service region because the production region above
+        // the tests module also carries six pre-existing test gates
+        // outside this seam (the enum's own `Stop` variant, the
+        // test-facing state methods, the test-only import and
+        // `library_seed_error_for_tests`); the whole-prod census below
+        // keeps those six the only gates besides `stop_ack_of`'s.
+        let source = crate::config_tests::strip_comments(include_str!("dirty_recalc.rs"));
+        let tests_at = source
+            .find("\n#[cfg(test)]\nmod tests")
+            .expect("the tests module follows the production region");
+        let prod = &source[..tests_at];
+        assert_eq!(
+            prod.matches("cfg_attr(not(test)").count(),
+            0,
+            "no production attribute shim for the test seam"
+        );
+        let service_at = prod
+            .find("fn stop_ack_of")
+            .expect("the stop extraction helper exists");
+        let service_end = prod
+            .find("pub(crate) fn commit_hook")
+            .expect("the commit hook follows the service loop");
+        let service = &prod[service_at..service_end];
+        assert_eq!(
+            service.matches("#[cfg(test)]").count(),
+            1,
+            "the one gate: stop_ack_of's Stop arm"
+        );
+        assert_eq!(
+            service.matches("Trigger::Stop").count(),
+            1,
+            "the one gated arm in the service region"
+        );
+        let stop_at = service.find("Trigger::Stop").expect("the gated arm exists");
+        let line_start = service[..stop_at].rfind('\n').expect("a line start");
+        let before_start = service[..line_start].rfind('\n').map_or(0, |i| i + 1);
+        assert_eq!(
+            service[before_start..line_start].trim(),
+            "#[cfg(test)]",
+            "the Stop arm sits immediately under its gate"
+        );
+        // The literal criterion (file_watch's round-1 P2-3 shape):
+        // `spawn_service_with_window`'s own body, from its signature to
+        // the commit hook (the service region's end, not the tests
+        // module — `commit_hook`, the test-only import and
+        // `library_seed_error_for_tests` follow the loop), carries
+        // neither a gate nor a `Trigger::Stop` arm, still matches every
+        // production trigger explicitly above the last wildcard arm,
+        // and reaches the stop extraction at both consumption points.
+        let body_at = prod
+            .find("pub(crate) fn spawn_service_with_window")
+            .expect("the loop lives in spawn_service_with_window");
+        let body = &prod[body_at..service_end];
+        assert_eq!(
+            body.matches("#[cfg(test)]").count(),
+            0,
+            "the production loop carries no cfg(test) branch"
+        );
+        assert_eq!(
+            body.matches("Trigger::Stop").count(),
+            0,
+            "no stop arm in the loop — extraction only"
+        );
+        assert_eq!(
+            body.matches("cfg_attr(not(test)").count(),
+            0,
+            "the loop label is used unconditionally"
+        );
+        assert_eq!(
+            body.matches("stop_ack_of(").count(),
+            2,
+            "both consumption points call the stop extraction"
+        );
+        let wildcards: Vec<usize> = body
+            .match_indices("other =>")
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(wildcards.len(), 2, "one wildcard arm per match");
+        let mut arm_start = 0;
+        for (index, wildcard) in wildcards.iter().enumerate() {
+            let before = &body[arm_start..*wildcard];
+            for arm in ["Trigger::Commit", "Trigger::Immediate"] {
+                assert!(
+                    before.contains(arm),
+                    "wildcard arm {} comes after {arm} (last in its match)",
+                    index + 1
+                );
+            }
+            arm_start = *wildcard;
+        }
+        assert_eq!(
+            prod.matches("#[cfg(test)]").count(),
+            7,
+            "six pre-existing production gates plus stop_ack_of's"
+        );
+    }
 }
