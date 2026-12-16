@@ -174,6 +174,14 @@ export async function stubAddManualNotARepo(page: Page): Promise<void> {
  * added. This is a distinct surface from the §6.9 write-access
  * warning (that one adds the project and warns about the future
  * target file — see stubAddManualWriteWarning).
+ *
+ * `os_message` is the io error's `Display` text as the real producer
+ * fills it through `ErrorDetails::from_io_error` (src-tauri/src/errors.rs:
+ * `os_message: Some(bounded_os_message(&error.to_string()))`). The
+ * spelling `Permission denied (os error 13)` is Linux-specific — like
+ * the stub's own OS facts above (`os_code: 13`,
+ * `os_kind: 'PermissionDenied'`), it mirrors the platform the suite
+ * runs on rather than a portable contract.
  */
 export async function stubPickUnreadable(page: Page): Promise<void> {
   await page.evaluate(
@@ -187,7 +195,11 @@ export async function stubPickUnreadable(page: Page): Promise<void> {
           code: 'E_PROJECT_UNAVAILABLE',
           message_key: 'errors.project_unavailable',
           params: { path },
-          details: { os_code: 13, os_kind: 'PermissionDenied', os_message: null },
+          details: {
+            os_code: 13,
+            os_kind: 'PermissionDenied',
+            os_message: 'Permission denied (os error 13)',
+          },
         }
         return Promise.reject(error)
       }

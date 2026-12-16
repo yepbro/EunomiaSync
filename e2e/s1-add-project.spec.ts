@@ -259,6 +259,17 @@ test('a folder that cannot be read surfaces the region error and adds nothing (S
   // error 13 (PermissionDenied)").
   await expect(region).toContainText('OS error 13')
   await expect(region).toContainText('(PermissionDenied)')
+  // The OS facts' full wire record: the os_message the real producer
+  // fills (the io error's Display text) rides the collapsed envelope's
+  // JSON — addressed on `.envelope` itself, because the envelope is part
+  // of the alert's text and a whole-region pin could not tell the two
+  // surfaces apart. The visible `.facts` rows keep the envelope-only
+  // rule (AppErrorAlert.vue: only E_BACKUP_FAILED surfaces os_message),
+  // so the text must NOT appear there.
+  await expect(region.locator('.envelope')).toContainText(
+    '"os_message": "Permission denied (os error 13)"',
+  )
+  await expect(region.locator('.facts')).not.toContainText('Permission denied (os error 13)')
   // No window opened, nothing was added.
   await expect(page.locator('dialog[open]')).toHaveCount(0)
   await expect(page.locator('.grid-head .c-proj')).toHaveCount(2)
