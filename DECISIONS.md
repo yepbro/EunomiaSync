@@ -109360,3 +109360,66 @@ gitignored file): "Owner ruling 2026-12-15 (D-680): md/comment-only
 tasks carry no D-record of their own by default — a record appears
 only when the edit carries a decision (a fork) or when a pointer is
 needed later (then as an addendum to an existing record)."
+
+### D-681 — T-778: the dialog's per-id `project_target_path` reads are a freshness read, not a missing-path workaround — four stale "projects_list serves no path" claims re-truthed — 2026-12-16
+
+Problem (rule-1 fork; T-778, the T-758 round-1 P3-1 follow-up). Four
+surfaces claimed in the present tense that `projects_list` "serves no
+path/scheme" / "no path column" as the reason for a design choice. Since
+T-632/D-627 that wire claim is false: `projects_list` serves the
+flattened `ProjectDto` — the read-only `path`/`added_via` facts and the
+PRJ-012 write settings (scheme, base_name, extra_local, extra_project)
+as core `ProjectWriteSettings` flattened onto the wire — inside
+`ProjectColumnEntry_Serialize = {6 per-read verdicts} &
+ProjectDto_Serialize` (`src/bindings.ts:4001-4053`, DTO doc
+`:4075-4095`). The claim that the dialog must read paths per id because
+the list carries none is therefore wrong; the per-id reads need a
+truthful reason recorded BEFORE the comments are edited (AGENTS.md
+rule 1 — this entry is that record).
+
+Reading chosen (the fork): the dialog's one `project_target_path(id)`
+read per dirty project is a FRESHNESS read, not a missing-path
+workaround. `UnsyncedChangesDialog.vue` is mounted only while open and
+deliberately "reads the world fresh" at every opening (`:96-101`): it
+takes the dirty-id set from the store's `dirtyRows` — a join of the
+folded dirty ids with the projects store's `columns`
+(`src/stores/sync/store.ts:52-59`, `:336-338`), a loaded snapshot that
+"could predate the backend's last dirty recalc" (`:56-58`) — then
+fetches the CURRENT target path per id through `project_target_path`
+(T-407's light read; `:123-125`, `:150-170`). The target path is mutable:
+`project_update` changes scheme/base_name/extra files and DB-023 marks
+the project dirty over the new target (spec §7.10). A cached columns
+snapshot can therefore hold a path older than the run's verdict set, so
+the dialog renders the path as of opening rather than the list's cached
+one. The read is safe during a run because `project_target_path` is a
+§7.10 pure read — no SYS-005 gate, no journal entries (spec §7.10;
+`store.ts:56-57` "a plain read, safe during a sync").
+
+Wire fact (ground for the re-truth): since T-632/D-627 `projects_list`
+serves path/scheme on the wire — `ProjectColumnEntry_Serialize` is the
+six per-read verdicts intersected with `ProjectDto_Serialize`
+(`src/bindings.ts:4001-4053`), and the DTO doc spells the
+`path`/`added_via` facts and flattened PRJ-012 write settings
+(`:4075-4095`). The view-model half of the `types.ts` claim survives:
+`DirtyRow = { id, name }` (`src/stores/sync/types.ts:208-211`) carries NO
+target file — the file is fetched at the dialog layer, never fabricated
+in the fold's view-model.
+
+Four sites re-truthed (comment-only) under this reading:
+
+1. `src/components/sync/UnsyncedChangesDialog.vue:29-31` — replace the
+   wire lie with the freshness + pure-read-safe reason.
+2. `src/stores/sync/types.ts:25-30` — keep the true view-model statement
+   (DirtyRow has no target file); drop the false wire claim.
+3. `src-tauri/src/project_relink.rs:92-96` — the specta-exported
+   `project_relink` doc (`:133-135`): the archived arm carries
+   `existing_project_id` because that id is the refusal's own fact —
+   exactly what `project_restore` consumes so the UI can offer the
+   restore — not because the list lacks a path column.
+4. `src-tauri/src/project_relink_tests.rs:742-743` — the same claim in
+   the archived-collision test.
+
+Per D-579 the `.rs` doc-comment edit on a specta-exported command
+requires the export test red→green and a regenerated `src/bindings.ts`
+(the stale text at `:566`); per D-579's md discipline no other suites
+run (comment-only + generated file, no code path changed).

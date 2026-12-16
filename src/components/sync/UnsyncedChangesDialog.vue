@@ -26,9 +26,14 @@ export type UnsyncedChangesResult = 'close'
 // fact the counter pill counts (MAIN-024/026 lockstep by
 // construction) — joined with the row's target file, fetched through
 // one `project_target_path(id)` read per dirty project while the
-// window is open (T-407's light path read; `projects_list` serves no
-// path/scheme — the recorded gap; the read is a pure §7.10 read,
-// safe during a run). The store's `state://dirty` seam re-derives
+// window is open (T-407's light path read). The read is for FRESHNESS,
+// not a missing wire field: `projects_list` has served path/scheme
+// since T-632/D-627 (the flattened `ProjectDto`, D-627), but the
+// store's columns are a loaded snapshot that can predate a target-path
+// change (DB-023); mounted only while open, the window reads the world
+// fresh at each opening. `project_target_path` is a pure §7.10 read —
+// no SYS-005 gate, no journal — so this freshness read is safe during
+// a run. The store's `state://dirty` seam re-derives
 // the rows; the watcher below fetches the newly admitted ids, so an
 // open window follows the live set. A row renders only when its file
 // fact landed — no placeholder vocabulary, the list converges to the

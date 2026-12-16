@@ -23,11 +23,13 @@
 // src/stores/sync/store.ts serves, mapped from the wire by
 // src/stores/sync/mappers.ts). They carry exactly what the wire serves:
 // no field is fabricated. In particular the pending rows (`DirtyRow`)
-// carry NO target file — `projects_list` serves no path/scheme (the seed
-// demo's `targetFile` is seed data), and MAIN-026's pending-row file
-// column is the converting card's gap to close (a projects widening or
-// per-project preview reads — the recorded follow-up); the summary rows
-// DO carry the wire's `target_path` (`sync_last_result` serves it).
+// carry NO target file — the fold's view-model is `{ id, name }` only
+// (the seed demo's `targetFile` is seed data); the live dialog fills the
+// file column through per-id `project_target_path` reads, a freshness
+// read (the store's columns are a cached snapshot), not a missing wire
+// field — `projects_list` has served path/scheme since T-632/D-627 (the
+// flattened `ProjectDto`, D-627). The summary rows DO carry the wire's
+// `target_path` (`sync_last_result` serves it).
 
 import type { ErrorCode } from '../../ipc'
 import type { SyncPhaseWire } from '../../ipc/contract'

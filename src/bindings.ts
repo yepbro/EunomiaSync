@@ -562,9 +562,12 @@ export const commands = {
 	 *  reason). The ACTIVE arm is the plain refusal; the ARCHIVED arm —
 	 *  the DB-015 offer shape adapted to this command's `Err`-only wire —
 	 *  additionally carries `params.existing_project_id`, the archived
-	 *  row's id, exactly what `project_restore` (T-109) consumes: the UI
-	 *  cannot find the row itself (`projects_list` serves no path
-	 *  column), so the offer's id is the refusal's own fact to carry.
+	 *  row's id, exactly what `project_restore` (T-109) consumes, so the UI
+	 *  can offer the restore. The id rides the refusal as the refusal's own
+	 *  fact, not as a stand-in for a column the list cannot serve:
+	 *  `projects_list` has served path/scheme since T-632/D-627 (the
+	 *  flattened `ProjectDto`, D-627), and its `include_archived` read
+	 *  serves archived rows too (T-439/D-396).
 	 * 
 	 *  Idempotent (the make-operations-idempotent rule, D-208 point 3):
 	 *  a re-send whose resolved root equals the row's stored `path` AND

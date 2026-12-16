@@ -738,9 +738,11 @@ fn a_path_key_collision_with_an_archived_project_carries_the_restore_offer() {
     // territory, consumed): the resolved key belongs to an ARCHIVED
     // project. The refusal is the same typed envelope naming `path`,
     // but it carries `existing_project_id` — the archived row's id,
-    // exactly what `project_restore` (T-109/D-205, landed) consumes;
-    // the UI cannot find the row itself (`projects_list` serves no
-    // path column). Nothing is written.
+    // exactly what `project_restore` (T-109/D-205, landed) consumes, so
+    // the UI can offer the restore. The id is the refusal's own fact;
+    // `projects_list` has served path/scheme since T-632/D-627 (the
+    // flattened `ProjectDto`, D-627), and its `include_archived` read
+    // serves archived rows too (T-439/D-396). Nothing is written.
     let (temp, app) = project_relink_app();
     let database = database_of(&app);
     let old_repo = repo_with_agents_md(temp.path(), "old-repo");
