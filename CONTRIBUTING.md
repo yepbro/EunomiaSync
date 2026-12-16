@@ -96,6 +96,7 @@ pnpm run typecheck           # TypeScript type checking
 pnpm run lint:workflows      # lint GitHub Actions workflows (actionlint; the release archive is fetched once and sha256-checked against the pinned checksums)
 pnpm run test                # run frontend unit tests (Vitest)
 pnpm run e2e                 # run browser end-to-end tests (Playwright)
+pnpm run e2e e2e/smoke.spec.ts   # targeted run: pass files directly, never with a literal `--` (Playwright then runs the full suite); details in README.md
 ```
 
 The e2e run includes a local-only webkit project (the T-587 hit-test pin,
