@@ -111,11 +111,13 @@
 //! (§5.5), not from the OS-specific default that macOS points at
 //! `~/Library/Logs`. Fourth, `logging.rs` and `log_writer.rs` may
 //! spell no path field through raw Display (`= %<ident>.display()`,
-//! whitespace-normalized, comments stripped): every §10 path field and
-//! the writer's rotation-degradation path go through the crate-internal
-//! `bounded_path` helper, so a raw newline or carriage return in a path
-//! cannot split one physical log line (D-638 round-1 P3-1, D-669 R3,
-//! T-761, T-763).
+//! whitespace-normalized, comments stripped): every §10 path field is
+//! either built by the crate-internal `bounded_path` helper (clamped at
+//! 1024 code points, Debug-quoted and control-escaped) or — the one
+//! `E_BACKUP_FAILED` carve-out (D-669) — Debug-quoted with its value
+//! bounded through `bounded_param` at the same 1024 code points, so a
+//! raw newline or carriage return in a path cannot split one physical
+//! log line (D-638 round-1 P3-1, D-669 R3, T-761, T-763).
 //!
 //! The network isolation posture (NFR-012, NFR-013, SEC-004) is pinned
 //! the same way: a text scan over the same sources (comments stripped)
@@ -794,10 +796,13 @@ fn failure_edge_params_echo_is_always_the_bounded_view() {
 /// src-tauri/src/logging.rs src-tauri/src/log_writer.rs` (exit 1) now
 /// lives in the test suite. It closes the class D-638 round-1 P3-1
 /// named — a raw `Display` path field on a log line lets a `\n` or `\r`
-/// in the path physically split one log record — and every §10 path
-/// field of `logging.rs` plus the writer's `log_rotation_failed` path
-/// both go through the crate-internal `bounded_path` helper (D-669 R3;
-/// R4 narrowed by T-763).
+/// in the path physically split one log record. Every §10 path field of
+/// `logging.rs` and the writer's `log_rotation_failed` path is either
+/// built by the crate-internal `bounded_path` helper (clamped at 1024
+/// code points, Debug-quoted and control-escaped) or — the one
+/// `E_BACKUP_FAILED` carve-out (D-669) — Debug-quoted with its value
+/// bounded through `bounded_param` at the same 1024 code points
+/// (D-669 R3; R4 narrowed by T-763).
 ///
 /// The scan reads both files from the shared workspace walker (selected
 /// by their `relative_source_key`), comment-stripped so prose about the

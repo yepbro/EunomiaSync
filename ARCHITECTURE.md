@@ -1550,12 +1550,14 @@ the cap, bounded above it, whatever the constructors let in), the
 §10 lines' `os_message` is clamped at every dynamic producer through
 `errors::bounded_os_message` at the same 1024 code points (T-742,
 D-669; the `?`-Debug spelling quotes and control-escapes its text),
-every §10 path field uses the house path-field spelling
-(`logging.rs`'s crate-internal `bounded_path`: quoted, control-escaped
-and clamped at 1024 code points, so a raw newline in a path stays one
-log line — all 16 edges plus `LogInitError`'s Display; T-742, D-669 —
-and the rotation writer's degradation line `log_rotation_failed`;
-T-763, D-669), and
+every §10 path field uses the house path-field spelling: either built by
+`logging.rs`'s crate-internal `bounded_path` (quoted, control-escaped and
+clamped at 1024 code points, so a raw newline in a path stays one log
+line — the 16 edges plus `LogInitError`'s Display; T-742, D-669 — and
+the rotation writer's degradation line `log_rotation_failed`; T-763,
+D-669), or — the one `E_BACKUP_FAILED` carve-out (D-669) — Debug-quoted
+with its value bounded through `bounded_param` at the same 1024 code
+points, and
 the facade's
 `file_event` primitive has no parameter that could carry instruction
 text or file content. The primitive is a tested, still-unused facet
