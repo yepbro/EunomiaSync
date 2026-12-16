@@ -108801,6 +108801,44 @@ stub would still typecheck, the acceptance grep oracle is manual) is
 a follow-up for the orchestrator — a D-585-style source-scanning spec
 over the two seam files.
 
+**Addendum (2026-12-15, T-768/D-672 — the deferral above is closed:
+round-1 P3-1 accepted).** T-768 lands the wire-form completion this
+entry deliberately deferred: `stubPickUnreadable`'s details literal now
+carries the full `ErrorDetails_Serialize` shape
+(`details: { os_code: 13, os_kind: 'PermissionDenied', os_message: null }`,
+`e2e/project-flow-seam.ts:190`) and the rejection is annotated
+`Bindings.AppError_Serialize` — the module-local
+`AppErrorWithPartialDetails` alias and its Partial-details comment are
+deleted (the alias had masked the missing field, so a newly required
+detail field would not have reddened typecheck). Behavior is unchanged:
+`AppErrorAlert.vue` reads `details?.os_message ?? null`, so `null` equals
+the previously absent field, and the S1 unavailable-project test
+assertions are untouched. Grep of
+`AppErrorWithPartialDetails|Partial<Bindings.ErrorDetails_Serialize>`
+in `e2e/project-flow-seam.ts` → 0 matches; the only remaining repo hit
+is this historical D-672 entry. Mutation oracle (rule 4): temporarily
+adding a fake required `fake_pin_field: string,` to
+`ErrorDetails_Serialize` in `src/bindings.ts` makes
+`pnpm exec vue-tsc --noEmit -p tsconfig.e2e.json` exit 2 naming
+`e2e/project-flow-seam.ts(190,11): error TS2741` on the post-change
+literal (`... os_message: null`) and the sibling
+`e2e/sync-panel-seam.ts(476,13)` (the chained `pnpm run typecheck` exits
+2 earlier, in the app project's `AppErrorAlert.spec.ts` fixtures); the
+mutation was reverted via `git checkout -- src/bindings.ts` and the
+file is untouched in the final commit. Checks on the committed tree
+(exit 0): `pnpm run typecheck`, `pnpm run lint`, `pnpm exec prettier
+--check e2e/project-flow-seam.ts`, `pnpm run test` (120 files, 3063
+tests), `pnpm exec playwright test e2e/s1-add-project.spec.ts` (7/7);
+no `.rs` file is touched, so the Rust chain was not required.
+Round-1 review ran on `zai-coding-plan/glm-5.3#max`: 0×P0, 0×P1, 1×P2
+(the missing D-672 closure record — closed by this addendum and the
+doc-only amend), 1×P3 (idea only: the real `E_PROJECT_UNAVAILABLE`
+producers fill `os_message` from the io error's Display, while the stub
+carries the owner-prescribed `os_message: null`, which the spec does
+not assert; no code change requested). The reviewer verified the diff
+scope, the wire correctness against `src-tauri/src/errors.rs`, the
+D-672 blindness closure mutation, and re-ran the checks.
+
 ### D-673 — CI 49618240458: the orphan-report pin learns the D-669 quoted path spelling (a windows-only red); the macOS legs split into one slow-runner overshoot and three never-acquired runners — 2026-12-15
 
 Problem (run 49618240458, the `91fa798..5122846` batch push, diagnosed

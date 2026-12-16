@@ -68,17 +68,6 @@ type FacadeOnPage = {
 }
 
 /**
- * A rejection envelope whose Details block is partial: the Serialize
- * wire always carries every ErrorDetails field, but the unreadable
- * pick stub's shipped literal names only os_code/os_kind (its runtime
- * shape is unchanged, T-745). Derived from bindings, so a wire rename
- * still reddens `pnpm run typecheck`.
- */
-type AppErrorWithPartialDetails = Omit<Bindings.AppError_Serialize, 'details'> & {
-  details: Partial<Bindings.ErrorDetails_Serialize> | null
-}
-
-/**
  * Stands the native folder picker in: the next (and every) "pick" the
  * flows make answers `pickedPath`. The mock's own deterministic pick
  * (`/home/dev/repos/picked-project-<store size>`) stays untouched when
@@ -194,11 +183,11 @@ export async function stubPickUnreadable(page: Page): Promise<void> {
       ipc.commands.projectAddManual = (
         path: string,
       ): Promise<Bindings.ProjectAddResult_Serialize> => {
-        const error: AppErrorWithPartialDetails = {
+        const error: Bindings.AppError_Serialize = {
           code: 'E_PROJECT_UNAVAILABLE',
           message_key: 'errors.project_unavailable',
           params: { path },
-          details: { os_code: 13, os_kind: 'PermissionDenied' },
+          details: { os_code: 13, os_kind: 'PermissionDenied', os_message: null },
         }
         return Promise.reject(error)
       }
