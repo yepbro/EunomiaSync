@@ -1200,8 +1200,9 @@ integration batteries (an empty and an existing database, through the real
 open path), and the §12.2
 window-ready budget on set L live in `startup_tests.rs`; the budget
 reading is D-239's — the backend's synchronous share measured against
-the 2 s row with a documented CI margin, the release verdict a rerun
-on the reference machine, and the await-class regression caught by
+the 2 s row with the Linux legs' documented CI margin (×2, D-609), the
+release verdict a rerun on the reference machine, and the await-class
+regression caught by
 the structure pin (the tail returns while the first set-L dirty pass
 is still running), not by the clock. The startup check's own
 structure pin (the bare un-awaited call after the availability

@@ -1199,9 +1199,10 @@ fn startup_on_set_l_fits_the_ci_budget_bound() {
     assert!(
         elapsed <= ci_bound,
         "§12.2: startup until the window is ready (set L) must be no \
-         more than 2 s (the CI assert grants the documented tolerance \
-         for the debug profile and the shared runner) — the backend's \
-         synchronous share alone took {elapsed:?}"
+         more than 2 s (the CI assert grants the Linux legs' \
+         documented CI margin (×2, D-609) for the debug profile and the \
+         shared runner) — the backend's synchronous share alone took \
+         {elapsed:?}"
     );
 
     // Assert 3 — the convergence: the spawned passes do run, and the
@@ -1705,10 +1706,10 @@ mod memory_row {
         assert!(
             Duration::from_millis(elapsed_ms) <= WINDOW_READY_BUDGET * CI_TOLERANCE,
             "§12.2: startup until the window is ready (set L) must be no more \
-             than 2 s (the CI assert grants the documented tolerance for the \
-             debug profile and the shared runner) — the fresh-process \
-             re-measurement of the backend's synchronous share took \
-             {elapsed_ms} ms"
+             than 2 s (the CI assert grants the Linux legs' \
+             documented CI margin (×2, D-609) for the debug profile and the \
+             shared runner) — the fresh-process re-measurement of the \
+             backend's synchronous share took {elapsed_ms} ms"
         );
 
         // Assert 2 — the memory row, the spec's number on the
