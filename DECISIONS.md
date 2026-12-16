@@ -109205,3 +109205,29 @@ the three fixes (rule 4 applies to the behavior/tests added above);
 `pnpm run format:check` were re-run green after the amend. The amended
 commit remains the single task commit; the review phase is complete
 (one round, flash profile).
+
+### D-679 — T-767: the fn-signature split in assignments_tests.rs is rustfmt-canonical (max_width 100), not a cosmetic defect — task closed as documented-acceptance — 2026-12-15
+
+The T-767 brief asked to join the line break between the
+`fn assignment_set_custom_extend_validates_the_supplement_and_adopts_the_main_for_a_variantless_cell()`
+signature and its `{` (src-tauri/src/assignments_tests.rs:1128–1129)
+as a cosmetic fix. The premise was false: the signature line is 101
+characters, the joined form 103, past rustfmt's default
+`max_width = 100` (no rustfmt.toml in the repo), and
+`cargo fmt --all -- --check` rewrites the joined form back to the
+split — executor-verified (exit 1, explicit diff), re-verified by
+the orchestrator on the restored tree (exit 0). The split is
+rustfmt's own canonical output for an over-long signature, so the
+brief's two acceptance criteria (join the lines; keep
+`cargo fmt --check` green) were mutually exclusive, and both escape
+hatches — renaming the test, widening `max_width` — were out of the
+task's scope. Owner ruling 2026-12-15 (dev-cycle chat, escalation
+card in INBOX resolved): close T-767 as documented-acceptance — no
+code change, the split stays; renaming the test and changing the
+rustfmt config were both rejected. The executor had stopped on its
+blocker clause with a clean tree at base 4cd087c (no commit, no
+diff); the branch and worktree were removed after the ruling.
+Triage lesson: a "cosmetic formatting" observation must be checked
+against `cargo fmt`'s own output before it becomes a card — the
+T-760 final report's line-break observation was this exact
+rustfmt-canonical split.
