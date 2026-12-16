@@ -1369,7 +1369,7 @@ mod memory_row {
     /// The floor the reality check holds the shared root's database
     /// to: the generator's L database is ~38 MB (D-239's fixture
     /// measurement) and an empty database tens of kB — 30 MiB sits
-    /// an order of magnitude above the one and below the other, so
+    /// orders of magnitude above the one and just below the other, so
     /// the floor separates the L world from anything smaller without
     /// pinning the generator's exact output size (the world child's
     /// own count assert pins the deeper shape).
