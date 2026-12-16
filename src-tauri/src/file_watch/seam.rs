@@ -47,9 +47,11 @@ use super::{Command, FileWatchState, ProjectFileChange};
 /// # Panics
 ///
 /// Never: the state is resolved through [`SessionState::missing`] (a
-/// missing state is reported on the file-watch §10 error edge and the
-/// seam returns without a permit), and `try_send` onto a full or dead
-/// bus is the intended drop, not an error path.
+/// missing state is reported through the dedicated
+/// [`logging::file_watch_state_missing`] edge — T-765, no pass ran and
+/// no trigger was queued — and the seam returns without a permit), and
+/// `try_send` onto a full or dead bus is the intended drop, not an
+/// error path.
 pub(crate) fn refresh_after_sync<R: Runtime>(app: &AppHandle<R>) {
     match SessionState::missing::<FileWatchState, R>(
         app,
@@ -57,7 +59,7 @@ pub(crate) fn refresh_after_sync<R: Runtime>(app: &AppHandle<R>) {
         "the file-watch state was not managed at startup",
     ) {
         Ok(state) => state.trigger(Command::Refresh { done: None }),
-        Err(error) => logging::file_watch_pass_failed(&error),
+        Err(error) => logging::file_watch_state_missing(&error),
     }
 }
 
@@ -230,9 +232,10 @@ mod tests {
     #[test]
     fn the_after_sync_seam_reports_a_missing_state_on_the_file_watch_edge() {
         // The fire-and-forget twin of the pin above: no caller waits on
-        // this seam, so a missing state is reported on the existing
-        // file-watch §10 edge (the error carries the D-037 envelope's
-        // label and sentence) and no permit can be pushed — the call
+        // this seam, so a missing state is reported through the
+        // dedicated `file_watch_state_missing` edge (T-765: the error
+        // carries the D-037 envelope's label and sentence, and the line
+        // says no pass ran) and no permit can be pushed — the call
         // returns without panicking.
         let app = stateless_app();
         let capture = crate::ipc_tests::WarnCapture::new();
@@ -248,8 +251,16 @@ mod tests {
                 && log.contains("code=\"E_DB_LOCKED\"")
                 && log.contains("FileWatchStateMissing")
                 && log.contains("the file-watch state was not managed at startup"),
-            "the missing state must reach the file-watch §10 edge with its \
+            "the missing state must reach the file-watch state-missing edge with its \
              recorded label and sentence, got: {log}"
+        );
+        assert!(
+            log.contains(
+                "the file-watch state was not managed at startup; no pass ran and the \
+                 trigger was skipped"
+            ) && !log.contains("a file-watch pass failed"),
+            "the after-sync missing-state site must log the dedicated edge's sentence, \
+             never the pass-failure sentence, got: {log}"
         );
         assert_eq!(
             log.matches("FileWatchStateMissing").count(),

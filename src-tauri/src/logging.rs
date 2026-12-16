@@ -359,8 +359,8 @@ fn tracing_level(level: LogLevel) -> tracing::Level {
 // `bounded_params` builds below — not the raw `?`-Debug echo of the
 // whole map the edges carried before: every key and every value rides
 // the D-553 clamp, so the line is bounded whatever a producer inserts.
-// The change lives here, in the macro body, so all 58 collapsed edges
-// (56 error-level + 2 degraded) inherit it at once — no edge is
+// The change lives here, in the macro body, so all 59 collapsed edges
+// (57 error-level + 2 degraded) inherit it at once — no edge is
 // edited one by one.
 //
 // Private to this module on purpose (T-626's ruling): the macros are not
@@ -429,7 +429,7 @@ pub(crate) fn bounded_path(path: &Path) -> String {
     format!("{:?}", bounded_param(&path.display().to_string()))
 }
 
-/// The `error`-level failure-edge body — 56 edges: the command or
+/// The `error`-level failure-edge body — 57 edges: the command or
 /// operation itself failed. Expands to the five-field §10 payload; the
 /// per-edge doc comment above the calling function stays the edge's own
 /// record.
@@ -2129,12 +2129,41 @@ pub(crate) fn file_watch_init_failed(error: &eunomia_fs::watcher::WatcherInitErr
 /// caller OBSERVES is logged exactly once (the one window: a pass
 /// failure the mutation budget outlives answers the caller
 /// `FileWatchTimeout` and is logged nowhere else — the D-156
-/// addendum's recorded boundary).
+/// addendum's recorded boundary). A missing-state entry point never
+/// reaches this line — no pass ran there; its dedicated edge is
+/// [`file_watch_state_missing`] (T-765).
 pub(crate) fn file_watch_pass_failed(error: &AppError) {
     failure_edge!(
         error,
         "eunomia::file_watch",
         "a file-watch pass failed; nothing was recorded and the next trigger retries"
+    );
+}
+
+/// A file-watch entry point found its managed state unmanaged at
+/// startup (T-765, closing D-662's P3-3 follow-up): the service task
+/// start, the availability listener and the fire-and-forget after-sync
+/// seam resolve `FileWatchState` through `SessionState::missing` and
+/// answer the D-037 envelope (`FileWatchStateMissing`) — an
+/// uninitialized-app wiring bug, never a pass that ran. This dedicated
+/// edge keeps [`file_watch_pass_failed`] for actual failed passes: no
+/// pass started here and none of these sites queued a trigger, so that
+/// line's "a file-watch pass failed; nothing was recorded and the next
+/// trigger retries" would misstate the event. `error`, not `warn`, on
+/// the recorded missing-state precedent — `app_info_failed`,
+/// `update_status_failed`, `update_cancel_failed` and
+/// `sync_cancel_failed` emit their D-037 missing-state envelopes
+/// through `failure_edge!`, and `sync_confirm_exit_failed` hand-writes
+/// the same five-field error line: the app is uninitialized and the
+/// entry point is dead for the session. The
+/// payload is the envelope's own §10 vocabulary (code literal, params,
+/// OS facts); the signature takes only `&AppError` — no free-text
+/// payload parameter (D-553).
+pub(crate) fn file_watch_state_missing(error: &AppError) {
+    failure_edge!(
+        error,
+        "eunomia::file_watch",
+        "the file-watch state was not managed at startup; no pass ran and the trigger was skipped"
     );
 }
 
@@ -3565,8 +3594,11 @@ mod tests {
         assert!(
             log.contains(" ERROR ")
                 && log.contains("code=\"E_DB_LOCKED\"")
-                && log.contains("the next trigger retries"),
-            "the pass failure must be an error with the §10 code literal, got: {log}"
+                && log.contains(
+                    "a file-watch pass failed; nothing was recorded and the next trigger retries"
+                ),
+            "the pass failure must be an error with the §10 code literal and its own \
+             sentence, got: {log}"
         );
         assert!(
             log.contains(" WARN ")
@@ -3588,6 +3620,61 @@ mod tests {
                 && log.contains("a watched directory was removed")
                 && log.contains("re-arming the watch and re-reading its files"),
             "the directory-removal warn must be a class-count WARN, got: {log}"
+        );
+    }
+
+    #[test]
+    fn the_file_watch_state_missing_edge_logs_its_own_sentence_not_the_pass_failure() {
+        // T-765 (D-662 P3-3): the dedicated missing-state edge keeps
+        // the pass-failure line truthful — no pass ran and no trigger
+        // was queued when the managed state is absent. The envelope is
+        // the exact D-037 shape `SessionState::missing` builds for
+        // `FileWatchStateMissing`; the assertions pin the error level,
+        // the code literal and OS facts, the edge's own sentence, and
+        // the ABSENCE of the pass-failure sentence (the wording the
+        // edge exists to retire for this class).
+        let (_temp, root) = logs_dir();
+        let (subscriber, guard) = build_file_subscriber(&root, LogLevel::Error)
+            .expect("building the subscriber must work");
+        let mut missing = AppError::new(crate::errors::ErrorCode::DbLocked);
+        missing.details = Some(crate::errors::ErrorDetails {
+            os_code: None,
+            os_kind: Some("FileWatchStateMissing".to_owned()),
+            os_message: Some("the file-watch state was not managed at startup".to_owned()),
+        });
+
+        tracing::subscriber::with_default(subscriber, || {
+            file_watch_state_missing(&missing);
+        });
+        drop(guard);
+
+        let log = read_log_file(&root);
+        assert!(
+            log.contains(" ERROR ")
+                && log.contains("eunomia::file_watch")
+                && log.contains("code=\"E_DB_LOCKED\"")
+                && log.contains("params={}")
+                && log.contains("os_code=None")
+                && log.contains("os_kind=Some(\"FileWatchStateMissing\")")
+                && log.contains(
+                    "os_message=Some(\"the file-watch state was not managed at startup\")"
+                ),
+            "the missing-state line must be an ERROR on eunomia::file_watch with the \
+             envelope's §10 vocabulary, got: {log}"
+        );
+        assert_eq!(
+            log.matches(
+                "the file-watch state was not managed at startup; no pass ran and the \
+                 trigger was skipped"
+            )
+            .count(),
+            1,
+            "one call logs the dedicated missing-state sentence exactly once, got: {log}"
+        );
+        assert!(
+            !log.contains("a file-watch pass failed"),
+            "the missing-state edge must never carry the pass-failure sentence: no pass \
+             ran, got: {log}"
         );
     }
 

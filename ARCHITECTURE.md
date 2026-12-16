@@ -1675,9 +1675,15 @@ a poll — the `unwatched_reason` field on the `projects_list`
 carrier, `None` for watched/archived/unavailable rows, never an
 event (D-137's P2-4 loop ruling); neither case ever crashes. The
 watcher's other diagnostic edges — the init-failure warn, the
-pass-failure error (fire-and-forget triggers, the after-sync permit
-included since T-589; an awaited failure's line is the caller's) and
-the emit-failure warn — flow
+missing-state error (T-765/D-662's P3-3 follow-up:
+`logging::file_watch_state_missing` for the three entry points that
+resolve the managed state through `SessionState::missing` without
+awaiting a caller — the service task start, the availability listener
+and the after-sync seam — whose line says no pass ran and the trigger
+was skipped), the pass-failure error (`logging::file_watch_pass_failed`
+for fire-and-forget triggers, the after-sync permit included since
+T-589, when a pass actually ran and failed; an awaited failure's line
+is the caller's) and the emit-failure warn — flow
 through the same facade (D-155).
 
 ## Updater

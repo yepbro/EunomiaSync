@@ -230,14 +230,20 @@
 //! in `logging.rs` (SEC-008's structural pin): the watcher-init warn
 //! (`file_watch_init_failed`, `lib.rs`'s degrade arm — no watching
 //! this session, the launch unaffected, SYS-010's no-crash posture),
+//! the missing-state error (`file_watch_state_missing`, T-765,
+//! closing D-662's P3-3 follow-up: the three entry points that
+//! resolve `FileWatchState` through `SessionState::missing` without
+//! awaiting a caller — the service task start, the availability
+//! listener and the after-sync seam — log the D-037 envelope's own
+//! code and `os_kind` (`FileWatchStateMissing`) / `os_message`
+//! through this dedicated line, whose sentence states that no pass
+//! ran and the trigger was skipped; it never carries the
+//! pass-failure wording),
 //! the pass-failure error (`file_watch_pass_failed`, §10's
 //! every-error rule — logged by the service loop for the
 //! FIRE-AND-FORGET triggers (startup, the lost-events signal, and the
-//! after-sync seam's permit since T-589/D-532), and reused since
-//! T-738 for the missing-state edge at the service task start, the
-//! availability listener and the after-sync seam while `logging.rs`
-//! stays frozen — the D-037 envelope's own code and `os_kind`
-//! (`FileWatchStateMissing`) / `os_message` carry the real cause); an
+//! after-sync seam's permit since T-589/D-532) when a pass actually
+//! ran and failed); an
 //! awaited mutation seam failure's durable half is the caller's own
 //! line, so every failure logs exactly once — the callers' degrade warn
 //! (`file_watch_mutation_refresh_degraded`, T-278, landed) covers the

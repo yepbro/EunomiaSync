@@ -90,7 +90,8 @@
 //! The logging security posture (§5.3, SEC-008) is pinned the same way,
 //! with the four text scans described here; the sibling structural pins
 //! below add the T-661 params-echo scan, the T-626 macro and site-count
-//! scans and the D-028 single-caller scan. First, every tracing
+//! scans, the file-watch missing-state edge's recorded call sites
+//! (T-765) and the D-028 single-caller scan. First, every tracing
 //! event of the app is constructed in the logging family alone —
 //! `logging.rs` (the SEC-008 facade), `log_writer.rs` (the rotation
 //! writer's degradation report) and `journal_mirror.rs` (the journal
@@ -1248,6 +1249,109 @@ pub(crate) fn edge_d(typed: &Path, count: usize) {}
             ("count".to_owned(), "usize".to_owned()),
         ],
         "the plain spelling is unchanged"
+    );
+}
+
+/// The T-765 recorded-sites table for the file-watch missing-state §10
+/// edge: the three entry points that resolve `FileWatchState` through
+/// `SessionState::missing` and log the D-037 envelope without awaiting
+/// a caller. Keyed by the `file_watch` module's relative source key
+/// (the pins' `/` spelling), each with its exact production call count.
+///
+/// The edge signature stays under the D-553 structural pin
+/// (`logging_facade_signatures_carry_no_free_text_payloads`): its scan
+/// reads every `pub(crate)` signature in the logging family, so
+/// `file_watch_state_missing(error: &AppError)` is covered with no name
+/// list. This table records the SITES — the side the signature pin
+/// cannot see — so a site drifting back to `file_watch_pass_failed` or
+/// a fourth unrecorded caller reddens here.
+const FILE_WATCH_STATE_MISSING_SITES: [(&str, usize); 2] =
+    [("file_watch/seam.rs", 1), ("file_watch/service.rs", 2)];
+
+#[test]
+fn file_watch_state_missing_edge_stays_at_the_recorded_sites() {
+    // T-765's structural pin (closing D-662's P3-3 follow-up): every
+    // production call of the dedicated missing-state edge in the
+    // `file_watch` modules must match the recorded table, the edge
+    // must still be defined in `logging.rs` with its typed `&AppError`
+    // signature, and the pass-failure edge must keep its five
+    // pass-loop sites (no missing-state site may drift back to it).
+    // The scan cuts `#[cfg(test)]` items and comments, so the test
+    // fixtures' calls do not count; the scope filter (`file_watch/`
+    // only) already excludes this file, and `joined_needle` keeps the
+    // house no-self-match idiom in case the scan widens later.
+    let files = workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+    let src_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let missing_needle = joined_needle(&["file_watch_state", "_missing("]);
+    let pass_failed_needle = joined_needle(&["file_watch_pass", "_failed("]);
+    let mut missing_found = std::collections::BTreeMap::new();
+    let mut pass_failed_found = std::collections::BTreeMap::new();
+    let mut scanned = 0usize;
+    for file in &files {
+        let Ok(relative) = file.strip_prefix(&src_root).map(relative_source_key) else {
+            continue;
+        };
+        if !relative.starts_with("file_watch/") {
+            continue;
+        }
+        scanned += 1;
+        let text = std::fs::read_to_string(file)
+            .unwrap_or_else(|_| panic!("`{relative}` must be readable"));
+        let production = strip_cfg_test_items(&strip_comments(&text));
+        let missing_count = production.matches(&missing_needle).count();
+        if missing_count > 0 {
+            missing_found.insert(relative.clone(), missing_count);
+        }
+        let pass_failed_count = production.matches(&pass_failed_needle).count();
+        if pass_failed_count > 0 {
+            pass_failed_found.insert(relative, pass_failed_count);
+        }
+    }
+    assert_eq!(
+        scanned, 5,
+        "the file_watch directory must hold the five recorded modules"
+    );
+
+    let logging_path = files
+        .iter()
+        .find(|file| file.ends_with("src-tauri/src/logging.rs"))
+        .expect("the source walker must list logging.rs");
+    let logging_text = std::fs::read_to_string(logging_path)
+        .unwrap_or_else(|_| panic!("logging.rs must be readable"));
+    let logging_stripped = strip_comments(&logging_text);
+    let edge_params = crate_function_params(&logging_stripped)
+        .into_iter()
+        .find(|(name, _)| name == "file_watch_state_missing")
+        .map(|(_, params)| params)
+        .expect("logging.rs must define the typed file_watch_state_missing edge");
+    assert_eq!(
+        edge_params,
+        vec![("error".to_owned(), "&AppError".to_owned())],
+        "`file_watch_state_missing` takes only `error: &AppError` (D-553)"
+    );
+
+    let recorded: std::collections::BTreeMap<String, usize> = FILE_WATCH_STATE_MISSING_SITES
+        .iter()
+        .map(|(file, count)| ((*file).to_owned(), *count))
+        .collect();
+    assert_eq!(
+        missing_found, recorded,
+        "the file-watch missing-state edge call sites must match the recorded table \
+         exactly: a site reverting to the pass-failure edge, a dropped call, or a new \
+         unrecorded caller is a conscious edit that must update this table"
+    );
+    let recorded_passes: std::collections::BTreeMap<String, usize> =
+        [("file_watch/service.rs".to_owned(), 5)]
+            .into_iter()
+            .collect();
+    assert_eq!(
+        pass_failed_found, recorded_passes,
+        "the pass-failure edge keeps exactly its five pass-loop sites in service.rs — \
+         missing-state sites belong to file_watch_state_missing"
     );
 }
 

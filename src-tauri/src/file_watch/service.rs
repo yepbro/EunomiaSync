@@ -73,8 +73,10 @@ pub(super) fn release_availability_slot(slot: &AtomicBool) {
 ///
 /// The managed state is resolved once through [`SessionState::missing`]
 /// (the reading-A lookup edge). A missing state cannot register a
-/// listener: the D-037 envelope is reported on the file-watch §10 error
-/// edge and the call returns without a listener, never a panic.
+/// listener: the D-037 envelope is reported through the dedicated
+/// [`logging::file_watch_state_missing`] edge (T-765 — no pass ran and
+/// no trigger was queued) and the call returns without a listener,
+/// never a panic.
 pub(crate) fn listen_availability<R: Runtime>(app: &AppHandle<R>) {
     // The capture is the slot flag and the bus sender, cloned out of
     // the managed state — never the AppHandle itself: the closure
@@ -89,7 +91,7 @@ pub(crate) fn listen_availability<R: Runtime>(app: &AppHandle<R>) {
     ) {
         Ok(state) => state,
         Err(error) => {
-            logging::file_watch_pass_failed(&error);
+            logging::file_watch_state_missing(&error);
             return;
         }
     };
@@ -208,8 +210,9 @@ fn stop_ack_of(command: &Command) -> Option<Option<tauri::async_runtime::Sender<
 /// race that receive, and the pump thread and startup permit begin
 /// only after the task has resolved the managed state through
 /// [`SessionState::missing`] (T-738 reading A1; a missing state
-/// reports the D-037 envelope on the file-watch §10 edge and ends the
-/// task).
+/// reports the D-037 envelope through the dedicated
+/// [`logging::file_watch_state_missing`] edge — T-765, no pass ran —
+/// and ends the task).
 ///
 /// # Errors
 ///
@@ -230,9 +233,11 @@ pub(crate) fn spawn_service<R: Runtime>(
         // The managed state is resolved once at the task's start through
         // `SessionState::missing` (the reading-A lookup edge) and carried
         // as the borrow handle through the whole service loop; a missing
-        // state reports the D-037 envelope on the file-watch §10 edge and
-        // ends the task, dropping the receiver, watcher and channel —
-        // the same degrade as a refused watcher start, never a panic.
+        // state reports the D-037 envelope through the dedicated
+        // `file_watch_state_missing` edge (T-765 — no pass ran and no
+        // trigger was queued) and ends the task, dropping the receiver,
+        // watcher and channel — the same degrade as a refused watcher
+        // start, never a panic.
         let state = match SessionState::missing::<FileWatchState, R>(
             &app,
             "FileWatchStateMissing",
@@ -240,7 +245,7 @@ pub(crate) fn spawn_service<R: Runtime>(
         ) {
             Ok(state) => state,
             Err(error) => {
-                logging::file_watch_pass_failed(&error);
+                logging::file_watch_state_missing(&error);
                 return;
             }
         };
@@ -583,8 +588,9 @@ mod tests {
     fn an_availability_listener_without_the_state_reports_the_missing_edge() {
         // Reading A's fire-and-forget listener edge (T-738, D-662): a
         // stateless app cannot register the listener; the call reports
-        // the D-037 missing-state envelope on the file-watch §10 edge
-        // and returns without panicking.
+        // the D-037 missing-state envelope through the dedicated
+        // `file_watch_state_missing` edge (T-765) and returns without
+        // panicking.
         let app = tauri::test::mock_builder()
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .expect("the stateless mock app must build");
@@ -601,8 +607,16 @@ mod tests {
                 && log.contains("code=\"E_DB_LOCKED\"")
                 && log.contains("FileWatchStateMissing")
                 && log.contains("the file-watch state was not managed at startup"),
-            "the missing state must reach the file-watch §10 edge with its \
+            "the missing state must reach the file-watch state-missing edge with its \
              recorded label and sentence, got: {log}"
+        );
+        assert!(
+            log.contains(
+                "the file-watch state was not managed at startup; no pass ran and the \
+                 trigger was skipped"
+            ) && !log.contains("a file-watch pass failed"),
+            "the listener missing-state site must log the dedicated edge's sentence, \
+             never the pass-failure sentence, got: {log}"
         );
         assert_eq!(
             log.matches("FileWatchStateMissing").count(),
@@ -615,9 +629,10 @@ mod tests {
     fn spawning_without_the_state_ends_the_task_and_drops_the_bus_receiver() {
         // Reading A's task-start missing-state edge (T-738, D-662): with
         // no FileWatchState managed, `spawn_service` builds the watcher
-        // and the spawned task reports the missing state on the
-        // file-watch §10 edge and returns, dropping the command-bus
-        // receiver (and the watcher/channel) instead of panicking or
+        // and the spawned task reports the missing state through the
+        // dedicated `file_watch_state_missing` edge and returns,
+        // dropping the command-bus receiver (and the watcher/channel)
+        // instead of panicking or
         // looping forever. The failure direction: keeping the receiver
         // alive (e.g. falling through to the command loop) never closes
         // the cloned trigger before the deadline.

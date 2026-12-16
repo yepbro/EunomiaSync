@@ -109050,3 +109050,120 @@ remaining-anchor enumeration is now in the bullet above. The reviewer
 re-ran all oracles and the md-discipline checks and verified the three
 index definitions, the 8/8 consistency table, the symbolic reference,
 the T-724-record-absence reasoning and the D-676 counter issue.
+
+### D-677 — T-765: the dedicated file-watch missing-state §10 edge closes D-662's P3-3 — no pass ran, so the line no longer claims a pass failed — 2026-12-15
+
+Problem (D-662 P3-3; anchors re-verified by content at HEAD
+`6e9a31f`): the three file-watch missing-state sites — the
+availability listener (`file_watch/service.rs:92`), the service task
+start (`service.rs:243`) and the after-sync seam
+(`file_watch/seam.rs:60`) — logged their D-037
+`FileWatchStateMissing` envelope through the generic pass-failure
+edge `logging::file_watch_pass_failed` (`logging.rs:2133`), whose
+message ("a file-watch pass failed; nothing was recorded and the
+next trigger retries") misstated the event: no pass started — the
+managed state was absent at startup and the entry point returned
+without queueing a trigger. D-662 P3-3 accepted the reuse only
+because `logging.rs` was frozen by T-730; T-730 landed (`c7462eb`),
+so the follow-up fired. The §10 diagnostic-edge inventory in
+`file_watch/mod.rs` described the reuse and would have become false.
+The card's pin anchors (`config_tests.rs:779`/`:1000` at `30f7dae`,
+now `:909`/`:1130`) named the T-626 macro-site-count pin and the
+D-553 facade-signature pin; neither carried an edge-name list — the
+macro-site table covers only `log_writer.rs`/`journal_mirror.rs`,
+and the signature pin scans every `pub(crate)` signature in the
+logging family without naming edges (its only list is the sanctioned
+free-text parameters). The new typed edge passes both scans with no
+list edit; to give the card's recorded-sites/mutation-B intent a real
+structural home, a dedicated recorded-sites pin was added (below).
+
+Reading (rule 1, before code): every other service's missing-state
+D-037 envelope is logged at `error` through the house failure-edge
+form — `app_info_failed` (`logging.rs:876`, `DataRootMissing`),
+`update_cancel_failed` (`:907`, `UpdateCancelSlotMissing`),
+`update_status_failed` (`:918`, `UpdateStartupStateMissing`),
+`sync_cancel_failed` (`:1437`, `SyncCancelSlotMissing`),
+`sync_confirm_exit_failed` (`:1511`, `SyncCloseStateMissing`,
+hand-written `tracing::error!` at the same level); the pins at
+`logging.rs:4650-4808` and `:5221-5373` assert `ERROR` on each. A
+missing managed state is an uninitialized-app wiring bug, never a
+degraded-but-answered operation, so the single precedent is
+`failure_edge!` at `error` level (not `degraded_edge!`/`warn`).
+
+Changes: `logging::file_watch_state_missing(error: &AppError)`
+(`logging.rs`, next to `file_watch_pass_failed`) is a `failure_edge!`
+on target `eunomia::file_watch` with the class-only sentence "the
+file-watch state was not managed at startup; no pass ran and the
+trigger was skipped" and the usual §10 five-field payload
+(`code`/`params`/`os_code`/`os_kind`/`os_message`); the signature
+takes only `&AppError` (D-553). `file_watch_pass_failed`'s doc names
+the split and the macro-count comments were updated (57 error-level
+edges, 59 collapsed). The three sites now call
+`logging::file_watch_state_missing(&error)`; their docs
+(`service.rs` listener/task-start docs, `seam.rs` `# Panics`), the
+`file_watch/mod.rs` diagnostic-edge inventory and `ARCHITECTURE.md`'s
+Watcher edge list were rewritten in the same change (rule 11).
+`refresh_after_mutation` (the `?` path), the five real pass-failure
+calls in `service.rs`, the D-037 envelope and `SessionState::missing`
+literals are untouched. Docs/behavior pins: new logging test
+`the_file_watch_state_missing_edge_logs_its_own_sentence_not_the_pass_failure`
+pins ERROR, target, code literal, empty params, `os_code=None`, the
+`FileWatchStateMissing` kind/message, exactly one occurrence of the
+new sentence and the absence of "a file-watch pass failed";
+`file_watch_lines_carry_levels_codes_and_class_counts` now pins the
+pass-failure sentence verbatim; the two site tests
+(`service::tests::an_availability_listener_without_the_state_reports_the_missing_edge`,
+`seam::tests::the_after_sync_seam_reports_a_missing_state_on_the_file_watch_edge`)
+now assert the new sentence is present and the pass-failure sentence
+absent; new structural pin
+`config_tests::file_watch_state_missing_edge_stays_at_the_recorded_sites`
+records the table `FILE_WATCH_STATE_MISSING_SITES = [(file_watch/seam.rs, 1), (file_watch/service.rs, 2)]`,
+scans the file_watch production regions (cfg(test)-cut, comment-
+stripped), asserts the edge's `(error: &AppError)` signature, the
+exact call-site match, and that `file_watch_pass_failed` keeps its
+five service.rs pass-loop sites. The macro-site and D-553 signature
+pins are green unchanged.
+
+Mutation checks (rule 4, each run red then restored byte-identically,
+sha256-verified): (A) reverting the after-sync site (`seam.rs`) to
+`logging::file_watch_pass_failed(&error)` reddened both
+`the_after_sync_seam_reports_a_missing_state_on_the_file_watch_edge`
+(the log carried "a file-watch pass failed") and
+`file_watch_state_missing_edge_stays_at_the_recorded_sites` (left
+`{"file_watch/service.rs": 2}` vs recorded table), nextest exit 100;
+restored → green, exit 0. (B) dropping the `("file_watch/seam.rs", 1)`
+entry from `FILE_WATCH_STATE_MISSING_SITES` reddened the structural
+pin (left `{"file_watch/seam.rs": 1, "file_watch/service.rs": 2}` vs
+`{"file_watch/service.rs": 2}`), nextest exit 100; restored → green,
+exit 0.
+
+Verification (real exit codes, all green on the pre-review tree):
+`CARGO_BUILD_JOBS=2 cargo fmt --all --check` → 0;
+`CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets -- -D
+warnings` → 0; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
+--test-threads=4` → 0 (2629 tests passed, 0 skipped);
+`CARGO_BUILD_JOBS=2 cargo test --doc --workspace` → 0; `cargo deny
+check` → 0; `pnpm run format:check` → 0.
+
+**Round-1 review (`zai-coding-plan/glm-5.3#max`, ACCEPT WITH FIXES —
+0×P0, 0×P1, 0×P2, 3×P3; report
+`/tmp/opencode/t-765/review-r1-report.md`).** The reviewer re-ran the
+full chain (2629 passed, 0 skipped; doc tests 94+11), verified the
+reading precedent, the edge's form and D-553 signature, the three
+converted sites, the macro-count comments, the inventory/ARCHITECTURE
+updates, the pin-anchor deviation (both named pins carry no edge-name
+list), the mutation mechanisms and the four-check test audit (PASSED
+on all four). All three P3 findings were applied in this amend
+(comment/doc-only, no assertion changed): P3-1 the new edge's doc no
+longer claims `sync_confirm_exit_failed` runs through `failure_edge!`
+— it hand-writes the same five-field error line; P3-2 the structural
+pin's comment credits the scope filter (`file_watch/` only) for
+excluding the pin's own file and `joined_needle` as the house idiom
+(not the operative protection); P3-3 the task-start site test's
+comment now names `file_watch_state_missing` like its two siblings.
+Because the amend is comment/doc-only, no falsifiable pin exists for
+the three fixes (rule 4 applies to the behavior/tests added above);
+`cargo fmt --all --check`, the structural and site pins, and
+`pnpm run format:check` were re-run green after the amend. The amended
+commit remains the single task commit; the review phase is complete
+(one round, flash profile).
