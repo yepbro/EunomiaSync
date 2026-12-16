@@ -106178,6 +106178,16 @@ Check chain on 1.100.0: `cargo fmt --all --check`, `cargo clippy
 --no-fail-fast --test-threads=4` (2624 passed), `cargo test --doc
 --workspace`, `cargo deny check`, `pnpm run format:check` — all green.
 
+**2026-12-16 addendum (T-784):** T-774 follow-up: the collector deliberately
+ignores `[workspace].exclude` (no `exclude` key in the root manifest today;
+pins fail closed). Trigger — an `exclude` key appears: extend the collector.
+Cargo matches exclude entries as literal path prefixes (1.100.0 `is_excluded`:
+`manifest_path.starts_with(root.join(entry))`); globs are `members`-only and
+explicit members are never excluded. src-tauri has no glob matcher
+(`ignore`/`walkdir` are eunomia-fs-only), so no new crate is needed — a plain
+`starts_with` over paths the collector already holds; a matcher/dependency is
+a rule-9 decision only if glob semantics were deliberately wanted.
+
 ### D-655 — T-684: the core canonical forms bridge to specta through a non-default `specta` feature — the wire DTOs consume core types directly, the duplicate shell enum wrapper dies — 2026-12-14
 
 Problem: the 2026-12-13 DRAFT triage accepted the follow-up

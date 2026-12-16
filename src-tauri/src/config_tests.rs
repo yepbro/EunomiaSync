@@ -4076,6 +4076,18 @@ struct WorkspaceMember {
 /// (T-275, T-726, T-755, T-774). The `>= 5` floor keeps the callers'
 /// loops non-vacuous: a parse accident or a silently shrunken member
 /// list must not read as compliance.
+///
+/// `[workspace].exclude` is deliberately NOT consulted here (T-774
+/// follow-up, D-654): the root manifest has no `exclude` key today, and
+/// the pins fail closed — an excluded crate would still be handed the
+/// `[lints] workspace = true` / `rust-version.workspace = true`
+/// requirements and redden the pin rather than slip through silently.
+/// Trigger: once an `exclude` key appears in the root manifest, extend
+/// this collector to honor it — cargo excludes auto-members by matching
+/// each `exclude` entry as a literal path prefix (cargo 1.100.0
+/// `is_excluded`: `manifest_path.starts_with(root.join(entry))`); globs
+/// are a `members`-only feature, and an explicitly listed member is
+/// never excluded.
 fn workspace_members(root: &toml::Value) -> Vec<WorkspaceMember> {
     let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
