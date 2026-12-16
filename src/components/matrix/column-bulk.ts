@@ -42,7 +42,7 @@ import type {
 } from '../../stores/library/types'
 
 /**
- * UI-010's literal threshold (docs/spec.md:840): "bulk actions on 10
+ * UI-010's literal threshold (spec's UI-010 row): "bulk actions on 10
  * or more assignments" confirm. The 9/10 boundary is pinned in
  * column-bulk.spec.ts and in the component battery.
  */

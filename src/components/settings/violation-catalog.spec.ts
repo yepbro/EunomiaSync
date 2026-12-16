@@ -1,7 +1,7 @@
 // The Diagnostics section's violation vocabulary tables (T-210,
 // DB-017, §6.3). The oracles are independent, per the house rule: the
 // invariant ids are hand-copied from the spec's own §6.3 list
-// (docs/spec.md:353–359 — DB-010…DB-016, never this module's output;
+// (spec §6.3's DB-010…DB-016 list, never this module's output;
 // DB-013 has no data check, D-230 reading 3, so the sweep never
 // answers it), the detail fixtures are the wire DTO's own shapes
 // (bindings.ts:2539–2615, spelled field for field), and the rendered
@@ -22,7 +22,7 @@ import {
 
 const { t } = i18n.global
 
-/** The §6.3 census (docs/spec.md:353–359), hand-copied — the
+/** The §6.3 census (spec §6.3's DB-010…DB-016 ids), hand-copied — the
  * independent oracle the module tuple is set-compared against. */
 const SPEC_INVARIANTS = ['DB-010', 'DB-011', 'DB-012', 'DB-014', 'DB-015', 'DB-016']
 

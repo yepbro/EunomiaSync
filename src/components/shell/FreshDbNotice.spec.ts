@@ -64,7 +64,7 @@ describe('FreshDbNotice (§5.5, T-221)', () => {
     // The decorative glyph carries no accessible name (the banner
     // icon's rule): it must not read as part of the announced text.
     expect(notice.get('.fresh-db-notice-icon').attributes('aria-hidden')).toBe('true')
-    // §5.5's tip transcribed (docs/spec.md:190): the fresh-start
+    // §5.5's tip transcribed (spec §5.5's Tip line): the fresh-start
     // sentence and the backups clause, on the rendered text (the
     // catalog keys serve them; UI-020 keeps raw copy out of the
     // template — the i18n coverage test pins the keys' existence).

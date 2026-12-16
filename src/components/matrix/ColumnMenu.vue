@@ -3,7 +3,7 @@
 // reusable fixed-position menu opened by a project header's "⋮" button
 // — "Preview file…", "Assign all visible", "Clear column" in the
 // mock-up's order, plus the "Move left" / "Move right" items of
-// PRJ-019/020 (docs/spec.md:455 — the drag's keyboard alternative;
+// PRJ-019/020 (spec §7.1's PRJ-019/020 row — the drag's keyboard alternative;
 // D-212 7(i), corrected 2026-11-26). The items' behavior is live since
 // T-179 (D-366): the ids reach the owning header's onSelect, which
 // routes the move pair to `header.move` (served id only — unfed, the
@@ -66,7 +66,7 @@ const items = computed<readonly { readonly id: ColumnMenuAction; readonly label:
   { id: 'preview', label: t('matrix.menu.preview') },
   { id: 'assign', label: t('matrix.menu.assignAll') },
   { id: 'clear', label: t('matrix.menu.clearColumn') },
-  // PRJ-019/020 (docs/spec.md:455): the column order also changes
+  // PRJ-019/020 (spec §7.1's PRJ-019/020 row): the column order also changes
   // through the "Move left / Move right" menu — the keyboard
   // alternative to dragging (T-179, D-366). The ids reach the owner
   // like the three above; the owning header routes the pair to

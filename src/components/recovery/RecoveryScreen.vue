@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The §10 recovery-mode screen (T-219, spec.md:761's E_DB_CORRUPT row,
+// The §10 recovery-mode screen (T-219, spec §10's E_DB_CORRUPT row,
 // NFR-007…010, NFR-021): the screen the app shows INSTEAD of the main
 // window when the startup database open has failed the integrity
 // check. The shell mounts it as a mode screen (D-330 reading 2) — not
@@ -24,7 +24,7 @@
 //   (`db_restore_backup`, the chosen copy's name back as
 //   `backup_name`) and "Start with empty database" (`db_recreate`).
 //   NFR-021 names both destructive and confirmed ON this screen,
-//   outside UI-010's list (docs/spec.md:898): each runs only after the
+//   outside UI-010's list (spec's NFR-021 row): each runs only after the
 //   shared ConfirmDialog's confirmation (T-150's renderer, locally
 //   owned per the AboutUpdateCard posture), whose copy explains what
 //   will happen including the preserve fact — the damaged database is

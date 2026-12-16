@@ -210,7 +210,7 @@ describe('the derived names follow the base file (D-20)', () => {
 
   it('AGENTS.md — the at-rest arm — renders the D-21 line verbatim around AGENTS.project.md', async () => {
     // The at-rest arm (scheme C over the default base file): the
-    // snippet is the §7.5 Scheme C example VERBATIM (docs/spec.md:538)
+    // snippet is the §7.5 Scheme C example VERBATIM (spec §7.5's D-21 line)
     // — the exact-literal oracle pins both the derived name and the
     // D-21 wording itself (the CLAUDE pin above reads the name only).
     const { wrapper } = mountFields(value({ scheme: 'C', baseFile: 'AGENTS.md' }))
@@ -356,7 +356,7 @@ describe('the copy payloads (the block owns the buttons)', () => {
     // The AC names BOTH base-file arms (T-163): the clipboard payload
     // is pinned here as the §7.5 Scheme C example VERBATIM — the
     // exact-literal oracle covers the derived name AND the D-21
-    // wording in one assertion (docs/spec.md:538).
+    // wording in one assertion (spec §7.5's D-21 line).
     const writeText = vi.fn().mockResolvedValue(undefined)
     clipboardWith({ writeText })
     const { wrapper } = mountFields(value({ scheme: 'C', baseFile: 'AGENTS.md' }))

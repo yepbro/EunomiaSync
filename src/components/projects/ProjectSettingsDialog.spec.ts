@@ -567,7 +567,7 @@ describe('the Copy feedback (PRJ-008: "Copied" / "Copy failed" for 1.5 s)', () =
   it('scheme C on the AGENTS arm: the at-rest snippet is the D-21 line and Copy puts it on the clipboard', async () => {
     // The AC names BOTH base-file arms (T-163): through the mounted
     // window the snippet is the §7.5 Scheme C example VERBATIM
-    // (docs/spec.md:538) and the clipboard receives exactly it.
+    // (spec §7.5's D-21 line) and the clipboard receives exactly it.
     const writeText = vi.fn().mockResolvedValue(undefined)
     clipboardWith({ writeText })
     const row = firstActiveRow()

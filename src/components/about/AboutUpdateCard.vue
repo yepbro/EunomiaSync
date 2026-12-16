@@ -25,7 +25,7 @@ export function resetSessionInstallFact(): void {
 <script setup lang="ts">
 // The About window's update card (T-211, UPD-001…003, UPD-006, REL-002,
 // §10's E_UPDATE_FAILED row) — the spec's "update dialog" region. It is
-// NOT a window of its own: UPD-001/002 (docs/spec.md:570) is the
+// NOT a window of its own: the spec's UPD-001/002 window is the
 // behavioral truth — the result, the install confirmation and the
 // installed line are shown IN About — so the card is a region component
 // locally owned by AboutDialog (the T-149 owner rule), rendered inside

@@ -43,7 +43,7 @@ export type DbInvariant = (typeof DB_INVARIANTS)[number]
 
 /**
  * The rule label key per invariant id — the §6.3 sentence each id
- * stands for (docs/spec.md:353–359, shortened to their display
+ * stands for (spec §6.3's DB-010…DB-016 sentences, shortened to their display
  * halves).
  */
 export const INVARIANT_LABELS = {
