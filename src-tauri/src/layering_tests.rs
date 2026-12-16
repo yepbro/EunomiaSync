@@ -93,13 +93,6 @@
 //! `crates/eunomia-store/src/invariants.rs` carries the seven schema
 //! reads (eight `SELECT` keywords with DB-015's nested subquery).
 //!
-//! A third pin, `the_shell_marker_literal_mapping_lives_only_in_core`
-//! (task T-735), holds the D-19 marker literal mapping on the core
-//! side of the boundary: no shipped `src-tauri/src` source (the
-//! `*_tests.rs` suites exempt) carries a manual `MarkerLine` match
-//! arm producing the literal after the reverse mapping collapsed
-//! into `MarkerLine::as_str()` in `block_markers`.
-//!
 //! The pin `the_db002_tick_wait_lives_in_exactly_two_homes`
 //! (task T-741, D-668) holds the collapsed DB-002 tick wait: the
 //! definition may appear only in the store's `fixtures`-gated
@@ -122,6 +115,14 @@
 //! naming it reds — including a third-party crate that owns an
 //! unrelated feature of the same name — and a conscious edit is the
 //! exit path.
+//!
+//! A third pin, `the_shell_marker_literal_mapping_lives_only_in_core`
+//! (task T-735), holds the D-19 marker literal mapping on the core
+//! side of the boundary: no shipped `src-tauri/src` source (the
+//! `*_tests.rs` suites exempt) carries a manual `MarkerLine` match
+//! arm or `==` comparison form producing the literal after the
+//! reverse mapping collapsed into `MarkerLine::as_str()` in
+//! `block_markers`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -682,7 +683,10 @@ fn the_sql_rule_holds_for_the_shell() {
 /// manual match arm on `MarkerLine::Begin` or `MarkerLine::End`
 /// yielding a literal in any shipped `src-tauri/src` source — the
 /// four consumer files or a new one — means a second spelling of the
-/// literal mapping crept back beside the oracle.
+/// literal mapping crept back beside the oracle. The same holds for
+/// a hand comparison of the `==` form against `MarkerLine::Begin` or
+/// `MarkerLine::End`: it bypasses the reverse mapping just as a match
+/// arm does (T-760).
 ///
 /// The scan reads every shipped source under `src-tauri/src` at run
 /// time through the shared walker (the `*_tests.rs` suites are
@@ -690,16 +694,30 @@ fn the_sql_rule_holds_for_the_shell() {
 /// with comments stripped; the needles are assembled through
 /// `joined_needle` so this pin's own text never spells them. The
 /// four consumer files are asserted present in the scanned set, so
-/// a path-filter regression cannot make the pin vacuous.
+/// a path-filter regression cannot make the pin vacuous. The `==`
+/// needles carry the comparison prefix so they do not match the
+/// `cfg(test)` literal-pair table in `instructions.rs` (`(MarkerLine::
+/// Begin, BEGIN_MARKER)`, no `==` and followed by a comma).
 ///
 /// Falsifiability (rule 4): restoring one inline match arm in any
 /// shipped shell source reddens this pin; the card's grep oracle
 /// (`git grep -n -E 'MarkerLine::(Begin|End) =>' -- src-tauri/src`)
-/// then shows the arm in the production region.
+/// then shows the arm in the production region. Planting a hand
+/// comparison of the `==` form against `MarkerLine::Begin` or
+/// `MarkerLine::End` in a production region reddens the matching `==`
+/// needle with that file's name (T-760); other comparison spellings
+/// such as `matches!` or `if let` are not covered by these substring
+/// needles (honest boundary). The fixed substring needles also
+/// over-detect in one direction: an expression that names the marker
+/// on the right of a comparison with its `as_str()` value still
+/// contains the needle and reddens, so a conscious edit is the exit
+/// path.
 #[test]
 fn the_shell_marker_literal_mapping_lives_only_in_core() {
     let begin_arm = crate::config_tests::joined_needle(&["MarkerLine::", "Begin =>"]);
     let end_arm = crate::config_tests::joined_needle(&["MarkerLine::", "End =>"]);
+    let begin_eq = crate::config_tests::joined_needle(&["== MarkerLine::", "Begin"]);
+    let end_eq = crate::config_tests::joined_needle(&["== MarkerLine::", "End"]);
     let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut scanned: Vec<String> = Vec::new();
     for file in workspace_rust_sources() {
@@ -716,7 +734,12 @@ fn the_shell_marker_literal_mapping_lives_only_in_core() {
         let text = std::fs::read_to_string(&file).expect("a listed source file must be readable");
         let stripped = strip_comments(&text);
         let key = crate::config_tests::relative_source_key(relative);
-        for (needle, marker) in [(&begin_arm, "Begin"), (&end_arm, "End")] {
+        for (needle, marker) in [
+            (&begin_arm, "Begin"),
+            (&end_arm, "End"),
+            (&begin_eq, "Begin"),
+            (&end_eq, "End"),
+        ] {
             assert!(
                 !stripped.contains(needle),
                 "{key}: the shell must not hand-map MarkerLine::{marker} to its D-19 \

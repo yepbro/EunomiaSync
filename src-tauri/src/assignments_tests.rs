@@ -990,8 +990,20 @@ fn assignment_set_custom_validates_text_before_the_database_and_never_echoes_it(
         None,
     )
     .expect_err("reserved marker is refused");
-    assert_eq!(marker["code"], serde_json::json!("E_CONTENT_RESERVED"));
-    assert_eq!(marker["params"]["field"], serde_json::json!("custom_text"));
+    assert_eq!(
+        marker,
+        serde_json::json!({
+            "code": "E_CONTENT_RESERVED",
+            "message_key": "errors.content_reserved",
+            "params": {
+                "field": "custom_text",
+                "line": "2",
+                "marker": "<!-- EUNOMIASYNC:BEGIN -->",
+            },
+            "details": null,
+        }),
+        "the reserved-marker refusal carries the exact §7.10 envelope"
+    );
     assert!(stored_assignment(&database, &project, &instruction.id).is_none());
     assert!(assignment_journal(&database).is_empty());
 
@@ -1132,8 +1144,20 @@ fn assignment_set_custom_extend_validates_the_supplement_and_adopts_the_main_for
         Some("extend"),
     )
     .expect_err("reserved marker is refused");
-    assert_eq!(marker["code"], serde_json::json!("E_CONTENT_RESERVED"));
-    assert_eq!(marker["params"]["field"], serde_json::json!("custom_text"));
+    assert_eq!(
+        marker,
+        serde_json::json!({
+            "code": "E_CONTENT_RESERVED",
+            "message_key": "errors.content_reserved",
+            "params": {
+                "field": "custom_text",
+                "line": "2",
+                "marker": "<!-- EUNOMIASYNC:BEGIN -->",
+            },
+            "details": null,
+        }),
+        "the reserved-marker supplement refusal carries the exact §7.10 envelope"
+    );
     assert!(stored_assignment(&database, &p1, &instruction.id).is_none());
     assert!(assignment_journal(&database).is_empty());
 

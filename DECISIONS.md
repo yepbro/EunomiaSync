@@ -107779,6 +107779,42 @@ warnings` → 0; `CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast
 `CARGO_BUILD_JOBS=2 cargo test --doc --workspace` → 0;
 `cargo deny check` → 0; `pnpm run format:check` → 0.
 
+**2026-12-15 addendum (T-760):** all three P3s of the T-735 review
+round (P3-1/P3-2/P3-3) are closed; production code is byte-identical
+(`assignments.rs` sha256
+`e17b106eecc70596e3c60bad3b6c2974562caf91384aaf54a699146fbcfcd657`).
+P3-1: the T-735 legend paragraph in `src-tauri/src/layering_tests.rs`
+moved after the T-699 paragraph, so the ordinal words read in order
+(sibling T-698 → The pin T-741 → second T-699 → third T-735); the
+legend body also names the new `==` comparison form, and the pin's doc
+comment records the honest boundary that `matches!` / `if let`
+spellings are not covered by these substring needles. P3-2: the pin
+`the_shell_marker_literal_mapping_lives_only_in_core` gained two
+`joined_needle` `==`-form needles (`&["== MarkerLine::", "Begin"]` and
+`&["== MarkerLine::", "End"]`) folded into the same assertion loop with
+the same panic message; the comparison prefix avoids the `cfg(test)`
+literal-pair table in `instructions.rs`. Mutation (A): planting
+`if x == MarkerLine::Begin { let _ = BEGIN_MARKER; }` in production
+`assignments.rs` left the HEAD pin green (exit 0 — the hole), while the
+amended pin reddened naming `assignments.rs` (exit 100); restored →
+green (exit 0). Mutation (B): restoring the `MarkerLine::Begin =>`
+match arm in `assignments.rs` reddened the amended pin (exit 100,
+naming `assignments.rs`); restored → green. Negative control: on the
+amended tree the pin is green with the `instructions.rs` test pairs
+present. P3-3: both reserved-marker refusal sites in
+`src-tauri/src/assignments_tests.rs` now assert the whole §7.10
+envelope byte-for-byte, including the producer's extra fields
+(`params.line: "2"`, `params.marker: "<!-- EUNOMIASYNC:BEGIN -->"`,
+`"details": null`) as an independent oracle from `errors.rs`.
+Mutation (C): drifting `message_key` in the reserved-marker producer
+reddened BOTH sites (exit 100); restored → green (exit 0). Full chain:
+`CARGO_BUILD_JOBS=2 cargo fmt --all --check` → 0; `CARGO_BUILD_JOBS=2
+cargo clippy --workspace --all-targets -- -D warnings` → 0;
+`CARGO_BUILD_JOBS=2 cargo nextest run --no-fail-fast --test-threads=4`
+→ 0 (2625 tests passed, 0 skipped); `CARGO_BUILD_JOBS=2 cargo test
+--doc --workspace` → 0; `cargo deny check` → 0; `pnpm run
+format:check` → 0.
+
 ### D-667 — T-736: the D-629 and D-625 rule-11 wording tails closed in the spec, help mirror and ARCHITECTURE; the src-tauri tree gains its three missing modules — 2026-12-15
 
 **Problem.** Two landed code changes left rule-11 ("Docs must not
