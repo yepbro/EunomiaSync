@@ -881,12 +881,16 @@ fn the_section_10_path_fields_go_through_bounded_path() {
             raw_field.is_none(),
             "`src-tauri/src/{key}` must not spell a path field through raw \
              Display (`{found}`, whitespace-normalized class \
-             `= %[a-z_]+.display()`): every path field of `logging.rs` and \
-             the rotation writer's `log_rotation_failed` goes through the \
-             crate-internal `bounded_path` helper so a raw newline or \
-             carriage return cannot split one physical log line (D-638 \
-             round-1 P3-1, D-669 R3, T-761, T-763). Reverting a site to the \
-             raw Display spelling is a conscious edit that must update this pin",
+             `= %[a-z_]+.display()`): every §10 path field of `logging.rs` and \
+             the writer's `log_rotation_failed` path is either built by the \
+             crate-internal `bounded_path` helper (clamped at 1024 code \
+             points, Debug-quoted and control-escaped) or — the one \
+             `E_BACKUP_FAILED` carve-out (D-669) — Debug-quoted with its \
+             value bounded through `bounded_param` at the same 1024 code \
+             points, so a raw newline or carriage return in a path cannot \
+             split one physical log line (D-638 round-1 P3-1, D-669 R3, \
+             T-761, T-763). Reverting a site to the raw Display spelling is a \
+             conscious edit that must update this pin",
             found = raw_field.unwrap_or_default()
         );
 
