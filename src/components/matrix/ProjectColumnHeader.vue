@@ -600,9 +600,14 @@ const headerTitle = computed(() => {
       // The file-named sentence is the SEED world's (the demo's
       // baseFile fact — the union narrows it: only the seed `Project`
       // carries the field). A served column renders the file-less
-      // sentence in both its arms (the wire serves no file name — the
-      // D-338 reading; a store-missed stale column fabricates none
-      // either).
+      // sentence in both its arms: the view-model `ProjectColumn`
+      // carries no file name (the mapper folds only MAIN-028's column
+      // facts), and the seed prop's `baseFile` is demo data that must
+      // not leak into a live project's tooltip (D-338 reading 8) —
+      // not a missing wire field: `projects_list` has served the base
+      // name since T-632/D-627 (the flattened `ProjectDto`'s
+      // `base_name: BaseName`, D-627). A store-missed stale column
+      // fabricates none either.
       return servedColumn.value === undefined && 'baseFile' in props.project
         ? t('matrix.header.titleDeleted', {
             project: name,
