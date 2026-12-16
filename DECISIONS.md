@@ -109206,6 +109206,97 @@ the three fixes (rule 4 applies to the behavior/tests added above);
 commit remains the single task commit; the review phase is complete
 (one round, flash profile).
 
+### D-678 — T-769: e2e seam stubs pinned by a source-scan spec — both `e2e/*-seam.ts` files must carry the bindings type import and no bare `Promise.resolve({` literal, floor and assertions proven red by mutations — 2026-12-15
+
+**Problem (the T-745/D-672 round-2 P3-1 follow-up).** T-745/D-672
+typed the facade seam stubs in `e2e/project-flow-seam.ts` and
+`e2e/sync-panel-seam.ts` with the bindings wire types and recorded a
+MANUAL grep oracle: each seam file carries the type-only
+`import type * as Bindings from '../src/bindings'`, and no bare
+`Promise.resolve({...})` literal remains. Nothing in vitest scanned
+those files — `grep` over `src/` found zero references to the seam
+files, and `src/tsconfig-e2e.spec.ts` (D-585) pins the config, not the
+sources — so a future untyped stub or a dropped bindings import would
+stay green until a red e2e leg, the class already hit by T-632/D-637.
+
+**The pin (`src/e2e-seam-pins.spec.ts`).** Colocated at the src root
+(D-367's ruling: no src/ subdirectory owns the e2e tree, and vitest
+collects only `src/**/*.spec.ts`). Sources are read FROM DISK with
+`node:fs` (`readdirSync` over `e2e/`, `readFileSync` through the
+variable-URL indirection — a template literal directly inside
+`new URL(...)` is statically rewritten by vite into an asset reference,
+observed first-hand during implementation; the version-pin /
+packaging-pins / tsconfig-e2e.spec.ts house pattern). The scan is the
+`e2e/*-seam.ts` suffix glob; the oracles are the D-672 spec literals,
+not mirrors of the seam files:
+
+- **Non-vacuity floor:** every `e2e/*-seam.ts` file discovered by the
+  glob is read, and the floor test asserts both shipped seam files
+  (`project-flow-seam.ts`, `sync-panel-seam.ts`) are in the discovered
+  list. Renaming or deleting one reddens the floor, naming
+  `e2e/<required>`, instead of silently making the per-file assertions
+  vacuous. New seam files may join freely and are scanned
+  automatically; the two shipped names may not leave.
+- **Per seam file:** the file contains the exact single line
+  `import type * as Bindings from '../src/bindings'` (Playwright's
+  transformer erases it, D-672, so it carries no runtime coupling), and
+  does NOT
+  contain the needle `Promise.resolve({` (a bare resolve literal is the
+  untyped-stub shape D-672 typed). Assertions run per discovered file
+  and each failure message and test title names `e2e/<file>`.
+- **Honest boundary:** files outside `e2e/*-seam.ts` —
+  `e2e/s3-s6-helpers.ts`, `e2e/a11y.ts`, `e2e/*.spec.ts` — are NOT
+  scanned; they are not the stub-seam class T-745/D-672 typed. A new
+  seam file joins only by carrying the `-seam.ts` suffix. A future
+  LEGAL `Promise.resolve({...})` literal in a seam file is a deliberate
+  change: update this pin in the same change (annotate the answer with
+  its bindings wire type or extend the needle rule) — the red run is
+  the cue.
+
+Out of scope: typing the stubs themselves (landed, D-672),
+`src/bindings.ts`, e2e runs, and any change to the seam files (both
+seam files stay byte-identical to base in the committed tree).
+
+**Falsifiability (rule 4 — each mutation applied in place on the seam
+file, targeted `pnpm exec vitest run src/e2e-seam-pins.spec.ts`, then
+restored byte-identically and proven green again; after all mutations
+`git diff -- e2e/` is empty):**
+
+- **M1, dropped bindings import:** removed the
+  `import type * as Bindings from '../src/bindings'` line from
+  `e2e/project-flow-seam.ts` → exit 1, 1 failed | 4 passed (5 tests):
+  `e2e/project-flow-seam.ts imports the bindings wire types type-only`;
+  the assertion message names the file as having lost the type-only
+  bindings import. Restored (`sha256sum -c` OK, clean diff) → exit 0,
+  5 passed.
+- **M2, bare resolve literal:** appended
+  `const mutationProbe = Promise.resolve({ os_code: 1 })` +
+  `void mutationProbe` to `e2e/sync-panel-seam.ts` → exit 1,
+  1 failed | 4 passed (5 tests):
+  `e2e/sync-panel-seam.ts carries no bare Promise.resolve({...}) literal`;
+  the assertion message names the file and quotes the
+  `Promise.resolve({` needle. Restored (`sha256sum -c` OK, clean diff)
+  → exit 0, 5 passed.
+- **M3, vacuity floor:** renamed `e2e/sync-panel-seam.ts` to
+  `e2e/sync-panel-seam.ts.bak` → exit 1, 1 failed | 2 passed (3 tests):
+  `the seam glob still finds both shipped seam files (non-vacuity floor)`;
+  the assertion message reports the scan lost `e2e/sync-panel-seam.ts`.
+  Restored the name (clean status and empty `git diff -- e2e/`) → exit 0,
+  5 passed.
+
+**Checks (real exit codes, all green on the pre-review tree):**
+`pnpm run typecheck` → 0 (`vue-tsc --noEmit && vue-tsc --noEmit -p
+tsconfig.e2e.json && vue-tsc --noEmit -p tsconfig.node.json`);
+`pnpm exec vitest run src/e2e-seam-pins.spec.ts` → 0 (1 file, 5
+tests); `pnpm run test` → 0 (121 files, 3068 tests — the new spec is
+picked up by `src/**/*.spec.ts`); `pnpm run lint` → 0; `pnpm exec
+prettier --check src/e2e-seam-pins.spec.ts` → 0. E2E Playwright runs
+are out of scope per the card and were not run; the Rust chain does
+not apply (no `.rs` in the diff — the `CARGO_BUILD_JOBS=2` chain does
+not apply).
+
+**Review round 1 (`zai-coding-plan/glm-5.3#max`, APPROVE — 0×P0, 0×P1, 0×P2, 4×P3; report `.opencode/review/t-769/round-1.md`; one round per the session ruling 2026-12-15).** The reviewer verified the commit shape (2 files, nothing removed, seam files and `src/bindings.ts` byte-identical to base), re-read the ТЗ facts, re-ran the full chain (targeted vitest exit 0, 5 tests; typecheck exit 0; lint exit 0; prettier exit 0; full vitest exit 0, 121 files / 3068 tests), checked the source-scan house idioms and D-367 placement, and independently replicated the spec's logic in memory (15/15 probes PASS, including M1/M2/M3 and empty/substitute scan cases). TEST AUDIT: real coverage PASS, match to task PASS, no useless tests PASS, no check evasion PASS. P3-1 (the `Promise.resolve({` needle is a literal, so whitespace or computed-name reformulations could evade it — matches the ТЗ verbatim; regex hardening is a future idea) and P3-2 (substring oracles are comment-blind; the single occurrence per file is the real import and the e2e typecheck leg covers outlived references; line-anchored regex is a future idea) are recorded as follow-ups, not taken in this task; P3-3 (header comment typo "stab" → "stub") was applied in the amend; P3-4 (pre-existing DECISIONS numbering gap D-674 → D-676, not introduced here) is reported for the owner only. The review-fix change is comment/doc-only (the typo and this record), so no assertion changed; prettier check, targeted vitest and the full vitest suite were re-run green on the review-fixed tree before the amend (the commit hook re-ran lint, `prettier --check .` and typecheck green on the amend), and the amended commit remains the single task commit.
+
 ### D-679 — T-767: the fn-signature split in assignments_tests.rs is rustfmt-canonical (max_width 100), not a cosmetic defect — task closed as documented-acceptance — 2026-12-15
 
 The T-767 brief asked to join the line break between the
