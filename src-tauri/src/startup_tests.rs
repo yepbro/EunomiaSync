@@ -1385,8 +1385,9 @@ mod memory_row {
     /// for seconds, so the parent's 100 ms poll cadence cannot miss
     /// it — the slack only absorbs the checkpoint-to-poll gap and the
     /// run-to-run allocator variance (the observed gap on the dev box
-    /// was ~2.5 MB). 16 MiB is an order of magnitude above both while
-    /// still catching the constants a stubbed report could print.
+    /// was ~2.5 MB). 16 MiB is more than 6× that observed gap and well
+    /// above the run-to-run variance while still catching the constants
+    /// a stubbed report could print.
     const CONSISTENCY_SLACK_KB: u64 = 16 * 1024;
 
     /// How often the parent polls the measurement child's
