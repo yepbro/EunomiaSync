@@ -109322,3 +109322,41 @@ Triage lesson: a "cosmetic formatting" observation must be checked
 against `cargo fmt`'s own output before it becomes a card — the
 T-760 final report's line-break observation was this exact
 rustfmt-canonical split.
+
+### D-680 — T-770: md/comment-only tasks carry no D-record of their own by default — a record only for a carried decision or a later-needed pointer (addendum) — 2026-12-15
+
+Problem (the DRAFT 2026-12-15 triage follow-up of the T-748 ruling):
+md/comment-only tasks were being closed with no D-record of their own,
+and no explicit ruling said whether they should have one — the md
+discipline (AGENTS.local.md:83–98, D-579) was silent on D-records. Ten
+closed tasks carried no `### D-NNN — T-NNN` header in this file: T-692
+(48bcef0), T-696 (33c2a14), T-701 (0866e7b), T-707 (914024a), T-712
+(e1a6923), T-719 (5be55c3), T-720 (ce81fb1), T-721 (02024e0), T-723
+(c330da5), T-724 (8cb1648). Where a pointer was needed post-factum it
+lives in a commit body or an existing record: T-701 → D-579 (commit
+body, line 19), T-720 → D-608 (commit body); T-712/T-721/T-724 are
+mentioned inside other records when a pointer became necessary. Rule-2
+check at base `461012d`: greps for those ten task numbers as
+`### D-NNN — T-NNN` headers return no matches, so the ten-task list
+still holds.
+
+Ruling (owner ruling 2026-12-15, ruling (a)): an md/comment-only task
+does NOT get a D-record of its own by default. A D-record appears only
+in two cases: (1) the edit carries a decision or a fork — then the
+chosen reading lands in a D-record before the code (AGENTS.md rule 1);
+(2) a pointer to the task is needed post-factum — then it is added as
+an addendum to an existing record, not as a new record of its own. The
+post-factum-pointer precedents are T-713 and T-748, each of which
+added its pointer as an addendum to an existing record.
+
+Rationale: a commit message already carries the "what and why" of a
+documentation/comment-only edit, so a separate decision entry would
+duplicate it. DECISIONS.md is a decision journal, not a task journal —
+it records forks and rulings, not a one-to-one log of closed tasks.
+
+The owner-local md-discipline line for this ruling is reported to the
+orchestrator to add to AGENTS.local.md (an executor may not edit that
+gitignored file): "Owner ruling 2026-12-15 (D-680): md/comment-only
+tasks carry no D-record of their own by default — a record appears
+only when the edit carries a decision (a fork) or when a pointer is
+needed later (then as an addendum to an existing record)."
