@@ -96,12 +96,14 @@
 //!   1024 code points, and the §10 line's `?`-Debug spelling quotes
 //!   and escapes its control characters, so a newline in the text
 //!   cannot split a line. Every §10 **path field** uses the house
-//!   path-field spelling (T-742, D-669): the private [`bounded_path`]
-//!   takes the `&Path`, clamps its display text at 1024 code points
-//!   and renders it Debug-quoted and control-escaped — `path="/…"`,
-//!   a raw `\n`/`\r` as the two-character escape — so a path carrying
-//!   a newline stays one log line; `LogInitError`'s Display and the
-//!   `E_BACKUP_FAILED` arm's bounded path use the same discipline.
+//!   path-field spelling (T-742, D-669): the crate-internal
+//!   [`bounded_path`] takes the `&Path`, clamps its display text at 1024
+//!   code points and renders it Debug-quoted and control-escaped —
+//!   `path="/…"`, a raw `\n`/`\r` as the two-character escape — so a path
+//!   carrying a newline stays one log line; `LogInitError`'s Display, the
+//!   `E_BACKUP_FAILED` arm's bounded path and the writer's rotation
+//!   degradation line (`log_writer`'s `log_rotation_failed`, T-763) use
+//!   the same discipline.
 //!   The static class-only literals and the lines' other closed
 //!   vocabulary members are unchanged.
 //! - The one intentional exception is [`config_load_warning`]: a config
@@ -409,16 +411,21 @@ fn bounded_params(params: &BTreeMap<String, String>) -> String {
     out
 }
 
-/// The house §10 path-field spelling (T-742, D-669): the path's
-/// display text clamped at D-553's 1024 code points (the cut named by
-/// its `(+N more code points)` marker) and rendered `{:?}`-quoted and
+/// The house path-field spelling (T-742, D-669): the path's display
+/// text clamped at D-553's 1024 code points (the cut named by its
+/// `(+N more code points)` marker) and rendered `{:?}`-quoted and
 /// control-escaped, so `path="/data/…"` logs whole below the cap and a
 /// raw `\n` or `\r` rides as the two-character escape — one physical
 /// log line whatever the path carries. The helper takes `&Path`, not
 /// `&str`, so the D-553 structural facade-signature pin stays green;
 /// the clamp is one `bounded_param` call and the rendering one Debug
 /// formatting, linear in the path's display length (rule 6).
-fn bounded_path(path: &Path) -> String {
+///
+/// `pub(crate)` since T-763: the sibling `log_writer` module's rotation
+/// degradation line (`log_rotation_failed`) routes its log-file path
+/// through the same spelling; the facade's own path edges call it
+/// in-module.
+pub(crate) fn bounded_path(path: &Path) -> String {
     format!("{:?}", bounded_param(&path.display().to_string()))
 }
 
@@ -2658,6 +2665,18 @@ pub(crate) mod test_support {
         (temp, root)
     }
 
+    /// A `logs/` directory under a temp root whose name carries a raw
+    /// newline and carriage return — the fixture for the rotation
+    /// degradation line's path-escaping pin (T-763). Unix-only: Windows
+    /// forbids control characters in file names.
+    #[cfg(unix)]
+    pub(crate) fn logs_dir_with_raw_newline() -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().expect("failed to create a temp directory");
+        let root = temp.path().join("logs\nraw\rname");
+        fs::create_dir(&root).expect("creating the temp logs directory must work");
+        (temp, root)
+    }
+
     /// The log files currently in `dir` — every entry whose name
     /// matches the spec §5.5 shape `eunomiasync.<date>.log` with a
     /// `YYYY-MM-DD` date stamp. The date shape is checked character
@@ -4308,6 +4327,87 @@ mod tests {
             "the path field must render quoted with the control characters \
              escaped (\\n, \\r), got: {log}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rotation_degradation_path_with_a_raw_newline_stays_on_one_log_line() {
+        // T-763 (D-669 R3, R4 narrowed) rule-4 oracle for the rotation
+        // writer's degradation line: the log-file path reported by
+        // `log_rotation_failed` is a real filesystem path, so the raw
+        // `\n`/`\r` rides in the logs directory's name. A directory
+        // seated on the next part's name blocks the Open step (the same
+        // portable refusal the blocked-rotation suite drives), and the
+        // warn lands through the observing subscriber into the same
+        // directory. The physical line count is the independent oracle (a
+        // raw newline splits the warn record into two lines), and the
+        // literal escaped path pins the quoted form. Unix-gated: Windows
+        // forbids control characters in file names, so the fixture
+        // directory cannot carry a raw newline on that leg (the spelling
+        // itself is pinned by the D-669 literal-path test above and by
+        // the `config_tests.rs` source-scan pin).
+        use std::io::Write as _;
+
+        let (temp, root) = super::test_support::logs_dir_with_raw_newline();
+        let today = super::test_support::today_stamp();
+        let blocked = root.join(format!("eunomiasync.{today}.2.log"));
+        fs::create_dir(&blocked).expect("blocking the part-2 name must work");
+
+        let (subscriber, guard) = build_file_subscriber_capped(
+            &root,
+            LogLevel::Info,
+            crate::log_writer::MAX_LOG_FILES,
+            1024 * 1024,
+        )
+        .expect("building the observing subscriber must work");
+
+        let mut writer =
+            crate::log_writer::CappedDailyWriter::new(&root, crate::log_writer::MAX_LOG_FILES, 100)
+                .expect("the writer must build");
+        tracing::subscriber::with_default(subscriber, || {
+            for i in 0..40 {
+                writer
+                    .write_all(format!("blocked-rotation-{i:03}\n").as_bytes())
+                    .expect("every line must land even past the blocked rotation");
+            }
+            writer.flush().expect("flush must work");
+        });
+        drop(guard);
+
+        let part1 = root.join(format!("eunomiasync.{today}.log"));
+        let content = fs::read_to_string(&part1).expect("part 1 must be readable");
+        let non_empty: Vec<&str> = content
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        assert_eq!(
+            non_empty.len(),
+            41,
+            "40 driven lines plus one warn must stay 41 physical lines (a \
+             raw newline or carriage return in the path would split the \
+             warn into extra lines), got {} lines: {content}",
+            non_empty.len()
+        );
+        let warn_line = non_empty
+            .iter()
+            .find(|line| line.contains("the file log could not rotate"))
+            .expect("the degradation warn must be in the log");
+        assert!(
+            warn_line.contains("step=\"open\"")
+                && warn_line.contains("path=")
+                && warn_line.contains("error="),
+            "the whole warn record — step, path and error — must share one \
+             physical line, got: {warn_line}"
+        );
+        let prefix = temp.path().to_str().expect("temp path must be UTF-8");
+        let expected_field =
+            format!("path=\"{prefix}/logs\\nraw\\rname/eunomiasync.{today}.2.log\"");
+        assert!(
+            warn_line.contains(&expected_field),
+            "the path field must render quoted with the control characters \
+             escaped (\\n, \\r), expected `{expected_field}`, got: {warn_line}"
+        );
+        drop(temp);
     }
 
     #[test]

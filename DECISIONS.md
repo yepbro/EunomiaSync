@@ -108329,6 +108329,92 @@ tests, and an exact count would add churn sensitivity without closing
 the declared second-helper boundary. The amend is doc-only in
 `config_tests.rs` (module doc and pin doc comment) plus this record.
 
+**Addendum (2026-12-15, T-763/D-669 — R4 narrowed: the rotation
+degradation line routed through `bounded_path`).** Follow-up from
+T-742 round-1 P3-2: `log_writer.rs`'s `log_rotation_failed` line
+`path = %path.display()` was the remaining raw-Display path field of
+the logging family that R4 had deferred; it is the same class
+D-638 round-1 P3-1 closed for the §10 lines — a path carrying a raw
+`\n`/`\r` physically splits one log record. T-763 routes the line
+through `logging::bounded_path` (`path = %bounded_path(path)` at
+`src-tauri/src/log_writer.rs:598`, imported from `crate::logging`).
+The helper's visibility is lifted private -> `pub(crate)`
+(`src-tauri/src/logging.rs:428`): `log_writer` is a sibling module
+(`pub(crate) mod logging;` at `src-tauri/src/lib.rs:294`,
+`pub(crate) mod log_writer;` at `:301`), not a child of `logging`, and
+`pub(crate)` matches the other cross-sibling family helper
+(`build_file_subscriber_capped`). Its doc comment and the `logging.rs`
+module docs name the writer's degradation line as the second surface.
+The T-761 source-scan pin
+`the_section_10_path_fields_go_through_bounded_path`
+(`src-tauri/src/config_tests.rs`) now scans both `logging.rs` and
+`log_writer.rs` with the same whitespace-normalized
+`= %[a-z_]+.display()` needle and per-file floors (`logging.rs` still
+defines `fn bounded_path`; each scanned file still calls
+`%bounded_path(` at least once); the needle runs before the floors so
+a raw site reports itself as such. R4 is narrowed, not lifted:
+`log_writer.rs` is in scope; `config.rs` (`ConfigError`/warnings) and
+`data_dirs.rs` (`DataLayoutError`) stay out as app-owned paths outside
+the §10 facade, as does the store Display (T-729). Rule 11:
+`logging.rs`/`log_writer.rs` module docs and `ARCHITECTURE.md`'s
+path-field sentence name the rotation degradation line; the
+`config_tests.rs` module doc scopes the fourth scan to both files.
+**Behavioral pin:**
+`a_rotation_degradation_path_with_a_raw_newline_stays_on_one_log_line`
+in `logging.rs`'s tests drives a blocked part-2 rotation under a logs
+directory named by the `test_support::logs_dir_with_raw_newline` house
+fixture (`logs\nraw\rname`; the helper takes no parameter so the
+D-553 facade-signature pin stays green) and asserts 41 physical lines
+(40 driven + one warn), the whole warn record (step, path, error) on
+one line, and the literal escaped quoted field
+`path="<root>/logs\nraw\rname/eunomiasync.<date>.2.log"`. The test is
+`#[cfg(unix)]`: Windows forbids control characters in file names, so
+the fixture directory cannot carry a raw newline on that leg (the
+quoted/escaped spelling itself is pinned by the D-669 literal-path test
+and by the source-scan pin). **Mutation evidence (rule 4, applied then
+restored byte-identical, green after restore):** built-in pre-fix proof
+— the extended pin ran before the writer fix and was RED by the needle
+(`=%path.display()`, in `log_writer.rs`); M1 floor — `bounded_path`
+renamed throughout both files -> pin RED by the `fn bounded_path(`
+floor; M2 behavioral — the writer line reverted to `%path.display()`
+-> behavioral pin RED (42 physical lines instead of 41); restored ->
+both pins green. **Grep oracle:** `git grep -n -E
+'= %[a-z_]+\.display\(\)' -- src-tauri/src/logging.rs
+src-tauri/src/log_writer.rs` -> exit 1 (zero). **Verification
+(exit-code gated, this worktree, CARGO_BUILD_JOBS=2):** `cargo fmt
+--all --check` 0; `cargo clippy --workspace --all-targets -- -D
+warnings` 0; `cargo nextest run --no-fail-fast --test-threads=4` 0
+(2627 passed, 0 failed, 0 skipped); `cargo test --doc --workspace` 0;
+`cargo deny check` 0; `pnpm run format:check` 0; the D-631 rustdoc gate
+(`RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace --exclude
+eunomia-fs --exclude eunomia-store --exclude eunomia-load`) 0.
+
+**Review (round 1, `zai-coding-plan/glm-5.3#max`: PASS — no P0/P1/P2,
+two cosmetic P3s; test audit PASSED).** The reviewer independently
+verified the visibility choice against `lib.rs:294/:301` (siblings, so
+`pub(crate)` is minimal and `pub(super)` was impossible), the 17 + 1
+`%bounded_path(` sites, the unchanged message/step/error fields, the
+pre-fix red reproduced mechanically against `HEAD~1:log_writer.rs`, the
+pin's needle-before-floors order and per-file floors, the behavioral
+pin's real seam and three independent oracles (41-line count traced
+through `str::lines`, one-line warn record, test-built literal field),
+the honest Unix gate, the neighbor pins (run by the reviewer, including
+the D-553 signature pin kept green by the no-arg fixture helper), the
+rule-11 docs/addendum anchors, the single English commit subject, and
+the check chain (crate suite 1320/1320 passed, all exit 0). P3-1 (the
+T-763 insert stacked three em-dash appositives in the `log_writer.rs`
+module-doc sentence) fixed in this amend in the prose (now folded into
+the `log_rotation_failed` reference); P3-2 (the behavioral test's used
+temp binding carried the `_temp` prefix that elsewhere means untouched)
+fixed in this amend as `temp`. Both are doc/test-naming fixes whose
+oracle is the code text itself (D-669 P3-3 precedent), so no test pin
+changes; the amend is purely cosmetic and the affected checks were
+re-run green (`cargo fmt --all --check` 0; `cargo clippy --workspace
+--all-targets -- -D warnings` 0; `cargo nextest run --no-fail-fast
+--test-threads=4` 0, 2627 passed, 0 skipped; `cargo test --doc
+--workspace` 0; rustdoc gate 0; `cargo deny check` 0; `pnpm run
+format:check` 0).
+
 ### D-670 — T-740: the frontend IPC mock mirrors the class-only Member/Shape wire texts and scopes the recalc commit seam to the build-input tables — 2026-12-15
 
 Problem: two deferred follow-ups on HEAD `5692a2d` (T-684's wire wave

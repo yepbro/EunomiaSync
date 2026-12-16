@@ -50,10 +50,12 @@
 //! The same policy governs the writer's own rotation mid-run: a prune
 //! that cannot read or delete, or a next part file that cannot be
 //! opened, is reported **once** through this module's own degradation
-//! edge ([`log_rotation_failed`]) and then ignored — the writer keeps
-//! writing into the current file (the 10 MB cap is exceeded, never the
-//! launch) and every following write retries the rotation, so a healed
-//! disk heals the log. Reporting once per degradation episode — the
+//! edge ([`log_rotation_failed`], its path field spelled through the
+//! house `logging::bounded_path` so a newline cannot split the record —
+//! T-763, D-669 R3) and then ignored — the writer keeps writing into the
+//! current file (the 10 MB cap is exceeded, never the launch) and every
+//! following write retries the rotation, so a healed disk heals the log.
+//! Reporting once per degradation episode — the
 //! gate re-arms on the next successful rotation — rather than per
 //! line, is what keeps a persistently broken rotation from turning
 //! into a warn storm through the very pipeline it is failing; and the
@@ -82,6 +84,8 @@
 use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+
+use crate::logging::bounded_path;
 
 /// The log file name before the date stamp (spec §5.5:
 /// `logs/eunomiasync.<date>.log`). The suffix is [`LOG_FILE_SUFFIX`];
@@ -578,6 +582,10 @@ impl RotationStep {
 /// line, the healed rotation speaks for itself. The payload is
 /// the step code, the path and the OS error — paths and codes, the
 /// SEC-008 vocabulary; no content exists at this seam to keep out.
+/// The path uses the house path-field spelling through [`bounded_path`]
+/// (quoted, control-escaped and clamped at 1024 code points — T-763,
+/// D-669 R3), so a raw newline or carriage return in the log path
+/// cannot split this record into two lines.
 /// Private to this module: the writer is the only producer (both live
 /// here since the T-626 split), and the event fires on
 /// `non_blocking`'s worker thread (see `logging.rs`'s module docs for
@@ -586,7 +594,7 @@ fn log_rotation_failed(step: RotationStep, path: &Path, error: &io::Error) {
     tracing::warn!(
         target: "eunomia::log",
         step = step.as_str(),
-        path = %path.display(),
+        path = %bounded_path(path),
         error = %error,
         "the file log could not rotate; writing continues into the current file"
     );
