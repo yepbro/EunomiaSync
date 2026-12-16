@@ -91,16 +91,20 @@
 //! with the four text scans described here; the sibling structural pins
 //! below add the T-661 params-echo scan, the T-626 macro and site-count
 //! scans and the D-028 single-caller scan. First, every tracing
-//! event of the app is constructed in `logging.rs` alone — the event
-//! macros and `#[instrument]` (whose auto-captured fields would happily
-//! serialize a `content: String` argument into the log) may not appear
-//! anywhere else, so a future task cannot interpolate instruction text
-//! into a message without consciously editing the pin. Second, no
-//! `logging.rs` facade signature takes a free-text `&str`/`String`
-//! payload parameter outside the sanctioned, reason-recorded list
-//! (D-553): the sync edges' payloads are closed enums and typed codes,
-//! and the pin's parser sees async, generic and lifetime-annotated
-//! spellings (its fixture test holds that up). Third, Tauri's
+//! event of the app is constructed in the logging family alone —
+//! `logging.rs` (the SEC-008 facade), `log_writer.rs` (the rotation
+//! writer's degradation report) and `journal_mirror.rs` (the journal
+//! mirror's emission), the T-626 split — the event macros and
+//! `#[instrument]` (whose auto-captured fields would happily serialize
+//! a `content: String` argument into the log) may not appear anywhere
+//! else, so a future task cannot interpolate instruction text into a
+//! message without consciously editing the pin. Second, no
+//! logging-family `pub(crate)` signature takes a free-text
+//! `&str`/`String` payload parameter outside the sanctioned,
+//! reason-recorded list (D-553): the sync edges' payloads are closed
+//! enums and typed codes, and the pin's parser sees async, generic
+//! and lifetime-annotated spellings (its fixture test holds that up).
+//! Third, Tauri's
 //! `app_log_dir()` stays out of the codebase (live code, comments
 //! stripped): the log path must be derived from the data directory
 //! (§5.5), not from the OS-specific default that macOS points at

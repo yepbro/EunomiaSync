@@ -107434,6 +107434,27 @@ re-verified by a run; by the owner's decision at the 2026-12-15 DRAFT
 triage it stays as recorded here. The discrepancy is noted as P3-5 in
 D-665 and P3-2 in D-664.
 
+**Addendum (2026-12-15, T-762/D-663 — the `config_tests.rs` module-doc
+follow-up closed: the logging family truth).** The follow-up recorded
+above is closed: `src-tauri/src/config_tests.rs`'s module doc now says
+every tracing event is constructed in the logging family alone —
+`logging.rs` (the SEC-008 facade), `log_writer.rs` (the rotation
+writer's degradation report) and `journal_mirror.rs` (the journal
+mirror's emission), the T-626 split — matching the
+`tracing_events_are_constructed_only_in_the_logging_module` pin's
+`LOGGING_FAMILY` exemption. The same paragraph's second scan claim was
+also stale after T-626/D-617: the D-553 pin scans the whole logging
+family's `pub(crate)` signatures, so the doc now says "no
+logging-family `pub(crate)` signature" instead of "no `logging.rs`
+facade signature". T-761's four-scans framing and the fourth scan's
+`logging.rs` scope stay as written (D-669 R4 keeps the writer out of
+the §10 path-field facade). Rule-11 sweep
+``grep -rn -E 'logging\.rs` alone|logging\.rs alone' -- src-tauri/src docs ARCHITECTURE.md README.md``
+→ exit 1 (zero matches; one hit before). Comment-only diff: md
+discipline — test suites not run (declared); `CARGO_BUILD_JOBS=2 cargo
+fmt --all --check` 0; `pnpm run format:check` 0; no specta symbols in
+the file (grep exit 1), so `src/bindings.ts` is not regenerated.
+
 ### D-664 — T-739: eunomia-fs watcher recovers poisoned watch-map locks through a private log-less helper; the poison pin's last exemption is removed — 2026-12-15
 
 Problem (anchors re-verified by content at HEAD `c7462eb`):
