@@ -4064,12 +4064,14 @@ struct WorkspaceMember {
 
 /// Collects every workspace member's manifest: the explicit
 /// `[workspace].members` entries of `root` plus cargo's implicit
-/// auto-members — path dependencies of those members that lie strictly
-/// inside the workspace root (auto-membership means such a crate never
-/// appears in `members`). Shared by the workspace-lints and MSRV pins
-/// so both cover the same participant set (T-275, T-726, T-755). The
-/// `>= 5` floor keeps the callers' loops non-vacuous: a parse accident
-/// or a silently shrunken member list must not read as compliance.
+/// auto-members — path dependencies that lie strictly inside the
+/// workspace root, transitively: a member's path dependency may itself
+/// pull in further root-internal path dependencies (auto-membership
+/// means such a crate never appears in `members`). Shared by the
+/// workspace-lints and MSRV pins so both cover the same participant set
+/// (T-275, T-726, T-755, T-774). The `>= 5` floor keeps the callers'
+/// loops non-vacuous: a parse accident or a silently shrunken member
+/// list must not read as compliance.
 fn workspace_members(root: &toml::Value) -> Vec<WorkspaceMember> {
     let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -4081,8 +4083,9 @@ fn workspace_members(root: &toml::Value) -> Vec<WorkspaceMember> {
         .and_then(|members| members.as_array())
         .expect("the root manifest must list its workspace members");
 
-    let mut parsed: Vec<(std::path::PathBuf, WorkspaceMember)> = Vec::new();
-    let mut explicit_dirs: Vec<std::path::PathBuf> = Vec::new();
+    let mut members_out: Vec<WorkspaceMember> = Vec::new();
+    let mut member_dirs: Vec<std::path::PathBuf> = Vec::new();
+    let mut seen: Vec<std::path::PathBuf> = Vec::new();
     for member in members {
         let path = member
             .as_str()
@@ -4092,39 +4095,42 @@ fn workspace_members(root: &toml::Value) -> Vec<WorkspaceMember> {
             .canonicalize()
             .expect("member dirs exist");
         let manifest = parse_manifest(&dir.join("Cargo.toml"));
-        explicit_dirs.push(dir.clone());
-        parsed.push((
-            dir,
-            WorkspaceMember {
-                manifest,
-                label: path.to_string(),
-            },
-        ));
+        seen.push(dir.clone());
+        member_dirs.push(dir);
+        members_out.push(WorkspaceMember {
+            manifest,
+            label: path.to_string(),
+        });
     }
 
-    let mut implicit_dirs: Vec<std::path::PathBuf> = Vec::new();
-    for (dir, member) in &parsed {
-        for deps in dependency_tables(&member.manifest) {
-            collect_root_path_deps(deps, dir, &workspace_root, &mut implicit_dirs);
+    // Fixed-point walk over the discovered member set (T-774): every
+    // member — explicit or implicit — has its dependency tables scanned
+    // for root-internal path dependencies, and each newly found crate
+    // joins both the output and the worklist. `seen` grows by one entry
+    // for every appended member while the cursor advances
+    // monotonically, so the loop terminates: a path dependency already
+    // in `seen` (including a cycle back to an ancestor) is skipped.
+    let mut cursor = 0;
+    while cursor < members_out.len() {
+        let mut found: Vec<std::path::PathBuf> = Vec::new();
+        for deps in dependency_tables(&members_out[cursor].manifest) {
+            collect_root_path_deps(deps, &member_dirs[cursor], &workspace_root, &mut found);
         }
-    }
-    let mut members_out: Vec<WorkspaceMember> =
-        parsed.into_iter().map(|(_, member)| member).collect();
-    let mut seen: Vec<std::path::PathBuf> = explicit_dirs;
-    for dir in implicit_dirs {
-        if seen.contains(&dir) {
-            continue;
+        for dir in found {
+            if seen.contains(&dir) {
+                continue;
+            }
+            let label = dir
+                .strip_prefix(&workspace_root)
+                .unwrap_or(&dir)
+                .display()
+                .to_string();
+            let manifest = parse_manifest(&dir.join("Cargo.toml"));
+            seen.push(dir.clone());
+            member_dirs.push(dir);
+            members_out.push(WorkspaceMember { manifest, label });
         }
-        let label = dir
-            .strip_prefix(&workspace_root)
-            .unwrap_or(&dir)
-            .display()
-            .to_string();
-        seen.push(dir.clone());
-        members_out.push(WorkspaceMember {
-            manifest: parse_manifest(&dir.join("Cargo.toml")),
-            label,
-        });
+        cursor += 1;
     }
     assert!(
         members_out.len() >= 5,
