@@ -108247,6 +108247,67 @@ at `:958-959`), and the OS facts ride the separate `details` fields
 (`:963-966`); the journal records no reported case. Revision trigger:
 the first reported case of a cut tail in `E_BACKUP_FAILED`.
 
+**Addendum (2026-12-15, T-761/D-669 — round-1 P3-1 closed: the
+`= %x.display()` grep oracle becomes a machine pin).** T-742's
+round-1 P3-1 asked for a machine pin over the §10 path-field
+spelling (the D-669 record carried the grep oracle only). T-761 adds
+`the_section_10_path_fields_go_through_bounded_path` to
+`src-tauri/src/config_tests.rs`, beside the T-661
+`failure_edge_params_echo_is_always_the_bounded_view` exemplar. The
+scan reads `src-tauri/src/logging.rs` from `workspace_rust_sources()`
+(selected by its `relative_source_key`) through `strip_comments`, so
+prose examples cannot trip it. The needle is the grep oracle's own
+class, whitespace-normalized (all whitespace removed, then `=`, `%`,
+one or more `[a-z_]` identifier bytes, `.display()`) and scanned
+linearly by hand with no regex dependency (rule 9); the floor asserts
+the same text still defines `fn bounded_path(` and calls
+`%bounded_path(` at least once, so a rename cannot make the scan
+vacuous. Honest boundary: a textual pin cannot see a path field
+re-spelled in another form (`path={}` with `.display()` in the
+argument, a bare sigil `path = %path` with no `.display()` call) or
+routed through a second helper — that axis stays with review and the
+golden pins. Rule 11: the `config_tests.rs` module doc was scoped to
+the four scans it describes while naming the sibling structural pins
+(T-661 params echo, T-626 macros/sites, D-028 caller check), so the
+census no longer claims to be exhaustive.
+**Mutation evidence (rule 4, applied then restored byte-identical,
+green after restore):** A — `db_backup_daily`'s `path = %bounded_path(path)`
+replaced by `path = %path.display()` → pin RED, panic names
+`src-tauri/src/logging.rs`; B — `sync_tmp_sweep_listing_failed`'s
+`folder = %bounded_path(folder)` replaced by a line-split
+`folder = %` + `folder.display()` under the same binding name →
+pin RED; C — `bounded_path` renamed throughout `logging.rs` → pin
+RED by the floor assert, not the needle; negative control — the
+`bounded_path` body (`:422`), the `#[cfg(test)]` region (`:2645`+)
+and a comment carrying the raw spelling added to `logging.rs` do
+not trip the pin (green). **Verification (exit-code gated, this
+worktree, CARGO_BUILD_JOBS=2):** `cargo fmt --all --check` 0;
+`cargo clippy --workspace --all-targets -- -D warnings` 0;
+`cargo nextest run --no-fail-fast --test-threads=4` 0 (2626 passed,
+0 failed, 0 skipped); `cargo test --doc --workspace` 0; `cargo deny
+check` 0; `pnpm run format:check` 0; the D-669 grep oracle still
+exits 1. Scope: test code plus docs only — production code untouched;
+`log_writer.rs`/`config.rs`/`data_dirs.rs` stay out (D-669 R4).
+
+**Review (round 1, `zai-coding-plan/glm-5.3#max`: PASS — no
+P0/P1/P2, three P3s; test audit PASSED).** The reviewer independently
+verified the D-669 grep oracle (exit 1), the pin green on the commit,
+the full check chain (2626 passed, 0 failed, 0 skipped), the
+mutation/negative-control evidence via an in-memory copy of the scan
+(A/B redden the needle, C reddens the floor, comment and body and
+test-region controls stay green), and the linearity (9 MB in 29 ms).
+P3-1 (rule 11: the module doc's "four text scans" still read as an
+exhaustive census while six logging-posture scans exist) fixed in
+this amend — the doc now scopes the four described scans and names
+the sibling T-661/T-626/D-028 pins. P3-2 (the honest boundary could
+name the bare `path = %path` sigil form) fixed in this amend in both
+the pin doc and this record. P3-3 (floor2 asserts `>= 1` instead of
+the 16 sites) declined: the ТЗ explicitly asks for "at least one
+`%bounded_path(` call", the 16 site shapes are pinned by golden
+tests, and an exact count would add churn sensitivity without closing
+the declared second-helper boundary. The amend is doc-only in
+`config_tests.rs` (module doc and pin doc comment) plus this record.
+
 ### D-670 — T-740: the frontend IPC mock mirrors the class-only Member/Shape wire texts and scopes the recalc commit seam to the build-input tables — 2026-12-15
 
 Problem: two deferred follow-ups on HEAD `5692a2d` (T-684's wire wave

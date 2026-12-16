@@ -88,7 +88,9 @@
 //! here keep the wiring from silently unwiring.
 //!
 //! The logging security posture (§5.3, SEC-008) is pinned the same way,
-//! with three text scans over the workspace sources. First, every tracing
+//! with the four text scans described here; the sibling structural pins
+//! below add the T-661 params-echo scan, the T-626 macro and site-count
+//! scans and the D-028 single-caller scan. First, every tracing
 //! event of the app is constructed in `logging.rs` alone — the event
 //! macros and `#[instrument]` (whose auto-captured fields would happily
 //! serialize a `content: String` argument into the log) may not appear
@@ -102,7 +104,12 @@
 //! `app_log_dir()` stays out of the codebase (live code, comments
 //! stripped): the log path must be derived from the data directory
 //! (§5.5), not from the OS-specific default that macOS points at
-//! `~/Library/Logs`.
+//! `~/Library/Logs`. Fourth, `logging.rs` may spell no §10 path field
+//! through raw Display (`= %<ident>.display()`, whitespace-normalized,
+//! comments stripped): every path field goes through the private
+//! `bounded_path` helper, so a raw newline or carriage return in a path
+//! cannot split one physical log line (D-638 round-1 P3-1, D-669 R3,
+//! T-761).
 //!
 //! The network isolation posture (NFR-012, NFR-013, SEC-004) is pinned
 //! the same way: a text scan over the same sources (comments stripped)
@@ -773,6 +780,112 @@ fn failure_edge_params_echo_is_always_the_bounded_view() {
             file.display()
         );
     }
+}
+
+/// The T-761 machine pin for the D-669 §10 path-field spelling: the
+/// grep oracle `git grep -n -E '= %[a-z_]+\.display\(\)' --
+/// src-tauri/src/logging.rs` (exit 1) now lives in the test suite. It
+/// closes the class D-638 round-1 P3-1 named — a raw `Display` path
+/// field on a §10 log line lets a `\n` or `\r` in the path physically
+/// split one log record — and every §10 path field in `logging.rs`
+/// goes through the private `bounded_path` helper (D-669 R3).
+///
+/// The scan reads `logging.rs` from the shared workspace walker
+/// (selected by its `relative_source_key`), comment-stripped so prose
+/// about the raw spelling cannot trip it. The needle is the grep
+/// oracle's own class, whitespace-normalized (all whitespace removed,
+/// then `=`, `%`, one or more `[a-z_]` identifier bytes, `.display()`):
+/// a manual linear scan, no regex dependency (rule 9). The floor: the
+/// same text must still define `fn bounded_path` and call
+/// `%bounded_path(` at least once, so a rename cannot make the scan
+/// vacuous.
+///
+/// Honest boundary: a textual pin cannot see a path field re-spelled in
+/// another form — e.g. `path={}` with `.display()` in the argument, a
+/// bare sigil `path = %path` with no `.display()` call, or routing
+/// through a second helper; that axis remains with review and the
+/// golden pins. Reverting a site to the raw spelling is a conscious
+/// edit that must update this pin.
+#[test]
+fn the_section_10_path_fields_go_through_bounded_path() {
+    const LOGGING_KEY: &str = "logging.rs";
+    let src_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let files = workspace_rust_sources();
+    assert!(
+        !files.is_empty(),
+        "the source walker must find the workspace sources"
+    );
+    let logging_path = files
+        .iter()
+        .find(|file| {
+            file.strip_prefix(&src_root)
+                .map(relative_source_key)
+                .is_ok_and(|key| key == LOGGING_KEY)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "the source walker must list `src-tauri/src/{LOGGING_KEY}` — \
+                 a walker or filter regression must not make this pin vacuous"
+            )
+        });
+    let text = std::fs::read_to_string(logging_path)
+        .unwrap_or_else(|_| panic!("`src-tauri/src/{LOGGING_KEY}` must be readable"));
+    let stripped = strip_comments(&text);
+
+    // Floor (non-vacuity): the helper the path fields route through must
+    // still exist and still be called through at least one `%bounded_path(`
+    // field; a rename reddens here, before the raw-Display scan.
+    assert!(
+        stripped.contains("fn bounded_path("),
+        "`src-tauri/src/{LOGGING_KEY}` must still define `fn bounded_path`: \
+         the T-761 path-field pin is anchored on this helper; a rename is a \
+         conscious edit that must update this pin"
+    );
+    assert!(
+        stripped.matches("%bounded_path(").count() >= 1,
+        "`src-tauri/src/{LOGGING_KEY}` must still call `%bounded_path(` at \
+         least once: without a live call the raw-Display scan would be \
+         vacuous (T-761)"
+    );
+
+    // The T-761 needle, linear over the normalized text: `=`, `%`, one or
+    // more `[a-z_]` bytes, then `.display()`. Whitespace is removed on the
+    // whole text first, so `path = %path.display()`,
+    // `folder = %folder.display()` and a field broken across lines all
+    // reduce to the same spelling.
+    let normalized: String = stripped.chars().filter(|ch| !ch.is_whitespace()).collect();
+    let bytes = normalized.as_bytes();
+    let mut index = 0;
+    let mut raw_field: Option<&str> = None;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b'=' && bytes[index + 1] == b'%' {
+            let field_start = index + 2;
+            let mut field_end = field_start;
+            while field_end < bytes.len()
+                && (bytes[field_end].is_ascii_lowercase() || bytes[field_end] == b'_')
+            {
+                field_end += 1;
+            }
+            if field_end > field_start && bytes[field_end..].starts_with(b".display()") {
+                raw_field = Some(&normalized[index..field_end + ".display()".len()]);
+                break;
+            }
+            index = field_end.max(index + 2);
+        } else {
+            index += 1;
+        }
+    }
+    assert!(
+        raw_field.is_none(),
+        "`src-tauri/src/{LOGGING_KEY}` must not spell a §10 path field \
+         through raw Display (`{found}`, whitespace-normalized class \
+         `= %[a-z_]+.display()`): every §10 path field goes through the \
+         private `bounded_path` helper so a raw newline or carriage return \
+         cannot split one physical log line (D-638 round-1 P3-1, D-669 R3, \
+         T-761). Reverting a site to the raw Display spelling is a conscious \
+         edit that must update this pin",
+        found = raw_field.unwrap_or_default()
+    );
 }
 
 #[test]
