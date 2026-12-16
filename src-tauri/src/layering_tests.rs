@@ -582,7 +582,12 @@ fn contains_sql_keyword(text: &str, keyword: &str) -> bool {
 /// must spell at least eight `SELECT` keywords (the seven reads with
 /// DB-015's nested subquery) — and the scanned shell set must include
 /// `db.rs` and `db_verify.rs`, so a walker regression cannot make the
-/// pin vacuous.
+/// pin vacuous. On top of the two anchors, the scanned shell set must
+/// carry at least 40 production files (61 at T-775's landing, with
+/// allowance for future module consolidation) — the same non-vacuity floor
+/// shape as the workspace-member participant floor (T-755), so a
+/// walker or filter regression must not silently shrink the shell
+/// production scan while the anchors survive (T-775).
 ///
 /// Falsifiability (rule 4, T-746 mutations): planting `SELECT` in any
 /// shell production file reddens; planting `DELETE FROM` reddens (the
@@ -627,6 +632,16 @@ fn the_sql_rule_holds_for_the_shell() {
         let key = crate::config_tests::relative_source_key(relative);
         sources.insert(key, production);
     }
+    assert!(
+        sources.len() >= 40,
+        "the shell production scan must cover at least 40 source files \
+         (61 at T-775's landing, with allowance for future module \
+         consolidation), found {} — a walker or filter regression must \
+         not silently shrink the shell production scan while the anchor \
+         files survive (T-775; same non-vacuity floor shape as the \
+         workspace-member participant floor, T-755)",
+        sources.len()
+    );
     for required in ["db.rs", "db_verify.rs"] {
         assert!(
             sources.contains_key(required),
