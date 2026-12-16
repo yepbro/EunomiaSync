@@ -190,7 +190,7 @@ describe('the e2e typecheck project pin: tsconfig.e2e.json (T-676)', () => {
 // `strictBuiltinIteratorReturn`) plus `alwaysStrict`, which is no
 // longer strict-implied (default `true`; explicit `false` disables
 // `"use strict"` emission and is deprecated in 6.0→7.0). Absence, not
-// value (the exclude/extends oracle style): an explicit sibling `false`
+// value (the D-585 oracle 3 idiom, the e2e sibling): an explicit sibling `false`
 // defeats the pin's strict posture — the compiler accepts it and the
 // gate stays green — and an explicit `true` is redundant. Any
 // appearance reddens here with the cue to extend this pin deliberately.
